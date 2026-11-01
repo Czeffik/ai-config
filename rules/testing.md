@@ -2,6 +2,16 @@
 
 Verify the agreed [requirements](requirements.md) through the boundaries defined by [architecture](architecture.md). Cover all agreed business rules, scenarios, relevant input classes, and boundaries. This is 100% business-case coverage, not a claim to enumerate every possible input or a substitute code-coverage percentage.
 
+## Scenario structure
+
+- Write behavioral tests as concrete business or technical scenarios using Given/When/Then structure inspired by [Spock's blocks](https://spockframework.org/spock/docs/2.4/spock_primer.html#_blocks). Use native block keywords when supported; otherwise mark the phases with comments in the language's comment syntax.
+- **Given** prepares the scenario: input objects, fixtures, state, and any mocks or stubs allowed at that test level. **When** performs the business or technical action. **Then** verifies its outcome and relevant interactions, such as requests sent to a stub server and expected invocation counts.
+- **And** extends the preceding phase. Use it to separate meaningful groups, such as setup for two external APIs or separate assertions about the result and external effects. Repeated `and` sections retain the phase they extend; they do not start a new action phase.
+- Allow sequences such as `given -> and -> when -> then -> and -> and -> when -> then -> when -> then` when they describe one coherent scenario with several actions and observed outcomes. Keep unrelated scenarios separate rather than hiding several independent tests in one sequence.
+- Describe the behavior in test names and phase labels. Keep setup, actions, and assertions distinguishable; phase markers alone do not make a test a meaningful scenario. These conventions do not authorize mocks forbidden by the test-level rules below or replace declarative architecture checks with artificial business scenarios.
+
+For example, an interface integration test in a language without native blocks can use comments such as `// given: the domain service returns an accepted outcome`, `// when: the client sends the request`, `// then: the response represents that outcome`, and `// and: the expected command was forwarded once`. A second `when`/`then` pair may describe the next action in the same scenario when the requirements call for it. Respect the test framework's execution semantics when configuring and verifying interactions.
+
 ## Architecture tests
 
 - Enforce the agreed source boundaries and dependency direction with automated architecture tests. Prefer [ArchUnit](https://www.archunit.org/userguide/html/000_Index.html) for Java and Kotlin/JVM; use equivalent dependency checks for other languages.
