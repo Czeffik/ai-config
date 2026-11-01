@@ -1,7 +1,7 @@
 # Personal AI configuration
 
 > **Work in progress:** Collaboration and requirements have content. Architecture,
-> clean code, engineering, testing, review, and architecture documentation now capture
+> clean code, engineering, testing, review, and documentation now capture
 > the agreed preferences. All skills remain empty placeholders.
 > Empty `SKILL.md` files are not usable skills. Previous content is preserved in
 > [`archive/2026-10-22-drafts/`](archive/2026-10-22-drafts/) as historical reference,
@@ -27,13 +27,25 @@ ai-config/
 │   ├── review.md              # Independent review and corrections
 │   └── documentation.md       # Factual, usable writing
 ├── skills/
-│   ├── implement-change/SKILL.md
-│   ├── write-documentation/SKILL.md
+│   ├── define-task/SKILL.md
+│   ├── plan-implementation/SKILL.md
 │   ├── explore-architecture/SKILL.md
+│   ├── implement-change/SKILL.md
+│   ├── debug-issue/SKILL.md
+│   ├── design-test-cases/SKILL.md
+│   ├── verify-change/SKILL.md
+│   ├── review-change/SKILL.md
+│   ├── review-requirements/SKILL.md
+│   ├── review-architecture/SKILL.md
+│   ├── review-clean-code/SKILL.md
+│   ├── review-tests/SKILL.md
+│   ├── review-engineering/SKILL.md
+│   ├── write-documentation/SKILL.md
 │   ├── write-rfc/SKILL.md
 │   └── write-hld/SKILL.md
 ├── config/
 │   └── agent-tiers.md         # Shared reviewer tiers and provider model mappings
+├── documentation/            # Concise implementation decision records
 ├── install.sh
 ├── tests/test_install.sh
 ├── AGENTS.md                  # Instructions for maintaining this repository
@@ -131,6 +143,8 @@ This is a behavioral workflow, not a hook or enforced CI gate. When delegation i
 Reviewer roles use user-defined tiers and provider mappings from [agent-tiers.md](config/agent-tiers.md). This is a shared declarative configuration for agents to consult, not an installed provider-routing implementation. Actual selection depends on the capabilities available in the execution environment; selection limitations must be disclosed.
 
 ## Maintain
+
+Implementation decisions are recorded under `documentation/`; see the [documentation rules and skill catalog decision](documentation/2026-11-01-documentation-rules-and-skill-catalog.md).
 
 - Edit `rules/collaboration.md` for preferences that apply across tasks.
 - Edit a detailed rule for quality expectations; edit a skill for its trigger or procedure.

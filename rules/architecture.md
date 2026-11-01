@@ -29,6 +29,8 @@ Architecture owns boundaries, responsibilities, contracts, and dependency direct
 
 Every application and automation must explicitly separate `domain`, `infrastructure`, and `interfaces` in its source structure, including small scripts and technical utilities. This standardization supports templates and reusable libraries. Keep each part as small as needed; do not invent business behavior to fill a directory. Frameworks and technical adapters depend on domain contracts, never the reverse.
 
+For an existing application that does not follow this structure, do not turn a local change into an unrequested migration. Identify deviations relevant to the task and agree on the scope of adaptation before changing its architecture. Apply the target structure within that agreed scope, while respecting the project's requirements and preserving unrelated code.
+
 Enforce these boundaries with automated architecture tests as described in [testing rules](testing.md#architecture-tests), rather than relying only on naming and review.
 
 ### Domain
