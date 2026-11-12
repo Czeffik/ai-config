@@ -1,6 +1,6 @@
-# Requirements preferences
+# Requirements
 
-These preferences extend the [collaboration agreement](collaboration.md) with standards for requirement quality. Keep task-specific requirements in the relevant project's documentation.
+Scope: defining or changing requirements, acceptance criteria, and plans. Evidence, agreed behavior, and readiness are mandatory standards under the [collaboration agreement](collaboration.md) in every working mode. Presentation preferences may follow explicit project conventions. Keep task-specific requirements in the relevant project's documentation.
 
 ## Intent and constraints
 
@@ -10,7 +10,7 @@ These preferences extend the [collaboration agreement](collaboration.md) with st
 
 ## Clear, verifiable descriptions
 
-- Use plain language and descriptive lists rather than introducing requirement identifiers. Refer to behavior by its description or section in verification and review; preserve relevant references to existing source material.
+- Prefer plain language and descriptive lists rather than introducing requirement identifiers. Refer to behavior by its description or section in verification and review; preserve relevant references to existing source material.
 - State observable behavior, relevant conditions and limits, and acceptance criteria that can be checked. Cover relevant boundaries and failure behavior without prescribing the test implementation.
 - Add concrete examples where they clarify calculations, boundaries, state transitions, failures, or competing interpretations. Explain the possible outcomes and their consequences so I understand the decision. Do not require Given / When / Then formatting for every criterion.
 - Examples must reflect agreed behavior or be clearly presented as proposals for my decision. Neither an illustrative example nor observed implementation behavior establishes business approval on its own.

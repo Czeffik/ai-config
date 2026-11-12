@@ -1,6 +1,6 @@
 # Engineering
 
-These rules govern technical implementation within the boundaries defined by [architecture](architecture.md). Use [clean-code rules](clean-code.md) for implementation clarity and [testing rules](testing.md) for verification.
+Scope: technical implementation and the mechanisms affected by a change, within the boundaries defined by [architecture](architecture.md). Ownership, contracts, dependency safety, and data-handling requirements are standards. Explicit defaults, optional considerations such as caching, and example tools do not mandate additional mechanisms. Use [clean-code rules](clean-code.md) for implementation clarity and [testing rules](testing.md) for verification.
 
 ## Clients, resources, and dependencies
 

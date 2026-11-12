@@ -1,8 +1,8 @@
 # Clean code
 
-Use these rules for implementation within a component or module. [Architecture](architecture.md) owns relationships between meaningful parts of the solution: boundaries, ownership, and dependency direction. This file owns how code expresses behavior within those boundaries.
+Scope: implementation within a component or module. Required invariants, including immutable domain objects, are standards; explicit preferences and context-dependent design advice remain defaults under the [collaboration agreement](collaboration.md). [Architecture](architecture.md) owns relationships between meaningful parts of the solution: boundaries, ownership, and dependency direction. This file owns how code expresses behavior within those boundaries.
 
-Assess readability, object-oriented design, functional techniques, and design patterns together. Choose the simplest implementation that makes the required behavior, valid state, and effects understandable and maintainable. Naming a principle or pattern is not a justification; explain the concrete problem it solves and the complexity it introduces.
+Assess readability, object-oriented design, functional techniques, and design patterns together. Choose the simplest implementation within the required architecture that makes behavior, valid state, and effects understandable and maintainable. Navigation cost does not waive the three-part source structure. Naming a principle or pattern is not a justification; explain the concrete problem it solves and the complexity it introduces.
 
 ## Readability
 

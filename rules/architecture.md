@@ -1,12 +1,12 @@
 # Architecture
 
-Use these preferences for system design and the internal architecture of applications and automations. Apply the [collaboration agreement](collaboration.md) and [requirements rules](requirements.md). Keep project-specific decisions in the project's repository.
+Scope: system design and the internal architecture of applications, automations, scripts, and technical utilities. The structural, contract, and dependency requirements below are mandatory within that scope. Explicit preferences remain defaults under the [collaboration agreement](collaboration.md); apply [requirements rules](requirements.md) when deciding behavior. A prose-only correction does not trigger architecture analysis. Keep project-specific decisions in the project's repository.
 
 Architecture owns boundaries, responsibilities, contracts, and dependency direction. [Clean code](clean-code.md) owns implementation within those boundaries; [engineering](engineering.md) owns technical mechanisms; [testing](testing.md) owns verification. Keep each principle in its primary home.
 
 ## Shared principles
 
-- Prefer simplicity over textbook conformance to a pattern, never over business correctness, security, or agreed guarantees. The application model below is inspired by domain-oriented design; it does not require DDD methodology or its full set of patterns.
+- Prefer simplicity within the required structure and contracts, never over business correctness, security, or agreed guarantees. The shortest implementation is not the overriding goal. The application model below is inspired by domain-oriented design; it does not require DDD methodology or its full set of patterns.
 - Ground decisions in agreed behavior and relevant constraints. Explain the benefit and cost of boundaries and communication mechanisms without inventing scale or availability targets.
 - Match the investigation to the task. A local application change does not automatically require a surrounding system redesign. Respect existing project agreements and surface material conflicts with these preferences before changing direction.
 
@@ -16,7 +16,7 @@ Architecture owns boundaries, responsibilities, contracts, and dependency direct
 - Define service responsibilities, contracts, and data ownership explicitly. Each service owns its database when persistence is needed; do not introduce a database merely to satisfy the structure or access another service's database as an integration contract.
 - Design for asynchronous, event-driven interaction: a command produces an outcome event that consumers can react to independently. Keep the domain contract independent of transport, including when an adapter translates the result into a REST response.
 - Establish relevant consistency, transaction, availability, ordering, idempotency, duplicate-handling, timeout, retry, partial-failure, and recovery requirements before implementing the affected flow. Define when success can be reported and an incoming message acknowledged.
-- Select concrete distributed-system patterns during their first implementation, based on those requirements. Update this document with the agreed reusable pattern and its applicability at that time; keep service-specific choices in project documentation. Do not treat an implementation alone as approval or defer correctness decisions until after implementation.
+- Select concrete distributed-system patterns based on those requirements and record the agreed decision locally. Do not defer correctness decisions until after implementation or automatically generalize a project's pattern into this library. A proposal to change a shared standard belongs in a separate, unapproved document under the requirements rules and must explain the problem, applicability, effects on other projects, and why the current rules are insufficient. Obtain explicit approval for that standard change; approval to use a pattern in one project is not such approval.
 - Use a transactional outbox when a state change and its eventual event publication must be durably coordinated. Infrastructure owns the mechanism, potentially through an internal library; the domain must not know the outbox schema or broker. Agree on the actual guarantees and verify recovery and duplicate handling.
 
 ## AWS
@@ -27,7 +27,9 @@ Architecture owns boundaries, responsibilities, contracts, and dependency direct
 
 ## Application and component architecture
 
-Every application and automation must explicitly separate `domain`, `infrastructure`, and `interfaces` in its source structure, including small scripts and technical utilities. This standardization supports templates and reusable libraries. Keep each part as small as needed; do not invent business behavior to fill a directory. Frameworks and technical adapters depend on domain contracts, never the reverse.
+Every application and automation must explicitly separate `domain`, `infrastructure`, and `interfaces` in its source structure, including small scripts and technical utilities. Keep each part as small as needed; do not invent business behavior to fill a directory. Frameworks and technical adapters depend on domain contracts, never the reverse.
+
+This is a deliberate standard: predictable responsibility locations reduce the effort of reading and reviewing code and give people and agents a consistent context across the platform. Business services should be reusable across services, with a domain independent of frameworks and infrastructure. The modest cost of generating additional files is an accepted tradeoff. Directory names alone do not make a service portable: explicit domain contracts and the dependency direction below are essential.
 
 For an existing application that does not follow this structure, do not turn a local change into an unrequested migration. Identify deviations relevant to the task and agree on the scope of adaptation before changing its architecture. Apply the target structure within that agreed scope, while respecting the project's requirements and preserving unrelated code.
 

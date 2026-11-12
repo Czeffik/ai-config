@@ -1,5 +1,7 @@
 # Testing
 
+Scope: verification of created or changed code and its agreed architecture. Apply the standards for the boundaries affected by the task; this is not a demand to run every test level for every change. Preferred libraries and tool examples can follow project choices. Missing or unavailable required checks remain disclosed limitations, not successful results.
+
 Verify the agreed [requirements](requirements.md) through the boundaries defined by [architecture](architecture.md). Cover all agreed business rules, scenarios, relevant input classes, and boundaries. This is 100% business-case coverage, not a claim to enumerate every possible input or a substitute code-coverage percentage.
 
 ## Scenario structure
