@@ -1,0 +1,477 @@
+#!/bin/bash
+# All lifecycle mutations use fixture checkouts and disposable homes.
+set -eE -o pipefail
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+temp_dir=$(mktemp -d)
+temp_dir=$(cd -- "$temp_dir" && pwd -P)
+trap 'rm -rf -- "$temp_dir"' EXIT
+case_name=setup
+output=$temp_dir/output
+trap 'echo "FAIL: $case_name (line $LINENO)" >&2; cat "$output" >&2' ERR
+
+start_case() {
+    # Given: each scenario has its own checkout and an unused home directory.
+    case_name=$1
+    echo "Testing: $case_name"
+    fixture=$temp_dir/$case_name/checkout\ directory
+    user_dir=$temp_dir/$case_name/user\ directory
+    codex_dir=$user_dir/.codex
+    mkdir -p "$fixture"
+    cp "$repo/install.sh" "$repo/update.sh" "$repo/remove.sh" "$fixture/"
+    cp -R "$repo/rules" "$repo/skills" "$repo/config" "$fixture/"
+}
+run_command() {
+    local command=$1; shift
+    /bin/bash "$fixture/$command.sh" --home "$user_dir" --codex-home "$codex_dir" "$@" >"$output" 2>&1
+}
+expect_failure() {
+    if run_command "$@"; then echo 'Expected failure.' >&2; return 1; fi
+}
+assert_link() { [ -L "$1" ] && [ "$(readlink "$1")" = "$2" ]; }
+assert_absent() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
+
+# Extract every simple Markdown link, including multiple links on the same line.
+# These repository links use plain paths, without titles or nested parentheses.
+check_references() {
+    local file=$1 reference path directory status=0
+    directory=$(cd -- "$(dirname -- "$file")" && pwd -P)
+    while IFS= read -r reference; do
+        case "$reference" in *://*|mailto:*|/*|~/*) continue ;; esac
+        path=${reference%%#*}
+        [ -n "$path" ] || path=${file##*/}
+        if [ ! -f "$directory/$path" ]; then
+            echo "Missing reference in $file: $reference" >&2; status=1
+        fi
+    done < <(awk '{ line=$0; while (match(line, /\]\([^)]*\)/)) { print substr(line, RSTART+2, RLENGTH-3); line=substr(line, RSTART+RLENGTH) } }' "$file")
+    return "$status"
+}
+
+start_case preview
+for command in install update remove; do
+    # When: a lifecycle command runs without --apply.
+    run_command "$command"
+    # Then: it reports a preview and creates no home directory.
+    grep -q 'Preview only' "$output"
+    assert_absent "$user_dir"
+done
+
+start_case install_all
+# When: the default selection is installed.
+run_command install --apply
+# Then: rules and implemented skills are linked, with usable references.
+[ -d "$user_dir/.ai" ] && [ ! -L "$user_dir/.ai" ]
+assert_link "$codex_dir/AGENTS.md" "$fixture/rules/collaboration.md"
+assert_link "$user_dir/.claude/CLAUDE.md" "$fixture/rules/collaboration.md"
+assert_link "$user_dir/.ai/config/agent-tiers.md" "$fixture/config/agent-tiers.md"
+for rule in "$fixture"/rules/*.md; do assert_link "$user_dir/.ai/rules/${rule##*/}" "$rule"; done
+for skill in "$fixture"/skills/*/SKILL.md; do
+    directory=${skill%/SKILL.md}; name=${directory##*/}
+    for client in .agents .claude; do
+        link=$user_dir/$client/skills/$name
+        if grep -q '[^[:space:]]' "$skill"; then
+            assert_link "$link" "$directory"
+            check_references "$link/SKILL.md"
+            while IFS= read -r reference; do check_references "$reference"; done < <(find "$directory" -type f -name '*.md')
+        else
+            assert_absent "$link"
+            grep -Fq "SKIP: Missing or empty skill: $name" "$output"
+        fi
+    done
+done
+# When: the same installation is requested again.
+run_command install all --apply
+# Then: no links need to change.
+if grep -Eq 'LINK:|REMOVE:|CONFLICT:' "$output"; then exit 1; fi
+# When: the current installation is reconciled.
+run_command update all --apply
+# Then: reconciliation is also idempotent.
+if grep -Eq 'LINK:|REMOVE:|CONFLICT:' "$output"; then exit 1; fi
+
+start_case install_skill
+# When: only define-task is installed.
+run_command install skill define-task --apply
+# Then: both clients receive that skill without global rules.
+assert_link "$user_dir/.agents/skills/define-task" "$fixture/skills/define-task"
+assert_link "$user_dir/.claude/skills/define-task" "$fixture/skills/define-task"
+assert_absent "$user_dir/.ai"
+assert_absent "$codex_dir"
+assert_absent "$user_dir/.claude/CLAUDE.md"
+# When: removal is previewed.
+run_command remove skill define-task
+# Then: the installed link remains.
+assert_link "$user_dir/.agents/skills/define-task" "$fixture/skills/define-task"
+# When: the selected skill is removed.
+run_command remove skill define-task --apply
+# Then: both client links disappear.
+assert_absent "$user_dir/.agents/skills/define-task"
+assert_absent "$user_dir/.claude/skills/define-task"
+# When: removal is repeated.
+run_command remove skill define-task --apply
+# Then: the command succeeds even though its links are already absent.
+
+start_case install_rule
+# When: a rule is selected using its filename.
+run_command install rule architecture.md --apply
+# Then: only that rule is linked.
+assert_link "$user_dir/.ai/rules/architecture.md" "$fixture/rules/architecture.md"
+assert_absent "$codex_dir"
+assert_absent "$user_dir/.claude"
+assert_absent "$user_dir/.ai/config"
+# When: the same rule is removed by its short name.
+run_command remove rule architecture --apply
+# Then: its link is absent.
+assert_absent "$user_dir/.ai/rules/architecture.md"
+# When: that rule is updated while uninstalled.
+run_command update rule architecture --apply
+# Then: update creates the missing link.
+assert_link "$user_dir/.ai/rules/architecture.md" "$fixture/rules/architecture.md"
+
+start_case collaboration_companions
+# When: collaboration is installed on its own.
+run_command install rule collaboration --apply
+# Then: both global entrypoints are linked without unrelated rules.
+assert_link "$codex_dir/AGENTS.md" "$fixture/rules/collaboration.md"
+assert_link "$user_dir/.claude/CLAUDE.md" "$fixture/rules/collaboration.md"
+assert_absent "$user_dir/.ai/rules/architecture.md"
+# When: collaboration is removed.
+run_command remove rule collaboration --apply
+# Then: its library link and both entrypoints disappear together.
+assert_absent "$codex_dir/AGENTS.md"
+assert_absent "$user_dir/.claude/CLAUDE.md"
+assert_absent "$user_dir/.ai/rules/collaboration.md"
+
+start_case review_companion
+# When: review is installed on its own.
+run_command install rule review --apply
+# Then: its model-map companion is available.
+assert_link "$user_dir/.ai/config/agent-tiers.md" "$fixture/config/agent-tiers.md"
+# When: review is removed.
+run_command remove rule review --apply
+# Then: the companion link is removed too.
+assert_absent "$user_dir/.ai/config/agent-tiers.md"
+
+start_case remove_all_preserves_user_paths
+# Given: an installation shares its directories with personal files and links.
+run_command install --apply
+printf 'Private notes\n' >"$user_dir/.ai/notes.md"
+printf 'Own rule\n' >"$user_dir/.ai/rules/custom.md"
+mkdir -p "$user_dir/.agents/skills/personal"
+printf 'Own skill\n' >"$user_dir/.agents/skills/personal/SKILL.md"
+ln -s "$temp_dir/foreign" "$user_dir/.claude/skills/foreign"
+# When: all links owned by this checkout are removed.
+run_command remove --apply
+# Then: owned links disappear while personal content and directories remain.
+assert_absent "$codex_dir/AGENTS.md"
+assert_absent "$user_dir/.claude/CLAUDE.md"
+assert_absent "$user_dir/.agents/skills/define-task"
+[ "$(cat "$user_dir/.ai/notes.md")" = 'Private notes' ]
+[ "$(cat "$user_dir/.ai/rules/custom.md")" = 'Own rule' ]
+[ "$(cat "$user_dir/.agents/skills/personal/SKILL.md")" = 'Own skill' ]
+assert_link "$user_dir/.claude/skills/foreign" "$temp_dir/foreign"
+[ -d "$user_dir/.ai/rules" ]
+# When: removal runs again alongside that personal content.
+run_command remove --apply
+# Then: the command succeeds without treating personal content as a conflict.
+
+start_case remove_selected_preserves_foreign
+# Given: the selected destinations belong to the user rather than this checkout.
+mkdir -p "$user_dir/.ai/rules" "$user_dir/.agents/skills"
+printf 'My rule\n' >"$user_dir/.ai/rules/architecture.md"
+ln -s "$temp_dir/other-skill" "$user_dir/.agents/skills/define-task"
+# When: those individual rule and skill selections are removed.
+run_command remove rule architecture --apply
+run_command remove skill define-task --apply
+# Then: neither the user file nor the foreign link changes.
+[ "$(cat "$user_dir/.ai/rules/architecture.md")" = 'My rule' ]
+assert_link "$user_dir/.agents/skills/define-task" "$temp_dir/other-skill"
+
+start_case update_deleted_sources
+# Given: installed rules, a skill, and their companion have been deleted at source.
+run_command install --apply
+rm -rf "$fixture/skills/define-task"
+rm "$fixture/rules/architecture.md" "$fixture/rules/collaboration.md" "$fixture/config/agent-tiers.md"
+# When: reconciliation is previewed.
+run_command update
+# Then: the dangling owned links remain untouched.
+assert_link "$user_dir/.agents/skills/define-task" "$fixture/skills/define-task"
+assert_link "$codex_dir/AGENTS.md" "$fixture/rules/collaboration.md"
+# When: reconciliation is applied.
+run_command update --apply
+# Then: stale owned links disappear and an unchanged rule stays installed.
+assert_absent "$user_dir/.agents/skills/define-task"
+assert_absent "$user_dir/.claude/skills/define-task"
+assert_absent "$user_dir/.ai/rules/architecture.md"
+assert_absent "$user_dir/.ai/rules/collaboration.md"
+assert_absent "$codex_dir/AGENTS.md"
+assert_absent "$user_dir/.claude/CLAUDE.md"
+assert_absent "$user_dir/.ai/config/agent-tiers.md"
+assert_link "$user_dir/.ai/rules/testing.md" "$fixture/rules/testing.md"
+
+start_case update_empty_selected_sources
+# Given: an installed skill becomes whitespace-only and a rule becomes empty.
+run_command install --apply
+printf ' \n\t\n' >"$fixture/skills/define-task/SKILL.md"
+: >"$fixture/rules/testing.md"
+# When: only the skill is updated.
+run_command update skill define-task --apply
+# Then: its link is removed without reconciling the unselected rule.
+assert_absent "$user_dir/.agents/skills/define-task"
+assert_link "$user_dir/.ai/rules/testing.md" "$fixture/rules/testing.md"
+# When: the empty rule is selected for update.
+run_command update rule testing --apply
+# Then: its link disappears while collaboration remains installed.
+assert_absent "$user_dir/.ai/rules/testing.md"
+assert_link "$codex_dir/AGENTS.md" "$fixture/rules/collaboration.md"
+
+start_case update_creates_new_sources
+# Given: the checkout contains a new usable skill and rule.
+mkdir -p "$fixture/skills/new-skill"
+printf '%s\n' '---' 'name: new-skill' 'description: A fixture skill.' '---' 'Test instructions.' >"$fixture/skills/new-skill/SKILL.md"
+printf '# New rule\n' >"$fixture/rules/new-rule.md"
+# When: the new skill is selected for update.
+run_command update skill new-skill --apply
+# Then: it is installed for the client.
+assert_link "$user_dir/.claude/skills/new-skill" "$fixture/skills/new-skill"
+# When: the new rule is selected for update.
+run_command update rule new-rule --apply
+# Then: its library link is created.
+assert_link "$user_dir/.ai/rules/new-rule.md" "$fixture/rules/new-rule.md"
+
+start_case install_empty_does_not_clean_up
+# Given: an installed skill has become empty.
+run_command install skill define-task --apply
+: >"$fixture/skills/define-task/SKILL.md"
+# When: install is requested for that skill again.
+run_command install skill define-task --apply
+# Then: install reports the skip and preserves the existing link.
+grep -q 'SKIP:' "$output"
+assert_link "$user_dir/.agents/skills/define-task" "$fixture/skills/define-task"
+# When: update is requested instead.
+run_command update skill define-task --apply
+# Then: update removes the stale link.
+assert_absent "$user_dir/.agents/skills/define-task"
+
+start_case existing_preferences
+# Given: the user already has a global Claude instruction file.
+mkdir -p "$user_dir/.claude"
+printf 'Personal preferences\n' >"$user_dir/.claude/CLAUDE.md"
+# When: installation would occupy that destination.
+expect_failure install --apply
+# Then: preflight rejects it before any installation writes.
+[ "$(cat "$user_dir/.claude/CLAUDE.md")" = 'Personal preferences' ]
+assert_absent "$user_dir/.ai"
+assert_absent "$codex_dir"
+
+start_case existing_skill
+# Given: the user already owns a directory at a selected skill destination.
+mkdir -p "$user_dir/.agents/skills/define-task"
+printf 'Personal skill\n' >"$user_dir/.agents/skills/define-task/SKILL.md"
+# When: update would occupy that destination.
+expect_failure update --apply
+# Then: the existing skill is preserved and the library is not created.
+[ "$(cat "$user_dir/.agents/skills/define-task/SKILL.md")" = 'Personal skill' ]
+assert_absent "$user_dir/.ai"
+
+start_case legacy_library_link
+# Given: the library root still points directly to the checkout.
+mkdir -p "$user_dir"
+ln -s "$fixture" "$user_dir/.ai"
+for command in install update remove; do
+    # When: any lifecycle command encounters the legacy layout.
+    expect_failure "$command" --apply
+    # Then: it refuses migration and preserves the link and source content.
+    assert_link "$user_dir/.ai" "$fixture"
+    [ -f "$fixture/rules/collaboration.md" ]
+done
+assert_absent "$codex_dir"
+
+start_case linked_library_subdirectory
+# Given: a library subdirectory points into the checkout.
+mkdir -p "$user_dir/.ai"
+ln -s "$fixture/rules" "$user_dir/.ai/rules"
+# When: removal is requested.
+expect_failure remove --apply
+# Then: it refuses to traverse the link and preserves source files.
+assert_link "$user_dir/.ai/rules" "$fixture/rules"
+[ -f "$fixture/rules/architecture.md" ]
+
+start_case broken_parent_link
+# Given: a client parent directory is a dangling symlink.
+mkdir -p "$user_dir"
+ln -s "$user_dir/missing" "$user_dir/.agents"
+# When: installation needs that parent.
+expect_failure install --apply
+# Then: preflight preserves the broken link and makes no library writes.
+assert_link "$user_dir/.agents" "$user_dir/missing"
+assert_absent "$user_dir/.ai"
+
+start_case unusable_parent
+# Given: a client parent path is a regular file.
+mkdir -p "$user_dir"
+printf 'Not a directory\n' >"$user_dir/.claude"
+# When: installation needs that path as a directory.
+expect_failure install --apply
+# Then: the file remains unchanged and no library is created.
+[ "$(cat "$user_dir/.claude")" = 'Not a directory' ]
+assert_absent "$user_dir/.ai"
+
+start_case custom_codex_directory
+# Given: Codex instructions have an explicitly selected location with spaces.
+custom_codex_dir=$temp_dir/custom\ codex
+# When: installation uses that location.
+run_command install --apply --codex-home "$custom_codex_dir"
+# Then: the custom entrypoint exists and the default location stays absent.
+assert_link "$custom_codex_dir/AGENTS.md" "$fixture/rules/collaboration.md"
+assert_absent "$codex_dir"
+# When: removal uses the same location.
+run_command remove --apply --codex-home "$custom_codex_dir"
+# Then: the custom entrypoint is removed.
+assert_absent "$custom_codex_dir/AGENTS.md"
+
+start_case codex_environment
+# Given: CODEX_HOME selects a custom instruction location.
+custom_codex_dir=$temp_dir/environment\ codex
+# When: installation runs without an explicit --codex-home override.
+CODEX_HOME="$custom_codex_dir" /bin/bash "$fixture/install.sh" --home "$user_dir" --apply >"$output" 2>&1
+# Then: CODEX_HOME is used and the default location stays absent.
+assert_link "$custom_codex_dir/AGENTS.md" "$fixture/rules/collaboration.md"
+assert_absent "$codex_dir"
+
+start_case explicit_codex_overrides_environment
+# When: an explicit --codex-home is supplied alongside a different CODEX_HOME.
+CODEX_HOME="$temp_dir/unused-codex" run_command install --apply
+# Then: the explicit location wins and the environment location is untouched.
+assert_link "$codex_dir/AGENTS.md" "$fixture/rules/collaboration.md"
+assert_absent "$temp_dir/unused-codex"
+
+start_case codex_override
+# Given: a nonempty Codex override would hide installed collaboration rules.
+mkdir -p "$codex_dir"
+printf 'Personal override\n' >"$codex_dir/AGENTS.override.md"
+# When: installation includes collaboration.
+expect_failure install --apply
+# Then: it reports the override conflict before creating the library.
+grep -q 'override would hide' "$output"
+assert_absent "$user_dir/.ai"
+# When: an unrelated rule is selected instead.
+run_command install rule architecture --apply
+# Then: the unrelated rule installs successfully.
+assert_link "$user_dir/.ai/rules/architecture.md" "$fixture/rules/architecture.md"
+# Given: a collaboration entrypoint also exists alongside the override.
+ln -s "$fixture/rules/collaboration.md" "$codex_dir/AGENTS.md"
+# When: collaboration is removed.
+run_command remove rule collaboration --apply
+# Then: its entrypoint disappears and the user's override remains unchanged.
+assert_absent "$codex_dir/AGENTS.md"
+[ "$(cat "$codex_dir/AGENTS.override.md")" = 'Personal override' ]
+
+start_case relative_paths
+# When: installation receives relative home paths from another directory.
+(
+    cd -- "$temp_dir"
+    /bin/bash "$fixture/install.sh" rule collaboration --home 'relative user' --codex-home 'relative codex' --apply >"$output" 2>&1
+)
+# Then: links are created at those locations and target the checkout absolutely.
+assert_link "$temp_dir/relative user/.ai/rules/collaboration.md" "$fixture/rules/collaboration.md"
+assert_link "$temp_dir/relative codex/AGENTS.md" "$fixture/rules/collaboration.md"
+
+start_case invalid_arguments
+for command in install update remove; do
+    # When/Then: malformed arguments are submitted and each command rejects them.
+    expect_failure "$command" --unknown
+    expect_failure "$command" --home
+    expect_failure "$command" --codex-home ''
+    expect_failure "$command" skill
+    expect_failure "$command" rule ../collaboration
+    expect_failure "$command" all skill define-task
+    # When: help is requested.
+    run_command "$command" --help
+    # Then: usage is displayed successfully.
+    grep -q Usage "$output"
+done
+# When/Then: installing nonexistent selections is rejected too.
+expect_failure install skill missing
+expect_failure install rule missing
+# Then: none of these invocations has created the home directory.
+assert_absent "$user_dir"
+
+# Given: rollback scenarios can inject command failures without changing permissions.
+mock_bin=$temp_dir/mock-bin
+mkdir -p "$mock_bin"
+cat >"$mock_bin/ln" <<'MOCK'
+#!/bin/bash
+destination=${!#}
+if [ "$destination" = "${FAIL_LINK:-}" ]; then echo 'Simulated link creation failure' >&2; exit 1; fi
+exec /bin/ln "$@"
+MOCK
+cat >"$mock_bin/rm" <<'MOCK'
+#!/bin/bash
+destination=${!#}
+if [ "$destination" = "${FAIL_REMOVE:-}" ]; then echo 'Simulated removal failure' >&2; exit 1; fi
+exec /bin/rm "$@"
+MOCK
+chmod +x "$mock_bin/ln" "$mock_bin/rm"
+
+start_case rollback_created_links
+# Given: architecture is already installed before the next installation attempt.
+run_command install rule architecture --apply
+# When: creation of a later global entrypoint fails.
+PATH="$mock_bin:$PATH" FAIL_LINK="$user_dir/.claude/CLAUDE.md" expect_failure install --apply
+# Then: new links are rolled back while the preexisting link is preserved.
+grep -q 'Rollback attempted' "$output"
+assert_link "$user_dir/.ai/rules/architecture.md" "$fixture/rules/architecture.md"
+assert_absent "$codex_dir/AGENTS.md"
+assert_absent "$user_dir/.ai/rules/collaboration.md"
+
+start_case rollback_removed_links
+# Given: all current entries are installed.
+run_command install --apply
+# When: removal fails after earlier owned links were deleted.
+PATH="$mock_bin:$PATH" FAIL_REMOVE="$user_dir/.claude/CLAUDE.md" expect_failure remove --apply
+# Then: earlier deletions are restored and the failed destination stays intact.
+grep -q 'Rollback attempted' "$output"
+assert_link "$user_dir/.ai/rules/architecture.md" "$fixture/rules/architecture.md"
+assert_link "$codex_dir/AGENTS.md" "$fixture/rules/collaboration.md"
+assert_link "$user_dir/.claude/CLAUDE.md" "$fixture/rules/collaboration.md"
+
+start_case rollback_reconciliation
+# Given: reconciliation has handled a deleted rule and a newly added rule.
+run_command install --apply
+rm "$fixture/rules/architecture.md"
+printf '# New rule\n' >"$fixture/rules/new-rule.md"
+PATH="$mock_bin:$PATH" FAIL_LINK="$user_dir/.ai/config/agent-tiers.md" run_command update --apply
+# And: an owned stale link exists while the companion needs to be created again.
+rm "$user_dir/.ai/config/agent-tiers.md"
+ln -s "$fixture/rules/architecture.md" "$user_dir/.ai/rules/architecture.md"
+# When: the companion creation fails after the stale link was removed.
+PATH="$mock_bin:$PATH" FAIL_LINK="$user_dir/.ai/config/agent-tiers.md" expect_failure update --apply
+# Then: rollback restores the dangling owned link without creating the companion.
+assert_link "$user_dir/.ai/rules/architecture.md" "$fixture/rules/architecture.md"
+assert_absent "$user_dir/.ai/config/agent-tiers.md"
+
+start_case rollback_reports_cleanup_failure
+# When: installation fails and removal of one newly created link also fails.
+PATH="$mock_bin:$PATH" FAIL_LINK="$user_dir/.claude/CLAUDE.md" FAIL_REMOVE="$codex_dir/AGENTS.md" expect_failure install --apply
+# Then: the cleanup failure is reported and other new links are still rolled back.
+grep -Fq "Could not roll back: $codex_dir/AGENTS.md" "$output"
+assert_link "$codex_dir/AGENTS.md" "$fixture/rules/collaboration.md"
+assert_absent "$user_dir/.ai/rules/architecture.md"
+
+start_case references
+# Given: the first of two links on one line is broken.
+reference_dir=$fixture/skills/define-task
+printf '[first](missing-first.md) and [second](references/task-plan.md)\n' >"$reference_dir/check.md"
+# When/Then: checking all links rejects the file rather than overlooking the first.
+if check_references "$reference_dir/check.md" 2>"$output"; then exit 1; fi
+# And: the diagnostic names the missing first target.
+grep -q missing-first.md "$output"
+# Given: a reference within the skill directory is broken.
+printf '[internal](references/missing.md)\n' >"$reference_dir/check.md"
+# When/Then: that internal reference is checked and rejected too.
+if check_references "$reference_dir/check.md" 2>"$output"; then exit 1; fi
+# Given: a rule reference has a fragment and an internal reference is valid.
+printf '[rules](../../rules/testing.md#architecture-tests) and [internal](references/task-plan.md)\n' >"$reference_dir/check.md"
+# When/Then: both referenced files resolve successfully.
+check_references "$reference_dir/check.md"
+
+echo 'All lifecycle and reference checks passed.'
