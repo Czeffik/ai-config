@@ -1,28 +1,34 @@
 # Review
 
-Scope: independent review and deciding the verification needed before handing off substantive requirements, designs, code, or maintained documents. These procedural requirements extend the [collaboration agreement](collaboration.md). Review against the agreed requirements, project constraints, and relevant rule files. Keep technical quality criteria in their primary files rather than duplicating them here.
+Use these rules to decide when requirements, plans, designs, code, or maintained documents need independent review. Review against the [collaboration agreement](collaboration.md), the agreed outcome, project constraints, and applicable standards.
 
 ## Scope and timing
 
-- Do not launch independent review agents for small, mechanical changes that preserve behavior, public contracts, and architectural boundaries: internal renames, file moves within the same responsibility, and small local refactorings. Self-check the change and verify that the application builds and the applicable unit, integration, component, and architecture tests pass. This is sufficient verification for this class of change.
-- Classify the change by its effect, not its line count or label. A rename that changes an external contract, a move that crosses a dependency boundary, or a refactoring that changes behavior does not qualify automatically. Missing or failing checks cannot be reported as passing evidence; reassess verification and the need for focused review.
-- Independently review requirements and consequential design proposals against the authoritative business requirements before the affected implementation begins. Check intent, scope, acceptance criteria, unresolved decisions, and consistency using [requirements rules](requirements.md); include architectural assessment when the proposal makes architectural decisions.
-- After new functionality is implemented and its checks have run, obtain independent review before handoff. Schedule the full code review at this point, not repeatedly during intermediate edits. Other substantive programming or architectural changes and maintained documents also receive independent review at the appropriate handoff, with criteria relevant to the artifact.
+Obtain independent review when the user or project explicitly requires it or any condition below applies.
+
+- The work changes a public contract or migrates existing data.
+- Plausible interpretations of a business requirement lead to materially different outcomes. Ask the user to resolve the choice when authoritative sources leave it open. The reviewer checks that the artifact reflects the decision.
+- Incorrect behavior or a design or integration decision could materially affect users, security, or recovery. Examples include changing an architectural boundary, an access policy, or how retries prevent duplicate external effects.
+- A plan assigns dependent work to multiple implementers. Review the shared contracts, ordering, and ownership of the integrated result before handing off their tasks.
+
+Assess each artifact separately. When independent review applies, review requirements and designs before dependent implementation, code after its checks run and before handoff, and maintained documents before others rely on their decisions or instructions.
+
+When none of the conditions applies, self-checks that demonstrate the agreed result are sufficient for low-risk, reversible local changes. Verify an internal rename with the build and affected tests. Verify a corrected documentation command by running it and checking its output when authorized. When required checks fail or are unavailable, reassess the risk, report the gap, and keep the verification criterion open.
 
 ## One reviewer, applicable criteria
 
-Use one independent reviewer by default for work requiring review. That reviewer covers all applicable criteria below; omitting an irrelevant domain does not require a scoring system or classification algorithm. Launch additional separate specialists only on explicit user request or according to an already selected, explicit configuration of a particular procedure. A label such as "new functionality" does not authorize more reviewers.
+Use one independent reviewer for all applicable criteria by default. Add specialists only when explicitly requested by the user or specified by the selected procedure's explicit configuration.
 
-| Criteria | Primary rules and responsibility |
+| Criteria | What to verify |
 | --- | --- |
-| Requirements | [Requirements](requirements.md): check intent, agreed behavior, constraints, acceptance, and unresolved decisions against authoritative sources. |
-| Architecture | [Architecture](architecture.md): inspect the hexagonal boundaries, domain independence from technical details, entry adapters, integration adapters, and allowed dependencies. Inspect architecture-test results and whether their rules enforce the actual boundaries; passing tests alone do not establish architectural correctness. |
-| Clean code | [Clean code](clean-code.md): inspect readability, domain vocabulary, object-oriented and functional choices, cohesive responsibilities, state, abstractions, and meaningful helper methods. |
-| Testing | [Testing](testing.md): inspect business-scenario coverage, appropriate test levels and doubles, realistic integrations, component flows, reusable fixtures, and Given/When/Then structure. |
-| Engineering | [Engineering](engineering.md): inspect technical integrations, dependency selection, resource lifetimes, caching, time, resilience, logging, and observability. |
-| Documentation | [Documentation](documentation.md): check factual accuracy, capability purpose, interface and infrastructure rationale, affected descriptions, and usable commands. |
+| [Requirements](requirements.md) | Trace agreed behavior and acceptance criteria to their authoritative sources. |
+| [Architecture](architecture.md) | Trace a call from its trigger through decisions to external effects. Check actual dependencies and the evidence for the boundaries used. |
+| [Clean code](clean-code.md) | Inspect clarity, responsibilities, state and abstractions. |
+| [Testing](testing.md) | Check which scenarios and failure paths the tests exercise through the affected boundaries. |
+| [Engineering](engineering.md) | Check how the affected integrations handle resources, failures and operational data. |
+| [Documentation](documentation.md) | Verify that descriptions, rationale and commands match the maintained system. |
 
-These are assessment domains, not a request for a separate agent per row. For explicitly selected specialists, define their responsibilities and consolidate overlapping findings. Do not force code-only checks onto a non-code artifact. Keep plan review distinct from later implementation review; completed review of a proposal does not verify code that has not been written.
+For selected specialists, assign distinct responsibilities and consolidate overlapping findings.
 
 ## Independence and evidence
 

@@ -1,12 +1,12 @@
 # Architecture
 
-Scope: system design and the internal architecture of applications, automations, scripts, and technical utilities. The structural, contract, and dependency requirements below are mandatory within that scope. Explicit preferences remain defaults under the [collaboration agreement](collaboration.md); apply [requirements rules](requirements.md) when deciding behavior. A prose-only correction does not trigger architecture analysis. Keep project-specific decisions in the project's repository.
+These standards cover responsibilities, contracts, and dependencies in applications, automations, scripts, and technical utilities. Apply [requirements rules](requirements.md) when deciding behavior. Keep project-specific decisions in the project's repository.
 
 Architecture owns boundaries, responsibilities, contracts, and dependency direction. [Clean code](clean-code.md) owns implementation within those boundaries; [engineering](engineering.md) owns technical mechanisms; [testing](testing.md) owns verification. Keep each principle in its primary home.
 
 ## Shared principles
 
-- Prefer simplicity within the required structure and contracts, never over business correctness, security, or agreed guarantees. The shortest implementation is not the overriding goal. The application model below is inspired by domain-oriented design; it does not require DDD methodology or its full set of patterns.
+- Prefer the simplest structure that keeps responsibilities clear and meets the agreed behavior, security requirements, and guarantees. Use domain-oriented design patterns where they serve these goals.
 - Ground decisions in agreed behavior and relevant constraints. Explain the benefit and cost of boundaries and communication mechanisms without inventing scale or availability targets.
 - Match the investigation to the task. A local application change does not automatically require a surrounding system redesign. Respect existing project agreements and surface material conflicts with these preferences before changing direction.
 
@@ -27,13 +27,11 @@ Architecture owns boundaries, responsibilities, contracts, and dependency direct
 
 ## Application and component architecture
 
-Every application and automation must explicitly separate `domain`, `infrastructure`, and `interfaces` in its source structure, including small scripts and technical utilities. Keep each part as small as needed; do not invent business behavior to fill a directory. Frameworks and technical adapters depend on domain contracts, never the reverse.
+Use the same three responsibilities at every scale so a maintainer switching projects knows where to look. **Interfaces** receive a trigger and deliver its result. **Domain** contains the logic that decides what the application or script does. **Infrastructure** carries out external operations such as database access, REST calls, and message publication. Technical adapters depend on the logic's contracts. The logic takes data or calls a port it defines, so it can run independently of the trigger, framework, and external clients.
 
-This is a deliberate standard: predictable responsibility locations reduce the effort of reading and reviewing code and give people and agents a consistent context across the platform. Business services should be reusable across services, with a domain independent of frameworks and infrastructure. The modest cost of generating additional files is an accepted tradeoff. Directory names alone do not make a service portable: explicit domain contracts and the dependency direction below are essential.
+Choose the layout that makes those responsibilities easiest to locate. In a single-file cleanup script, `main` can parse arguments, `select_expired` can decide which files qualify from supplied timestamps, and filesystem functions can list or remove files. In a larger service, group responsibilities into recognizable modules or packages such as `interfaces`, `domain`, and `infrastructure`. Use the project's naming conventions and introduce only responsibilities the program actually has.
 
-For an existing application that does not follow this structure, do not turn a local change into an unrequested migration. Identify deviations relevant to the task and agree on the scope of adaptation before changing its architecture. Apply the target structure within that agreed scope, while respecting the project's requirements and preserving unrelated code.
-
-Enforce these boundaries with automated architecture tests as described in [testing rules](testing.md#architecture-tests), rather than relying only on naming and review.
+Keep adaptations to existing applications within the agreed scope. Verify the boundaries as described in [testing rules](testing.md#architecture-tests).
 
 ### Domain
 
@@ -61,7 +59,7 @@ Enforce these boundaries with automated architecture tests as described in [test
 
 - Own triggers: schedulers, CLI, REST, GraphQL, gRPC, MCP tool calls, and incoming queue or topic messages. Use frameworks and protocol-specific libraries to receive input and map it to domain commands.
 - Control admitted traffic and execution concurrency. Enforce input-format validation, authentication, and permission to invoke the operation; reuse domain validation without duplicating business rules.
-- Invoke domain use-case services and map outcome events to the external contract. Direct infrastructure access is allowed for technical tasks and experiments; retain the standard three-part structure and do not use this path to bypass business rules.
+- Invoke domain use-case services and map outcome events to the external contract. An entry point may call infrastructure directly for a technical task or experiment. Keep decisions in the script or domain logic and enforce applicable business rules on every entry path.
 
 ## Architecture diagrams
 

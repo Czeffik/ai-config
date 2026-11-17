@@ -16,10 +16,9 @@ For example, an interface integration test in a language without native blocks c
 
 ## Architecture tests
 
-- Enforce the agreed source boundaries and dependency direction with automated architecture tests. Prefer [ArchUnit](https://www.archunit.org/userguide/html/000_Index.html) for Java and Kotlin/JVM; use equivalent dependency checks for other languages.
-- Verify that domain code does not depend on `interfaces`, `infrastructure`, application frameworks, framework annotations, ORM models, transport types, or integration SDKs. Allow the standard library and the agreed integration-independent libraries.
-- Check placement of entry adapters and integration implementations in their respective parts and reject dependency cycles between the three parts. Preserve the explicitly allowed direct use of infrastructure by interfaces for technical tasks; do not apply a preset architecture model that forbids an agreed dependency.
-- Run these checks in normal local verification and CI, with violations failing the checks. They are structural tests, separate from the behavioral unit/integration split below; they do not replace business-scenario tests.
+- Check the dependency boundaries that the program actually has. For a single-file script, inspect the calls between the entry point, decision logic, and external operations. Exercise decisions with supplied inputs, then verify observable effects through the script's entry point where the change affects them.
+- Where packages or modules define boundaries, enforce their allowed dependencies automatically in local verification and CI. Prefer [ArchUnit](https://www.archunit.org/userguide/html/000_Index.html) for Java and Kotlin/JVM and equivalent dependency checks for other languages.
+- Check the placement of entry and integration adapters in the agreed layout and reject cycles between responsibilities. Keep domain code independent of adapters, frameworks, ORM models, transport types, and integration SDKs. Allow the standard library, agreed integration-independent libraries, and direct entry-point access to infrastructure for technical operations permitted by the [architecture rules](architecture.md).
 
 ## Domain: unit tests
 

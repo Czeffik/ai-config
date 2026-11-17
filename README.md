@@ -33,13 +33,13 @@ ai-config/
 
 Repository documents are in English. Keep company requirements and project knowledge in their own repositories, and credentials, session history, and generated memory outside this repository.
 
-The active `rules/` library contains exactly eight files. Clean code combines readability, object-oriented design, functional programming, and design patterns. Architecture keeps shared principles, system design, and application/component boundaries together. The mandatory `domain`, `infrastructure`, and `interfaces` structure also applies to small new scripts. Existing projects are adapted only within the agreed scope. See [architecture](rules/architecture.md) for the rationale and contracts; explicit technology preferences remain defaults.
+Across projects, a reader should be able to find what starts an operation, what it decides, and where it talks to external systems. A small script can make those roles clear with named functions in one file. Larger applications can use modules or directories. See the [architecture rules](rules/architecture.md#application-and-component-architecture) for dependency direction and examples.
 
 ## What loads when
 
 Only [collaboration](rules/collaboration.md) is installed as an always-loaded global contract. It is the single source for work modes, shared obligations, and the conditional reading map. This map applies to ordinary requests even when skill selection fails. It defines which core sections must be read and which sections depend on the affected responsibilities; navigation links do not recursively load the library.
 
-The initial default is `guided`. Select `mode: direct` or `mode: guided` explicitly for one task. Existing approvals remain valid in both modes; neither mode grants extra permissions or authorizes inventing requirements. Additional modes can be agreed and defined in the same contract without changing each skill. See the [working-mode definitions](rules/collaboration.md#working-mode) for the actual gates and extension rules.
+The default is `direct`. A clear request authorizes work within its scope. Use `mode: guided` to work through a solution together and agree on the approach before implementation. [Working modes](rules/collaboration.md#working-mode)
 
 The implemented [define-task skill](skills/define-task/SKILL.md) guides business requirements, architecture, technical decisions, and task definitions. It supports service-level initiative plans and refinement within selected services. Its [task-plan format](skills/define-task/references/task-plan.md) records purpose, dependencies, acceptance, verification, and handoff context. Plans put the agreed stage's business logic and validation with dependency doubles before real integrations. The skill creates planning artifacts; it does not execute tasks or a PoC. See its [agreed requirements](documentation/define-task-requirements.md) and [historical implementation decision](documentation/2026-11-01-define-task-skill.md).
 
@@ -63,7 +63,7 @@ Three distinct mechanisms matter:
 
 Codex discovers its global `AGENTS.md` and user skills separately. Claude's repository `CLAUDE.md` uses its supported `@AGENTS.md` import. Ordinary Markdown links and read instructions are not that import mechanism. We do not import the entire library or install it into Claude's automatically loaded rules directory. [Codex instructions](https://learn.chatgpt.com/docs/agent-configuration/agents-md), [Codex skills](https://learn.chatgpt.com/docs/build-skills), [Claude memory](https://code.claude.com/docs/en/memory), [Claude skills](https://code.claude.com/docs/en/skills).
 
-Skill references resolve against the real source directory after following its symlink. Keep the checkout's rules, config, and skills together. Installing a skill alone does not install the global contract or every rule into `~/.ai`; it still reads its required rules from the source package. Removing a rule's installed link does not erase the source or disable references to it. A missing required rule must be reported, not silently ignored.
+Keep the checkout's rules, config, and skills together. The installer points both global entry points directly at `rules/collaboration.md`. After installing just `rule collaboration`, follow the entry point's symlink to find the linked standards in the same source directory. The review rule links to the reviewer configuration in that checkout. A skill installed on its own resolves its references from its real source directory the same way.
 
 ## Install, update, or remove on macOS
 
@@ -120,13 +120,13 @@ After an intentional installation, inspect Claude's loaded instructions using `/
 | Define tasks in Claude Code | `/define-task Refine the approved initiative for the billing service.` |
 | Define tasks in Codex | `$define-task Refine the approved initiative for the billing service.` |
 | Implement an already agreed change | `mode: direct. Implement the approved retry plan and run its agreed checks.` |
-| Explore an unclear task with both gates | `mode: guided. Help define the new import capability.` |
+| Work through an open design decision together | `mode: guided. Help define what should happen when an import contains duplicate rows.` |
 
 Announce a skill when using it. Its presence in a menu does not prove that it was used or completed.
 
 ## Review and documentation
 
-The [review rules](rules/review.md) retain the existing exception for small mechanical changes. Work requiring independent review uses one independent reviewer across all applicable criteria. Additional specialists require explicit selection. Missing required review remains an unmet completion criterion; self-review does not replace it.
+Use one independent reviewer for consequential changes, including public contract changes and plans with dependencies between executors. A local, reversible change with a conclusive acceptance check can finish with that check. The [review rules](rules/review.md#scope-and-timing) define when review is required and what the reviewer needs.
 
 The reviewer uses the existing default tier in [agent-tiers.md](config/agent-tiers.md); explicitly selected specialists use their configured assignments. This is declarative configuration, not installed model routing. Disclose unavailable selections. Editing these workflows does not change the model mappings.
 
@@ -134,7 +134,7 @@ The [documentation rules](rules/documentation.md) prioritize the problem each ca
 
 ## Maintain and check
 
-Edit the shared contract for collaboration policy, a detailed rule for its domain standards, and a skill for its trigger or procedure. A project pattern does not automatically become a global rule: [architecture](rules/architecture.md) defines the separate proposal and explicit approval required for that change.
+Edit the shared contract for collaboration policy, a detailed rule for its domain standards, and a skill for its trigger or procedure. Agree on new modes and changes to the default before updating the contract. To promote a project pattern to a shared standard, follow the [architecture rules](rules/architecture.md#system-architecture).
 
 Run checks from the checkout with built-in Bash:
 
@@ -142,7 +142,7 @@ Run checks from the checkout with built-in Bash:
 /bin/bash tests/test_install.sh
 ```
 
-The checks use temporary homes and fixture checkouts. They cover lifecycle selections, ownership and conflict protection, stale-link cleanup, failures, and relative references. They do not prove client discovery or unconditional model compliance. No live installation is part of these checks.
+The checks use temporary homes and fixture checkouts. They cover lifecycle selections, ownership and conflict protection, stale-link cleanup, failures, and relative references. When changing the package contents, run the suite from a fresh checkout of the commit to verify that Git includes the advertised files.
 
 For another local machine, copy or clone the complete repository and preview installation there. Remote/cloud sessions need their own supported delivery of the package; a local macOS installation does not configure them.
 

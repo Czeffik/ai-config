@@ -133,6 +133,16 @@ run_command install rule collaboration --apply
 assert_link "$codex_dir/AGENTS.md" "$fixture/rules/collaboration.md"
 assert_link "$user_dir/.claude/CLAUDE.md" "$fixture/rules/collaboration.md"
 assert_absent "$user_dir/.ai/rules/architecture.md"
+assert_absent "$user_dir/.ai/config/agent-tiers.md"
+# Then: following either entrypoint reaches the rule library and reviewer configuration.
+for entrypoint in "$codex_dir/AGENTS.md" "$user_dir/.claude/CLAUDE.md"; do
+    contract=$(readlink "$entrypoint")
+    grep -Fq '](review.md)' "$contract"
+    check_references "$contract"
+    review_rule=$(dirname -- "$contract")/review.md
+    grep -Fq '](../config/agent-tiers.md)' "$review_rule"
+    check_references "$review_rule"
+done
 # When: collaboration is removed.
 run_command remove rule collaboration --apply
 # Then: its library link and both entrypoints disappear together.
