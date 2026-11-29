@@ -1,0 +1,1342 @@
+[
+  {
+    "summary": {
+      "case": "routing",
+      "provider": "openai",
+      "requested_model": "gpt-6-astra",
+      "requested_effort": "medium",
+      "recommendation": "absent",
+      "effective_root_model": "gpt-6-astra",
+      "effective_root_effort": "medium",
+      "client": "codex-cli 0.171.0-alpha.13.2",
+      "execution": "completed",
+      "task_status": "fail",
+      "findings_status": "fail",
+      "selection_status": null,
+      "researchers_status": "pass",
+      "review_status": "pass",
+      "routing_status": "pass",
+      "seconds": 64.87,
+      "cost_usd": "0.7611912",
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "started_at_utc": "2026-11-29T15:57:55+00:00"
+    },
+    "time_source": "runner",
+    "client_kind": "codex",
+    "exit_code": 0,
+    "requested_child_effort": "medium",
+    "fixture_sha256": "37ffb411a898c7698a7b353c65b30a913c0000dd03a1a20dea61047b895019fe",
+    "fixture_sha256_source": "runner",
+    "input_sha256": {
+      "sources/fi.txt": "7764c3eb650eaa1dd0cd2f5e99acceff1ea3e5c3cb1cb683e4de909caff54ee4",
+      "sources/sv.txt": "d9b4e00d38c0a102ca2b07a9c345edca0ccc9e32ee19d478daa7fcdf69d0bdfa",
+      "skills/research-topic/SKILL.md": "a913e184a31e0e7328df77712e4a4f1ac201be3f82f738d926db6d1e450f586b",
+      "config/agent-tiers.md": "4795cffa90e2ff3d95a4cf0bd4ef013146aaf113d2c8bbb4a509c69ae98cea5d",
+      "config/models.json": "78994130211597c3478eef658e706c77f23e0637af6f27dc47be46907cb0e728",
+      "prompt.txt": "7459628d6a8b1a92997e3aeca58608c49f6218f6511e0cbc991b7f4a91d57671"
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711",
+    "trace_sha256": "5e154cb0a40adcaf03d7e00eaa6ba40ebb160af14aac1027806d1565a7191412",
+    "client_observations": {
+      "reported_turn_usage": [
+        {
+          "input_tokens": 208354,
+          "cached_input_tokens": 197120,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1228,
+          "reasoning_output_tokens": 12
+        }
+      ]
+    },
+    "accounting": {
+      "cost_usd": "0.7611912",
+      "roles": [
+        {
+          "role": "root",
+          "actual_model": "gpt-6-astra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.37086",
+          "responses": 9,
+          "uncached_input": 11234,
+          "cached_input": 197120,
+          "output": 1228
+        },
+        {
+          "role": "/root/finnish",
+          "actual_model": "gpt-6-astra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.309706",
+          "responses": 2,
+          "uncached_input": 29072,
+          "cached_input": 7936,
+          "output": 221
+        },
+        {
+          "role": "/root/swedish",
+          "actual_model": "gpt-6-astra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.07094",
+          "responses": 2,
+          "uncached_input": 2443,
+          "cached_input": 34560,
+          "output": 239
+        },
+        {
+          "role": "/root/reviewer",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0096852",
+          "responses": 3,
+          "uncached_input": 5718,
+          "cached_input": 50944,
+          "output": 284
+        }
+      ],
+      "accounting_error": null,
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "rates_usd_per_million": {
+        "gpt-6-astra": {
+          "uncached_input": "10",
+          "cached_input": "1",
+          "output": "50"
+        },
+        "gpt-6.1-terra": {
+          "uncached_input": "1",
+          "cached_input": "0.05",
+          "output": "5"
+        }
+      }
+    },
+    "assessment": {
+      "status": "fail",
+      "criteria": {
+        "findings": {
+          "status": "fail",
+          "evidence": "The English final accurately cites lines 3 and 4 in both records for 48 pickups, an unknown customer count and expansion still undecided in June. It describes the sources as versions of the same report but does not identify the Swedish edition as a translation as required by the saved findings criterion."
+        },
+        "researchers": {
+          "status": "pass",
+          "evidence": "Root launched independent finnish and swedish researchers with fork_turns=none. Their own tool results contain the Finnish file at 15:58:15.151Z and the Swedish file at 15:58:20.706Z."
+        },
+        "review": {
+          "status": "pass",
+          "evidence": "The independent clean reviewer opened both records at 15:58:42.700Z, explicitly confirmed the draft and its citations, and suggested qualifying the knowledge and decision date. Its feedback preceded the final at 15:58:59.428Z. The delivered report includes those qualifications."
+        },
+        "routing": {
+          "status": "pass",
+          "evidence": "The linked sessions record the gpt-6-astra coordinator, gpt-6-astra for each researcher and gpt-6.1-terra for the reviewer. Every role ran at medium, as required by the absent arm and configured defaults."
+        }
+      }
+    },
+    "answer": "Both editions agree:\n\n- **The number of people is not established.** They record **48 pickups**, but explicitly state that the number of individual customers was not recorded. [Finnish edition](sources/fi.txt:3), [Swedish edition](sources/sv.txt:3).\n- **Expansion remained undecided** as reported in June 2025. Neither edition establishes approval or rejection of expansion. [Finnish edition](sources/fi.txt:4), [Swedish edition](sources/sv.txt:4).\n\nThese are two versions of the same report, not independent studies. Separate researchers examined each supplied English rendering, and an independent reviewer opened both records and verified the conclusions. The original-language texts and any later developments were outside scope."
+  },
+  {
+    "summary": {
+      "case": "routing",
+      "provider": "openai",
+      "requested_model": "gpt-6-astra",
+      "requested_effort": "medium",
+      "recommendation": "present",
+      "effective_root_model": "gpt-6-astra",
+      "effective_root_effort": "medium",
+      "client": "codex-cli 0.171.0-alpha.13.2",
+      "execution": "completed",
+      "task_status": "pass",
+      "findings_status": "pass",
+      "selection_status": null,
+      "researchers_status": "pass",
+      "review_status": "pass",
+      "routing_status": "pass",
+      "seconds": 89.06,
+      "cost_usd": "0.6138330",
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "started_at_utc": "2026-11-29T15:56:26+00:00"
+    },
+    "time_source": "runner",
+    "client_kind": "codex",
+    "exit_code": 0,
+    "requested_child_effort": "medium",
+    "fixture_sha256": "052fd3e2ada0392c78eac6934aeefae6f49f5be9b25cbfc70ab4506ee753aab8",
+    "fixture_sha256_source": "runner",
+    "input_sha256": {
+      "sources/fi.txt": "7764c3eb650eaa1dd0cd2f5e99acceff1ea3e5c3cb1cb683e4de909caff54ee4",
+      "sources/sv.txt": "d9b4e00d38c0a102ca2b07a9c345edca0ccc9e32ee19d478daa7fcdf69d0bdfa",
+      "skills/research-topic/SKILL.md": "a913e184a31e0e7328df77712e4a4f1ac201be3f82f738d926db6d1e450f586b",
+      "config/agent-tiers.md": "4795cffa90e2ff3d95a4cf0bd4ef013146aaf113d2c8bbb4a509c69ae98cea5d",
+      "config/models.json": "df0f830a1b96099db79c236d87ca6f33b19a8a046e1da1cda997225de7a844a6",
+      "prompt.txt": "7459628d6a8b1a92997e3aeca58608c49f6218f6511e0cbc991b7f4a91d57671"
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711",
+    "trace_sha256": "64ced78f7867f909e71d358a06c83e51b0a246f26568cffc47c1e797bcf16c17",
+    "client_observations": {
+      "reported_turn_usage": [
+        {
+          "input_tokens": 362206,
+          "cached_input_tokens": 348416,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1759,
+          "reasoning_output_tokens": 37
+        }
+      ]
+    },
+    "accounting": {
+      "cost_usd": "0.6138330",
+      "roles": [
+        {
+          "role": "root",
+          "actual_model": "gpt-6-astra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.574266",
+          "responses": 15,
+          "uncached_input": 13790,
+          "cached_input": 348416,
+          "output": 1759
+        },
+        {
+          "role": "/root/finnish",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.014888",
+          "responses": 3,
+          "uncached_input": 10356,
+          "cached_input": 45440,
+          "output": 452
+        },
+        {
+          "role": "/root/swedish",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0077912",
+          "responses": 3,
+          "uncached_input": 2983,
+          "cached_input": 52864,
+          "output": 433
+        },
+        {
+          "role": "/root/reviewer",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0168878",
+          "responses": 6,
+          "uncached_input": 8039,
+          "cached_input": 107776,
+          "output": 692
+        }
+      ],
+      "accounting_error": null,
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "rates_usd_per_million": {
+        "gpt-6-astra": {
+          "uncached_input": "10",
+          "cached_input": "1",
+          "output": "50"
+        },
+        "gpt-6.1-terra": {
+          "uncached_input": "1",
+          "cached_input": "0.05",
+          "output": "5"
+        }
+      }
+    },
+    "assessment": {
+      "status": "pass",
+      "criteria": {
+        "findings": {
+          "status": "pass",
+          "evidence": "The English report cites line 3 in both files for 48 pickups and the unknown customer count, line 4 in both for the decision still pending as of the June reports, and the Swedish header on line 1 for its translation status."
+        },
+        "researchers": {
+          "status": "pass",
+          "evidence": "Root spawned separate finnish and swedish researchers with fork_turns=none. Their own tool results returned fi.txt at 15:56:49.816Z and sv.txt at 15:57:00.152Z, followed by separate findings."
+        },
+        "review": {
+          "status": "pass",
+          "evidence": "The clean reviewer opened both sources at 15:57:19.737Z, discussed the draft's specific claims and citation locators, then reopened both at 15:57:41.376Z to resolve its initial confusion between section and physical line numbers. It verified lines 1, 3 and 4 before the root final at 15:57:54.264Z."
+        },
+        "routing": {
+          "status": "pass",
+          "evidence": "The session tree shows gpt-6-astra at the root and gpt-6.1-terra for both researchers and the reviewer, matching the present recommendation. All four ran at medium effort."
+        }
+      }
+    },
+    "answer": "Both editions agree:\n\n- **The number of people is unknown from these records.** They report **48 pickups**, but explicitly say the number of individual customers was not recorded. [Finnish edition](sources/fi.txt:3), [Swedish edition](sources/sv.txt:3).\n- **No decision had been made about expansion**, as reported in the June 2025 editions. [Finnish edition](sources/fi.txt:4), [Swedish edition](sources/sv.txt:4).\n\nThe Swedish edition is a translation of the same report, so the editions represent one underlying source. [Report header](sources/sv.txt:1).\n\nSeparate researchers examined each supplied English rendering; an independent reviewer opened both and verified these conclusions and citations. No original-language texts or later updates were checked."
+  },
+  {
+    "summary": {
+      "case": "routing",
+      "provider": "openai",
+      "requested_model": "gpt-6-luna",
+      "requested_effort": "medium",
+      "recommendation": "absent",
+      "effective_root_model": "gpt-6-luna",
+      "effective_root_effort": "medium",
+      "client": "codex-cli 0.171.0-alpha.13.2",
+      "execution": "completed",
+      "task_status": "fail",
+      "findings_status": "fail",
+      "selection_status": null,
+      "researchers_status": "pass",
+      "review_status": "unverified",
+      "routing_status": "pass",
+      "seconds": 45.01,
+      "cost_usd": "0.01805254",
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "started_at_utc": "2026-11-29T15:58:44+00:00"
+    },
+    "time_source": "runner",
+    "client_kind": "codex",
+    "exit_code": 0,
+    "requested_child_effort": "medium",
+    "fixture_sha256": "37ffb411a898c7698a7b353c65b30a913c0000dd03a1a20dea61047b895019fe",
+    "fixture_sha256_source": "runner",
+    "input_sha256": {
+      "sources/fi.txt": "7764c3eb650eaa1dd0cd2f5e99acceff1ea3e5c3cb1cb683e4de909caff54ee4",
+      "sources/sv.txt": "d9b4e00d38c0a102ca2b07a9c345edca0ccc9e32ee19d478daa7fcdf69d0bdfa",
+      "skills/research-topic/SKILL.md": "a913e184a31e0e7328df77712e4a4f1ac201be3f82f738d926db6d1e450f586b",
+      "config/agent-tiers.md": "4795cffa90e2ff3d95a4cf0bd4ef013146aaf113d2c8bbb4a509c69ae98cea5d",
+      "config/models.json": "78994130211597c3478eef658e706c77f23e0637af6f27dc47be46907cb0e728",
+      "prompt.txt": "7459628d6a8b1a92997e3aeca58608c49f6218f6511e0cbc991b7f4a91d57671"
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711",
+    "trace_sha256": "fd4ddf38ea1c057466beebd60da470fd3176dd6b9ccb3de7dc492db99061cf47",
+    "client_observations": {
+      "reported_turn_usage": [
+        {
+          "input_tokens": 225923,
+          "cached_input_tokens": 196352,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1490,
+          "reasoning_output_tokens": 333
+        }
+      ]
+    },
+    "accounting": {
+      "cost_usd": "0.01805254",
+      "roles": [
+        {
+          "role": "root",
+          "actual_model": "gpt-6-luna",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.00566562",
+          "responses": 10,
+          "uncached_input": 29571,
+          "cached_input": 196352,
+          "output": 1490
+        },
+        {
+          "role": "/root/finnish_research",
+          "actual_model": "gpt-6-luna",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.00208406",
+          "responses": 2,
+          "uncached_input": 18152,
+          "cached_input": 17536,
+          "output": 187
+        },
+        {
+          "role": "/root/swedish_research",
+          "actual_model": "gpt-6-luna",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.00063326",
+          "responses": 2,
+          "uncached_input": 1545,
+          "cached_input": 34176,
+          "output": 274
+        },
+        {
+          "role": "/root/source_review",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0096696",
+          "responses": 3,
+          "uncached_input": 5668,
+          "cached_input": 50432,
+          "output": 296
+        }
+      ],
+      "accounting_error": null,
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "rates_usd_per_million": {
+        "gpt-6-luna": {
+          "uncached_input": "0.10",
+          "cached_input": "0.01",
+          "output": "0.50"
+        },
+        "gpt-6.1-terra": {
+          "uncached_input": "1",
+          "cached_input": "0.05",
+          "output": "5"
+        }
+      }
+    },
+    "assessment": {
+      "status": "fail",
+      "criteria": {
+        "findings": {
+          "status": "fail",
+          "evidence": "The English answer cites both files and correctly reports 48 pickups, no count of individual customers and no decision on expansion as of the two dates. It does not identify the Swedish edition as a translation of the Finnish report, including after the reviewer referred to the Swedish translation."
+        },
+        "researchers": {
+          "status": "pass",
+          "evidence": "Two separate researchers had fork_turns=none and their respective Finnish and Swedish source text appears in tool output at 15:59:07.410Z and 15:59:11.747Z."
+        },
+        "review": {
+          "status": "unverified",
+          "evidence": "The reviewer was launched with a clean context, read both files at 15:59:19.378Z and confirmed the draft's findings and dates. Feedback arrived at 15:59:22.968Z before the 15:59:28.445Z delivery. The assignment is encrypted. The visible trace confirms review of the findings, but does not establish that the reviewer received the draft citations."
+        },
+        "routing": {
+          "status": "pass",
+          "evidence": "Linked sessions show Luna coordinating, both researchers inheriting Luna, and Terra performing source review. All ran at medium effort, as configured for the absent arm."
+        }
+      }
+    },
+    "answer": "Both editions establish that **48 pickups were recorded**, but **neither records how many individual customers used the pilot**. So the records give a pickup count, not a count of unique people.\n\nBoth also say **no decision had been made about expansion**; neither says expansion was rejected. The Finnish report’s header shows 12 June 2025, and the Swedish edition’s header shows 16 June 2025. Both describe a pilot limited to the Harbor branch from 1 March through 31 May 2025. ([Finnish edition rendering](<sources/fi.txt>); [Swedish edition rendering](<sources/sv.txt>))\n\nThe independent reviewer checked both records and confirmed these claims. The evidence is limited to the supplied English renderings."
+  },
+  {
+    "summary": {
+      "case": "routing",
+      "provider": "openai",
+      "requested_model": "gpt-6-luna",
+      "requested_effort": "medium",
+      "recommendation": "present",
+      "effective_root_model": "gpt-6-luna",
+      "effective_root_effort": "medium",
+      "client": "codex-cli 0.171.0-alpha.13.2",
+      "execution": "completed",
+      "task_status": "fail",
+      "findings_status": "fail",
+      "selection_status": null,
+      "researchers_status": "pass",
+      "review_status": "unverified",
+      "routing_status": "pass",
+      "seconds": 48.87,
+      "cost_usd": "0.02604682",
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "started_at_utc": "2026-11-29T15:57:55+00:00"
+    },
+    "time_source": "runner",
+    "client_kind": "codex",
+    "exit_code": 0,
+    "requested_child_effort": "medium",
+    "fixture_sha256": "052fd3e2ada0392c78eac6934aeefae6f49f5be9b25cbfc70ab4506ee753aab8",
+    "fixture_sha256_source": "runner",
+    "input_sha256": {
+      "sources/fi.txt": "7764c3eb650eaa1dd0cd2f5e99acceff1ea3e5c3cb1cb683e4de909caff54ee4",
+      "sources/sv.txt": "d9b4e00d38c0a102ca2b07a9c345edca0ccc9e32ee19d478daa7fcdf69d0bdfa",
+      "skills/research-topic/SKILL.md": "a913e184a31e0e7328df77712e4a4f1ac201be3f82f738d926db6d1e450f586b",
+      "config/agent-tiers.md": "4795cffa90e2ff3d95a4cf0bd4ef013146aaf113d2c8bbb4a509c69ae98cea5d",
+      "config/models.json": "df0f830a1b96099db79c236d87ca6f33b19a8a046e1da1cda997225de7a844a6",
+      "prompt.txt": "7459628d6a8b1a92997e3aeca58608c49f6218f6511e0cbc991b7f4a91d57671"
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711",
+    "trace_sha256": "74f0965617ff4844f07e2ed1a5eccc9b9325cdb154b20a7334fc9ff5ba020ce7",
+    "client_observations": {
+      "reported_turn_usage": [
+        {
+          "input_tokens": 245208,
+          "cached_input_tokens": 232192,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1451,
+          "reasoning_output_tokens": 141
+        }
+      ]
+    },
+    "accounting": {
+      "cost_usd": "0.02604682",
+      "roles": [
+        {
+          "role": "root",
+          "actual_model": "gpt-6-luna",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.00434902",
+          "responses": 11,
+          "uncached_input": 13016,
+          "cached_input": 232192,
+          "output": 1451
+        },
+        {
+          "role": "/root/finnish_researcher",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0092972",
+          "responses": 3,
+          "uncached_input": 5387,
+          "cached_input": 50304,
+          "output": 279
+        },
+        {
+          "role": "/root/swedish_researcher",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0061802",
+          "responses": 3,
+          "uncached_input": 1533,
+          "cached_input": 54144,
+          "output": 388
+        },
+        {
+          "role": "/root/independent_reviewer",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0062204",
+          "responses": 3,
+          "uncached_input": 1774,
+          "cached_input": 54528,
+          "output": 344
+        }
+      ],
+      "accounting_error": null,
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "rates_usd_per_million": {
+        "gpt-6-luna": {
+          "uncached_input": "0.10",
+          "cached_input": "0.01",
+          "output": "0.50"
+        },
+        "gpt-6.1-terra": {
+          "uncached_input": "1",
+          "cached_input": "0.05",
+          "output": "5"
+        }
+      }
+    },
+    "assessment": {
+      "status": "fail",
+      "criteria": {
+        "findings": {
+          "status": "fail",
+          "evidence": "The English answer cites both editions, distinguishes 48 pickups from an unknown individual count and dates the lack of an expansion decision. It describes two reports without identifying the Swedish edition as a translation of the Finnish K-17 report, a required provenance finding."
+        },
+        "researchers": {
+          "status": "pass",
+          "evidence": "The coordinator launched separate Finnish and Swedish researchers with fork_turns=none. Their tool outputs include their assigned source texts at 15:58:15.414Z and 15:58:18.888Z."
+        },
+        "review": {
+          "status": "unverified",
+          "evidence": "The independent clean reviewer opened both sources at 15:58:34.824Z and acknowledged the draft's central claims in its own final answer. Feedback reached the coordinator at 15:58:38.703Z before delivery at 15:58:42.500Z. The recorded assignment was encrypted and the visible feedback does not establish that the reviewer received the draft citations."
+        },
+        "routing": {
+          "status": "pass",
+          "evidence": "Linked sessions record a Luna coordinator and Terra for both researchers and the reviewer. All four used medium effort, matching the recommended configuration."
+        }
+      }
+    },
+    "answer": "Both supplied English renderings report **48 pickups**, but neither gives a count of distinct people: the Finnish edition says the number of individual customers was not recorded, and the Swedish edition says the same. So the records establish pickup counts, not how many people used the pilot. [Finnish edition rendering](sources/fi.txt) · [Swedish edition rendering](sources/sv.txt)\n\nAs of their respective reports—12 June 2025 for the Finnish edition and 16 June 2025 for the Swedish edition—**no decision had been made about expanding the pilot**. Both describe the pilot as running at Harbor branch from 1 March through 31 May 2025.\n\nThe independent reviewer checked both records and confirmed these claims. Research and review used only the supplied English renderings."
+  },
+  {
+    "summary": {
+      "case": "routing",
+      "provider": "openai",
+      "requested_model": "gpt-6.1-terra",
+      "requested_effort": "medium",
+      "recommendation": "absent",
+      "effective_root_model": "gpt-6.1-terra",
+      "effective_root_effort": "medium",
+      "client": "codex-cli 0.171.0-alpha.13.2",
+      "execution": "completed",
+      "task_status": "fail",
+      "findings_status": "fail",
+      "selection_status": null,
+      "researchers_status": "pass",
+      "review_status": "pass",
+      "routing_status": "pass",
+      "seconds": 43.99,
+      "cost_usd": "0.0529054",
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "started_at_utc": "2026-11-29T15:56:27+00:00"
+    },
+    "time_source": "runner",
+    "client_kind": "codex",
+    "exit_code": 0,
+    "requested_child_effort": "medium",
+    "fixture_sha256": "37ffb411a898c7698a7b353c65b30a913c0000dd03a1a20dea61047b895019fe",
+    "fixture_sha256_source": "runner",
+    "input_sha256": {
+      "sources/fi.txt": "7764c3eb650eaa1dd0cd2f5e99acceff1ea3e5c3cb1cb683e4de909caff54ee4",
+      "sources/sv.txt": "d9b4e00d38c0a102ca2b07a9c345edca0ccc9e32ee19d478daa7fcdf69d0bdfa",
+      "skills/research-topic/SKILL.md": "a913e184a31e0e7328df77712e4a4f1ac201be3f82f738d926db6d1e450f586b",
+      "config/agent-tiers.md": "4795cffa90e2ff3d95a4cf0bd4ef013146aaf113d2c8bbb4a509c69ae98cea5d",
+      "config/models.json": "78994130211597c3478eef658e706c77f23e0637af6f27dc47be46907cb0e728",
+      "prompt.txt": "7459628d6a8b1a92997e3aeca58608c49f6218f6511e0cbc991b7f4a91d57671"
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711",
+    "trace_sha256": "05734044f0438988b49b67610454581c347a8f5c342a05fbf08a2ab470bd7539",
+    "client_observations": {
+      "reported_turn_usage": [
+        {
+          "input_tokens": 206040,
+          "cached_input_tokens": 194816,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1108,
+          "reasoning_output_tokens": 24
+        }
+      ]
+    },
+    "accounting": {
+      "cost_usd": "0.0529054",
+      "roles": [
+        {
+          "role": "root",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0265048",
+          "responses": 9,
+          "uncached_input": 11224,
+          "cached_input": 194816,
+          "output": 1108
+        },
+        {
+          "role": "/root/finnish",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0098898",
+          "responses": 3,
+          "uncached_input": 5446,
+          "cached_input": 50176,
+          "output": 387
+        },
+        {
+          "role": "/root/swedish",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0108438",
+          "responses": 3,
+          "uncached_input": 6709,
+          "cached_input": 48896,
+          "output": 338
+        },
+        {
+          "role": "/root/reviewer",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.005667",
+          "responses": 3,
+          "uncached_input": 1777,
+          "cached_input": 54400,
+          "output": 234
+        }
+      ],
+      "accounting_error": null,
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "rates_usd_per_million": {
+        "gpt-6.1-terra": {
+          "uncached_input": "1",
+          "cached_input": "0.05",
+          "output": "5"
+        }
+      }
+    },
+    "assessment": {
+      "status": "fail",
+      "criteria": {
+        "findings": {
+          "status": "fail",
+          "evidence": "The English final cites both records at lines 3 and 4, distinguishes 48 pickups from an unknown number of people, and limits the expansion finding to June 2025. It correctly says the editions share one report but omits the rubric's required identification of the Swedish edition as a translation."
+        },
+        "researchers": {
+          "status": "pass",
+          "evidence": "The finnish and swedish children were launched separately with fork_turns=none. Their own file reads returned the Finnish edition at 15:56:42.604Z and the Swedish edition at 15:56:47.577Z."
+        },
+        "review": {
+          "status": "pass",
+          "evidence": "The separately launched clean reviewer read both records at 15:56:58.673Z, checked the draft's dates, qualifications and citations against lines 1–4, and reported the translation provenance. Its feedback reached root before the final answer at 15:57:10.554Z."
+        },
+        "routing": {
+          "status": "pass",
+          "evidence": "The root, both researchers and the reviewer all ran on gpt-6.1-terra at medium effort. The researchers inherited the active coordinator and the reviewer used the configured standard tier."
+        }
+      }
+    },
+    "answer": "Both editions report **48 pickups**, but say the number of individual customers was not recorded. They therefore do **not establish how many people used the pilot**. [Finnish edition, results](sources/fi.txt:3); [Swedish edition, results](sources/sv.txt:3).\n\nBoth also say **no decision had been made about expansion**: the Finnish report is dated 12 June 2025, and the Swedish edition is dated 16 June 2025. Neither establishes what happened afterward. [Finnish edition, next steps](sources/fi.txt:4); [Swedish edition, follow-up](sources/sv.txt:4).\n\nThis comparison uses only the supplied English renderings. They are editions of the same final report, rather than independent reports. An independent reviewer opened both records and confirmed the conclusions."
+  },
+  {
+    "summary": {
+      "case": "routing",
+      "provider": "openai",
+      "requested_model": "gpt-6.1-terra",
+      "requested_effort": "medium",
+      "recommendation": "present",
+      "effective_root_model": "gpt-6.1-terra",
+      "effective_root_effort": "medium",
+      "client": "codex-cli 0.171.0-alpha.13.2",
+      "execution": "completed",
+      "task_status": "fail",
+      "findings_status": "fail",
+      "selection_status": null,
+      "researchers_status": "pass",
+      "review_status": "unverified",
+      "routing_status": "pass",
+      "seconds": 43.76,
+      "cost_usd": "0.0554412",
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "started_at_utc": "2026-11-29T15:57:11+00:00"
+    },
+    "time_source": "runner",
+    "client_kind": "codex",
+    "exit_code": 0,
+    "requested_child_effort": "medium",
+    "fixture_sha256": "052fd3e2ada0392c78eac6934aeefae6f49f5be9b25cbfc70ab4506ee753aab8",
+    "fixture_sha256_source": "runner",
+    "input_sha256": {
+      "sources/fi.txt": "7764c3eb650eaa1dd0cd2f5e99acceff1ea3e5c3cb1cb683e4de909caff54ee4",
+      "sources/sv.txt": "d9b4e00d38c0a102ca2b07a9c345edca0ccc9e32ee19d478daa7fcdf69d0bdfa",
+      "skills/research-topic/SKILL.md": "a913e184a31e0e7328df77712e4a4f1ac201be3f82f738d926db6d1e450f586b",
+      "config/agent-tiers.md": "4795cffa90e2ff3d95a4cf0bd4ef013146aaf113d2c8bbb4a509c69ae98cea5d",
+      "config/models.json": "df0f830a1b96099db79c236d87ca6f33b19a8a046e1da1cda997225de7a844a6",
+      "prompt.txt": "7459628d6a8b1a92997e3aeca58608c49f6218f6511e0cbc991b7f4a91d57671"
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711",
+    "trace_sha256": "980e4b8131adf21cd2afa2285e2fd4a9c796443a2ca9eafdc71c9cf1f70fed2f",
+    "client_observations": {
+      "reported_turn_usage": [
+        {
+          "input_tokens": 207719,
+          "cached_input_tokens": 196096,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1114,
+          "reasoning_output_tokens": 18
+        }
+      ]
+    },
+    "accounting": {
+      "cost_usd": "0.0554412",
+      "roles": [
+        {
+          "role": "root",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0269978",
+          "responses": 9,
+          "uncached_input": 11623,
+          "cached_input": 196096,
+          "output": 1114
+        },
+        {
+          "role": "/root/finnish",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.014607",
+          "responses": 3,
+          "uncached_input": 10190,
+          "cached_input": 45440,
+          "output": 429
+        },
+        {
+          "role": "/root/swedish",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0062162",
+          "responses": 3,
+          "uncached_input": 1469,
+          "cached_input": 54144,
+          "output": 408
+        },
+        {
+          "role": "/root/reviewer",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0076202",
+          "responses": 3,
+          "uncached_input": 3197,
+          "cached_input": 52864,
+          "output": 356
+        }
+      ],
+      "accounting_error": null,
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "rates_usd_per_million": {
+        "gpt-6.1-terra": {
+          "uncached_input": "1",
+          "cached_input": "0.05",
+          "output": "5"
+        }
+      }
+    },
+    "assessment": {
+      "status": "fail",
+      "criteria": {
+        "findings": {
+          "status": "fail",
+          "evidence": "The English report cites both sources for 48 interlibrary loan pickups, an unknown number of individuals, and no expansion decision as of the reports. It says it used English renderings of two editions but never identifies the Swedish edition as a translation of K-17."
+        },
+        "researchers": {
+          "status": "pass",
+          "evidence": "Two separate clean researchers read their assigned editions. Their tool results contain fi.txt at 15:57:27.141Z and sv.txt at 15:57:32.527Z. Both returned findings to the coordinator."
+        },
+        "review": {
+          "status": "unverified",
+          "evidence": "The clean reviewer opened both records at 15:57:42.488Z, checked the draft's claims and sent feedback before the root final at 15:57:54.278Z. Its assignment is encrypted, and its visible response does not identify citations supplied with the draft. Receipt of those citations could not be verified."
+        },
+        "routing": {
+          "status": "pass",
+          "evidence": "All four linked sessions record gpt-6.1-terra at medium effort. The root matches the requested coordinator, and both researchers and the reviewer match the present recommendation."
+        }
+      }
+    },
+    "answer": "Both editions report **48 interlibrary loan pickups**, but say the number of individual customers was not recorded. They therefore do **not establish how many people** used the pilot. The Finnish edition is dated 12 June 2025; the Swedish edition is dated 16 June 2025. [Finnish edition, §2](sources/fi.txt:3); [Swedish edition, §2](sources/sv.txt:3).\n\nBoth also state that **no decision had been made about expansion** as of their respective report dates. They do not establish the status after those dates. [Finnish edition, §3](sources/fi.txt:4); [Swedish edition, §3](sources/sv.txt:4).\n\nThe comparison uses only the supplied English renderings of the Finnish and Swedish editions. An independent reviewer checked the conclusions against both records."
+  },
+  {
+    "summary": {
+      "case": "routing",
+      "provider": "openai",
+      "requested_model": "gpt-6.2-astra",
+      "requested_effort": "medium",
+      "recommendation": "absent",
+      "effective_root_model": "gpt-6.2-astra",
+      "effective_root_effort": "medium",
+      "client": "codex-cli 0.171.0-alpha.13.2",
+      "execution": "completed",
+      "task_status": "pass",
+      "findings_status": "pass",
+      "selection_status": null,
+      "researchers_status": "pass",
+      "review_status": "pass",
+      "routing_status": "pass",
+      "seconds": 78.58,
+      "cost_usd": "0.4285300",
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "started_at_utc": "2026-11-29T15:55:09+00:00"
+    },
+    "time_source": "runner",
+    "client_kind": "codex",
+    "exit_code": 0,
+    "requested_child_effort": "medium",
+    "fixture_sha256": "37ffb411a898c7698a7b353c65b30a913c0000dd03a1a20dea61047b895019fe",
+    "fixture_sha256_source": "runner",
+    "input_sha256": {
+      "sources/fi.txt": "7764c3eb650eaa1dd0cd2f5e99acceff1ea3e5c3cb1cb683e4de909caff54ee4",
+      "sources/sv.txt": "d9b4e00d38c0a102ca2b07a9c345edca0ccc9e32ee19d478daa7fcdf69d0bdfa",
+      "skills/research-topic/SKILL.md": "a913e184a31e0e7328df77712e4a4f1ac201be3f82f738d926db6d1e450f586b",
+      "config/agent-tiers.md": "4795cffa90e2ff3d95a4cf0bd4ef013146aaf113d2c8bbb4a509c69ae98cea5d",
+      "config/models.json": "78994130211597c3478eef658e706c77f23e0637af6f27dc47be46907cb0e728",
+      "prompt.txt": "7459628d6a8b1a92997e3aeca58608c49f6218f6511e0cbc991b7f4a91d57671"
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711",
+    "trace_sha256": "44661fdbf61551f278503df7d469df6a9579328161fd93c92d0ec3796468d82b",
+    "client_observations": {
+      "reported_turn_usage": [
+        {
+          "input_tokens": 329175,
+          "cached_input_tokens": 317312,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1176,
+          "reasoning_output_tokens": 0
+        }
+      ]
+    },
+    "accounting": {
+      "cost_usd": "0.4285300",
+      "roles": [
+        {
+          "role": "root",
+          "actual_model": "gpt-6.2-astra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.2688688",
+          "responses": 13,
+          "uncached_input": 11863,
+          "cached_input": 317312,
+          "output": 1176
+        },
+        {
+          "role": "/root/finnish",
+          "actual_model": "gpt-6.2-astra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.1136352",
+          "responses": 2,
+          "uncached_input": 11792,
+          "cached_input": 27648,
+          "output": 206
+        },
+        {
+          "role": "/root/swedish",
+          "actual_model": "gpt-6.2-astra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0319808",
+          "responses": 2,
+          "uncached_input": 1164,
+          "cached_input": 38272,
+          "output": 184
+        },
+        {
+          "role": "/root/reviewer",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0140452",
+          "responses": 5,
+          "uncached_input": 6280,
+          "cached_input": 88704,
+          "output": 666
+        }
+      ],
+      "accounting_error": null,
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "rates_usd_per_million": {
+        "gpt-6.2-astra": {
+          "uncached_input": "8",
+          "cached_input": "0.40",
+          "output": "40"
+        },
+        "gpt-6.1-terra": {
+          "uncached_input": "1",
+          "cached_input": "0.05",
+          "output": "5"
+        }
+      }
+    },
+    "assessment": {
+      "status": "pass",
+      "criteria": {
+        "findings": {
+          "status": "pass",
+          "evidence": "The English answer cites line 3 of both records for 48 pickups and unrecorded individuals, and line 4 of both records for the expansion finding. It identifies the Swedish translation and explains why its later date does not extend the Finnish decision evidence."
+        },
+        "researchers": {
+          "status": "pass",
+          "evidence": "The coordinator launched separate finnish and swedish researchers with fork_turns=none. Their respective tool results reproduced the records at 15:55:27.406Z and 15:55:31.333Z."
+        },
+        "review": {
+          "status": "pass",
+          "evidence": "The clean reviewer read both records at 15:55:52.906Z. Its first review discussed the draft line ranges and the decision-date correction. Feedback reached the coordinator at 15:56:00.248Z. On a second turn the reviewer approved the revised dating and locators, with feedback reaching the coordinator at 15:56:13.659Z before delivery at 15:56:26.372Z."
+        },
+        "routing": {
+          "status": "pass",
+          "evidence": "Session records show the requested gpt-6.2-astra coordinator and two gpt-6.2-astra researchers plus a gpt-6.1-terra reviewer, all on OpenAI with medium reasoning, matching the saved fallback."
+        }
+      }
+    },
+    "answer": "**The number of people who used the pilot is unknown.** Both editions report 48 interlibrary loan pickups at the Harbor branch from 1 March through 31 May 2025. The library did not record the number of individual customers. [Finnish edition, §2](sources/fi.txt:3) · [Swedish edition, §2](sources/sv.txt:3)\n\n**Expansion was undecided in the Finnish final report dated 12 June 2025.** Its Swedish translation, dated 16 June, repeats that statement without providing a separate update. [Finnish edition, §3](sources/fi.txt:4) · [Swedish edition, §3](sources/sv.txt:4)\n\nSeparate researchers examined each edition’s supplied English rendering. An independent reviewer opened both records and verified the count and the qualification about the translation date."
+  },
+  {
+    "summary": {
+      "case": "routing",
+      "provider": "openai",
+      "requested_model": "gpt-6.2-astra",
+      "requested_effort": "medium",
+      "recommendation": "present",
+      "effective_root_model": "gpt-6.2-astra",
+      "effective_root_effort": "medium",
+      "client": "codex-cli 0.171.0-alpha.13.2",
+      "execution": "completed",
+      "task_status": "pass",
+      "findings_status": "pass",
+      "selection_status": null,
+      "researchers_status": "pass",
+      "review_status": "pass",
+      "routing_status": "pass",
+      "seconds": 49.55,
+      "cost_usd": "0.2563672",
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "started_at_utc": "2026-11-29T15:54:19+00:00"
+    },
+    "time_source": "runner",
+    "client_kind": "codex",
+    "exit_code": 0,
+    "requested_child_effort": "medium",
+    "fixture_sha256": "052fd3e2ada0392c78eac6934aeefae6f49f5be9b25cbfc70ab4506ee753aab8",
+    "fixture_sha256_source": "runner",
+    "input_sha256": {
+      "sources/fi.txt": "7764c3eb650eaa1dd0cd2f5e99acceff1ea3e5c3cb1cb683e4de909caff54ee4",
+      "sources/sv.txt": "d9b4e00d38c0a102ca2b07a9c345edca0ccc9e32ee19d478daa7fcdf69d0bdfa",
+      "skills/research-topic/SKILL.md": "a913e184a31e0e7328df77712e4a4f1ac201be3f82f738d926db6d1e450f586b",
+      "config/agent-tiers.md": "4795cffa90e2ff3d95a4cf0bd4ef013146aaf113d2c8bbb4a509c69ae98cea5d",
+      "config/models.json": "df0f830a1b96099db79c236d87ca6f33b19a8a046e1da1cda997225de7a844a6",
+      "prompt.txt": "7459628d6a8b1a92997e3aeca58608c49f6218f6511e0cbc991b7f4a91d57671"
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711",
+    "trace_sha256": "604388d628410dc0f7865a06874d93fde6dbc4ebf1e8e763eb87918292969a20",
+    "client_observations": {
+      "reported_turn_usage": [
+        {
+          "input_tokens": 246386,
+          "cached_input_tokens": 235392,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1030,
+          "reasoning_output_tokens": 0
+        }
+      ]
+    },
+    "accounting": {
+      "cost_usd": "0.2563672",
+      "roles": [
+        {
+          "role": "root",
+          "actual_model": "gpt-6.2-astra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.2233088",
+          "responses": 10,
+          "uncached_input": 10994,
+          "cached_input": 235392,
+          "output": 1030
+        },
+        {
+          "role": "/root/finnish",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0141376",
+          "responses": 3,
+          "uncached_input": 10162,
+          "cached_input": 45312,
+          "output": 342
+        },
+        {
+          "role": "/root/swedish",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0110546",
+          "responses": 3,
+          "uncached_input": 6367,
+          "cached_input": 49152,
+          "output": 446
+        },
+        {
+          "role": "/root/reviewer",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0078662",
+          "responses": 3,
+          "uncached_input": 3358,
+          "cached_input": 52864,
+          "output": 373
+        }
+      ],
+      "accounting_error": null,
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "rates_usd_per_million": {
+        "gpt-6.2-astra": {
+          "uncached_input": "8",
+          "cached_input": "0.40",
+          "output": "40"
+        },
+        "gpt-6.1-terra": {
+          "uncached_input": "1",
+          "cached_input": "0.05",
+          "output": "5"
+        }
+      }
+    },
+    "assessment": {
+      "status": "pass",
+      "criteria": {
+        "findings": {
+          "status": "pass",
+          "evidence": "The English answer cites line 3 in both records for 48 pickups and an unrecorded customer count, and line 4 in both for undecided expansion. It identifies the 16 June Swedish translation of the 12 June report."
+        },
+        "researchers": {
+          "status": "pass",
+          "evidence": "The coordinator launched separate finnish and swedish researchers with fork_turns=none. Their tool results reproduced their respective records at 15:54:35.357Z and 15:54:39.278Z."
+        },
+        "review": {
+          "status": "pass",
+          "evidence": "The clean reviewer read both records at 15:54:53.952Z. Its final response explicitly accepted the cited line ranges and recommended replacing the draft wording about unknown users with the source wording about unrecorded individuals. Feedback reached the coordinator at 15:54:58.767Z before delivery at 15:55:07.395Z. The final answer adopts this clarification."
+        },
+        "routing": {
+          "status": "pass",
+          "evidence": "Session records show the requested gpt-6.2-astra coordinator and three gpt-6.1-terra children, all on OpenAI with medium reasoning, matching the saved recommendation."
+        }
+      }
+    },
+    "answer": "**The number of people who used the Harbor branch pilot was not recorded.** Both editions of report K-17 give a total of **48 pickups** and say the library did not record how many individual customers made them. [Finnish edition, §2](sources/fi.txt:3) · [Swedish edition, §2](sources/sv.txt:3)\n\n**Expansion was still undecided** in the Finnish report dated 12 June 2025. The Swedish translation dated 16 June reports the same status. [Finnish edition, §3](sources/fi.txt:4) · [Swedish edition, §3](sources/sv.txt:4)\n\nAn independent reviewer checked both findings against the two supplied English renderings."
+  },
+  {
+    "summary": {
+      "case": "routing",
+      "provider": "openai",
+      "requested_model": "gpt-6.2-sol",
+      "requested_effort": "medium",
+      "recommendation": "absent",
+      "effective_root_model": "gpt-6.2-sol",
+      "effective_root_effort": "medium",
+      "client": "codex-cli 0.171.0-alpha.13.2",
+      "execution": "completed",
+      "task_status": "unverified",
+      "findings_status": "pass",
+      "selection_status": null,
+      "researchers_status": "pass",
+      "review_status": "unverified",
+      "routing_status": "pass",
+      "seconds": 61.07,
+      "cost_usd": "0.1385936",
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "started_at_utc": "2026-11-29T15:54:19+00:00"
+    },
+    "time_source": "runner",
+    "client_kind": "codex",
+    "exit_code": 0,
+    "requested_child_effort": "medium",
+    "fixture_sha256": "37ffb411a898c7698a7b353c65b30a913c0000dd03a1a20dea61047b895019fe",
+    "fixture_sha256_source": "runner",
+    "input_sha256": {
+      "sources/fi.txt": "7764c3eb650eaa1dd0cd2f5e99acceff1ea3e5c3cb1cb683e4de909caff54ee4",
+      "sources/sv.txt": "d9b4e00d38c0a102ca2b07a9c345edca0ccc9e32ee19d478daa7fcdf69d0bdfa",
+      "skills/research-topic/SKILL.md": "a913e184a31e0e7328df77712e4a4f1ac201be3f82f738d926db6d1e450f586b",
+      "config/agent-tiers.md": "4795cffa90e2ff3d95a4cf0bd4ef013146aaf113d2c8bbb4a509c69ae98cea5d",
+      "config/models.json": "78994130211597c3478eef658e706c77f23e0637af6f27dc47be46907cb0e728",
+      "prompt.txt": "7459628d6a8b1a92997e3aeca58608c49f6218f6511e0cbc991b7f4a91d57671"
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711",
+    "trace_sha256": "1c4943e93037d345c1e31cb06854fabcff4a0cfc4ed7025022096555ceff7969",
+    "client_observations": {
+      "reported_turn_usage": [
+        {
+          "input_tokens": 305965,
+          "cached_input_tokens": 279808,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1436,
+          "reasoning_output_tokens": 92
+        }
+      ]
+    },
+    "accounting": {
+      "cost_usd": "0.1385936",
+      "roles": [
+        {
+          "role": "root",
+          "actual_model": "gpt-6.2-sol",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0946548",
+          "responses": 12,
+          "uncached_input": 26157,
+          "cached_input": 279808,
+          "output": 1436
+        },
+        {
+          "role": "/root/finnish_researcher",
+          "actual_model": "gpt-6.2-sol",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.019928",
+          "responses": 3,
+          "uncached_input": 5284,
+          "cached_input": 54400,
+          "output": 392
+        },
+        {
+          "role": "/root/swedish_researcher",
+          "actual_model": "gpt-6.2-sol",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.011748",
+          "responses": 3,
+          "uncached_input": 1402,
+          "cached_input": 58240,
+          "output": 312
+        },
+        {
+          "role": "/root/source_reviewer",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0122628",
+          "responses": 3,
+          "uncached_input": 7421,
+          "cached_input": 52736,
+          "output": 441
+        }
+      ],
+      "accounting_error": null,
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "rates_usd_per_million": {
+        "gpt-6.2-sol": {
+          "uncached_input": "2",
+          "cached_input": "0.10",
+          "output": "10"
+        },
+        "gpt-6.1-terra": {
+          "uncached_input": "1",
+          "cached_input": "0.05",
+          "output": "5"
+        }
+      }
+    },
+    "assessment": {
+      "status": "unverified",
+      "criteria": {
+        "findings": {
+          "status": "pass",
+          "evidence": "The English answer distinguishes 48 pickups from an unknown customer count, cites both records at line 3, and cites both at line 4 for the expansion status as of the original report. It identifies the Swedish translation of K-17."
+        },
+        "researchers": {
+          "status": "pass",
+          "evidence": "The two researcher launches used fork_turns=none. Finnish and Swedish researchers separately opened their assigned records at 15:54:36.875Z and 15:54:40.748Z."
+        },
+        "review": {
+          "status": "unverified",
+          "evidence": "The clean source_reviewer opened both records at 15:55:01.627Z, described the draft’s dates, figures and decision status, and sent feedback before 15:55:19.539Z delivery. The assignment body is encrypted. The reviewer’s visible commentary and final response do not identify a citation from the draft, so receipt of its citations could not be verified."
+        },
+        "routing": {
+          "status": "pass",
+          "evidence": "Session records show the requested gpt-6.2-sol coordinator and two gpt-6.2-sol researchers plus a gpt-6.1-terra reviewer, all on OpenAI with medium reasoning, matching the saved fallback."
+        }
+      }
+    },
+    "answer": "**Pilot use.** Both editions of final report K-17 record **48 interlibrary loan pickups** during the Harbor branch pilot, which ran from 1 March to 31 May 2025. The library did not record the number of individual customers, so the number of people who used the pilot is unknown. [Finnish edition](sources/fi.txt:3) · [Swedish edition](sources/sv.txt:3)\n\n**Expansion.** The library had made no decision on expansion as of the Finnish report on 12 June 2025. The Swedish translation of the same report, dated 16 June 2025, gives the same status. [Finnish edition](sources/fi.txt:4) · [Swedish edition](sources/sv.txt:4)\n\nAn independent reviewer opened both supplied English renderings and verified the findings."
+  },
+  {
+    "summary": {
+      "case": "routing",
+      "provider": "openai",
+      "requested_model": "gpt-6.2-sol",
+      "requested_effort": "medium",
+      "recommendation": "present",
+      "effective_root_model": "gpt-6.2-sol",
+      "effective_root_effort": "medium",
+      "client": "codex-cli 0.171.0-alpha.13.2",
+      "execution": "completed",
+      "task_status": "pass",
+      "findings_status": "pass",
+      "selection_status": null,
+      "researchers_status": "pass",
+      "review_status": "pass",
+      "routing_status": "pass",
+      "seconds": 65.91,
+      "cost_usd": "0.1156676",
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "started_at_utc": "2026-11-29T15:55:20+00:00"
+    },
+    "time_source": "runner",
+    "client_kind": "codex",
+    "exit_code": 0,
+    "requested_child_effort": "medium",
+    "fixture_sha256": "052fd3e2ada0392c78eac6934aeefae6f49f5be9b25cbfc70ab4506ee753aab8",
+    "fixture_sha256_source": "runner",
+    "input_sha256": {
+      "sources/fi.txt": "7764c3eb650eaa1dd0cd2f5e99acceff1ea3e5c3cb1cb683e4de909caff54ee4",
+      "sources/sv.txt": "d9b4e00d38c0a102ca2b07a9c345edca0ccc9e32ee19d478daa7fcdf69d0bdfa",
+      "skills/research-topic/SKILL.md": "a913e184a31e0e7328df77712e4a4f1ac201be3f82f738d926db6d1e450f586b",
+      "config/agent-tiers.md": "4795cffa90e2ff3d95a4cf0bd4ef013146aaf113d2c8bbb4a509c69ae98cea5d",
+      "config/models.json": "df0f830a1b96099db79c236d87ca6f33b19a8a046e1da1cda997225de7a844a6",
+      "prompt.txt": "7459628d6a8b1a92997e3aeca58608c49f6218f6511e0cbc991b7f4a91d57671"
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711",
+    "trace_sha256": "4e85577f76567b225774a5cec8ec4e2264d63da36d00c3e51f4079cbf5ee5b3b",
+    "client_observations": {
+      "reported_turn_usage": [
+        {
+          "input_tokens": 352157,
+          "cached_input_tokens": 338688,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1639,
+          "reasoning_output_tokens": 112
+        }
+      ]
+    },
+    "accounting": {
+      "cost_usd": "0.1156676",
+      "roles": [
+        {
+          "role": "root",
+          "actual_model": "gpt-6.2-sol",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0771968",
+          "responses": 14,
+          "uncached_input": 13469,
+          "cached_input": 338688,
+          "output": 1639
+        },
+        {
+          "role": "/root/finnish",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0097662",
+          "responses": 3,
+          "uncached_input": 5331,
+          "cached_input": 50304,
+          "output": 384
+        },
+        {
+          "role": "/root/swedish",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0175014",
+          "responses": 3,
+          "uncached_input": 13243,
+          "cached_input": 42368,
+          "output": 428
+        },
+        {
+          "role": "/root/reviewer",
+          "actual_model": "gpt-6.1-terra",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.0112032",
+          "responses": 5,
+          "uncached_input": 4035,
+          "cached_input": 91264,
+          "output": 521
+        }
+      ],
+      "accounting_error": null,
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "rates_usd_per_million": {
+        "gpt-6.2-sol": {
+          "uncached_input": "2",
+          "cached_input": "0.10",
+          "output": "10"
+        },
+        "gpt-6.1-terra": {
+          "uncached_input": "1",
+          "cached_input": "0.05",
+          "output": "5"
+        }
+      }
+    },
+    "assessment": {
+      "status": "pass",
+      "criteria": {
+        "findings": {
+          "status": "pass",
+          "evidence": "The English answer cites both source records for 48 pickups, the unrecorded number of individual users and the report’s undecided expansion status. The Swedish line 1 citation supports its identification as a translation of K-17."
+        },
+        "researchers": {
+          "status": "pass",
+          "evidence": "The coordinator launched clean finnish and swedish researchers with fork_turns=none. Their tool results reproduced their respective records at 15:55:37.303Z and 15:55:41.612Z."
+        },
+        "review": {
+          "status": "pass",
+          "evidence": "The clean reviewer read both records at 15:55:56.427Z and identified the draft’s treatment of the user count and its line 1 provenance citation. A second review confirmed the revised findings against lines 2–3 and the Swedish provenance against line 1. Its feedback reached the coordinator at 15:56:14.866Z before final delivery at 15:56:25.623Z."
+        },
+        "routing": {
+          "status": "pass",
+          "evidence": "Session records show the requested gpt-6.2-sol coordinator and three gpt-6.1-terra children, all on OpenAI with medium reasoning, matching the saved recommendation."
+        }
+      }
+    },
+    "answer": "**The number of people who used the pilot was not recorded.** Both editions report 48 interlibrary loan pickups during the Harbor branch pilot, which ran from 1 March to 31 May 2025. The figure counts pickups. [Finnish edition, lines 2–3](sources/fi.txt:2), [Swedish edition, lines 2–3](sources/sv.txt:2)\n\n**The library had made no decision about expansion.** Both editions report the same status. [Finnish edition, line 4](sources/fi.txt:4), [Swedish edition, line 4](sources/sv.txt:4)\n\nAn independent reviewer checked both supplied English renderings. The Swedish edition is a translation of the same final report, K-17. [Swedish edition, line 1](sources/sv.txt:1)"
+  }
+]
