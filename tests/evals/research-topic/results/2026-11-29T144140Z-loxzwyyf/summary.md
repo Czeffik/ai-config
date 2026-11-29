@@ -6,7 +6,7 @@ Recorded attempts total 20. Client errors total 0.
 | ---: | ---: |
 | 5.38049036 | 0.31649943 |
 
-Total USD requires a price for every attempt. USD per passed task divides this total by the number of passes and includes spending on failed and unverified attempts.
+USD per passed task divides the cost of all attempts by the number of passes. Both totals require a price for every attempt.
 
 | Task outcome | Attempts | Priced attempts | Known USD | Total attempt seconds |
 | --- | ---: | ---: | ---: | ---: |
@@ -14,7 +14,26 @@ Total USD requires a price for every attempt. USD per passed task divides this t
 | fail | 3 | 3 | 0.06746830 | 153.26 |
 | unverified | 0 | 0 | — | 0 |
 
-Known USD sums priced attempts only. An unverified task lacks a complete assessment. Elapsed time is summed per attempt, including failed attempts.
+Known USD sums priced attempts. An unverified task lacks a complete assessment. Seconds sum elapsed time across attempts, including concurrent attempts.
+
+## With and without the skill recommendation
+
+Each cell gives mean team USD per attempt, mean seconds per attempt and task verdict counts. The percentage compares mean cost with the recommendation to mean cost without it. A negative value means lower observed spending with the recommendation. A percentage requires two fully priced arms, a common price basis and matching recorded prompt and source inputs. A zero baseline has no percentage change.
+
+### routing · openai · codex-cli 0.171.0-alpha.13.2
+
+| Coordinator | Effort | Child effort requested | With · USD / s / grades | Without · USD / s / grades | Change vs. without |
+| --- | --- | --- | --- | --- | ---: |
+| gpt-6-astra | low | low | 0.57827980 / 79.29 / 1 pass | 0.97801920 / 79.85 / 1 pass | -40.9% |
+| gpt-6-astra | medium | — | 0.62872420 / 83.88 / 1 pass | 0.94748160 / 90.46 / 1 pass | -33.6% |
+| gpt-6-luna | low | low | 0.01815604 / 53.22 / 1 fail | 0.03125034 / 43.84 / 1 fail | -41.9% |
+| gpt-6-luna | medium | — | 0.01806192 / 56.20 / 1 fail | 0.01895666 / 71.56 / 1 pass | -4.7% |
+| gpt-6.1-terra | low | low | 0.05696360 / 58.73 / 1 pass | 0.07382900 / 53.29 / 1 pass | -22.8% |
+| gpt-6.1-terra | medium | — | 0.07600540 / 71.16 / 1 pass | 0.05499520 / 47.32 / 1 pass | +38.2% |
+| gpt-6.2-astra | low | low | 0.25042280 / 59.40 / 1 pass | 0.38067620 / 62.70 / 1 pass | -34.2% |
+| gpt-6.2-astra | medium | — | 0.27945960 / 76.98 / 1 pass | 0.38389460 / 78.38 / 1 pass | -27.2% |
+| gpt-6.2-sol | low | low | 0.14586560 / 72.21 / 1 pass | 0.12891560 / 61.11 / 1 pass | +13.1% |
+| gpt-6.2-sol | medium | — | 0.15880080 / 94.90 / 1 pass | 0.17173220 / 73.53 / 1 pass | -7.5% |
 
 ## Attempts
 
@@ -41,7 +60,7 @@ Known USD sums priced attempts only. An unverified task lacks a complete assessm
 | routing | openai | gpt-6.2-sol | medium | gpt-6.2-sol | medium | — | absent | completed | pass | 0.1717322 | 73.53 |
 | routing | openai | gpt-6.2-sol | medium | gpt-6.2-sol | medium | — | present | completed | pass | 0.1588008 | 94.9 |
 
-A dash marks an unavailable or inapplicable value. The model and effort columns describe the starting session. USD covers the team when accounting is available. See `details.json` for observed child models, criterion-level evidence and input fingerprints.
+A dash marks an unavailable or inapplicable value. Model and effort describe the starting session. USD includes the team when accounting is available. See `details.json` for observed child models, criterion-level evidence and input fingerprints.
 
 ## Recorded pricing bases
 
