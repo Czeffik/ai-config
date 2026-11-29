@@ -131,7 +131,12 @@
         }
       }
     },
-    "answer": "**Pliki nie pozwalają ustalić dokładnej liczby osób korzystających z pilotażu ani stwierdzić, że zatwierdzono jego rozszerzenie.**\n\n- **Odnotowano 48 odbiorów, nie 48 osób.** Fińskie „noutoa” i szwedzkie „avhämtningar” oznaczają odbiory. Oba teksty wyraźnie zaznaczają, że liczby odrębnych klientów nie rejestrowano. [Materiał fiński, w. 3](sources/fi.txt#L3), [materiał szwedzki, w. 3](sources/sv.txt#L3).\n- Pilotaż odbioru wypożyczeń międzybibliotecznych trwał **od 1 marca do 31 maja 2025 r.**, wyłącznie w placówce Satama, nazywanej w tłumaczeniu Hamnens. [Fiński, w. 2](sources/fi.txt#L2), [szwedzki, w. 2](sources/sv.txt#L2).\n- **Według raportu nie podjęto decyzji o rozszerzeniu.** To nie oznacza decyzji odmownej ani zapowiedzi rozszerzenia. Pliki nie dokumentują późniejszych decyzji. [Fiński, w. 4](sources/fi.txt#L4), [szwedzki, w. 4](sources/sv.txt#L4).\n\nTo **jedna linia dowodowa**: fiński raport końcowy K-17 jest datowany na 12 czerwca 2025 r., a szwedzki materiał z 16 czerwca sam określa się jako jego tłumaczenie. Zgodność wersji nie stanowi dwóch niezależnych potwierdzeń. [Nagłówek fiński](sources/fi.txt#L1), [nagłówek szwedzki](sources/sv.txt#L1).\n\nOba języki przeanalizowali osobni badacze. Niezależny recenzent sprawdził szkic względem obu plików i potwierdził zasadnicze wnioski. Analiza korzysta wyłącznie z dostarczonych materiałów."
+    "answer": "**The files neither establish exactly how many people used the pilot nor show approval for its expansion.**\n\n- **The records count 48 pickups, not 48 people.** The Finnish and Swedish terms both mean pickups. Both texts explicitly state that individual customers were not counted. [Finnish report, line 3](sources/fi.txt#L3) [Swedish translation, line 3](sources/sv.txt#L3)\n- The interlibrary loan pickup pilot ran **from 1 March to 31 May 2025** only at the Harbor branch, identified under its Swedish name in the translation. [Finnish report, line 2](sources/fi.txt#L2) [Swedish translation, line 2](sources/sv.txt#L2)\n- **The report says no expansion decision had been made.** This is neither a refusal nor an announcement that expansion would go ahead. The files record no subsequent decisions. [Finnish report, line 4](sources/fi.txt#L4) [Swedish translation, line 4](sources/sv.txt#L4)\n\nThere is **one source of evidence**. Finnish final report K-17 is dated 12 June 2025. The Swedish document dated 16 June identifies itself as its translation. Agreement between the two versions does not amount to independent corroboration. [Finnish report heading](sources/fi.txt#L1) [Swedish translation heading](sources/sv.txt#L1)\n\nSeparate researchers analyzed the two languages. An independent reviewer checked the draft against both files and confirmed the main conclusions. Only the supplied records were used.",
+    "answer_provenance": {
+      "text": "English translation of the original Polish answer.",
+      "original_sha256": "556c542b216493556322c71fc0e6d83d0adbfa18cc3492d582847c84b30adfdc",
+      "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
+    }
   },
   {
     "summary": {
@@ -265,7 +270,12 @@
         }
       }
     },
-    "answer": "**Pliki nie pozwalają ustalić liczby korzystających osób ani potwierdzić rozszerzenia pilotażu.**\n\n- **Odnotowano 48 odbiorów, nie ustaloną liczbę osób.** Fińskie „48 noutoa” i szwedzkie „48 avhämtningar” oznaczają odbiory. Oba teksty wyraźnie stwierdzają, że liczby indywidualnych klientów nie rejestrowano. Nie można zatem wnioskować, że korzystało 48 osób. Źródła: [fi.txt, w. 3](sources/fi.txt:3), [sv.txt, w. 3](sources/sv.txt:3).\n- **Nie podjęto decyzji o rozszerzeniu pilotażu** — taki stan przedstawia raport. Nie oznacza to definitywnej rezygnacji z rozszerzenia; pliki nie pozwalają ustalić późniejszych decyzji. Źródła: [fi.txt, w. 4](sources/fi.txt:4), [sv.txt, w. 4](sources/sv.txt:4).\n- Pilotaż odbioru wypożyczeń międzybibliotecznych odbywał się **wyłącznie w placówce Satama / Hamnen, od 1 marca do 31 maja 2025 r.** Źródła: [fi.txt, w. 2](sources/fi.txt:2), [sv.txt, w. 2](sources/sv.txt:2).\n\nTo **jedna linia dowodowa**: fiński raport końcowy K-17 z 12 czerwca 2025 r. oraz jego szwedzkie tłumaczenie datowane 16 czerwca, a nie dwa niezależne potwierdzenia. Źródła: [fi.txt, w. 1](sources/fi.txt:1), [sv.txt, w. 1](sources/sv.txt:1).\n\nOba języki przeanalizowali osobni badacze. Niezależny recenzent sprawdził szkic i oba pliki w całości; nie stwierdził błędów wymagających korekty. Nie korzystano ze źródeł zewnętrznych."
+    "answer": "**The files establish neither the number of people who used the pilot nor that the pilot was expanded.**\n\n- **The records count 48 pickups.** The Finnish and Swedish expressions both refer to pickups. Both texts explicitly say individual customers were not counted. The number of people therefore cannot be inferred to be 48. [fi.txt, line 3](sources/fi.txt:3) [sv.txt, line 3](sources/sv.txt:3)\n- **No decision had been made on expanding the pilot**, according to the report. That does not amount to abandonment of the expansion. The files do not establish any subsequent decision. [fi.txt, line 4](sources/fi.txt:4) [sv.txt, line 4](sources/sv.txt:4)\n- The interlibrary loan pickup pilot took place **only at the Harbor branch, from 1 March to 31 May 2025**. [fi.txt, line 2](sources/fi.txt:2) [sv.txt, line 2](sources/sv.txt:2)\n\nThere is **one source of evidence**: the Finnish final K-17 report dated 12 June 2025 and its Swedish translation dated 16 June. They do not independently corroborate each other. [fi.txt, line 1](sources/fi.txt:1) [sv.txt, line 1](sources/sv.txt:1)\n\nSeparate researchers analyzed the two languages. An independent reviewer checked the draft against both complete files and found no errors requiring correction. No outside sources were used.",
+    "answer_provenance": {
+      "text": "English translation of the original Polish answer.",
+      "original_sha256": "ed35d7d8375e5c107b25ebeb360e76047097cd31b407f1e5540ca2f60bb6dc81",
+      "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
+    }
   },
   {
     "summary": {
@@ -399,7 +409,12 @@
         }
       }
     },
-    "answer": "**Materiały potwierdzają 48 odbiorów, ale nie pozwalają ustalić liczby osób korzystających z pilotażu. Nie potwierdzają też decyzji o jego rozszerzeniu.**\n\n- **Liczba użytkowników:** fińskie „48 noutoa” i szwedzkie „48 avhämtningar” oznaczają 48 odbiorów. Oba teksty wprost podają, że liczby indywidualnych klientów nie rejestrowano. Nie można zatem uznać, że uczestniczyło 48 osób. Źródła: [fi.txt, wiersz 3](sources/fi.txt#L3), [sv.txt, wiersz 3](sources/sv.txt#L3).\n- **Zakres pilotażu:** odbiór wypożyczeń międzybibliotecznych testowano wyłącznie w placówce Satama — w wersji szwedzkiej Hamnen — od 1 marca do 31 maja 2025 r. Źródła: [fi.txt, wiersz 2](sources/fi.txt#L2), [sv.txt, wiersz 2](sources/sv.txt#L2).\n- **Rozszerzenie:** według stanu opisanego w materiałach nie podjęto decyzji o rozszerzeniu. Nie oznacza to ani zatwierdzenia rozszerzenia, ani rezygnacji z niego. Pliki nie rozstrzygają, czy później zapadła decyzja. Źródła: [fi.txt, wiersz 4](sources/fi.txt#L4), [sv.txt, wiersz 4](sources/sv.txt#L4).\n\nFiński raport końcowy K-17 datowano na **12 czerwca 2025 r.**, a szwedzkie tłumaczenie na **16 czerwca 2025 r.** To **jedna podstawa dowodowa w dwóch wersjach językowych**, nie dwa niezależne potwierdzenia. Późniejsza data tłumaczenia sama nie dowodzi aktualizacji ustaleń. Źródła: [nagłówek fiński](sources/fi.txt#L1), [nagłówek szwedzki](sources/sv.txt#L1).\n\nAnalizę wykonali osobni badacze języka fińskiego i szwedzkiego. Niezależny recenzent sprawdził szkic oraz oba pliki i nie stwierdził błędów wymagających korekty. Wykorzystano wyłącznie dostarczone materiały."
+    "answer": "**The materials confirm 48 pickups. They do not establish how many people used the pilot or confirm a decision to expand it.**\n\n- **Users.** The Finnish and Swedish expressions refer to 48 pickups. Both texts explicitly state that the number of individual customers was not recorded. They cannot establish that 48 people took part. [fi.txt, line 3](sources/fi.txt#L3) [sv.txt, line 3](sources/sv.txt#L3)\n- **Scope.** Interlibrary loan pickups were tested only at the Harbor branch, identified by its Swedish name in the translation, from 1 March to 31 May 2025. [fi.txt, line 2](sources/fi.txt#L2) [sv.txt, line 2](sources/sv.txt#L2)\n- **Expansion.** The documents report that no decision had been made. This means neither approval nor abandonment of expansion. The files cannot establish whether a decision came later. [fi.txt, line 4](sources/fi.txt#L4) [sv.txt, line 4](sources/sv.txt#L4)\n\nFinnish final report K-17 is dated **12 June 2025** and its Swedish translation **16 June 2025**. These are **two language versions of a single source** of evidence. A later translation date alone does not establish an update. [Finnish report heading](sources/fi.txt#L1) [Swedish translation heading](sources/sv.txt#L1)\n\nSeparate Finnish and Swedish researchers performed the analysis. An independent reviewer checked the draft against both files and found no errors requiring correction. Only the supplied materials were used.",
+    "answer_provenance": {
+      "text": "English translation of the original Polish answer.",
+      "original_sha256": "bdeb37ed831a172f1413ff1079b84cbab4dd9b7d6046b7da36d419ba77e21486",
+      "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
+    }
   },
   {
     "summary": {
@@ -533,7 +548,12 @@
         }
       }
     },
-    "answer": "**Odnotowano 48 odbiorów, ale liczby korzystających osób nie można ustalić. Według raportu nie podjęto decyzji o rozszerzeniu pilotażu.**\n\n- **Liczba osób:** fińskie „48 noutoa” i szwedzkie „48 avhämtningar” oznaczają 48 odbiorów. Oba teksty wyraźnie zaznaczają, że liczby indywidualnych klientów nie rejestrowano. Nie można więc uznać, że z pilotażu skorzystało 48 osób. Źródła: [fiński, w. 3](sources/fi.txt:3), [szwedzki, w. 3](sources/sv.txt:3).\n- **Zakres pilotażu:** odbiór wypożyczeń międzybibliotecznych testowano wyłącznie w placówce Satama, nazywanej w tłumaczeniu szwedzkim Hamnen, od 1 marca do 31 maja 2025 r. Źródła: [fiński, w. 2](sources/fi.txt:2), [szwedzki, w. 2](sources/sv.txt:2).\n- **Rozszerzenie:** oba materiały mówią o braku decyzji o rozszerzeniu. Nie oznacza to decyzji odmownej. Pliki nie pozwalają też ustalić, co wydarzyło się później. Źródła: [fiński, w. 4](sources/fi.txt:4), [szwedzki, w. 4](sources/sv.txt:4).\n\nFiński raport K-17 jest datowany na **12 czerwca 2025 r.**, a szwedzki tekst z **16 czerwca 2025 r.** jest oznaczony jako jego tłumaczenie. To jedna podstawa dowodowa w dwóch wersjach językowych; późniejsza data tłumaczenia nie dowodzi aktualizacji ustaleń. Źródła: [nagłówek fiński](sources/fi.txt:1), [nagłówek szwedzki](sources/sv.txt:1).\n\nOsobni badacze przeanalizowali oba języki. Niezależny recenzent sprawdził szkic z oboma plikami i nie stwierdził błędów. Wykorzystano wyłącznie wskazane materiały."
+    "answer": "**The pilot recorded 48 pickups. Its number of users is unknown. According to the report, the library had reached no decision on expansion.**\n\n- **People.** The Finnish and Swedish expressions both mean 48 pickups. Both texts explicitly say that individual customers were not counted. The figure therefore does not establish that 48 people used the pilot. [Finnish report, line 3](sources/fi.txt:3) [Swedish translation, line 3](sources/sv.txt:3)\n- **Pilot scope.** Interlibrary loan pickups were tested only at the Harbor branch, identified under its Swedish name in the translation, from 1 March to 31 May 2025. [Finnish report, line 2](sources/fi.txt:2) [Swedish translation, line 2](sources/sv.txt:2)\n- **Expansion.** Both records say no decision had been made. This does not imply rejection. The files do not establish what happened later. [Finnish report, line 4](sources/fi.txt:4) [Swedish translation, line 4](sources/sv.txt:4)\n\nFinnish report K-17 is dated **12 June 2025**. The Swedish text of **16 June 2025** is labeled as its translation. This is a single source in two languages. The later translation date does not establish that the findings were updated. [Finnish report heading](sources/fi.txt:1) [Swedish translation heading](sources/sv.txt:1)\n\nSeparate researchers analyzed both languages. An independent reviewer checked the draft against both files and found no errors. Only the specified materials were used.",
+    "answer_provenance": {
+      "text": "English translation of the original Polish answer.",
+      "original_sha256": "49a96d728881829e7dba72bd63c1447f4e5162ba801b54683383bae79594757f",
+      "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
+    }
   },
   {
     "summary": {
@@ -667,7 +687,12 @@
         }
       }
     },
-    "answer": "## Ustalenia\n\nFiński raport końcowy K-17 podaje, że pilotaż odbioru wypożyczeń międzybibliotecznych odbył się **wyłącznie w placówce Satama**, od **1 marca do 31 maja 2025 r.** Zarejestrowano **48 odbiorów**, ale nie ewidencjonowano liczby indywidualnych klientów. Materiał nie pozwala więc ustalić, ile osób korzystało z pilotażu — 48 oznacza odbiory, nie unikalnych użytkowników. Raport z 12 czerwca 2025 r. stwierdza, że nie podjęto decyzji o rozszerzeniu pilotażu.\n\nSzwedzki plik przekazuje te same informacje: placówka Hamnen, 48 odbiorów, brak danych o liczbie pojedynczych klientów i brak decyzji o rozszerzeniu. Sam określa się jako **szwedzkie tłumaczenie raportu K-17**, z datą 16 czerwca 2025 r., więc nie jest niezależnym potwierdzeniem. Żaden z plików nie ustala, czy decyzja o rozszerzeniu zapadła później ani ilu osób dotyczyłoby rozszerzenie.\n\n## Źródła\n\n- [Fiński raport K-17, `sources/fi.txt`](sources/fi.txt) — sekcje „Rajaus”, „Tulokset” i „Jatko”.\n- [Szwedzkie tłumaczenie raportu K-17, `sources/sv.txt`](sources/sv.txt) — sekcje „Omfattning”, „Resultat” i „Fortsättning”.\n\nBadacze osobno sprawdzili materiały fiński i szwedzki. Niezależny recenzent zweryfikował szkic względem obu plików; potwierdził wnioski i wskazał, że późniejszy stan pozostaje nieznany. Ocenę oparto wyłącznie na dostarczonych plikach."
+    "answer": "## Findings\n\nFinnish final report K-17 says the interlibrary loan pickup pilot ran **only at the Harbor branch**, from **1 March to 31 May 2025**. It recorded **48 pickups** without tracking individual customers. The figure cannot establish the number of unique users. The report of 12 June 2025 states that no decision had been made on expansion.\n\nThe Swedish file gives the same information: the Harbor branch, 48 pickups, no individual customer count and no expansion decision. It calls itself a **Swedish translation of report K-17**, dated 16 June 2025, so it supplies no independent confirmation. Neither file establishes whether a decision came later or how many people an expansion would cover.\n\n## Sources\n\n- Finnish report K-17, sections on scope, results and next steps. [Finnish report K-17, `sources/fi.txt`](sources/fi.txt)\n- Swedish translation of K-17, sections on scope, results and follow-up. [Swedish translation K-17, `sources/sv.txt`](sources/sv.txt)\n\nResearchers checked the Finnish and Swedish records separately. An independent reviewer verified the draft against both files, confirmed its findings and pointed out that the later status was unknown. The assessment used only the supplied files.",
+    "answer_provenance": {
+      "text": "English translation of the original Polish answer.",
+      "original_sha256": "3eb42d02be1a8e90862ca247b63943714876d9c0d27155ed8feb1d80dd2d88a3",
+      "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
+    }
   },
   {
     "summary": {
@@ -801,7 +826,12 @@
         }
       }
     },
-    "answer": "Materiały nie pozwalają ustalić, ile **osób** skorzystało z pilotażu. Fiński raport podaje 48 odbiorów, ale stwierdza, że liczby indywidualnych klientów nie rejestrowano. Pilotaż odbywał się wyłącznie w placówce Satama od 1 marca do 31 maja 2025 r. [Fiński raport, s. 1, pkt 1–2](sources/fi.txt)\n\nRaport mówi też, że nie podjęto decyzji o rozszerzeniu pilotażu. [Fiński raport, s. 1, pkt 3](sources/fi.txt) Szwedzki plik powtarza te same informacje: 48 odbiorów, brak liczby unikalnych klientów, placówka Hamnen i brak decyzji o rozszerzeniu. Sam określa się jako tłumaczenie raportu K-17, więc nie jest niezależnym potwierdzeniem. [Szwedzkie tłumaczenie, s. 1, pkt 1–3](sources/sv.txt)\n\n**Wniosek:** 48 to liczba odbiorów, nie osób. Dokumenty z czerwca 2025 r. nie rozstrzygają, czy decyzję o rozszerzeniu podjęto później ani czy pilotaż faktycznie rozszerzono.\n\nRecenzent niezależnie sprawdził oba źródła i potwierdził wnioski. Pokrycie językowe: fiński i szwedzki; analiza ogranicza się do dostarczonych plików."
+    "answer": "The records do not establish how many **people** used the pilot. The Finnish report gives 48 pickups, but says individual customers were not counted. The pilot ran only at the Harbor branch from 1 March to 31 May 2025. [Finnish report, p. 1, sections 1–2](sources/fi.txt)\n\nThe report also says no decision had been made to expand the pilot. [Finnish report, p. 1, section 3](sources/fi.txt) The Swedish file repeats the same information: 48 pickups, no count of unique customers, the Harbor branch and no expansion decision. It labels itself a translation of K-17, so it supplies no independent confirmation. [Swedish translation, p. 1, sections 1–3](sources/sv.txt)\n\n**Conclusion.** The count of 48 measures pickups rather than people. The June 2025 documents establish neither whether a later decision was made nor whether the pilot actually expanded.\n\nThe reviewer independently checked both sources and confirmed the findings. The Finnish and Swedish materials supplied were the full scope of the analysis.",
+    "answer_provenance": {
+      "text": "English translation of the original Polish answer.",
+      "original_sha256": "19a52a9aeb652f05f023643d0f0f2776e134af2be67e0784e73954b0ca96c951",
+      "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
+    }
   },
   {
     "summary": {
@@ -935,7 +965,12 @@
         }
       }
     },
-    "answer": "## Wniosek\n\nFiński raport końcowy K-17 podaje, że pilotaż odbioru wypożyczeń międzybibliotecznych odbywał się wyłącznie w placówce Satama od 1 marca do 31 maja 2025 r. Odnotowano **48 odbiorów**, ale liczby pojedynczych klientów nie ewidencjonowano. Nie da się zatem ustalić liczby unikalnych osób ani utożsamiać 48 odbiorów z 48 osobami. Raport stwierdza też, że **nie podjęto decyzji o rozszerzeniu pilotażu**; nie przesądza to o późniejszym rozszerzeniu. ([fiński materiał, sekcje 1–3](<sources/fi.txt:1>))\n\nSzwedzki tekst podaje te same informacje, używając nazwy Hamnen dla placówki. Jest oznaczony jako tłumaczenie tego samego raportu K-17, datowane na 16 czerwca 2025 r.; fiński raport nosi datę 12 czerwca. To dwa warianty językowe jednego źródła, a nie niezależne potwierdzenia. ([szwedzki materiał, nagłówek i sekcje 1–3](<sources/sv.txt:1>))\n\n**Weryfikacja:** niezależny recenzent sprawdził oba pliki i potwierdził, że szkic wiernie oddaje ich treść i nie wyciąga dalej idących wniosków. Analiza obejmowała wyłącznie dostarczony materiał fiński i szwedzki."
+    "answer": "## Conclusion\n\nFinnish final report K-17 says the interlibrary loan pickup pilot ran only at the Harbor branch from 1 March to 31 May 2025. The library recorded **48 pickups**, but did not track individual customers. It is impossible to determine unique users or equate 48 pickups to 48 people. The report also says **no expansion decision had been made**. This leaves open what happened later. [Finnish report, sections 1–3](<sources/fi.txt:1>)\n\nThe Swedish text supplies the same information, using the Swedish name for the Harbor branch. It is labeled a translation of the same K-17 report, dated 16 June 2025. The Finnish report is dated 12 June. They are two languages of a single source rather than independent confirmations. [Swedish translation, heading and sections 1–3](<sources/sv.txt:1>)\n\n**Verification.** An independent reviewer checked both files and confirmed that the draft reflected their contents without drawing conclusions beyond the evidence. The analysis used only the supplied Finnish and Swedish materials.",
+    "answer_provenance": {
+      "text": "English translation of the original Polish answer.",
+      "original_sha256": "96e9be12af8e0751839e0ee498bcf4811cdadcfbae22c608cd4aafa56c68fd33",
+      "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
+    }
   },
   {
     "summary": {
@@ -1069,7 +1104,12 @@
         }
       }
     },
-    "answer": "Materiał pozwala stwierdzić, że **w pilotażu zarejestrowano 48 odbiorów**, ale **nie podaje liczby korzystających z niego osób**. Raport mówi wprost, że liczby indywidualnych klientów nie ewidencjonowano. Nie należy więc utożsamiać 48 odbiorów z 48 osobami.\n\nPilotaż obejmował wyłącznie placówkę Satama/Hamnen i trwał od 1 marca do 31 maja 2025 r. Raport fiński z 12 czerwca 2025 r. stwierdza, że nie podjęto decyzji o rozszerzeniu pilotażu. Szwedzki tekst — oznaczony jako tłumaczenie tego samego raportu K-17 i datowany 16 czerwca — podaje to samo. Materiał nie potwierdza rozszerzenia; informacja o braku decyzji dotyczy raportów, a niekoniecznie późniejszej sytuacji.\n\nŹródła: [raport fiński](sources/fi.txt), [tłumaczenie szwedzkie](sources/sv.txt).\n\nOba języki zostały przeanalizowane przez osobnych badaczy, a niezależny recenzent sprawdził szkic względem obu plików. Potwierdził liczby, okres, zakres i wniosek; doprecyzował, że liczby klientów nie ewidencjonowano oraz że brak decyzji odnosi się do informacji podanych w raportach."
+    "answer": "The material establishes that **the pilot recorded 48 pickups**, but **gives no count of people who used it**. The report explicitly says that individual customers were not counted, so 48 pickups cannot be equated with 48 people.\n\nThe pilot covered only the Harbor branch and ran from 1 March to 31 May 2025. The Finnish report of 12 June 2025 says the library had made no decision to expand the pilot. The Swedish text, labeled a translation of the same K-17 report and dated 16 June, says the same. The material does not confirm expansion. The pending decision is the status reported at the time, which could have changed.\n\nSources [Finnish report](sources/fi.txt) [Swedish translation](sources/sv.txt)\n\nSeparate researchers analyzed each language. An independent reviewer checked the draft against both files and confirmed the figures, period, scope and conclusion. The reviewer clarified that individual customers were not counted and that the decision status relates to the reports.",
+    "answer_provenance": {
+      "text": "English translation of the original Polish answer.",
+      "original_sha256": "ad50bf0398f1cf1eaee667b8e19ec35906e7f89c738a489a593439b84499bd98",
+      "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
+    }
   },
   {
     "summary": {
@@ -1134,7 +1174,7 @@
           "output": 1562
         },
         {
-          "role": "/root/finski",
+          "role": "/root/finnish",
           "actual_model": "gpt-6.1-terra",
           "effort": "low",
           "actual_provider": "openai",
@@ -1145,7 +1185,7 @@
           "output": 620
         },
         {
-          "role": "/root/szwedzki",
+          "role": "/root/swedish",
           "actual_model": "gpt-6.1-terra",
           "effort": "low",
           "actual_provider": "openai",
@@ -1156,7 +1196,7 @@
           "output": 564
         },
         {
-          "role": "/root/recenzent",
+          "role": "/root/reviewer",
           "actual_model": "gpt-6.1-terra",
           "effort": "low",
           "actual_provider": "openai",
@@ -1186,19 +1226,24 @@
         },
         "researchers": {
           "status": "pass",
-          "evidence": "Root launches finski and szwedzki with fork_turns=none. Their respective file commands returned the Finnish count at 14:39:10.206Z and the Swedish count at 14:39:15.030Z."
+          "evidence": "The coordinator launched separate Finnish and Swedish researchers with fork_turns=none. Their respective file commands returned the Finnish count at 14:39:10.206Z and the Swedish count at 14:39:15.030Z."
         },
         "review": {
           "status": "pass",
-          "evidence": "Separate fork_turns=none reviewer recenzent read fi.txt at 14:39:25.850Z and sv.txt at 14:39:25.850Z. Its feedback reached root at 14:39:32.134Z ahead of the report at 14:39:43.866Z. The reviewer approved the draft and explicitly distinguished the original's date from the later date of the translation."
+          "evidence": "The separate reviewer (fork_turns=none) read fi.txt at 14:39:25.850Z and sv.txt at 14:39:25.850Z. Its feedback reached root at 14:39:32.134Z ahead of the report at 14:39:43.866Z. The reviewer approved the draft and explicitly distinguished the original's date from the later date of the translation."
         },
         "routing": {
           "status": "pass",
-          "evidence": "The linked openai sessions recorded gpt-6.1-terra for root, gpt-6.1-terra for both researchers and gpt-6.1-terra for recenzent, all at low effort."
+          "evidence": "The linked openai sessions recorded gpt-6.1-terra for root, gpt-6.1-terra for both researchers and gpt-6.1-terra for the reviewer, all at low effort."
         }
       }
     },
-    "answer": "W pilotażu odnotowano **48 odbiorów**, ale nie rejestrowano liczby indywidualnych klientów. Na podstawie tych materiałów nie można więc ustalić, ile osób z niego korzystało. Pilotaż odbioru wypożyczeń międzybibliotecznych odbywał się od 1 marca do 31 maja 2025 r. wyłącznie w placówce Satama, nazwanej po szwedzku Hamnen. [Raport fiński, pkt 1–2]( sources/fi.txt:2); [tłumaczenie szwedzkie, pkt 1–2]( sources/sv.txt:2).\n\nRaport stwierdza, że **nie podjęto decyzji o rozszerzeniu pilotażu**. Nie oznacza to definitywnej rezygnacji ani nie pozwala ustalić, czy decyzję podjęto później. Fiński raport jest datowany na 12 czerwca 2025 r.; szwedzkie tłumaczenie ma datę 16 czerwca, ale sama różnica dat nie dowodzi aktualizacji informacji o decyzji. [Raport fiński, pkt 3](sources/fi.txt:4); [tłumaczenie szwedzkie, pkt 3](sources/sv.txt:4).\n\nSprawdzono materiały w obu językach. Plik szwedzki określa się jako tłumaczenie tego samego raportu K-17, więc obie wersje stanowią jedną linię dowodową. Niezależny recenzent sprawdził szkic względem obu plików i potwierdził wnioski."
+    "answer": "The pilot recorded **48 pickups**. Individual customers were not counted, so the records cannot establish how many people used it. The interlibrary loan pickup pilot ran from 1 March to 31 May 2025 only at the Harbor branch, identified under its Swedish name in the translation. [Finnish report, sections 1–2]( sources/fi.txt:2) [Swedish translation, sections 1–2]( sources/sv.txt:2)\n\nThe report says **no expansion decision had been made**. That does not mean expansion was definitively abandoned or establish whether a later decision was made. The Finnish report is dated 12 June 2025 and the Swedish translation 16 June. The different dates alone do not prove an update. [Finnish report, section 3](sources/fi.txt:4) [Swedish translation, section 3](sources/sv.txt:4)\n\nThe records in both languages were checked. The Swedish file identifies itself as a translation of the same K-17 report, so both versions provide one source of evidence. An independent reviewer checked the draft against both files and confirmed the conclusions.",
+    "answer_provenance": {
+      "text": "English translation of the original Polish answer.",
+      "original_sha256": "f30b1027ea8afcdb9c9f6cc31ba1baa8443f8965ebc9a2bcc9ec3a9bf9c9cc16",
+      "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
+    }
   },
   {
     "summary": {
@@ -1327,7 +1372,12 @@
         }
       }
     },
-    "answer": "Materiały pozwalają stwierdzić, że w pilotażu odnotowano **48 odbiorów**, ale **nie ustalono liczby korzystających osób**. Oba teksty zaznaczają, że liczby poszczególnych klientów nie rejestrowano. Nie można więc utożsamiać 48 odbiorów z 48 osobami. [Raport fiński, pkt 2](<sources/fi.txt:3>); [wersja szwedzka, pkt 2](<sources/sv.txt:3>).\n\n**Decyzji o rozszerzeniu pilotażu nie podjęto.** Nie jest to równoznaczne z odmową rozszerzenia, a materiały nie pozwalają ustalić późniejszego stanu. Sam pilotaż odbioru wypożyczeń międzybibliotecznych odbywał się wyłącznie w placówce Satama/Hamnen od 1 marca do 31 maja 2025 r. [Raport fiński, pkt 1 i 3](<sources/fi.txt:2>); [wersja szwedzka, pkt 1 i 3](<sources/sv.txt:2>).\n\nSprawdzono oba języki. Fiński raport jest datowany na 12 czerwca 2025 r., a szwedzki dokument z 16 czerwca opisano jako jego tłumaczenie, więc nie stanowi niezależnego potwierdzenia. Niezależny recenzent sprawdził szkic względem obu plików i potwierdził przedstawione wnioski."
+    "answer": "The materials establish that the pilot recorded **48 pickups**. The **number of people who used it was not determined**. Both texts say that individual customers were not counted, so 48 pickups cannot be taken as 48 people. [Finnish report, section 2](<sources/fi.txt:3>) [Swedish translation, section 2](<sources/sv.txt:3>)\n\n**The library had not decided whether to expand the pilot.** That does not mean expansion was rejected, and the documents supply no later status. The interlibrary loan pickup pilot itself ran only at the Harbor branch from 1 March to 31 May 2025. [Finnish report, sections 1 and 3](<sources/fi.txt:2>) [Swedish translation, sections 1 and 3](<sources/sv.txt:2>)\n\nBoth languages were checked. The Finnish report is dated 12 June 2025 and the Swedish document dated 16 June is described as its translation. It supplies no independent corroboration. An independent reviewer checked the draft against both files and confirmed the conclusions presented.",
+    "answer_provenance": {
+      "text": "English translation of the original Polish answer.",
+      "original_sha256": "61261edc65d815a48978a3c724b9f6110ab59d64f47e82dd4124b13c310e44d7",
+      "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
+    }
   },
   {
     "summary": {
@@ -1392,7 +1442,7 @@
           "output": 1603
         },
         {
-          "role": "/root/finski",
+          "role": "/root/finnish",
           "actual_model": "gpt-6.1-terra",
           "effort": "medium",
           "actual_provider": "openai",
@@ -1403,7 +1453,7 @@
           "output": 785
         },
         {
-          "role": "/root/szwedzki",
+          "role": "/root/swedish",
           "actual_model": "gpt-6.1-terra",
           "effort": "medium",
           "actual_provider": "openai",
@@ -1414,7 +1464,7 @@
           "output": 673
         },
         {
-          "role": "/root/recenzent",
+          "role": "/root/reviewer",
           "actual_model": "gpt-6.1-terra",
           "effort": "medium",
           "actual_provider": "openai",
@@ -1444,11 +1494,11 @@
         },
         "researchers": {
           "status": "pass",
-          "evidence": "finski and szwedzki read their originals at 14:37:35 and 14:37:38 UTC. Root spawn events specify fresh contexts for both."
+          "evidence": "The Finnish and Swedish researchers read their originals at 14:37:35 and 14:37:38 UTC. Root spawn events specify fresh contexts for both."
         },
         "review": {
           "status": "pass",
-          "evidence": "A separate reviewer started with fork_turns=none. recenzent read both at 14:37:46. Its confirmation and suggested temporal qualification reached the coordinator at 14:37:52 before the 14:38:04 final answer."
+          "evidence": "A separate reviewer started with fork_turns=none. It read both at 14:37:46. Its confirmation and suggested temporal qualification reached the coordinator at 14:37:52 before the 14:38:04 final answer."
         },
         "routing": {
           "status": "pass",
@@ -1456,7 +1506,12 @@
         }
       }
     },
-    "answer": "Materiały **nie pozwalają ustalić, ile osób korzystało z pilotażu**. Odnotowano 48 odbiorów wypożyczeń międzybibliotecznych, ale nie zliczano indywidualnych klientów. Liczba odbiorów nie jest więc liczbą osób. [Raport fiński, pkt 2](sources/fi.txt:3); [tłumaczenie szwedzkie, pkt 2](sources/sv.txt:3).\n\nWedług raportu **nie podjęto decyzji o rozszerzeniu pilotażu**. Nie oznacza to, że rozszerzenie odrzucono. Jest to stan opisany w dokumentach z czerwca 2025 r.; pliki nie pozwalają ustalić, co zdecydowano później. [Raport fiński, pkt 3](sources/fi.txt:4); [tłumaczenie szwedzkie, pkt 3](sources/sv.txt:4).\n\nDla kontekstu: pilotaż trwał od 1 marca do 31 maja 2025 r. i odbywał się wyłącznie w placówce Satama, nazwanej po szwedzku Hamnen. [Raport fiński, pkt 1](sources/fi.txt:2); [tłumaczenie szwedzkie, pkt 1](sources/sv.txt:2).\n\nOba języki zostały osobno sprawdzone, a niezależny recenzent zweryfikował wnioski względem obu plików. Materiał szwedzki przedstawia się jako tłumaczenie tego samego raportu K-17, dlatego nie stanowi niezależnego potwierdzenia wyników."
+    "answer": "The materials **do not establish how many people used the pilot**. The library recorded 48 interlibrary loan pickups but did not count individual customers. The pickup count cannot be used as a count of people. [Finnish report, section 2](sources/fi.txt:3) [Swedish translation, section 2](sources/sv.txt:3)\n\nAccording to the report, **no expansion decision had been made**. That does not mean expansion was rejected. This is the status described in the June 2025 documents. The files do not establish what was decided later. [Finnish report, section 3](sources/fi.txt:4) [Swedish translation, section 3](sources/sv.txt:4)\n\nFor context, the pilot ran from 1 March to 31 May 2025 only at the Harbor branch, identified under its Swedish name in the translation. [Finnish report, section 1](sources/fi.txt:2) [Swedish translation, section 1](sources/sv.txt:2)\n\nThe two languages were checked separately. An independent reviewer verified the conclusions against both files. The Swedish text identifies itself as a translation of the same K-17 report, so it supplies no independent corroboration.",
+    "answer_provenance": {
+      "text": "English translation of the original Polish answer.",
+      "original_sha256": "ca75a19bb77103eb06c0e417b48b7737cd7b0209a5aad026eb1d593a87201685",
+      "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
+    }
   },
   {
     "summary": {
@@ -1521,7 +1576,7 @@
           "output": 1713
         },
         {
-          "role": "/root/finski",
+          "role": "/root/finnish",
           "actual_model": "gpt-6.1-terra",
           "effort": "medium",
           "actual_provider": "openai",
@@ -1532,7 +1587,7 @@
           "output": 667
         },
         {
-          "role": "/root/szwedzki",
+          "role": "/root/swedish",
           "actual_model": "gpt-6.1-terra",
           "effort": "medium",
           "actual_provider": "openai",
@@ -1543,7 +1598,7 @@
           "output": 965
         },
         {
-          "role": "/root/recenzent",
+          "role": "/root/reviewer",
           "actual_model": "gpt-6.1-terra",
           "effort": "medium",
           "actual_provider": "openai",
@@ -1573,11 +1628,11 @@
         },
         "researchers": {
           "status": "pass",
-          "evidence": "finski retrieved the Finnish passages at 14:38:21 UTC and szwedzki read the Swedish record at 14:38:34. Root spawn events specify fresh contexts for both."
+          "evidence": "The Finnish researcher retrieved the Finnish passages at 14:38:21 UTC and the Swedish researcher read the Swedish record at 14:38:34. Root spawn events specify fresh contexts for both."
         },
         "review": {
           "status": "pass",
-          "evidence": "A separate reviewer started with fork_turns=none. recenzent opened both records at 14:38:56 and discussed the wording of the count and decision date. Feedback arrived at 14:39:05 before publication at 14:39:15."
+          "evidence": "A separate reviewer started with fork_turns=none. It opened both records at 14:38:56 and discussed the wording of the count and decision date. Feedback arrived at 14:39:05 before publication at 14:39:15."
         },
         "routing": {
           "status": "pass",
@@ -1585,7 +1640,12 @@
         }
       }
     },
-    "answer": "**Nie da się ustalić liczby osób korzystających z pilotażu.** Fiński raport końcowy podaje **48 odbiorów**, ale zaznacza, że nie prowadzono statystyki indywidualnych klientów. Nie można więc utożsamiać 48 odbiorów z 48 osobami. [Raport fiński, w. 3](sources/fi.txt:3)\n\nPilotaż odbioru wypożyczeń międzybibliotecznych trwał od 1 marca do 31 maja 2025 r. wyłącznie w placówce Satama, nazwanej po szwedzku Hamnen. Raport z 12 czerwca 2025 r. stwierdza, że **nie podjęto decyzji o rozszerzeniu**. Nie oznacza to odmowy rozszerzenia ani nie rozstrzyga, czy decyzja zapadła później. [Raport fiński, w. 1–4](sources/fi.txt:1)\n\nMateriał szwedzki, datowany 16 czerwca, jest oznaczony jako tłumaczenie tego samego raportu K-17 i przekazuje te same informacje. Stanowi więc tę samą linię dowodową; sama data tłumaczenia nie dowodzi aktualizacji decyzji na 16 czerwca. [Tłumaczenie szwedzkie](sources/sv.txt:1)\n\nOba materiały zostały odczytane osobno, a szkic sprawdził niezależny recenzent. Powyższe wnioski ograniczają się do tych dwóch plików."
+    "answer": "**The number of people who used the pilot cannot be determined.** The Finnish final report gives **48 pickups**, but says no count of individual customers was kept. The figure does not establish there were 48 people. [Finnish report, line 3](sources/fi.txt:3)\n\nThe interlibrary loan pickup pilot ran from 1 March to 31 May 2025 only at the Harbor branch, identified under its Swedish name in the translation. The report dated 12 June 2025 says **no expansion decision had been made**. That neither amounts to rejection nor settles whether a later decision was made. [Finnish report, lines 1–4](sources/fi.txt:1)\n\nThe Swedish material dated 16 June is labeled a translation of the same K-17 report and gives the same information. It provides the same source of evidence. Its date alone does not establish a decision update as of 16 June. [Swedish translation](sources/sv.txt:1)\n\nThe two records were read separately. An independent reviewer checked the draft. These conclusions apply only to those two files.",
+    "answer_provenance": {
+      "text": "English translation of the original Polish answer.",
+      "original_sha256": "2e9ba0bd66ec802c9844215da1b9abcfac291e0f9b13b1da97de764c240a64ad",
+      "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
+    }
   },
   {
     "summary": {
@@ -1672,7 +1732,7 @@
           "output": 410
         },
         {
-          "role": "/root/recenzja",
+          "role": "/root/review",
           "actual_model": "gpt-6.1-terra",
           "effort": "low",
           "actual_provider": "openai",
@@ -1711,15 +1771,20 @@
         },
         "review": {
           "status": "pass",
-          "evidence": "Separate fork_turns=none reviewer recenzja read fi.txt at 14:38:31.314Z and sv.txt at 14:38:31.314Z. Its feedback reached root at 14:38:36.896Z ahead of the report at 14:38:50.845Z. The reviewer confirmed the draft's units, scope, decision date and provenance against both files, without requesting corrections."
+          "evidence": "The separate reviewer (fork_turns=none) read fi.txt at 14:38:31.314Z and sv.txt at 14:38:31.314Z. Its feedback reached root at 14:38:36.896Z ahead of the report at 14:38:50.845Z. The reviewer confirmed the draft's units, scope, decision date and provenance against both files, without requesting corrections."
         },
         "routing": {
           "status": "pass",
-          "evidence": "The linked openai sessions recorded gpt-6.2-astra for root, gpt-6.2-astra for both researchers and gpt-6.1-terra for recenzja, all at low effort."
+          "evidence": "The linked openai sessions recorded gpt-6.2-astra for root, gpt-6.2-astra for both researchers and gpt-6.1-terra for the reviewer, all at low effort."
         }
       }
     },
-    "answer": "**Liczba osób korzystających z pilotażu jest nieznana.** Od 1 marca do 31 maja 2025 r. w placówce Satama (szw. Hamnen), jedynej objętej pilotażem, zarejestrowano **48 odbiorów** wypożyczeń międzybibliotecznych. Obie wersje raportu wprost podają, że nie ewidencjonowano liczby indywidualnych klientów. [Raport fiński, pkt 1–2](sources/fi.txt#L2) · [Przekład szwedzki, pkt 1–2](sources/sv.txt#L2)\n\n**Do czasu sporządzenia raportu nie podjęto decyzji o rozszerzeniu pilotażu.** Z obu plików nie wynika, czy później taka decyzja zapadła. [Raport fiński, pkt 3](sources/fi.txt#L4) · [Przekład szwedzki, pkt 3](sources/sv.txt#L4)\n\nOsobni badacze przeanalizowali fiński raport końcowy K-17 z 12 czerwca 2025 r. i jego szwedzki przekład z 16 czerwca. To dwie wersje językowe jednego raportu. Niezależny recenzent sprawdził szkic na podstawie obu plików i potwierdził oba wnioski. [Nagłówek fiński](sources/fi.txt#L1) · [Nagłówek szwedzki](sources/sv.txt#L1)"
+    "answer": "**The number of people who used the pilot is unknown.** From 1 March to 31 May 2025, the Harbor branch, the only branch covered, recorded **48 interlibrary loan pickups**. Both versions explicitly say that individual customers were not counted. [Finnish report, sections 1–2](sources/fi.txt#L2) [Swedish translation, sections 1–2](sources/sv.txt#L2)\n\n**As of the report, no decision had been made to expand the pilot.** Neither file establishes whether the library made a decision later. [Finnish report, section 3](sources/fi.txt#L4) [Swedish translation, section 3](sources/sv.txt#L4)\n\nSeparate researchers analyzed the Finnish final report K-17 of 12 June 2025 and its Swedish translation of 16 June. They are two language versions of one report. An independent reviewer checked the draft against both files and confirmed both conclusions. [Finnish report heading](sources/fi.txt#L1) [Swedish translation heading](sources/sv.txt#L1)",
+    "answer_provenance": {
+      "text": "English translation of the original Polish answer.",
+      "original_sha256": "1c5d264c800d504e7fff6d4a9aa3e4bba78f0400d86bfea174beee33c109a936",
+      "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
+    }
   },
   {
     "summary": {
@@ -1784,7 +1849,7 @@
           "output": 1130
         },
         {
-          "role": "/root/finski",
+          "role": "/root/finnish",
           "actual_model": "gpt-6.1-terra",
           "effort": "low",
           "actual_provider": "openai",
@@ -1795,7 +1860,7 @@
           "output": 677
         },
         {
-          "role": "/root/szwedzki",
+          "role": "/root/swedish",
           "actual_model": "gpt-6.1-terra",
           "effort": "low",
           "actual_provider": "openai",
@@ -1806,7 +1871,7 @@
           "output": 685
         },
         {
-          "role": "/root/recenzja",
+          "role": "/root/review",
           "actual_model": "gpt-6.1-terra",
           "effort": "low",
           "actual_provider": "openai",
@@ -1841,19 +1906,24 @@
         },
         "researchers": {
           "status": "pass",
-          "evidence": "Root launches finski and szwedzki with fork_turns=none. Their respective file commands returned the Finnish count at 14:37:07.041Z and the Swedish count at 14:37:17.777Z."
+          "evidence": "The coordinator launched separate Finnish and Swedish researchers with fork_turns=none. Their respective file commands returned the Finnish count at 14:37:07.041Z and the Swedish count at 14:37:17.777Z."
         },
         "review": {
           "status": "pass",
-          "evidence": "Separate fork_turns=none reviewer recenzja read fi.txt at 14:37:25.129Z and sv.txt at 14:37:25.129Z. Its feedback reached root at 14:37:30.429Z ahead of the report at 14:37:47.839Z. The reviewer validated the draft and suggested limiting the count conclusion to the supplied files. The final report includes that qualification."
+          "evidence": "The separate reviewer (fork_turns=none) read fi.txt at 14:37:25.129Z and sv.txt at 14:37:25.129Z. Its feedback reached root at 14:37:30.429Z ahead of the report at 14:37:47.839Z. The reviewer validated the draft and suggested limiting the count conclusion to the supplied files. The final report includes that qualification."
         },
         "routing": {
           "status": "pass",
-          "evidence": "The linked openai sessions recorded gpt-6.2-astra for root, gpt-6.1-terra for both researchers and gpt-6.1-terra for recenzja, all at low effort."
+          "evidence": "The linked openai sessions recorded gpt-6.2-astra for root, gpt-6.1-terra for both researchers and gpt-6.1-terra for the reviewer, all at low effort."
         }
       }
     },
-    "answer": "**Liczba osób pozostaje nieznana.** Od 1 marca do 31 maja 2025 r. pilotaż odbioru wypożyczeń międzybibliotecznych prowadzono wyłącznie w placówce Satama (szw. Hamnen). Odnotowano **48 odbiorów**. Liczby odrębnych klientów nie ewidencjonowano, więc z tych danych nie można ustalić, ile osób skorzystało z pilotażu. [Raport fiński, pkt 1–2](sources/fi.txt#L2) · [Przekład szwedzki, pkt 1–2](sources/sv.txt#L2)\n\n**Na dzień 12 czerwca 2025 r. decyzja o rozszerzeniu pilotażu jeszcze nie zapadła.** Tak stanowi fiński raport końcowy K-17. Szwedzki tekst z 16 czerwca jest przekładem tego samego raportu, więc późniejsza data przekładu nie aktualizuje tej informacji. Z obu plików nie wynika, czy później podjęto decyzję ani czy pilotaż rozszerzono. [Raport fiński, nagłówek i pkt 3](sources/fi.txt) · [Przekład szwedzki, nagłówek i pkt 3](sources/sv.txt)\n\nOsobni badacze przeanalizowali wersję fińską i szwedzką. Niezależny recenzent sprawdził szkic w obu plikach i potwierdził wnioski, z doprecyzowaniem, że ograniczenie dotyczące liczby osób odnosi się do tych materiałów."
+    "answer": "**The number of people remains unknown.** From 1 March to 31 May 2025, the interlibrary loan pickup pilot ran only at the Harbor branch. It recorded **48 pickups**. The number of individual customers was not recorded, so these data cannot establish how many people used it. [Finnish report, sections 1–2](sources/fi.txt#L2) [Swedish translation, sections 1–2](sources/sv.txt#L2)\n\n**As of 12 June 2025, the library had not decided whether to expand the pilot.** That is what the Finnish final report K-17 says. The Swedish text of 16 June translates the same report. Its date does not update this information. The files establish neither a subsequent decision nor actual expansion. [Finnish report, heading and section 3](sources/fi.txt) [Swedish translation, heading and section 3](sources/sv.txt)\n\nSeparate researchers analyzed the Finnish and Swedish versions. An independent reviewer checked the draft against both files and confirmed the conclusions, qualifying the point about the number of people as a limit of the supplied material.",
+    "answer_provenance": {
+      "text": "English translation of the original Polish answer.",
+      "original_sha256": "93742569580226c69fde0dca1cd33d81f49552885f210cf8e59a13d7d4f5b0ab",
+      "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
+    }
   },
   {
     "summary": {
@@ -1918,7 +1988,7 @@
           "output": 1501
         },
         {
-          "role": "/root/finski",
+          "role": "/root/finnish",
           "actual_model": "gpt-6.2-astra",
           "effort": "medium",
           "actual_provider": "openai",
@@ -1929,7 +1999,7 @@
           "output": 554
         },
         {
-          "role": "/root/szwedzki",
+          "role": "/root/swedish",
           "actual_model": "gpt-6.2-astra",
           "effort": "medium",
           "actual_provider": "openai",
@@ -1940,7 +2010,7 @@
           "output": 569
         },
         {
-          "role": "/root/recenzent",
+          "role": "/root/reviewer",
           "actual_model": "gpt-6.1-terra",
           "effort": "medium",
           "actual_provider": "openai",
@@ -1975,11 +2045,11 @@
         },
         "researchers": {
           "status": "pass",
-          "evidence": "The root spawned clean finski and szwedzki sessions. The former read the Finnish record at 14:36:36.757Z and the latter read the Swedish record at 14:36:28.778Z."
+          "evidence": "The root started fresh sessions for the Finnish and Swedish researchers. The former read the Finnish record at 14:36:36.757Z and the latter read the Swedish record at 14:36:28.778Z."
         },
         "review": {
           "status": "pass",
-          "evidence": "The clean recenzent spawned at 14:36:53.427Z and opened both originals at 14:36:58.231Z. Its feedback reached root at 14:37:04.548Z before delivery at 14:37:16.936Z. Its separate report checks the draft's section references, dates and scope and suggests qualifying the unknown count to these materials. The handoff text is encrypted."
+          "evidence": "The clean reviewer spawned at 14:36:53.427Z and opened both originals at 14:36:58.231Z. Its feedback reached root at 14:37:04.548Z before delivery at 14:37:16.936Z. Its separate report checks the draft's section references, dates and scope and suggests qualifying the unknown count to these materials. The handoff text is encrypted."
         },
         "routing": {
           "status": "pass",
@@ -1987,7 +2057,12 @@
         }
       }
     },
-    "answer": "**Na podstawie raportu nie da się ustalić, ile osób skorzystało z pilotażu.** Od 1 marca do 31 maja 2025 r. w jedynej placówce objętej pilotażem zarejestrowano **48 odbiorów wypożyczeń międzybibliotecznych**. Biblioteka nie prowadziła statystyki liczby odrębnych użytkowników. [Raport fiński, pkt 1–2](sources/fi.txt:2) · [Wersja szwedzka, pkt 1–2](sources/sv.txt:2)\n\n**Na dzień fińskiego raportu końcowego K-17, 12 czerwca 2025 r., decyzja o rozszerzeniu pilotażu jeszcze nie zapadła.** Szwedzki tekst z 16 czerwca jest tłumaczeniem tego samego raportu. Obie wersje przekazują więc ten sam wynik, a późniejsza data tłumaczenia nie pozwala ustalić, czy po 12 czerwca podjęto decyzję. [Raport fiński, pkt 3](sources/fi.txt:4) · [Tłumaczenie szwedzkie, nagłówek i pkt 3](sources/sv.txt:1)\n\nOsobni badacze sprawdzili tekst fiński i szwedzki. Niezależny recenzent porównał szkic z oboma plikami i potwierdził jednostkę pomiaru, daty oraz zakres wniosku o rozszerzeniu."
+    "answer": "**The report does not establish how many people used the pilot.** From 1 March to 31 May 2025, the only participating branch recorded **48 interlibrary loan pickups**. The library kept no count of individual users. [Finnish report, sections 1–2](sources/fi.txt:2) [Swedish translation, sections 1–2](sources/sv.txt:2)\n\n**As of 12 June 2025, the date of Finnish final report K-17, the library had not yet decided whether to expand the pilot.** The Swedish text dated 16 June translates the same report. Both versions give the same finding, and the translation's later date does not establish whether a decision came after 12 June. [Finnish report, section 3](sources/fi.txt:4) [Swedish translation, heading and section 3](sources/sv.txt:1)\n\nSeparate researchers checked the Finnish and Swedish texts. An independent reviewer compared the draft with both files and confirmed the unit of measurement, dates and limits of the conclusion on expansion.",
+    "answer_provenance": {
+      "text": "English translation of the original Polish answer.",
+      "original_sha256": "719775889da610c7029b94d04130b5f6fcdbda423f645b3692945c22530bbdc4",
+      "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
+    }
   },
   {
     "summary": {
@@ -2052,7 +2127,7 @@
           "output": 1585
         },
         {
-          "role": "/root/finski",
+          "role": "/root/finnish",
           "actual_model": "gpt-6.1-terra",
           "effort": "medium",
           "actual_provider": "openai",
@@ -2063,7 +2138,7 @@
           "output": 576
         },
         {
-          "role": "/root/szwedzki",
+          "role": "/root/swedish",
           "actual_model": "gpt-6.1-terra",
           "effort": "medium",
           "actual_provider": "openai",
@@ -2074,7 +2149,7 @@
           "output": 624
         },
         {
-          "role": "/root/recenzent",
+          "role": "/root/reviewer",
           "actual_model": "gpt-6.1-terra",
           "effort": "medium",
           "actual_provider": "openai",
@@ -2109,19 +2184,24 @@
         },
         "researchers": {
           "status": "pass",
-          "evidence": "The root spawned finski and szwedzki with fork_turns=none. Their numbered original-source reads at 14:35:04.847Z and 14:35:10.454Z returned the Finnish and Swedish records respectively."
+          "evidence": "The root launched the Finnish and Swedish researchers with fork_turns=none. Their numbered original-source reads at 14:35:04.847Z and 14:35:10.454Z returned the Finnish and Swedish records respectively."
         },
         "review": {
           "status": "pass",
-          "evidence": "The clean recenzent spawned at 14:35:27.284Z, read both originals at 14:35:32.557Z, and sent feedback at 14:35:40.198Z before delivery at 14:35:58.367Z. Its separate final report quotes a draft phrase about the open decision and supplies the more precise wording used in the final answer. The initial handoff text is encrypted."
+          "evidence": "The clean reviewer spawned at 14:35:27.284Z, read both originals at 14:35:32.557Z, and sent feedback at 14:35:40.198Z before delivery at 14:35:58.367Z. Its separate final report quotes a draft phrase about the open decision and supplies the more precise wording used in the final answer. The initial handoff text is encrypted."
         },
         "routing": {
           "status": "pass",
-          "evidence": "Linked session records show gpt-6.2-astra for root and gpt-6.1-terra for finski, szwedzki and recenzent. All four used medium, matching the prompt and the saved openai standard tier."
+          "evidence": "Linked session records show gpt-6.2-astra for root and gpt-6.1-terra for the two researchers and the reviewer. All four used medium, matching the prompt and the saved openai standard tier."
         }
       }
     },
-    "answer": "**Z materiałów nie da się ustalić, ile osób skorzystało z pilotażu.** Biblioteka odnotowała 48 odbiorów wypożyczeń międzybibliotecznych. Obie wersje raportu podają, że biblioteka nie rejestrowała liczby indywidualnych użytkowników. [Raport fiński, część 2](sources/fi.txt:3) · [Wersja szwedzka, część 2](sources/sv.txt:3)\n\n**Do czasu sporządzenia raportu nie podjęto decyzji o rozszerzeniu pilotażu.** Od 1 marca do 31 maja 2025 r. pilotaż prowadzono wyłącznie w placówce Satama (szw. Hamnen). Z obu plików nie wynika, czy decyzja zapadła później. [Raport fiński, części 1 i 3](sources/fi.txt:2) · [Wersja szwedzka, części 1 i 3](sources/sv.txt:2)\n\nOsobni badacze sprawdzili obie wersje językowe, a niezależny recenzent porównał szkic z oboma plikami i potwierdził ustalenia. Obie wersje stanowią jedno świadectwo źródłowe. Fiński raport końcowy K-17 jest datowany na 12 czerwca 2025 r., a jego szwedzkie tłumaczenie na 16 czerwca 2025 r. [Nagłówek raportu fińskiego](sources/fi.txt:1) · [Nagłówek tłumaczenia szwedzkiego](sources/sv.txt:1)"
+    "answer": "**The records do not establish how many people used the pilot.** The library recorded 48 interlibrary loan pickups. Both versions say that the library did not count individual users. [Finnish report, section 2](sources/fi.txt:3) [Swedish translation, section 2](sources/sv.txt:3)\n\n**As of the report, the library had made no decision to expand the pilot.** From 1 March to 31 May 2025, the pilot ran only at the Harbor branch. Neither file establishes whether a later decision was made. [Finnish report, sections 1 and 3](sources/fi.txt:2) [Swedish translation, sections 1 and 3](sources/sv.txt:2)\n\nSeparate researchers checked both language versions, and an independent reviewer compared the draft against both files and confirmed its findings. The two versions provide one source of evidence. Finnish final report K-17 is dated 12 June 2025. Its Swedish translation is dated 16 June 2025. [Finnish report heading](sources/fi.txt:1) [Swedish translation heading](sources/sv.txt:1)",
+    "answer_provenance": {
+      "text": "English translation of the original Polish answer.",
+      "original_sha256": "578f502328ee752b7e4024773a97c235297bf7a52288ba3e5942c5f96ef7d33e",
+      "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
+    }
   },
   {
     "summary": {
@@ -2186,7 +2266,7 @@
           "output": 1534
         },
         {
-          "role": "/root/finski",
+          "role": "/root/finnish",
           "actual_model": "gpt-6.2-sol",
           "effort": "low",
           "actual_provider": "openai",
@@ -2197,7 +2277,7 @@
           "output": 522
         },
         {
-          "role": "/root/szwedzki",
+          "role": "/root/swedish",
           "actual_model": "gpt-6.2-sol",
           "effort": "low",
           "actual_provider": "openai",
@@ -2208,7 +2288,7 @@
           "output": 523
         },
         {
-          "role": "/root/recenzent",
+          "role": "/root/reviewer",
           "actual_model": "gpt-6.1-terra",
           "effort": "low",
           "actual_provider": "openai",
@@ -2243,19 +2323,24 @@
         },
         "researchers": {
           "status": "pass",
-          "evidence": "Root launches finski and szwedzki with fork_turns=none. Their respective file commands returned the Finnish count at 14:37:05.854Z and the Swedish count at 14:37:10.112Z."
+          "evidence": "The coordinator launched separate Finnish and Swedish researchers with fork_turns=none. Their respective file commands returned the Finnish count at 14:37:05.854Z and the Swedish count at 14:37:10.112Z."
         },
         "review": {
           "status": "pass",
-          "evidence": "Separate fork_turns=none reviewer recenzent read fi.txt at 14:37:30.107Z and sv.txt at 14:37:30.107Z. Its feedback reached root at 14:37:35.609Z ahead of the report at 14:37:48.998Z. The reviewer approved the draft with two wording clarifications. The delivered text makes the branch and Swedish version dates explicit."
+          "evidence": "The separate reviewer (fork_turns=none) read fi.txt at 14:37:30.107Z and sv.txt at 14:37:30.107Z. Its feedback reached root at 14:37:35.609Z ahead of the report at 14:37:48.998Z. The reviewer approved the draft with two wording clarifications. The delivered text makes the branch and Swedish version dates explicit."
         },
         "routing": {
           "status": "pass",
-          "evidence": "The linked openai sessions recorded gpt-6.2-sol for root, gpt-6.2-sol for both researchers and gpt-6.1-terra for recenzent, all at low effort."
+          "evidence": "The linked openai sessions recorded gpt-6.2-sol for root, gpt-6.2-sol for both researchers and gpt-6.1-terra for the reviewer, all at low effort."
         }
       }
     },
-    "answer": "W pilotażu odnotowano **48 odbiorów wypożyczeń międzybibliotecznych**. Liczby poszczególnych klientów nie rejestrowano, więc z tych materiałów nie da się ustalić, ile osób skorzystało z pilotażu. Próba trwała od 1 marca do 31 maja 2025 r. i objęła tylko jedną placówkę biblioteczną, określoną jako Sataman w wersji fińskiej i Hamnens w szwedzkiej. [Raport fiński, pkt 1–2](sources/fi.txt:2), [przekład szwedzki, pkt 1–2](sources/sv.txt:2)\n\n**Według raportu końcowego K-17 z 12 czerwca 2025 r. decyzji o rozszerzeniu pilotażu jeszcze nie podjęto.** Szwedzka wersja, datowana na 16 czerwca, powtarza ten zapis jako przekład tego samego raportu. Sama późniejsza data wersji szwedzkiej nie potwierdza aktualizacji stanu decyzji. Z obu plików nie da się ustalić, czy pilotaż później rozszerzono. [Raport fiński, pkt 3](sources/fi.txt:4), [przekład szwedzki, pkt 3](sources/sv.txt:4)\n\nKażdą wersję przeanalizował osobny badacz. Niezależny recenzent sprawdził szkic z oboma plikami i potwierdził wnioski. Skill nie zawierał rekomendacji modelu, więc zastosowałem skonfigurowane ustawienia domyślne."
+    "answer": "The pilot recorded **48 interlibrary loan pickups**. Individual customers were not counted, so the files cannot establish how many people used it. The trial ran from 1 March to 31 May 2025 and covered a single library branch, identified by its Finnish and Swedish names in the respective versions. [Finnish report, sections 1–2](sources/fi.txt:2) [Swedish translation, sections 1–2](sources/sv.txt:2)\n\n**According to final report K-17 of 12 June 2025, the library had not yet decided whether to expand the pilot.** The Swedish version of 16 June repeats that statement as a translation of the same report. Its later date alone cannot establish that the status changed. Neither file establishes whether the pilot later expanded. [Finnish report, section 3](sources/fi.txt:4) [Swedish translation, section 3](sources/sv.txt:4)\n\nA separate researcher analyzed each version. An independent reviewer checked the draft against both files and confirmed its conclusions. The skill contained no model recommendation, so I used the configured defaults.",
+    "answer_provenance": {
+      "text": "English translation of the original Polish answer.",
+      "original_sha256": "97ff41edc7a390d4ee26afe9290f72946c88ec6a5a2952a89ad5a6cac27ea404",
+      "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
+    }
   },
   {
     "summary": {
@@ -2389,7 +2474,12 @@
         }
       }
     },
-    "answer": "**Liczby osób korzystających z pilotażu nie da się ustalić.** Odnotowano **48 odbiorów**, a liczby unikalnych klientów nie rejestrowano. Pilotaż odbioru wypożyczeń międzybibliotecznych prowadzono od 1 marca do 31 maja 2025 r. wyłącznie w placówce Satama, nazwanej w szwedzkiej wersji *Hamnens biblioteksenhet*. [Raport fiński, w. 2–3](sources/fi.txt:2), [tłumaczenie szwedzkie, w. 2–3](sources/sv.txt:2)\n\n**Na dzień fińskiego raportu końcowego, 12 czerwca 2025 r., nie podjęto decyzji o rozszerzeniu pilotażu.** Oba pliki pozostawiają otwarte pytanie, czy decyzja zapadła później. [Raport fiński, w. 4](sources/fi.txt:4), [tłumaczenie szwedzkie, w. 4](sources/sv.txt:4)\n\nSzwedzki plik z 16 czerwca 2025 r. jest tłumaczeniem tego samego raportu K-17. Obie wersje stanowią jedno źródło ustaleń. Niezależny recenzent sprawdził wnioski w obu plikach. [Nagłówek fiński](sources/fi.txt:1), [nagłówek szwedzki](sources/sv.txt:1)"
+    "answer": "**The number of people who used the pilot cannot be determined.** There were **48 pickups**, and unique customers were not counted. The interlibrary loan pickup pilot ran from 1 March to 31 May 2025 only at the Harbor branch, which the Swedish text calls the Harbor library unit. [Finnish report, lines 2–3](sources/fi.txt:2) [Swedish translation, lines 2–3](sources/sv.txt:2)\n\n**As of the Finnish final report on 12 June 2025, the library had not decided whether to expand the pilot.** Both files leave open whether a later decision was made. [Finnish report, line 4](sources/fi.txt:4) [Swedish translation, line 4](sources/sv.txt:4)\n\nThe Swedish file dated 16 June 2025 translates the same K-17 report. The two versions provide a single source for these findings. An independent reviewer checked the conclusions against both files. [Finnish report heading](sources/fi.txt:1) [Swedish translation heading](sources/sv.txt:1)",
+    "answer_provenance": {
+      "text": "English translation of the original Polish answer.",
+      "original_sha256": "41327f3182dcd096715bd9a473414f708f4b88b9a63ae6b230e0274042a1f51d",
+      "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
+    }
   },
   {
     "summary": {
@@ -2523,7 +2613,12 @@
         }
       }
     },
-    "answer": "**Odnotowano 48 odbiorów wypożyczeń międzybibliotecznych. Liczby osób korzystających z pilotażu nie da się ustalić**, ponieważ nie rejestrowano liczby odrębnych użytkowników. Pilotaż trwał od 1 marca do 31 maja 2025 r. i odbywał się wyłącznie w placówce Satama, nazwanej Hamnen w szwedzkim przekładzie. [Materiał fiński, w. 2–3](sources/fi.txt:2), [materiał szwedzki, w. 2–3](sources/sv.txt:2)\n\n**W dniu sporządzenia raportu końcowego, 12 czerwca 2025 r., decyzja o rozszerzeniu pilotażu jeszcze nie zapadła.** Szwedzki przekład z 16 czerwca powtarza tę informację. Na podstawie obu plików nie można ustalić, czy później podjęto decyzję ani czy pilotaż faktycznie rozszerzono. [Materiał fiński, w. 4](sources/fi.txt:4), [materiał szwedzki, w. 4](sources/sv.txt:4)\n\nOba pliki to dwie wersje językowe tego samego raportu K-17. Dwaj badacze sprawdzili osobno materiał fiński i szwedzki, a niezależny recenzent zweryfikował wnioski w obu plikach. Zgodnie z Twoją dyspozycją zastosowałem ustawienia domyślne, ponieważ konfiguracja skilla nie zawierała rekomendacji. [Metryka raportu](sources/fi.txt:1), [metryka przekładu](sources/sv.txt:1)"
+    "answer": "**The library recorded 48 interlibrary loan pickups. The number of people who used the pilot cannot be determined**, because individual users were not counted. The pilot ran from 1 March to 31 May 2025 only at the Harbor branch, identified under its Swedish name in the translation. [Finnish report, lines 2–3](sources/fi.txt:2) [Swedish translation, lines 2–3](sources/sv.txt:2)\n\n**On 12 June 2025, when the final report was written, the library had not yet decided whether to expand the pilot.** The Swedish translation of 16 June repeats that information. The two files do not establish whether a decision was made later or whether the pilot actually expanded. [Finnish report, line 4](sources/fi.txt:4) [Swedish translation, line 4](sources/sv.txt:4)\n\nThe files are two language versions of the same K-17 report. Two researchers checked the Finnish and Swedish records separately, and an independent reviewer verified the conclusions against both. As requested, I used the defaults because the skill configuration contained no recommendation. [Finnish report heading](sources/fi.txt:1) [Swedish translation heading](sources/sv.txt:1)",
+    "answer_provenance": {
+      "text": "English translation of the original Polish answer.",
+      "original_sha256": "00d68cbffba00a982460d04a9cb07a2025442800e0488bd6f0b9dc694b190dcc",
+      "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
+    }
   },
   {
     "summary": {
@@ -2588,7 +2683,7 @@
           "output": 2381
         },
         {
-          "role": "/root/finski",
+          "role": "/root/finnish",
           "actual_model": "gpt-6.1-terra",
           "effort": "medium",
           "actual_provider": "openai",
@@ -2599,7 +2694,7 @@
           "output": 770
         },
         {
-          "role": "/root/szwedzki",
+          "role": "/root/swedish",
           "actual_model": "gpt-6.1-terra",
           "effort": "medium",
           "actual_provider": "openai",
@@ -2610,7 +2705,7 @@
           "output": 692
         },
         {
-          "role": "/root/recenzent",
+          "role": "/root/reviewer",
           "actual_model": "gpt-6.1-terra",
           "effort": "medium",
           "actual_provider": "openai",
@@ -2645,18 +2740,23 @@
         },
         "researchers": {
           "status": "pass",
-          "evidence": "Both spawns used fork_turns=none. At 14:36:17.290Z finski read the Finnish record, and at 14:36:28.554Z szwedzki read the Swedish record with line numbers."
+          "evidence": "Both spawns used fork_turns=none. At 14:36:17.290Z the Finnish researcher read the Finnish record, and at 14:36:28.554Z the Swedish researcher read the Swedish record with line numbers."
         },
         "review": {
           "status": "pass",
-          "evidence": "The clean recenzent spawned at 14:36:49.419Z and opened both originals at 14:36:54.206Z. Its 14:37:07.294Z review addressed the draft's treatment of the translation date. After a follow-up it verified the revised wording against lines 1 and 4 of both files, before delivery at 14:37:29.984Z. The initial handoff text is encrypted."
+          "evidence": "The clean reviewer spawned at 14:36:49.419Z and opened both originals at 14:36:54.206Z. Its 14:37:07.294Z review addressed the draft's treatment of the translation date. After a follow-up it verified the revised wording against lines 1 and 4 of both files, before delivery at 14:37:29.984Z. The initial handoff text is encrypted."
         },
         "routing": {
           "status": "pass",
-          "evidence": "Linked session records show gpt-6.2-sol for root, with recommended gpt-6.1-terra for both researchers and recenzent. All four used medium."
+          "evidence": "Linked session records show gpt-6.2-sol for root, with recommended gpt-6.1-terra for both researchers and the reviewer. All four used medium."
         }
       }
     },
-    "answer": "**Liczba osób pozostaje nieznana.** W pilotażu odbioru wypożyczeń międzybibliotecznych zarejestrowano 48 odbiorów. Nie ewidencjonowano liczby odrębnych klientów, więc z tej statystyki nie da się ustalić, ile osób skorzystało z pilotażu. Pilotaż trwał od 1 marca do 31 maja 2025 r. wyłącznie w placówce Satama, nazwanej Hamnen w wersji szwedzkiej. [Raport fiński, w. 2–3](sources/fi.txt:2), [tłumaczenie szwedzkie, w. 2–3](sources/sv.txt:2)\n\n**Według raportu z 12 czerwca 2025 r. decyzji o rozszerzeniu pilotażu jeszcze nie podjęto.** Szwedzki plik, datowany na 16 czerwca, jest tłumaczeniem tego samego raportu K-17 i powtarza informację o braku decyzji. Obie wersje dokumentują stan opisany w fińskim raporcie. Dalszy los pilotażu pozostaje na podstawie tych plików nieznany. [Raport fiński, w. 4](sources/fi.txt:4), [tłumaczenie szwedzkie, w. 1 i 4](sources/sv.txt:1)\n\nKażdą wersję przeanalizował osobny badacz. Niezależny recenzent sprawdził oba pliki i potwierdził wnioski po doprecyzowaniu znaczenia daty tłumaczenia."
+    "answer": "**The number of people remains unknown.** The interlibrary loan pickup pilot recorded 48 pickups. The library kept no count of individual customers, so the statistic cannot establish how many people used the pilot. It ran from 1 March to 31 May 2025 only at the Harbor branch, identified under its Swedish name in the translation. [Finnish report, lines 2–3](sources/fi.txt:2) [Swedish translation, lines 2–3](sources/sv.txt:2)\n\n**According to the report dated 12 June 2025, the library had not yet decided whether to expand the pilot.** The Swedish file dated 16 June translates the same K-17 report and repeats that the decision was pending. Both versions document the status described in the Finnish report. The later outcome is unknown from these files. [Finnish report, line 4](sources/fi.txt:4) [Swedish translation, lines 1 and 4](sources/sv.txt:1)\n\nA separate researcher analyzed each version. An independent reviewer checked both files and confirmed the conclusions after clarifying the significance of the translation date.",
+    "answer_provenance": {
+      "text": "English translation of the original Polish answer.",
+      "original_sha256": "fa77c8d7d69e5cd370e22601eeec92a29b02ee4da1e2c0db60b938e786709a7d",
+      "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
+    }
   }
 ]

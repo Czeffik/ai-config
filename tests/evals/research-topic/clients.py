@@ -12,14 +12,14 @@ def client_command(args, run):
                    "--tools", read_tools, "--allowedTools", read_tools,
                    "--permission-mode", "dontAsk", "--strict-mcp-config",
                    "--disallowedTools", "mcp__*"]
-        if args.effort:
+        if args.effort and args.effort != "default":
             command.extend(["--effort", args.effort])
         return command
 
     command = ["codex", "exec", "--sandbox", "read-only", "--json",
                "--model", args.model, "--cd", str(run / "project"), "-o", str(run / "answer.txt"),
                "-c", f"model_provider={json.dumps(args.provider)}"]
-    if args.effort:
+    if args.effort and args.effort != "default":
         command.extend(["-c", f"model_reasoning_effort={json.dumps(args.effort)}"])
     return command + ["-"]
 

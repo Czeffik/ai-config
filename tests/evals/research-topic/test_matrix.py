@@ -15,6 +15,52 @@ REPO = SUITE.parents[2]
 
 
 class MatrixTest(unittest.TestCase):
+    def test_report_defaults_to_free_offline_output_and_keeps_unknown_costs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            # Given a completed snapshot with an unpriced client error.
+            results = Path(temp)
+            directory = results / "2026-11-29"
+            directory.mkdir()
+            sample = {"case": "routing", "provider": "test", "requested_model": "coordinator",
+                      "requested_effort": "low", "effective_root_model": None, "effective_root_effort": None,
+                      "recommendation": "present", "execution": "client_error", "task_status": "unverified",
+                      "seconds": 1.5, "cost_usd": None, "price_basis": None}
+            details = directory / "details.json"
+            details.write_text(json.dumps([{"summary": sample}]))
+            cli = [sys.executable, str(SUITE / "matrix.py")]
+            # When the CLI reads the latest snapshot without live flags.
+            offline = subprocess.run(cli + ["--results-dir", temp], capture_output=True, text=True)
+            # Then missing costs are explicit and the recorded status is preserved.
+            self.assertEqual(0, offline.returncode, offline.stderr)
+            self.assertIn("| unverified | 1 | 0 | — | 1.5 |", offline.stdout)
+            self.assertIn("Client errors total 1", offline.stdout)
+            self.assertNotIn("0.00", offline.stdout)
+            self.assertIn("| — | — |", offline.stdout)
+            explicit = subprocess.run(cli + ["--report", str(details)], capture_output=True, text=True)
+            self.assertEqual(offline.stdout, explicit.stdout)
+            # When a fully priced batch includes one verified pass and one unverified attempt.
+            details.write_text(json.dumps([{"summary": dict(sample, cost_usd="2.55")},
+                                           {"summary": dict(sample, cost_usd="1.10", task_status="pass",
+                                                            execution="completed")}]))
+            priced = subprocess.run(cli + ["--report", str(details)], capture_output=True, text=True)
+            self.assertEqual(0, priced.returncode, priced.stderr)
+            # Then the cost per pass includes both attempts.
+            self.assertIn("| 3.65 | 3.65000000 |", priced.stdout)
+            for incomplete in (["--live"], ["--model", "coordinator"]):
+                guarded = subprocess.run(cli + incomplete, capture_output=True, text=True)
+                self.assertEqual(2, guarded.returncode)
+            self.assertEqual([details], list(directory.iterdir()))
+
+    def test_latest_report_orders_snapshots_written_in_the_same_second(self):
+        import matrix
+        # Given archived snapshots from before and after subsecond precision was introduced.
+        base = Path("/suite/results")
+        names = ["2026-11-29T100000Z-999999-first", "2026-11-29T100001Z-aaaa",
+                 "2026-11-29T100001Z-100001-zzzz", "2026-11-29T100001Z-100002-aaaa"]
+        paths = [base / name / "details.json" for name in names]
+        # When locating the latest snapshot, then chronology wins over a random directory suffix.
+        self.assertEqual(paths, sorted(reversed(paths), key=matrix.snapshot_order))
+
     def test_paired_trials_and_offline_regrading(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -48,7 +94,7 @@ print(json.dumps({"type": "result", "subtype": "error" if failed else "success",
             results = root / "archive"
             command = [sys.executable, str(SUITE / "matrix.py"), "--results-dir", str(results)]
             # When two models run both conditions at each effort.
-            run = subprocess.run(command + ["--provider", "anthropic", "--models-config", str(settings),
+            run = subprocess.run(command + ["--live", "--provider", "anthropic", "--models-config", str(settings),
                                             "--model", "model-a", "--model", "model-b",
                                             "--effort", "low", "--effort", "high"], env=environment,
                                  capture_output=True, text=True)
@@ -57,6 +103,11 @@ print(json.dumps({"type": "result", "subtype": "error" if failed else "success",
             snapshot, = results.iterdir()
             details = json.loads((snapshot / "details.json").read_text())
             self.assertEqual(8, len(details))
+            markdown = subprocess.run([sys.executable, str(SUITE / "matrix.py"), "--report", str(snapshot / "details.json")],
+                                      capture_output=True, text=True, env=environment)
+            self.assertEqual(0, markdown.returncode, markdown.stderr)
+            self.assertEqual(markdown.stdout, (snapshot / "summary.md").read_text())
+            self.assertIn("Client errors total 2", markdown.stdout)
             with (snapshot / "summary.csv").open() as stream:
                 summary = list(csv.DictReader(stream))
             for row, detail in zip(summary, details):
@@ -106,7 +157,7 @@ print(json.dumps({"type": "result", "subtype": "error" if failed else "success",
             settings.write_text(json.dumps(config))
             env = dict(os.environ, TMPDIR=temp, PYTHONDONTWRITEBYTECODE="1")
             # When its paired comparison is requested.
-            result = subprocess.run([sys.executable, str(SUITE / "matrix.py"), "--provider", "anthropic",
+            result = subprocess.run([sys.executable, str(SUITE / "matrix.py"), "--live", "--model", "worker", "--provider", "anthropic",
                                      "--models-config", str(settings),
                                      "--results-dir", temp], capture_output=True, text=True, env=env)
             # Then the preflight exits before creating any run.

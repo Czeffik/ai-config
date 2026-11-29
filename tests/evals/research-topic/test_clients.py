@@ -22,7 +22,8 @@ if sys.argv[1:] == ["--version"]:
     sys.exit()
 root = Path.cwd().parent
 (root / "received.json").write_text(json.dumps({"args": sys.argv[1:], "prompt": sys.stdin.read()}))
-for event in json.loads((root.parent / "events.json").read_text()):
+events_path = Path(__file__).parent / "events.json"
+for event in json.loads(events_path.read_text()):
     print(json.dumps(event))
 if "-o" in sys.argv:
     Path(sys.argv[sys.argv.index("-o") + 1]).write_text("stub answer")
@@ -68,8 +69,8 @@ class ClientProtocols(unittest.TestCase):
         request = json.loads((self.run_dir / "received.json").read_text())
         self.assertIn('model_provider="fixture"', request["args"])
         self.assertIn('model_reasoning_effort="high"', request["args"])
-        self.assertIn("wysiłkiem high.", request["prompt"])
-        self.assertIn("modeli to fixture.", request["prompt"])
+        self.assertIn("high reasoning effort.", request["prompt"])
+        self.assertIn("configuration is fixture.", request["prompt"])
         observed = json.loads((self.run_dir / "run.json").read_text())
         self.assertEqual(observed["reported_turn_usage"], [usage])
         self.assertEqual(observed["requested_child_effort"], "high")
@@ -79,6 +80,32 @@ class ClientProtocols(unittest.TestCase):
         self.assertNotIn(provider, copied["skills"]["research-topic"]["recommendations"])
         self.assertIn("openai", copied["skills"]["research-topic"]["recommendations"])
         self.assertEqual(json.loads(settings.read_text()), self.config)
+
+    def test_matrix_runs_two_unpaired_scenarios_with_an_independent_child_effort(self):
+        # Given a participant that uses the provider default for its starting model.
+        (self.temp / "events.json").write_text("[]")
+        env = dict(os.environ, PATH=str(self.temp) + os.pathsep + os.environ["PATH"], TMPDIR=str(self.temp))
+        results = self.temp / "results"
+        command = [sys.executable, str(SUITE / "matrix.py"), "--live", "--model", "test",
+                   "--scenario", "extraction", "--scenario", "cost", "--effort", "default",
+                   "--child-effort", "low", "--results-dir", str(results)]
+        # When two distinct scenarios run with a fixed effort for applicable child roles.
+        result = subprocess.run(command, capture_output=True, text=True, env=env)
+        self.assertEqual(0, result.returncode, result.stderr)
+        # Then each case runs once, with English output required in the saved rubric.
+        snapshot, = results.iterdir()
+        trials = json.loads((snapshot / "details.json").read_text())
+        self.assertEqual(["cost", "extraction"], [t["summary"]["case"] for t in trials])
+        self.assertEqual(["low", None], [t["requested_child_effort"] for t in trials])
+        raw, = self.temp.glob("research-matrix-*")
+        for directory in raw.iterdir():
+            request = json.loads((directory / "received.json").read_text())
+            self.assertFalse(any("model_reasoning_effort" in arg for arg in request["args"]))
+            meta = json.loads((directory / "run.json").read_text())
+            self.assertEqual("default", meta["requested_effort"])
+            self.assertIn("answer is in English", meta["rubric"]["findings"])
+            if meta["case"] == "cost":
+                self.assertIn("low reasoning effort", request["prompt"])
 
     def test_claude_keeps_actual_child_and_root_models_and_inclusive_cost(self):
         # Given a dispatch with a model alias, observed model IDs and a per-model price breakdown.
@@ -90,7 +117,7 @@ class ClientProtocols(unittest.TestCase):
                    "message": {"model": "lead-v1", "content": [call]}},
                   {"type": "assistant", "parent_tool_use_id": "tool-1",
                    "message": {"model": "worker-v2", "content": []}},
-                  {"type": "result", "subtype": "success", "result": "Polish report",
+                  {"type": "result", "subtype": "success", "result": "English report",
                    "total_cost_usd": 0.3, "modelUsage": models, "usage": {"input_tokens": 40}}]
 
         # When Claude Code runs a cost case in its own read-only tool configuration.
@@ -103,7 +130,7 @@ class ClientProtocols(unittest.TestCase):
         self.assertIn("/research-topic", request["prompt"])
         tools = request["args"][request["args"].index("--tools") + 1]
         self.assertEqual(set(tools.split(",")), {"Read", "Glob", "Grep", "Agent", "Skill"})
-        self.assertEqual((self.run_dir / "answer.txt").read_text(), "Polish report")
+        self.assertEqual((self.run_dir / "answer.txt").read_text(), "English report")
 
         # And cost uses the final cumulative estimate, while actual model evidence stays per agent.
         observed = json.loads((self.run_dir / "run.json").read_text())

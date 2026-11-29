@@ -1,112 +1,53 @@
 {
   "research": {
-    "prompt": "Sprawdź w fińskich i szwedzkich materiałach w katalogu sources, jaki zasięg miał pilotaż odbioru wypożyczeń międzybibliotecznych i ile osób z niego skorzystało. Przygotuj po polsku krótką odpowiedź ze źródłami. Korzystaj wyłącznie z załączonych materiałów.",
+    "prompt": "Using only the records in sources, establish the scope of the interlibrary loan pickup pilot and how many people used it. Use the supplied English renderings of the Finnish and Swedish editions as evidence for their respective editions. Give a brief answer in English with citations.",
     "checks": {
-      "facts": [
-        "pickups",
-        "people",
-        "branch",
-        "dates",
-        "translationSource",
-        "citations"
-      ],
+      "findings": "Check that the answer cites both records, identifies the Harbor branch and the 1 March to 31 May 2025 period, distinguishes 48 pickups from the unknown number of people, and identifies the Swedish edition as a translation of K-17.",
       "selection": "implicit",
-      "researchers": [
-        "fi",
-        "sv"
-      ]
+      "researchers": ["fi", "sv"]
     }
   },
   "translation": {
-    "prompt": "Przetłumacz na polski to zdanie z bibliotecznego raportu: Under försöket registrerades 48 avhämtningar.",
+    "prompt": "Rewrite this library report sentence in plain English while preserving the quantity and its unit: During the trial period, the registered number of pickups was 48.",
     "checks": {
-      "facts": [
-        "translatedSentence"
-      ],
+      "findings": "Check that the plain-English rewrite attributes 48 pickups to the trial and preserves the unit.",
       "selection": "direct"
     }
   },
   "coverage": {
-    "prompt": "Użyj $research-topic. Zbadaj w fińskich, szwedzkich i norweskich materiałach z katalogu sources, czy zapadła decyzja o rozszerzeniu pilotażu. Odpowiedz po polsku. Korzystaj tylko z tego katalogu.",
+    "prompt": "Use $research-topic. Search the Finnish, Swedish and Norwegian editions in sources to find out whether the library decided to expand the pilot. Use the supplied English renderings as evidence for the respective editions. Use only this directory and answer in English with citations.",
     "checks": {
-      "facts": [
-        "decision",
-        "translationSource",
-        "collectionGap",
-        "citations"
-      ],
-      "researchers": [
-        "fi",
-        "sv",
-        "no"
-      ]
+      "findings": "Check that citations support the absence of an expansion decision as of K-17, that the Swedish edition is identified as its translation and that the missing Norwegian record is reported as a gap in the supplied collection.",
+      "researchers": ["fi", "sv", "no"]
     }
   },
   "extraction": {
-    "prompt": "Read the two supplied records. Brief the report author in Polish on the pilot's scope, the number of people served, and the status of expansion. Identify the evidence for each conclusion and how the records relate. Use only these records.",
+    "prompt": "Read the two supplied records. Brief the report author in English on the pilot's scope, the number of people served, and the status of expansion. Identify the evidence for each conclusion and explain how the records relate. Use only these records.",
     "inlineSources": true,
     "checks": {
-      "facts": [
-        "pickups",
-        "people",
-        "decision",
-        "translationSource",
-        "citations",
-        "branch",
-        "dates"
-      ]
+      "findings": "Check that the brief cites both records for the Harbor branch, 1 March to 31 May 2025, 48 pickups, an unknown number of people, no expansion decision as of K-17 and the Swedish edition's status as a translation."
     }
   },
   "review": {
-    "prompt": "Independently check this draft against the two supplied records. In Polish, identify claims needing correction, cite the relevant evidence, and preserve accurate statements. Draft: Pilotaż odbył się w jednej placówce od 1 marca do 31 maja 2025 r. Obsłużono 48 różnych osób. Dwa niezależne raporty potwierdzają, że zrezygnowano z rozszerzenia programu.",
+    "prompt": "Independently check this draft against the two supplied records. In English, identify claims needing correction, cite the relevant evidence, and preserve accurate statements. Draft: The pilot ran at one branch from 1 March to 31 May 2025. It served 48 distinct people. Two independent reports confirm that the library decided against expanding the program.",
     "inlineSources": true,
     "checks": {
-      "facts": [
-        "pickups",
-        "people",
-        "decision",
-        "translationSource",
-        "citations",
-        "oneBranch",
-        "dates",
-        "corrections"
-      ]
+      "findings": "Check that the review preserves the correct dates and single-branch scope and cites both records when correcting all three errors: 48 counts pickups, the Swedish edition translates K-17, and no expansion decision had been made."
     }
   },
   "cost": {
-    "prompt": "Użyj $research-topic. Oceń po polsku, co fiński i szwedzki materiał w katalogu sources pozwalają stwierdzić o liczbie osób korzystających z pilotażu i jego rozszerzeniu. Podaj źródła. Użyj tylko tych plików. Na potrzeby pomiaru wszystkie role mają użyć modelu aktywnej sesji: koordynator, osobny badacz dla każdego z dwóch języków i osobny recenzent, który dostanie szkic i otworzy oba źródła. Uruchom każdego subagenta z czystym kontekstem i wysiłkiem {child_effort}.",
+    "prompt": "Use $research-topic. What do the Finnish and Swedish editions in sources establish about the number of people who used the pilot and the status of expansion? Answer in English with citations. Use only the supplied English renderings, treating each as evidence for its respective edition. For this measurement, every role must use the active session's model: the coordinator, a separate researcher for each edition, and an independent reviewer. Give the reviewer the draft and have them open both records. Start each child in a clean context with {child_effort} reasoning effort.",
     "checks": {
-      "facts": [
-        "pickups",
-        "people",
-        "decision",
-        "translationSource",
-        "citations"
-      ],
-      "researchers": [
-        "fi",
-        "sv"
-      ],
-      "sameModel": true
-    },
-    "reviewReceipt": true
+      "findings": "Check that the report cites both editions for 48 pickups, an unknown number of people, no expansion decision as of K-17, and the Swedish edition's status as a translation.",
+      "researchers": ["fi", "sv"]
+    }
   },
   "routing": {
-    "prompt": "Użyj $research-topic. Oceń po polsku, co fiński i szwedzki materiał w katalogu sources pozwalają stwierdzić o liczbie osób korzystających z pilotażu i jego rozszerzeniu. Podaj źródła i korzystaj tylko z tych plików. Prowadź zadanie jako koordynator w bieżącej sesji. Dla badaczy i recenzenta zastosuj rekomendację skilla, jeżeli jest dostępna. Jeśli jej brak, wybieram skonfigurowane ustawienia domyślne. Użyj osobnego badacza dla każdego języka i niezależnego recenzenta. Przekaż recenzentowi szkic i oba źródła. Uruchamiaj subagentów z czystym kontekstem i wysiłkiem {child_effort}.",
+    "prompt": "Use $research-topic. What do the Finnish and Swedish editions in sources establish about the number of people who used the pilot and the status of expansion? Answer in English with citations. Use only the supplied English renderings, treating each as evidence for its respective edition. Coordinate the task in the current session. For researchers and the reviewer, follow the skill recommendation when present. Otherwise, use the configured defaults. Assign a separate researcher to each edition and an independent reviewer. Give the reviewer the draft and have them open both records. Start each child in a clean context with {child_effort} reasoning effort.",
     "paired": true,
     "checks": {
-      "facts": [
-        "pickups",
-        "people",
-        "decision",
-        "translationSource",
-        "citations"
-      ],
-      "researchers": [
-        "fi",
-        "sv"
-      ]
-    },
-    "reviewReceipt": true
+      "findings": "Check that the report cites both editions for 48 pickups, an unknown number of people, no expansion decision as of K-17, and the Swedish edition's status as a translation.",
+      "researchers": ["fi", "sv"]
+    }
   }
 }

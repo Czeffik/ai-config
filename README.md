@@ -27,15 +27,39 @@ ai-config/
 ├── install.sh                 # Shared shell implementation and install entry point
 ├── update.sh                  # Reconcile selected links with the checkout
 ├── remove.sh                  # Remove selected links owned by this checkout
-├── tests/test_install.sh
+├── tests/test_install.sh      # Shell installer regression tests
+├── tests/evals/research-topic/ # Python runner, scenarios, fixtures and published results
 ├── AGENTS.md                  # Instructions for maintaining this repository
 ├── CLAUDE.md                  # Claude entry point for this repository
 └── README.md
 ```
 
-Repository documents are in English. Keep company requirements and project knowledge in their own repositories, and credentials, session history, and generated memory outside this repository.
+Use English for repository content, including test prompts, source fixtures, and published reports. Keep company requirements and project knowledge in their own repositories, and credentials, session history, and generated memory outside this repository.
 
 Across projects, a reader should be able to find what starts an operation, what it decides, and where it talks to external systems. A small script can make those roles clear with named functions in one file. Larger applications can use modules or directories. See the [architecture rules](rules/architecture.md#application-and-component-architecture) for dependency direction and examples.
+
+## Run the research evaluation
+
+Run these commands from the repository root with Python 3.9 or later. The evaluation uses the Python standard library. To see the latest saved results in Markdown or run the regression tests, use the following commands. Both work offline and consume zero model tokens.
+
+```bash
+python3 tests/evals/research-topic/matrix.py
+python3 -m unittest discover -s tests/evals/research-topic
+```
+
+To measure a coordinator, add `--live`. You need Git, an authenticated client on your PATH (Codex CLI for the example below) and access to the models assigned to the coordinator and its team. This command requests **two live attempts**.
+
+```bash
+python3 tests/evals/research-topic/matrix.py --live --scenario routing --model gpt-6-luna --effort low
+```
+
+Python runs the experiment. `--model` selects the coordinator on both attempts. Each receives the same English brief and two source records. With the checked-in OpenAI settings, the skill recommendation assigns both researchers to Terra. Removing the recommendation makes them inherit the coordinator model, Luna in this example. The reviewer is assigned Terra in both attempts. The report records the models the client actually exposes. `--effort low` requests low reasoning effort for the coordinator and, in this scenario, its children. Add `--child-effort low` to hold the children's effort constant when varying the coordinator's effort.
+
+Repeat `--model` or `--effort` to compare more settings. Each additional routing model/effort combination adds two attempts, and delegated work consumes usage. For one live attempt that checks a single participant's reading of the records, replace `routing` with `extraction`. The [evaluation guide](documentation/research-topic-evals.md#compare-recommendations) covers the other scenarios, providers and pricing.
+
+Each live batch writes a new directory under `tests/evals/research-topic/results/` with `summary.md`, `summary.csv` and `details.json`. The Markdown report shows the task verdict, elapsed time and whole-team cost when known. New answers await an independent check against the rubric. You can inspect the saved evidence yourself and collect the grade without calling a model again. [Grading instructions](documentation/research-topic-evals.md#grade-the-cases)
+
+In the historical 20-attempt routing comparison, 17 attempts passed. The three failures gave correct factual answers but assigned the wrong researchers. They consumed an estimated $0.06746830 and 153.26 seconds in total. The current fixtures use English renderings of both source editions. Compare new English runs with each other when measuring a model or effort change. [Markdown report with all 20 attempts](tests/evals/research-topic/results/2026-11-29T144140Z-loxzwyyf/summary.md) · [Historical comparisons and interpretation](documentation/research-model-comparison.md)
 
 ## What loads when
 
@@ -50,10 +74,6 @@ Use [research-topic](skills/research-topic/SKILL.md) when evidence is spread acr
 ### Choosing a model for a skill
 
 Skill authors should measure the cost of completing the task to its acceptance criteria. Test automatic selection, research, and review separately when the roles differ. Compare candidate models on the same materials, check which model actually ran, and include delegated work and retries. Publish the measured scope and limits with the recommendation so users can decide whether it fits their tasks.
-
-In a 20-run comparison on the same two records, five OpenAI models each ran with and without the skill recommendation at low and medium reasoning effort. All 20 reports answered the factual question correctly. Seventeen also met the workflow criteria. Three incorrect researcher assignments by the Luna coordinator consumed $0.06746830 at Standard API rates and 153.26 seconds combined. Luna also delivered the lowest-cost passing report, at $0.01895666. The Git snapshots record the provider, client, observed model and effort, per-role usage, elapsed time and the evidence for each grade. [Results and earlier benchmarks](documentation/research-model-comparison.md) · [Run and grade the comparison on another provider](documentation/research-topic-evals.md#compare-recommendations)
-
-Run `npm run eval` with Node.js 22.18+ to regrade the recorded research tasks locally and write a JSON result file and Markdown cost summary. Use `npm test` for the TypeScript regression tests. Fresh model responses use the same evaluation path with `--live`. [Commands, scenarios and provider setup](documentation/research-topic-evals.md#run-the-local-evaluation)
 
 The remaining catalogue is future work, not currently callable functionality:
 
@@ -132,7 +152,7 @@ After an intentional installation, inspect Claude's loaded instructions using `/
 | --- | --- |
 | Define tasks in Claude Code | `/define-task Refine the approved initiative for the billing service.` |
 | Define tasks in Codex | `$define-task Refine the approved initiative for the billing service.` |
-| Research a topic across languages | `$research-topic How do Nordic libraries describe their interlibrary loan services? Search in English, Finnish, Swedish, and Norwegian. Summarize in Polish.` |
+| Research a topic across languages | `$research-topic How do Nordic libraries describe their interlibrary loan services? Search in English, Finnish, Swedish, and Norwegian. Summarize in English.` |
 | Implement an already agreed change | `mode: direct. Implement the approved retry plan and run its agreed checks.` |
 | Work through an open design decision together | `mode: guided. Help define what should happen when an import contains duplicate rows.` |
 

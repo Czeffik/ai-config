@@ -1,5 +1,7 @@
 # Model recommendations and research cost
 
+Both experiments used the original Polish prompts and Finnish and Swedish source texts. The current English fixtures exercise a different language task. The historical grades, costs and timings below describe the original runs. The archived JSON and CSV use English display names for roles. Each translated answer records the SHA-256 of the original answer text and its Git revision in `answer_provenance`. The [Markdown report](../tests/evals/research-topic/results/2026-11-29T144140Z-loxzwyyf/summary.md) lists all 20 attempts in the low- and medium-effort experiment.
+
 ## Low and medium reasoning, 2026-11-29
 
 Five OpenAI models each coordinated the supplied two-language library task at `low` and `medium`, with and without the skill’s model recommendation. **All 20 reports answered the question correctly. Seventeen runs also met every workflow requirement.** The independent reviewers opened both records in every run. The three failures were assignments of the two language researchers to the wrong model.
@@ -32,7 +34,7 @@ The `medium` runs used the existing runner at `6fc35eb`. The `low` runs used the
 
 ## Earlier medium-only experiment
 
-On 2026-11-29, five starting models each received the same [Polish routing prompt](../tests/evals/research-topic/cases.json) and the same [Finnish](../tests/evals/research-topic/sources/fi.txt) and [Swedish](../tests/evals/research-topic/sources/sv.txt) library records. Each run explicitly invokes the skill. The prompt assigns one researcher to each language and instructs a separate reviewer to check the draft against both originals. The starting model stays the coordinator throughout. This measures delegated model selection after invocation. The earlier [discovery trials](research-topic-evals.md#pilot-results-2026-11-29) test automatic skill selection.
+On 2026-11-29, five starting models each received the same Polish routing prompt and the same Finnish and Swedish library records. Each prompt explicitly invoked the skill, requested one researcher per language and instructed a separate reviewer to check the draft against both originals. The starting model remained the coordinator. This measured delegated model selection after invocation. The [discovery trials](research-topic-evals.md#pilot-results-2026-11-29) tested automatic skill selection separately.
 
 The entry model and the presence of the recommendation are the two experimental variables. Both arms select recommended mode in a fresh project copy. The prompt authorizes the configured fallback in advance.
 
@@ -55,14 +57,18 @@ Terra as the starting model gives a control pair with the same expected team in 
 
 **Quality and routing.** All ten reports cited the local records, distinguished 48 pickups from an unknown number of people, limited the expansion decision to the report, and identified the Swedish translation. All ten used the expected role models. Nine passed the independent source-read check. In the asterisked Luna run the Terra reviewer sent feedback without opening either file. The coordinator's final answer said the reviewer checked both. Count this run as a process failure and retain its measured cost. The lowest-cost run satisfying the factual, routing and source-read criteria used a Luna coordinator with Terra researchers and reviewer ($0.0302483).
 
-The archived Polish answers normalize temporary file paths. The `fi` and `sv` flags indicate whether the respective source's count appeared in the child's tool output. We separately inspected the reviewer activity in the failed case. [Answers and observed roles](../tests/evals/research-topic/results/2026-11-29/answers.json) · [Per-role tokens and USD](../tests/evals/research-topic/results/2026-11-29/usage.csv)
+The answers in this checkout are English translations of the original Polish responses. The recorded costs, times and grades are from the original executions. Commit `a0fdb96` contains the previous snapshots with the original answer text and normalized temporary file paths. The `fi` and `sv` flags indicate whether the respective source's count appeared in the child's tool output. We separately inspected the reviewer activity in the failed case. [Answers and observed roles](../tests/evals/research-topic/results/2026-11-29/answers.json) · [Per-role tokens and USD](../tests/evals/research-topic/results/2026-11-29/usage.csv)
 
 The two Astra coordinators and Sol used less money with Terra researchers in these runs. The Terra control pair differed by 12.2% despite identical role models. The observed changes include differences in prompt caching, tool use, and generated tokens. Repeat on held-out topics before adopting a general model policy. Total API-equivalent cost of the ten routing runs was **$2.74754796**, including the failed source-read check.
 
 The separate recheck of the earlier all-roles benchmark gave **$0.787454** for GPT-6 Astra and **$0.00993624** for GPT-6 Luna, a ratio of **79.2507**. In that experiment the reviewer used the same model as each coordinator. In the routing matrix the reviewer always used Terra. Compare within the same protocol. [Original experiment and price formula](research-topic-evals.md#matched-cost-comparison-2026-11-29)
 
+## Historical automated grades
+
+An earlier automated grader produced a separate summary of 42 saved attempts across seven scenarios. It recorded 2 passes, 7 failures and 33 unverified outcomes against its own trace checks. Its $9.0973713 in recorded usage includes runs covered by the experiments above. Inspect that historical report with `git show 15bcae1:tests/evals/research-topic/results/typescript-baseline/summary.md`. The published 20-attempt report uses the independent assessments saved with that batch.
+
 ## Repeat the comparison
 
-The [evaluation guide](research-topic-evals.md#compare-recommendations) includes the full matrix command, cross-provider setup, assessment workflow and Git history instructions. The separate `cost` case pins all four roles to the same model and measures the price of that lineup. The discovery, translation and role cases have their own acceptance criteria.
+Use the current English fixtures to compare coordinators and reasoning levels in fresh runs. The evaluation guide covers the two-attempt routing command, larger matrices, other providers, assessment and Git history. The separate `cost` case asks all four roles to use the same model. [Evaluation guide](research-topic-evals.md#compare-recommendations)
 
 For a future experiment with a model-selection skill, keep this routing baseline and add a third condition. Include the selector’s own usage in the cost of the accepted report. A handoff to a different coordinator would need a separate experiment that also measures the initial session.

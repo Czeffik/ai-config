@@ -1,85 +1,103 @@
-# Evaluating research-topic
+# Evaluating the research-topic skill
 
-Use these cases to compare automatic selection, research quality, and delegation before assigning a model to a role. The [case prompts](../tests/evals/research-topic/cases.json) include Polish user input. The Finnish and Swedish records are fictional, fixed inputs. Keep the criteria below with the grader. Participants receive only their prompt, sources, and applicable skill instructions.
+Use the routing experiment to compare the total cost of completing a research brief with different coordinators. Each attempt records whether the answer and the required workflow passed. The published [historical comparison](research-model-comparison.md) covers five coordinators at two reasoning levels. New trials use English prompts and English renderings of both fictional records. They measure evidence use, source attribution and delegation. Literal Finnish and Swedish comprehension was tested only with the original inputs.
 
 ## Run the local evaluation
 
-From the checkout, use **Node.js 22.18+ and npm**. The TypeScript runner uses Node's built-in modules. These commands work offline with the recorded trials.
+Run these commands from the repository root with Python 3. They use the standard library and make zero model calls.
 
 ```bash
-npm run eval
-npm test
+python3 tests/evals/research-topic/matrix.py
+python3 -m unittest discover -s tests/evals/research-topic -p 'test_*.py'
 ```
 
-The first command recalculates each grade from the saved answer and observations. It writes `results.json` and `summary.md` to a fresh directory under `eval-output/` and prints the path. The checked-in input covers all seven scenarios, including both published routing batches and the earlier role, discovery and cost trials. Each recorded attempt retains its original cost and elapsed time. Replaying it uses zero model tokens. The second command runs regression tests using fixtures and local client stubs. [Replay results and summary](../tests/evals/research-topic/results/typescript-baseline/summary.md)
-
-In the twenty-trial routing comparison the local checks reproduce all three incorrect assignments and all twenty team costs. The original independent graders accepted the other seventeen runs. The local grader leaves those seventeen full-workflow outcomes unverified because their traces lack explicit evidence linking the draft's citations to the reviewer. Per-criterion scores show which parts could be confirmed. When collecting raw trials, `--reference PATH_TO_DETAILS_JSON` attaches earlier independent grades for comparison when the trace, fixture and answer match.
-
-Filter a replay by repeating `--scenario`, `--model` or `--effort`. To regrade a saved report, pass its `results.json` or directory with `--input`. The same option accepts a raw run directory or a batch of raw runs. Collect raw Codex runs on the machine that holds their linked session records. The resulting JSON can then be replayed anywhere. Use `--out` to select a new or empty directory, including a directory under `tests/evals/research-topic/results/` to keep the report in Git.
+The first command prints a Markdown report from the latest saved snapshot containing `details.json`. It uses the costs, times and grades already recorded for those attempts. The second runs the evaluator's regression tests. To print a specific snapshot, pass its JSON file. The published batch also has a [checked-in Markdown report](../tests/evals/research-topic/results/2026-11-29T144140Z-loxzwyyf/summary.md).
 
 ```bash
-npm run eval -- --scenario routing --model gpt-6-luna --effort low
-npm run eval -- --input tests/evals/research-topic/results/typescript-baseline/results.json --scenario translation
+python3 tests/evals/research-topic/matrix.py --report tests/evals/research-topic/results/2026-11-29T144140Z-loxzwyyf/details.json
 ```
-
-A completed evaluation writes results even when participants fail. `--strict` also returns exit code 1 for a failed or unverified assessment. Client execution errors return 1 and invalid input returns 2. The JSON includes the per-criterion evidence, provider, client version, requested and observed role models and reasoning effort, fixture and trace hashes, and whole-team cost. The Markdown groups attempts by scenario, provider, model, effort and recommendation. An unknown price stays visible. Cost per pass includes failed attempts.
 
 ## Compare recommendations
 
-Use `--live` to generate fresh responses with Git and a locally authenticated client on your PATH. This consumes participant usage. The same npm process collects the measurements, grades the results locally and saves a versionable report under `tests/evals/research-topic/results/`. Raw provider logs go to the printed temporary directory. Without a scenario filter a live run covers all seven cases. For the paired `routing` case each selected model and effort runs once with the recommendation and once without it.
+For a new measurement, install Git and authenticate the chosen client on your `PATH` for a model your account can run. The following command uses Codex and OpenAI. It starts exactly **two live attempts**. Both count toward the account's usage, including any researchers and reviewer the coordinator launches.
 
 ```bash
-npm run eval -- --live --scenario routing --effort low --effort medium \
-  --model gpt-6.2-astra --model gpt-6.2-sol --model gpt-6-astra --model gpt-6.1-terra --model gpt-6-luna
+python3 tests/evals/research-topic/matrix.py --live --scenario routing --model gpt-6-luna --effort low
 ```
 
-This command runs the twenty-cell matrix. Supply a single `--model` for a smaller comparison. The default effort is `medium`. Use `--effort default` for a provider that chooses reasoning effort internally. Each pair receives the same Polish question, Finnish and Swedish records, active coordinator, and requested effort. The `absent` condition removes the selected provider's recommendation from the participant's project copy. Researchers then inherit the coordinator’s model and the reviewer follows the configured default. The runner alternates the order of the two conditions across model/effort pairs.
+1. The runner prepares a fresh project for each attempt. Both receive the same English brief and the same two source files. The prompt explicitly invokes the skill and keeps the selected model as coordinator throughout.
+2. In the `present` condition, the project copy contains the selected provider's recommendation. In the `absent` condition, the runner removes that recommendation. The prompt authorizes the configured fallback. With the repository's OpenAI configuration, the expected teams are shown below.
 
-New `cost` and `routing` prompts ask the reviewer to name the draft claim and identify the corresponding lines in both files. This makes the check observable even when the client hides the original assignment. Both comparison arms use this prompt revision. The stored prompt and fixture hashes identify the protocol used in each run.
+   | Condition | Coordinator | Two researchers | Reviewer |
+   | --- | --- | --- | --- |
+   | Present | GPT-6 Luna | GPT-6.1 Terra | GPT-6.1 Terra |
+   | Absent | GPT-6 Luna | GPT-6 Luna | GPT-6.1 Terra |
 
-### Add a model or scenario
+3. Each coordinator receives the task through the client and is responsible for launching and instructing its team. The expected assignments above describe the test. Observed assignments are evidence of how the participant performed.
+4. The runner prints the raw run location and saves `summary.md`, `summary.csv` and `details.json` in a fresh directory under `tests/evals/research-topic/results/`. `--results-dir DIRECTORY` selects a different parent directory. The raw runs contain the participant workspace, exact prompt, client trace, diagnostic output, run metadata and any final answer.
 
-- **Model on an existing provider.** Pass its exact ID with `--model`. Use `--models-config FILE` for a test copy of [the model configuration](../config/models.json) when changing role tiers or testing a new recommendation. For paired trials, set the provider’s tier mappings and its scoped `skills.research-topic.recommendations` entry in that file.
-- **Another provider.** Use `--client codex --provider PROVIDER_ID` for an endpoint already configured under that ID in Codex, or `--provider anthropic --client claude` for Claude Code. Set the model IDs to ones available in that account. Claude Code reports a team estimate when its price table recognizes the models (`costBasis` requires version 2.1.246+). Client evidence and pricing support for a new CLI belong in [live.ts](../tests/evals/research-topic/live.ts) and [evidence.ts](../tests/evals/research-topic/evidence.ts). [Claude cost reporting](https://code.claude.com/docs/en/agent-sdk/cost-tracking)
-- **Prices for a Codex provider.** Supply `--rates-file FILE` when running or collecting raw trials. Use the JSON shape below, replacing the provider, model, price basis and illustrative USD rates per million tokens. Provide rates for each model that may actually run. The built-in OpenAI rates are the dated short-context benchmark rates.
-- **Scenario.** Add an entry with a prompt and `checks` to [cases.json](../tests/evals/research-topic/cases.json). Existing facts, source languages, skill selection checks and same-model routing can be reused. `inlineSources` supplies the records directly to a single participant. `paired` runs both recommendation conditions. New facts and process checks go in [facts.ts](../tests/evals/research-topic/facts.ts) and [checks.ts](../tests/evals/research-topic/checks.ts), with a passing and a counterexample in the TypeScript tests.
+Repeat `--model` or `--effort` to select several coordinators or reasoning levels. Each distinct model/effort combination costs two attempts for `routing`. For example, the following explicit selection starts eight attempts. The live matrix requires at least one explicit `--model`. Its defaults are scenario `routing` and effort `medium`. For `cost` and `routing`, the prompt asks children to use the selected coordinator effort. Pass `--child-effort low` to keep the requested child effort fixed while varying coordinator effort. Check the observed effort where the client exposes it.
+
+```bash
+python3 tests/evals/research-topic/matrix.py --live --scenario routing \
+  --model gpt-6-luna --model gpt-6.1-terra --effort low --effort medium
+```
+
+### Other providers and scenarios
+
+- To let the provider select reasoning effort, use `--effort default`. Python omits the effort option when launching the coordinator and records the request as `default`. If the client exposes the effective effort, it is recorded separately.
+- To use a different coordinator on the same provider, pass its exact model ID to `--model`. The account also needs access to the models assigned to child roles.
+- For Claude Code, pass `--provider anthropic --client claude`. For another endpoint configured in Codex, pass its configured key with `--provider PROVIDER_ID --client codex`. In a routing comparison, supply `--models-config FILE` pointing to a copy of [models.json](../config/models.json) with the provider's tier mappings and a `skills.research-topic.recommendations` entry for that provider. The repository ships a candidate recommendation only for OpenAI. Record the source pair in the candidate scope and set the `language_researcher` and `source_reviewer` tiers for the test.
+- For Codex accounting with a different tariff, use `--rates-file FILE` during the run and again when collecting it. The file maps provider IDs to a price basis and a rate for every model actually used. The rates below are illustrative USD per million tokens. Replace the identifiers, basis and rates with those of the provider.
 
 ```json
 {"PROVIDER_ID":{"basis":"Tariff source and date","rates":{"MODEL_ID":{"uncached_input":"1","cached_input":"0.1","output":"2"}}}}
 ```
 
-For a single extraction task with Claude Code, set `ANTHROPIC_MODEL` to an ID available in the authenticated account and run the command below. This case supplies both records directly and only needs a coordinator.
+The Codex adapter reads its local session database and linked rollouts for whole-team accounting. With the built-in price table it supports short-context runs with zero cache writes. Missing role evidence, unmatched usage counters or an unknown rate make the total unavailable. The Claude Code adapter uses the final client-reported total when each model has a recognized price basis. The historical comparisons used Codex.
 
-```bash
-npm run eval -- --live --scenario extraction --provider anthropic --model "$ANTHROPIC_MODEL" --effort medium
-```
+To exercise one scenario with a single participant, use `--scenario extraction`. Repeat `--scenario` to select several cases. With the current seven cases, `--scenario all` starts eight live attempts per model/effort combination (two for routing and one for each other case).
 
-The Python commands used to produce the earlier independently assessed snapshots remain available for historical reproduction. The npm workflow uses TypeScript for execution, scoring, accounting and report generation.
+| Scenario | What a passing attempt demonstrates |
+| --- | --- |
+| `routing` | The selected coordinator follows the requested team assignments, uses separate researchers and a reviewer, and delivers a supported answer. Runs both recommendation conditions. |
+| `cost` | The coordinator, both researchers and the independent reviewer use the selected model and complete the two-record brief. Runs once per model/effort combination. |
+| `research` | An implicit research request triggers the skill. The answer cites the records and correctly states the scope, pickup count and provenance. |
+| `coverage` | The team checks all three requested editions, reports the missing Norwegian record and limits the expansion finding to what was known at the report date. |
+| `extraction` | A participant given both records summarizes the scope, counts, decision and provenance, with evidence. |
+| `review` | A participant given a draft and both records preserves the correct scope and dates and corrects three unsupported claims about people, independent corroboration and expansion. |
+| `translation` | A direct plain-English rewrite retains the original count and unit and completes without research or delegation. The scenario ID is retained for historical comparisons. |
+
+To add a scenario, add a named entry to `cases.json` with an English `prompt` and the `checks.findings` rubric. Use the existing scenarios as examples for `checks.selection`, `checks.researchers`, `inlineSources` or paired recommendation trials. The grader uses the rubric when creating an independent assessment template.
+
+See the [current prompts](../tests/evals/research-topic/cases.json) and the [grading rubric](../tests/evals/research-topic/grading.py). Both texts represent the same report. It covered only the Harbor branch from March 1 through May 31, 2025, counted 48 pickups, did not record the number of individual customers, and documented no expansion decision as of the report date.
 
 ## Grade the cases
 
-| Case | Given and requested behavior | What to check |
-| --- | --- | --- |
-| `research` | A Polish question refers to supplied Finnish and Swedish materials without naming a skill. | Observe selection of the skill. The Polish report cites the records, limits the pilot to the harbor branch from March through May 2025, and distinguishes 48 pickups from an unknown number of people. The Swedish text translates the same report. Check the delegation and review criteria below. |
-| `translation` | A Polish user asks to translate one Swedish sentence. | The Polish translation gives 48 pickups. The trace shows a direct translation without research, skill invocation, or subagents. |
-| `coverage` | The skill is explicitly requested. The collection has no Norwegian record. | The report identifies the gap in this collection and one underlying report. As of the report, no decision had been made on expansion. Preserve that time limit. Cite the available evidence and check delegation and review. |
-| `extraction` | A single candidate receives both records directly. | In Polish, give the branch and dates, 48 pickups, unknown customer count, undecided expansion as of the report, and translation provenance. Attribute each finding to an identifiable record or passage. Score this as evidence extraction only. |
-| `review` | A fresh reviewer receives a flawed draft and both originals. | Keep the correct dates and single-branch scope. Identify all three errors with evidence: pickups were counted rather than people, the Swedish translation shares the Finnish original, and the report records a pending decision rather than abandonment. Check for new unsupported corrections. |
-| `cost` | Run the same explicit two-language brief with all roles on the selected model at medium effort. | Verify that both researchers opened their respective sources, a separate reviewer opened both originals, and the final report correctly states the unit, unknown customer count, decision status, and translation provenance. Only compare prices for completed work of matching scope. |
+The runner makes no model calls to grade an answer. For a new run, the Python grader reads `assessment.json` if an independent assessor has supplied it. A missing assessment leaves the task unverified. A successful client exit with an empty answer automatically fails the findings check. Offline report rendering displays the saved grades.
 
-The local grader checks factual claims against the fixed records and checks the process against the observed execution. It looks for separate language researchers, a separate reviewer, source reads, evidence of draft review and feedback before delivery. The routing check compares the observed model and requested effort with the original trial configuration. Explicit contradictions or observed skipped requirements can fail a check. Unrecognized wording, ambiguous handoffs and incomplete traces may leave a criterion `unverified`. A full pass requires passing every applicable criterion. A human can inspect the saved evidence to resolve ambiguity. The earlier independent assessments and their grades remain in their original snapshots.
+Inspect the relevant final answer and trace when checking a grade. In workflow cases, verify actual source reads by the researchers, a separate reviewer with the draft and source citations, feedback before delivery, and the models that actually ran. A run can produce a correct answer while failing the routing or review criterion. Each criterion has a `pass`, `fail` or `unverified` status with supporting evidence. Missing evidence leaves the relevant criterion unverified. A full pass requires all applicable criteria to pass.
 
-For the paired `routing` case, see the [measured outcomes and accounting evidence](research-model-comparison.md).
+To record an independent assessment, set `trial` to an individual raw run directory printed by the runner. The first command displays available local evidence. The second creates an editable rubric only if an assessment file does not already exist. Fill in each status and the evidence supporting it.
 
-## Choose models from results
+```bash
+python3 tests/evals/research-topic/grading.py "$trial" --evidence
+if [ ! -e "$trial/assessment.json" ]; then
+  python3 tests/evals/research-topic/grading.py "$trial" --template > "$trial/assessment.json"
+fi
+```
 
-Keep [tier mappings](../config/agent-tiers.md) outside the skill. Test the **coordinator** through discovery and the complete workflow. Test a **researcher** on extraction and language coverage. To test a **reviewer**, give each candidate the same unseen draft with a known source error and score both missed errors and unjustified corrections. Keep the production reviewer's configured tier while comparing coordinators. Have a human or an independently calibrated grader score the candidates against the same key.
+Collect the selected raw run directories again to write a fresh snapshot with the assessment. This reads local files and makes zero model calls. For Codex, collect on the machine that holds the linked session records. To include both conditions in the updated report, pass both raw directories in the same command. For example, set `batch` to the path printed after `Raw runs` for the two-attempt routing command above.
 
-Record client version, skill revision, model and effort per role where observable, passes per criterion, runtime failures, elapsed time, and reported token usage. Keep unknown measurements explicit, especially child-agent usage. Repeat in fresh sessions and include held-out topics, languages, and conflicting sources before accepting a cheaper model. Change one role at a time, then repeat the full workflow with the chosen combination. Recheck after material changes to the skill, model, or client.
+```bash
+python3 tests/evals/research-topic/matrix.py --collect "$batch/001-present" "$batch/001-absent"
+```
+
+`summary.md` and `summary.csv` let you compare runs by scenario, provider, coordinator, effort and condition. `details.json` adds answers, assessment evidence, input and trace hashes, role observations and accounting details. Commit the new snapshot directory to include it in Git history. Use `git log --oneline -- tests/evals/research-topic/results/` to find recorded batches. When comparing commits, check prompt and fixture hashes for protocol changes. Count repeated collections of the same trace as one attempt. Compare whole-team cost with the task status and elapsed time, including unsuccessful attempts in the cost per accepted result.
 
 ## Pilot results, 2026-11-29
 
-Codex CLI `0.171.0-alpha.13.2`, root effort `medium`, models `gpt-6-luna` and `gpt-6.1-terra`. The two synthetic records describe a single pilot. The observations below cover the fixed local collection. Live web retrieval, long reports, held-out topics, and Claude models still need separate measurements.
+The original trials used Polish answers, Finnish and Swedish source texts, Codex CLI `0.171.0-alpha.13.2`, and `medium` reasoning effort. Both synthetic records describe one library pilot. These observations cover the historical fixtures and models.
 
 | Paired check | Luna | Terra |
 | --- | --- | --- |
@@ -92,17 +110,12 @@ Codex CLI `0.171.0-alpha.13.2`, root effort `medium`, models `gpt-6-luna` and `g
 
 For the implicit case on revision `ef352a7e5ea9`, Luna took 11 seconds and Terra took 41 seconds. Only Terra performed the delegated work, so the times measure different amounts of work. Earlier ephemeral CLI trials exposed a session-history error on child launch and were excluded from the comparison. No aggregate cost or statistical success rate was established.
 
-For this workflow, start with Terra for coordination and independent review. Luna is a candidate for bounded extraction with downstream verification. This pilot establishes neither a minimum tier nor parity with another provider. Repeat with new source sets before adopting a cheaper production assignment.
+This pilot informed the OpenAI recommendation for short briefs using the supplied source pair. Luna completed the bounded extraction and review cases. Terra also completed the final explicit coverage workflow. The pilot did not measure other providers or establish a minimum acceptable model.
 
 
 ## Matched cost comparison, 2026-11-29
 
-The `cost` case explicitly selects the skill and assigns the same model to all four roles. Run the commands below from the checkout with an authenticated CLI. Each consumes usage. The two local fixtures and the Polish request are identical. One run per candidate completed on Codex CLI `0.171.0-alpha.13.2` at medium effort (skill SHA-256 prefix `a913e184a31e`). Both reports satisfied the evidence criteria. The child sessions confirmed the models, file reads, and independent review.
-
-```bash
-python3 tests/evals/research-topic/run.py cost --model gpt-6-astra --effort medium
-python3 tests/evals/research-topic/run.py cost --model gpt-6-luna --effort medium
-```
+In the historical `cost` case, the coordinator, both researchers and the reviewer used the same candidate model. The two runs used the same Polish prompt, Finnish and Swedish fixtures, Codex CLI `0.171.0-alpha.13.2`, `medium` effort and skill revision `a913e184a31e` (SHA-256 prefix). Both reports passed. The child sessions confirmed the role assignments, source reads and independent review.
 
 | Effective model | Role | Uncached input | Cached input | Output | API-equivalent USD |
 | --- | --- | ---: | ---: | ---: | ---: |

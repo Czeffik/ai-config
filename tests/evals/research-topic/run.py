@@ -12,11 +12,11 @@ import tempfile
 import time
 
 from clients import client_command, read_client_result
+from grading import CASES, rubric
 
 
 SUITE = Path(__file__).resolve().parent
 REPO = SUITE.parents[2]
-CASES = json.loads((SUITE / "cases.json").read_text())
 
 
 def fixture_sha256(run_dir):
@@ -72,17 +72,20 @@ def prepare_project(args, work):
     subprocess.run(["git", "init", "--quiet", str(work)], check=True)
     shutil.copytree(SUITE / "sources", work / "sources")
     prompt = CASES[args.case]["prompt"]
-    if args.case in ("extraction", "review"):
+    if args.child_effort:
+        prompt = prompt.replace("{child_effort}", "provider-default" if args.child_effort == "default" else args.child_effort)
+    if CASES[args.case].get("inlineSources"):
         for source in sorted((work / "sources").glob("*.txt")):
             prompt += f"\n\n{source.name}\n{source.read_text().rstrip()}"
-        return prompt
+        if not CASES[args.case].get("paired"):
+            return prompt
 
     for name in ("rules", "config", "skills"):
         shutil.copytree(REPO / name, work / name)
     settings = work / "config/models.json"
     if args.models_config:
         shutil.copyfile(args.models_config, settings)
-    if args.case == "routing":
+    if CASES[args.case].get("paired"):
         config = json.loads(settings.read_text())
         routing_config(config, args.provider, args.recommendation)
         settings.write_text(json.dumps(config, indent=2) + "\n")
@@ -94,11 +97,9 @@ def prepare_project(args, work):
             (catalog / skill.parent.name).symlink_to(skill.parent)
     if args.client == "claude":
         prompt = prompt.replace("$research-topic", "/research-topic")
-    if args.case in ("cost", "routing"):
-        prompt = prompt.replace("{child_effort}", args.effort or "medium")
-    if args.case == "routing" and args.provider != "openai":
+    if CASES[args.case].get("paired") and args.provider != "openai":
         # Custom endpoint names can be independent of the client and model name.
-        prompt += f" Klucz aktywnego dostawcy w konfiguracji modeli to {args.provider}."
+        prompt += f" The active provider key in the model configuration is {args.provider}."
     return prompt
 
 
@@ -107,7 +108,7 @@ def run_case(args, run):
     metadata = {
         "case": args.case, "provider": args.provider, "client_kind": args.client, "client": None,
         "requested_model": args.model, "requested_effort": args.effort,
-        "requested_child_effort": (args.effort or "medium") if args.case in ("cost", "routing") else None,
+        "requested_child_effort": args.child_effort, "rubric": rubric(args.case),
         "recommendation": args.recommendation, "reported_turn_usage": [],
         "started_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
@@ -152,14 +153,19 @@ def main():
     parser.add_argument("--client", choices=("codex", "claude"),
                         help="Defaults to claude for anthropic and codex for other providers")
     parser.add_argument("--model", required=True, help="Exact candidate model ID")
-    parser.add_argument("--effort", help="Root reasoning effort, also requested for children in cost/routing")
+    parser.add_argument("--effort", help="Starting-model reasoning effort (default leaves the client setting unset)")
+    parser.add_argument("--child-effort", help="Override child effort for prompts with {child_effort} (default: root effort or medium)")
     parser.add_argument("--models-config", type=Path, help="Copy this model configuration into the fixture")
     parser.add_argument("--recommendation", choices=("present", "absent"),
                         help="Vary the isolated skill configuration for the routing case")
     parser.add_argument("--run-dir", type=Path, help="Create this new directory for the raw evidence")
     args = parser.parse_args()
-    if (args.case == "routing") != bool(args.recommendation):
-        parser.error("Select --recommendation exactly when running the routing case")
+    if bool(CASES[args.case].get("paired")) != bool(args.recommendation):
+        parser.error("Select --recommendation exactly when running a paired scenario")
+    if "{child_effort}" in CASES[args.case]["prompt"]:
+        args.child_effort = args.child_effort or args.effort or "medium"
+    elif args.child_effort:
+        parser.error("--child-effort requires a scenario that specifies child effort")
     args.client = args.client or ("claude" if args.provider == "anthropic" else "codex")
     if args.client == "claude" and args.provider != "anthropic":
         parser.error("Use --provider anthropic for the Claude Code adapter")

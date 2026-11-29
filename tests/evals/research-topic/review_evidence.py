@@ -15,7 +15,7 @@ def visible_text(content):
                      if isinstance(part, dict) and isinstance(part.get("text"), str))
 
 
-def summarize_thread(path, role):
+def summarize_thread(path, role, passages):
     timeline = []
     commands = {}
     with Path(path).open() as log:
@@ -39,7 +39,7 @@ def summarize_thread(path, role):
             elif kind in ("custom_tool_call_output", "function_call_output"):
                 output = visible_text(data.get("output", ""))
                 # Original fixture passages in a tool result help the grader locate the read.
-                excerpts = [p for p in ("48 noutoa", "48 avhämtningar") if p in output]
+                excerpts = [p for p in passages if p in output]
                 if not excerpts:
                     continue
                 entry.update({"command": commands.get(data["call_id"], "")[:500],
@@ -68,6 +68,8 @@ def evidence(directory, metadata):
         report["evidence_location"] = "Inspect this client's trace.jsonl and linked sessions for role and source evidence."
         return report
     try:
+        passages = [line for source in sorted((directory / "project/sources").glob("*.txt"))
+                    for line in source.read_text().splitlines() if line.strip()]
         with (directory / "trace.jsonl").open() as trace:
             thread = next((ev["thread_id"] for ev in map(json.loads, trace)
                            if ev.get("type") == "thread.started"), None)
@@ -80,7 +82,7 @@ def evidence(directory, metadata):
                 if not path:
                     raise ValueError("Missing linked session")
                 actors.append({"role": role or "root", "provider": provider, "model": model, "effort": effort,
-                               "events": summarize_thread(path, role)})
+                               "events": summarize_thread(path, role, passages)})
             report["actors"] = actors
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
         report["evidence_error"] = str(error)
