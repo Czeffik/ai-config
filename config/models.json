@@ -1,0 +1,40 @@
+{
+  "defaults": {
+    "selection": "configured",
+    "coordinator": "session",
+    "worker": "inherit",
+    "reviewer": "standard"
+  },
+  "review_specialists": {},
+  "providers": {
+    "openai": {
+      "frontier": "gpt-6-astra",
+      "advanced": "gpt-6.1-sol",
+      "standard": "gpt-6.1-terra",
+      "lightweight": "gpt-6-luna"
+    },
+    "anthropic": {
+      "frontier": "claude-opus-5-5",
+      "advanced": "claude-sonnet-5-5",
+      "standard": "claude-sonnet-5-5",
+      "lightweight": "claude-haiku-5-5"
+    }
+  },
+  "skills": {
+    "research-topic": {
+      "roles": {
+        "coordinator": "coordinator",
+        "language_researcher": "worker",
+        "source_reviewer": "reviewer"
+      },
+      "recommendations": {
+        "openai": {
+          "scope": "Short research briefs using supplied Finnish and Swedish materials",
+          "coordinator": "standard",
+          "language_researcher": "standard",
+          "source_reviewer": "standard"
+        }
+      }
+    }
+  }
+}

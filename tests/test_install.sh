@@ -63,6 +63,7 @@ run_command install --apply
 assert_link "$codex_dir/AGENTS.md" "$fixture/rules/collaboration.md"
 assert_link "$user_dir/.claude/CLAUDE.md" "$fixture/rules/collaboration.md"
 assert_link "$user_dir/.ai/config/agent-tiers.md" "$fixture/config/agent-tiers.md"
+assert_link "$user_dir/.ai/config/models.json" "$fixture/config/models.json"
 for rule in "$fixture"/rules/*.md; do assert_link "$user_dir/.ai/rules/${rule##*/}" "$rule"; done
 for skill in "$fixture"/skills/*/SKILL.md; do
     directory=${skill%/SKILL.md}; name=${directory##*/}
@@ -155,10 +156,12 @@ start_case review_companion
 run_command install rule review --apply
 # Then: its model-map companion is available.
 assert_link "$user_dir/.ai/config/agent-tiers.md" "$fixture/config/agent-tiers.md"
+assert_link "$user_dir/.ai/config/models.json" "$fixture/config/models.json"
 # When: review is removed.
 run_command remove rule review --apply
 # Then: the companion link is removed too.
 assert_absent "$user_dir/.ai/config/agent-tiers.md"
+assert_absent "$user_dir/.ai/config/models.json"
 
 start_case remove_all_preserves_user_paths
 # Given: an installation shares its directories with personal files and links.

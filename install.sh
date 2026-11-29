@@ -105,11 +105,13 @@ case "$selection" in
         if [ "$operation" = install ] && [ ! -f "$repo/skills/$selected_name/SKILL.md" ]; then fail "Unknown skill: $selected_name"; fi
         add_skill "$selected_name" ;;
 esac
-# Review's model mapping is a companion, not a separate lifecycle selector.
+# Keep the shared model settings and their guide together for review installations.
 if [ "$selection" = all ] || { [ "$selection" = rule ] && [ "$selected_name" = review ]; }; then
-    available=false
-    active_file "$repo/config/agent-tiers.md" && available=true
-    add_link "$repo/config/agent-tiers.md" "$library/config/agent-tiers.md" "$available"
+    for name in agent-tiers.md models.json; do
+        available=false
+        active_file "$repo/config/$name" && available=true
+        add_link "$repo/config/$name" "$library/config/$name" "$available"
+    done
 fi
 
 # Complete the preflight before creating directories or changing any link.

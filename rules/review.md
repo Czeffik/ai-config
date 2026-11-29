@@ -54,6 +54,6 @@ For selected specialists, assign distinct responsibilities and consolidate overl
 
 ## Reviewer tiers
 
-- Select reviewers through the shared, user-defined tiers and provider mappings in [agent tier configuration](../config/agent-tiers.md). Keep model identifiers and role-to-tier assignments there, not in these rules or individual task skills.
+- Select reviewers through the shared, user-defined tiers and provider mappings in [agent tier configuration](../config/agent-tiers.md). Maintain model identifiers and role-to-tier assignments in the linked shared configuration.
 - The combined reviewer uses the configured default reviewer tier. Explicitly selected specialists use their role's configured tier. Use the mapping for the available provider. Role rows in that configuration do not themselves request extra reviewers. Do not guess an equivalent model, silently downgrade, or claim a requested selection was used when it could not be applied. Surface a missing or unavailable configured mapping before substituting another selection.
 - Prefer lower cost only within the user's tier choices and the needs of the review. Report selection limitations accurately; the mapping expresses a preference and does not itself create runtime support for model or provider selection.

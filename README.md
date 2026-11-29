@@ -2,7 +2,7 @@
 
 Shared collaboration obligations, scoped standards, default preferences, and task procedures for Claude Code and Codex. The aim is predictable collaboration and architecture across projects, with enough context to understand why a capability exists and why its interfaces and infrastructure were chosen.
 
-The eight rule files are maintained. `define-task` is the first implemented skill; the other 15 `SKILL.md` files are empty placeholders and are skipped by installation. Previous drafts in [`archive/2026-10-22-drafts/`](archive/2026-10-22-drafts/) are historical reference, not current guidance.
+The eight rule files are maintained. The implemented skills are `define-task` and `research-topic`. The installer skips the 15 empty skill placeholders. Previous drafts in [`archive/2026-10-22-drafts/`](archive/2026-10-22-drafts/) are historical reference, not current guidance.
 
 ## Structure
 
@@ -19,8 +19,10 @@ ai-config/
 │   └── documentation.md       # Maintained purpose, design context, and operations
 ├── skills/
 │   ├── define-task/SKILL.md
+│   ├── research-topic/SKILL.md
 │   └── ...                    # Other skill directories are placeholders
-├── config/agent-tiers.md       # User-defined reviewer tiers and model mappings
+├── config/models.json          # Shared defaults, provider model IDs, and per-skill roles
+├── config/agent-tiers.md       # How clients resolve those assignments
 ├── documentation/            # Requirements and historical decisions
 ├── install.sh                 # Shared shell implementation and install entry point
 ├── update.sh                  # Reconcile selected links with the checkout
@@ -42,6 +44,14 @@ Only [collaboration](rules/collaboration.md) is installed as an always-loaded gl
 The default is `direct`. A clear request authorizes work within its scope. Use `mode: guided` to work through a solution together and agree on the approach before implementation. [Working modes](rules/collaboration.md#working-mode)
 
 The implemented [define-task skill](skills/define-task/SKILL.md) guides business requirements, architecture, technical decisions, and task definitions. It supports service-level initiative plans and refinement within selected services. Its [task-plan format](skills/define-task/references/task-plan.md) records purpose, dependencies, acceptance, verification, and handoff context. Plans put the agreed stage's business logic and validation with dependency doubles before real integrations. The skill creates planning artifacts; it does not execute tasks or a PoC. See its [agreed requirements](documentation/define-task-requirements.md) and [historical implementation decision](documentation/2026-11-01-define-task-skill.md).
+
+Use [research-topic](skills/research-topic/SKILL.md) when evidence is spread across languages or a research brief needs an independent source check. You can choose the search languages separately from the report language.
+
+### Choosing a model for a skill
+
+Skill authors should measure the cost of completing the task to its acceptance criteria. Test automatic selection, research, and review separately when the roles differ. Compare candidate models on the same materials, check which model actually ran, and include delegated work and retries. Publish the measured scope and limits with the recommendation so users can decide whether it fits their tasks.
+
+In our two-document benchmark, GPT-6 Astra and GPT-6 Luna both produced a checked report. Their measured token usage was equivalent to **$0.787454** and **$0.00993624** at Standard API rates. In ten additional runs comparing five starting models with and without a recommendation, all reports answered the factual question correctly, and nine completed the independent source check. The lowest-cost run to meet those criteria used a Luna coordinator and three Terra subagents ($0.0302483). [Results and per-role costs](documentation/research-model-comparison.md) · [Research evaluation guide](documentation/research-topic-evals.md)
 
 The remaining catalogue is future work, not currently callable functionality:
 
@@ -97,7 +107,8 @@ Omitting the selection means `all`. `skill NAME` selects both clients' links for
 | `~/.claude/CLAUDE.md` | The same collaboration source and selection |
 | `~/.agents/skills/<name>` | Implemented skill directory for Codex |
 | `~/.claude/skills/<name>` | Implemented skill directory for Claude |
-| `~/.ai/config/agent-tiers.md` | Reviewer configuration, selected with `all` or `rule review` |
+| `~/.ai/config/models.json` | Shared model settings, selected with `all` or `rule review` |
+| `~/.ai/config/agent-tiers.md` | Model selection guide, selected with `all` or `rule review` |
 
 `~/.ai` is a normal directory so individual rules can be removed independently. A legacy `~/.ai` symlink blocks the operation: deliberately remove only that old link after inspecting it, then preview the new layout. The scripts do not migrate or replace existing user content.
 
@@ -119,6 +130,7 @@ After an intentional installation, inspect Claude's loaded instructions using `/
 | --- | --- |
 | Define tasks in Claude Code | `/define-task Refine the approved initiative for the billing service.` |
 | Define tasks in Codex | `$define-task Refine the approved initiative for the billing service.` |
+| Research a topic across languages | `$research-topic How do Nordic libraries describe their interlibrary loan services? Search in English, Finnish, Swedish, and Norwegian. Summarize in Polish.` |
 | Implement an already agreed change | `mode: direct. Implement the approved retry plan and run its agreed checks.` |
 | Work through an open design decision together | `mode: guided. Help define what should happen when an import contains duplicate rows.` |
 
@@ -128,7 +140,7 @@ Announce a skill when using it. Its presence in a menu does not prove that it wa
 
 Use one independent reviewer for consequential changes, including public contract changes and plans with dependencies between executors. A local, reversible change with a conclusive acceptance check can finish with that check. The [review rules](rules/review.md#scope-and-timing) define when review is required and what the reviewer needs.
 
-The reviewer uses the existing default tier in [agent-tiers.md](config/agent-tiers.md); explicitly selected specialists use their configured assignments. This is declarative configuration, not installed model routing. Disclose unavailable selections. Editing these workflows does not change the model mappings.
+Edit [models.json](config/models.json) to choose shared defaults, add a provider, or assign a tier to a skill role. The [selection guide](config/agent-tiers.md) explains configured, recommended, and ask modes. Clients use their own launch controls and report unavailable model selections.
 
 The [documentation rules](rules/documentation.md) prioritize the problem each capability solves, its current purpose, actual consumers and interface/security rationale, and infrastructure choices and tradeoffs. Keep these explanations current in their primary documents. ADRs are proposed selectively for lasting decisions whose rationale needs a separate record; routine edits do not require an ADR or a replacement diary. Preserve historical decisions and distinguish them from current policy.
 
