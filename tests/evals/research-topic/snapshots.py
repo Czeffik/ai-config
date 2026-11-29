@@ -1,0 +1,134 @@
+"""Collect saved trial evidence and publish a versioned JSON, CSV and Markdown snapshot."""
+
+import csv
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import tempfile
+
+import account_usage
+import grading
+from fixtures import file_digest, fixture_sha256
+from report import markdown_report
+
+
+def input_fingerprints(directory, meta):
+    prompt_path = directory / "prompt.txt"
+    work = directory / "project"
+    fingerprint = meta.get("fixture_sha256")
+    fingerprint_source = "runner" if fingerprint else None
+    if not fingerprint and prompt_path.is_file() and (work / "sources").is_dir():
+        fingerprint = fixture_sha256(directory)
+        fingerprint_source = "collected participant workspace"
+    inputs = dict(meta.get("sha256", {}))
+    if "prompt.txt" not in inputs and prompt_path.is_file():
+        inputs["prompt.txt"] = file_digest(prompt_path)
+    for source in sorted((work / "sources").glob("*.txt")):
+        relative = str(source.relative_to(work))
+        if relative not in inputs:
+            inputs[relative] = file_digest(source)
+    return {"fixture_sha256": fingerprint, "fixture_sha256_source": fingerprint_source, "input_sha256": inputs}
+
+
+def normalized_answer(directory):
+    answer_file = directory / "answer.txt"
+    if not answer_file.is_file():
+        return None
+    # macOS also exposes /private/var and /private/tmp under /var and /tmp.
+    absolute = str((directory / "project").resolve()) + "/"
+    answer = answer_file.read_text().replace(absolute, "")
+    if absolute.startswith("/private/"):
+        answer = answer.replace(absolute[len("/private"):], "")
+    return answer
+
+
+def trial_accounting(directory, meta, rates_file):
+    client_kind = meta.get("client_kind", "codex")
+    if client_kind == "codex":
+        accounting = account_usage.summarize(directory, rates_file=rates_file)
+    else:
+        cost = meta.get("reported_total_cost_usd")
+        accounting = {"cost_usd": cost, "price_basis": "client-reported total USD",
+                      "roles": [], "reported_model_usage": meta.get("reported_model_usage"),
+                      "accounting_error": None if cost is not None else "No client-reported total."}
+    return accounting
+
+
+def trial_start(directory, meta):
+    prompt_path = directory / "prompt.txt"
+    if meta.get("started_at_utc"):
+        return meta["started_at_utc"], "runner"
+    if prompt_path.is_file():
+        started = datetime.fromtimestamp(prompt_path.stat().st_mtime, timezone.utc)
+        return started.isoformat(), "legacy prompt file modification time"
+    return None, None
+
+
+def trial_details(directory, rates_file):
+    meta = json.loads((directory / "run.json").read_text())
+    accounting = trial_accounting(directory, meta, rates_file)
+    root = next((role for role in accounting["roles"] if role["role"] == "root"), {})
+    grade = grading.grade_run(directory)
+    started, time_source = trial_start(directory, meta)
+    trace = directory / "trace.jsonl"
+    summary = {
+        "case": meta["case"],
+        "provider": meta.get("provider", "openai"),
+        "requested_model": meta["requested_model"],
+        "requested_effort": meta.get("requested_effort"),
+        "recommendation": meta.get("recommendation"),
+        "effective_root_model": root.get("actual_model") or meta.get("effective_root_model"),
+        "effective_root_effort": root.get("effort") or meta.get("effective_root_effort"),
+        "client": meta.get("client"),
+        "execution": "completed" if meta["exit_code"] == 0 else "client_error",
+        "task_status": grade["status"],
+        **{f"{key}_status": grade["criteria"].get(key, {}).get("status") for key in
+           ("findings", "selection", "researchers", "review", "routing")},
+        "seconds": meta["seconds"],
+        "cost_usd": accounting["cost_usd"],
+        "price_basis": accounting["price_basis"],
+        "started_at_utc": started,
+    }
+    return {
+        "summary": summary, "time_source": time_source, "client_kind": meta.get("client_kind", "codex"),
+        "exit_code": meta["exit_code"], "requested_child_effort": meta.get("requested_child_effort"),
+        **input_fingerprints(directory, meta), "trace_sha256": file_digest(trace) if trace.is_file() else None,
+        "client_observations": {key: meta[key] for key in ("observed_agents", "observed_root_models",
+                                                           "reported_turn_usage", "error") if key in meta},
+        "accounting": accounting, "assessment": grade, "answer": normalized_answer(directory),
+    }
+
+
+def write_snapshot(trials, directory):
+    (directory / "details.json").write_text(json.dumps(trials, ensure_ascii=False, indent=2) + "\n")
+    with (directory / "summary.csv").open("w", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(trials[0]["summary"]), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(trial["summary"] for trial in trials)
+    (directory / "summary.md").write_text(markdown_report(trials))
+
+
+def archive(directories, results, rates_file):
+    directories = [directory.resolve(strict=True) for directory in directories]
+    if len(directories) != len(set(directories)):
+        raise ValueError("The same run directory was selected more than once")
+    trials = [trial_details(directory, rates_file) for directory in directories]
+    trials.sort(key=lambda trial: tuple(str(trial["summary"][key] or "") for key in
+                                         ("case", "provider", "requested_model", "requested_effort",
+                                          "recommendation", "started_at_utc")))
+    results.mkdir(parents=True, exist_ok=True)
+    prefix = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H%M%SZ-%f-")
+    with tempfile.TemporaryDirectory(dir=results) as staging:
+        prepared = Path(tempfile.mkdtemp(dir=staging, prefix=prefix))
+        write_snapshot(trials, prepared)
+        snapshot = prepared.rename(results / prepared.name)
+    print(f"Saved {len(trials)} trials: {snapshot / 'summary.md'}", flush=True)
+    return int(any(trial["exit_code"] != 0 for trial in trials))
+
+
+def snapshot_order(path):
+    # Older snapshot names contain only a UTC second and a random suffix.
+    name = path.parent.name
+    second, _, suffix = name.partition("Z-")
+    fraction, _, _ = suffix.partition("-")
+    return second, fraction if fraction.isdigit() and len(fraction) == 6 else "000000", name
