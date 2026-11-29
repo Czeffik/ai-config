@@ -16,6 +16,7 @@ from snapshots import archive, file_digest, input_fingerprints, normalized_answe
 
 
 DEFAULT_CONFIG = SUITE.parents[2] / "config" / "models.json"
+PRESETS = json.loads((SUITE / "presets.json").read_text())
 
 
 def conditions_for(case, index):
@@ -68,7 +69,25 @@ def run_matrix(args):
         return [directory for pair in runs for directory in pair]
 
 
-def parse_args():
+def apply_preset(args, parser):
+    if args.model or args.provider or args.scenario:
+        parser.error("--preset cannot be combined with --provider, --scenario or --model")
+    preset = PRESETS[args.preset]
+    for key in ("provider", "scenario", "effort"):
+        if not isinstance(preset.get(key), str) or not preset[key].strip():
+            parser.error(f"Expected a nonempty {key} in preset {args.preset!r}")
+    if preset["scenario"] not in CASES:
+        parser.error(f"Unknown scenario in preset {args.preset!r}")
+    models = preset.get("models")
+    if not isinstance(models, list) or not models or not all(isinstance(m, str) and m.strip() for m in models):
+        parser.error(f"Expected a list of model IDs in preset {args.preset!r}")
+    args.scenario = [preset["scenario"]]
+    args.provider = preset["provider"]
+    args.model = models
+    args.effort = args.effort or [preset["effort"]]
+
+
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--report", type=Path, metavar="DETAILS_JSON",
@@ -84,20 +103,24 @@ def parse_args():
     parser.add_argument("--provider", help="Provider key for live runs (default: openai)")
     parser.add_argument("--client", choices=("codex", "claude"), help="CLI adapter (default: selected by provider)")
     parser.add_argument("--models-config", type=Path, help="Model configuration to copy into each live workspace")
+    parser.add_argument("--preset", choices=PRESETS,
+                        help="Saved live scenario, provider and coordinator list; --effort replaces its default effort")
     parser.add_argument("--scenario", choices=[*CASES, "all"], action="append",
                         help="Live scenario (repeatable, default: routing); all selects every case")
-    parser.add_argument("--model", action="append", help="Live starting model ID (required with --live, repeatable)")
+    parser.add_argument("--model", action="append", help="Live starting model ID (repeatable, required without --preset)")
     parser.add_argument("--effort", action="append", help="Starting-model reasoning effort (repeatable, normally medium; use default to omit the client setting)")
     parser.add_argument("--child-effort", help="Fix child reasoning effort in scenarios with {child_effort}; use default for provider defaults")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if not args.live and any((args.model, args.effort, args.child_effort, args.jobs, args.provider,
-                              args.client, args.models_config, args.scenario)):
-        parser.error("Model, provider, scenario, effort and job options require --live")
+                              args.client, args.models_config, args.scenario, args.preset)):
+        parser.error("Model, provider, scenario, preset, effort and job options require --live")
     if args.rates_file and not (args.live or args.collect):
         parser.error("--rates-file requires --live or --collect")
     if args.live:
+        if args.preset:
+            apply_preset(args, parser)
         if not args.model:
-            parser.error("--live requires at least one --model")
+            parser.error("--live requires --preset or at least one --model")
         args.provider = args.provider or "openai"
         if args.client == "claude" and args.provider != "anthropic":
             parser.error("Use --provider anthropic for the Claude Code adapter")

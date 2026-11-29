@@ -15,6 +15,12 @@ REPO = SUITE.parents[2]
 
 
 class MatrixTest(unittest.TestCase):
+    def test_explicit_efforts_replace_the_preset_default(self):
+        import matrix
+        args = matrix.parse_args(["--live", "--preset", "openai-routing",
+                                  "--effort", "low", "--effort", "high"])
+        self.assertEqual(["low", "high"], args.effort)
+
     def test_report_defaults_to_free_offline_output_and_keeps_unknown_costs(self):
         with tempfile.TemporaryDirectory() as temp:
             # Given a completed snapshot with an unpriced client error.

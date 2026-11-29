@@ -49,6 +49,34 @@ class ClientProtocols(unittest.TestCase):
         return subprocess.run([sys.executable, str(SUITE / "run.py"), *client_args, *self.args],
                               capture_output=True, text=True, env=env)
 
+    def invoke_matrix(self, *args):
+        (self.temp / "events.json").write_text("[]")
+        env = dict(os.environ, PATH=str(self.temp) + os.pathsep + os.environ["PATH"], TMPDIR=str(self.temp))
+        command = [sys.executable, str(SUITE / "matrix.py"), "--results-dir", str(self.temp / "results"), *args]
+        return subprocess.run(command, capture_output=True, text=True, env=env)
+
+    def test_openai_preset_runs_all_ten_conditions(self):
+        models = {"gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-terra", "gpt-6-luna"}
+        expected = {(model, condition) for model in models for condition in ("present", "absent")}
+        result = self.invoke_matrix("--live", "--preset", "openai-routing")
+        self.assertEqual(0, result.returncode, result.stderr)
+        snapshot, = (self.temp / "results").iterdir()
+        rows = [trial["summary"] for trial in json.loads((snapshot / "details.json").read_text())]
+        self.assertEqual(10, len(rows))
+        self.assertEqual(expected, {(r["requested_model"], r["recommendation"]) for r in rows})
+        self.assertEqual({("routing", "openai", "medium")}, {
+            (r["case"], r["provider"], r["requested_effort"]) for r in rows
+        })
+
+    def test_preset_requires_live_and_rejects_conflicting_dimensions_before_launch(self):
+        for options in ([], ["--live", "--model", "other"], ["--live", "--scenario", "review"],
+                        ["--live", "--provider", "anthropic"]):
+            with self.subTest(options=options):
+                result = self.invoke_matrix("--preset", "openai-routing", *options)
+                self.assertEqual(2, result.returncode, result.stderr)
+        self.assertFalse((self.temp / "results").exists())
+        self.assertEqual([], list(self.temp.glob("research-matrix-*")))
+
     def test_codex_dispatches_named_provider_and_removes_only_its_recommendation(self):
         # Given a second Responses provider with its own routing recommendation.
         provider = "fixture"
@@ -83,14 +111,10 @@ class ClientProtocols(unittest.TestCase):
 
     def test_matrix_runs_two_unpaired_scenarios_with_an_independent_child_effort(self):
         # Given a participant that uses the provider default for its starting model.
-        (self.temp / "events.json").write_text("[]")
-        env = dict(os.environ, PATH=str(self.temp) + os.pathsep + os.environ["PATH"], TMPDIR=str(self.temp))
         results = self.temp / "results"
-        command = [sys.executable, str(SUITE / "matrix.py"), "--live", "--model", "test",
-                   "--scenario", "extraction", "--scenario", "cost", "--effort", "default",
-                   "--child-effort", "low", "--results-dir", str(results)]
         # When two distinct scenarios run with a fixed effort for applicable child roles.
-        result = subprocess.run(command, capture_output=True, text=True, env=env)
+        result = self.invoke_matrix("--live", "--model", "test", "--scenario", "extraction",
+                                    "--scenario", "cost", "--effort", "default", "--child-effort", "low")
         self.assertEqual(0, result.returncode, result.stderr)
         # Then each case runs once, with English output required in the saved rubric.
         snapshot, = results.iterdir()
