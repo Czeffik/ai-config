@@ -1,0 +1,179 @@
+"""Exercise both eval CLI integrations against local protocol fixtures."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from run import fixture_sha256
+
+
+SUITE = Path(__file__).resolve().parent
+FAKE_CLI = '''#!/usr/bin/env python3
+import json
+from pathlib import Path
+import sys
+
+if sys.argv[1:] == ["--version"]:
+    print("fixture 1.0")
+    sys.exit()
+root = Path.cwd().parent
+(root / "received.json").write_text(json.dumps({"args": sys.argv[1:], "prompt": sys.stdin.read()}))
+for event in json.loads((root.parent / "events.json").read_text()):
+    print(json.dumps(event))
+if "-o" in sys.argv:
+    Path(sys.argv[sys.argv.index("-o") + 1]).write_text("stub answer")
+'''
+
+
+class ClientProtocols(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.temp = Path(folder.name)
+        for client in ("codex", "claude"):
+            executable = self.temp / client
+            executable.write_text(FAKE_CLI)
+            executable.chmod(0o700)
+        self.run_dir = self.temp / "run"
+        self.args = ["--effort", "high", "--run-dir", str(self.run_dir)]
+        self.config = json.loads((SUITE.parents[2] / "config/models.json").read_text())
+
+    def invoke(self, client_args, events):
+        (self.temp / "events.json").write_text(json.dumps(events))
+        env = dict(os.environ, PATH=str(self.temp) + os.pathsep + os.environ["PATH"])
+        return subprocess.run([sys.executable, str(SUITE / "run.py"), *client_args, *self.args],
+                              capture_output=True, text=True, env=env)
+
+    def test_codex_dispatches_named_provider_and_removes_only_its_recommendation(self):
+        # Given a second Responses provider with its own routing recommendation.
+        provider = "fixture"
+        self.config["providers"][provider] = {"standard": "test-worker"}
+        recommendations = self.config["skills"]["research-topic"]["recommendations"]
+        recommendations[provider] = dict(recommendations["openai"])
+        settings = self.temp / "settings.json"
+        settings.write_text(json.dumps(self.config))
+        usage = {"input_tokens": 90}
+
+        # When the absent arm runs at high effort.
+        result = self.invoke(["routing", "--provider", provider, "--model", "test-lead",
+                              "--models-config", str(settings), "--recommendation", "absent"],
+                             [{"type": "turn.completed", "usage": usage}])
+
+        # Then Codex receives the actual provider ID and the same root and child effort.
+        self.assertEqual(result.returncode, 0, result.stderr)
+        request = json.loads((self.run_dir / "received.json").read_text())
+        self.assertIn('model_provider="fixture"', request["args"])
+        self.assertIn('model_reasoning_effort="high"', request["args"])
+        self.assertIn("wysiłkiem high.", request["prompt"])
+        self.assertIn("modeli to fixture.", request["prompt"])
+        observed = json.loads((self.run_dir / "run.json").read_text())
+        self.assertEqual(observed["reported_turn_usage"], [usage])
+        self.assertEqual(observed["requested_child_effort"], "high")
+
+        # And changing the copied fixture leaves the source settings and other provider intact.
+        copied = json.loads((self.run_dir / "project/config/models.json").read_text())
+        self.assertNotIn(provider, copied["skills"]["research-topic"]["recommendations"])
+        self.assertIn("openai", copied["skills"]["research-topic"]["recommendations"])
+        self.assertEqual(json.loads(settings.read_text()), self.config)
+
+    def test_claude_keeps_actual_child_and_root_models_and_inclusive_cost(self):
+        # Given a dispatch with a model alias, observed model IDs and a per-model price breakdown.
+        models = {m: {"costBasis": "list", "costUSD": price}
+                  for m, price in [("lead-v1", 0.2), ("worker-v2", 0.1)]}
+        call = {"type": "tool_use", "id": "tool-1", "name": "Agent",
+                "input": {"description": "Finnish researcher", "model": "haiku", "effort": "high"}}
+        events = [{"type": "assistant", "parent_tool_use_id": None,
+                   "message": {"model": "lead-v1", "content": [call]}},
+                  {"type": "assistant", "parent_tool_use_id": "tool-1",
+                   "message": {"model": "worker-v2", "content": []}},
+                  {"type": "result", "subtype": "success", "result": "Polish report",
+                   "total_cost_usd": 0.3, "modelUsage": models, "usage": {"input_tokens": 40}}]
+
+        # When Claude Code runs a cost case in its own read-only tool configuration.
+        result = self.invoke(["cost", "--provider", "anthropic", "--model", "lead-v1"], events)
+
+        # Then the agent can discover the skill, receive the same prompt, and return an answer.
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.run_dir / "project/.claude/skills/research-topic/SKILL.md").is_file())
+        request = json.loads((self.run_dir / "received.json").read_text())
+        self.assertIn("/research-topic", request["prompt"])
+        tools = request["args"][request["args"].index("--tools") + 1]
+        self.assertEqual(set(tools.split(",")), {"Read", "Glob", "Grep", "Agent", "Skill"})
+        self.assertEqual((self.run_dir / "answer.txt").read_text(), "Polish report")
+
+        # And cost uses the final cumulative estimate, while actual model evidence stays per agent.
+        observed = json.loads((self.run_dir / "run.json").read_text())
+        self.assertEqual(observed["effective_root_model"], "lead-v1")
+        self.assertEqual(observed["observed_agents"][0]["models"], ["worker-v2"])
+        self.assertEqual(observed["observed_agents"][0]["requested_model"], "haiku")
+        self.assertEqual(observed["reported_total_cost_usd"], "0.3")
+        self.assertEqual(observed["reported_model_usage"], models)
+
+    def test_unknown_price_during_a_failed_claude_call_is_not_exported_as_free(self):
+        # Given a failed call whose model has no client-side rate.
+        event = {"type": "result", "subtype": "error_during_execution", "is_error": True,
+                 "usage": {"output_tokens": 12}, "total_cost_usd": 0,
+                 "modelUsage": {"new-id": {"costBasis": "unknown", "costUSD": 0}}}
+
+        # When the client returns the structured failure.
+        result = self.invoke(["extraction", "--provider", "anthropic", "--model", "new-id"], [event])
+
+        # Then the failed attempt retains its measured usage and no comparable total price.
+        self.assertNotEqual(result.returncode, 0)
+        observed = json.loads((self.run_dir / "run.json").read_text())
+        self.assertEqual(observed["reported_turn_usage"], [{"output_tokens": 12}])
+        self.assertNotIn("reported_total_cost_usd", observed)
+        self.assertIsNone(observed["effective_root_model"])
+
+    def test_missing_recommendation_rejects_present_arm_before_launch(self):
+        # Given settings without an Anthropic recommendation for these sources.
+        self.config["skills"]["research-topic"]["recommendations"].pop("anthropic", None)
+        settings = self.temp / "settings.json"
+        settings.write_text(json.dumps(self.config))
+
+        # When a caller tries to run a present arm with that fixture.
+        result = self.invoke(["routing", "--provider", "anthropic", "--model", "test", "--models-config", str(settings),
+                              "--recommendation", "present"], [])
+
+        # Then the harness records the problem without starting the client.
+        self.assertNotEqual(result.returncode, 0)
+        observed = json.loads((self.run_dir / "run.json").read_text())
+        self.assertIn("No research-topic recommendation", observed["error"])
+        self.assertFalse((self.run_dir / "received.json").exists())
+
+    def test_fixture_digest_is_portable_and_covers_every_participant_input(self):
+        # Given two fresh executions of the same case in different locations.
+        args = ["routing", "--model", "test", "--recommendation", "present"]
+        first = self.invoke(args, [])
+        self.assertEqual(first.returncode, 0, first.stderr)
+        first_digest = json.loads((self.run_dir / "run.json").read_text())["fixture_sha256"]
+        self.run_dir = self.temp / "second"
+        self.args[-1] = str(self.run_dir)
+
+        # When the same fixture is prepared again, including its project-local skill links.
+        second = self.invoke(args, [])
+
+        # Then the digest matches across locations, including when reconstructed for archival.
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(fixture_sha256(self.run_dir), first_digest)
+        self.assertEqual(json.loads((self.run_dir / "run.json").read_text())["fixture_sha256"], first_digest)
+
+        # And changes to the prompt, sources, role map, other skills or rules all change the digest.
+        for name in ("prompt.txt", "project/sources/sv.txt", "project/config/models.json",
+                     "project/skills/define-task/references/task-plan.md", "project/rules/review.md"):
+            with self.subTest(name=name):
+                path = self.run_dir / name
+                original = path.read_bytes()
+                path.write_bytes(original + b"\n")
+                self.assertNotEqual(fixture_sha256(self.run_dir), first_digest)
+                path.write_bytes(original)
+        (self.run_dir / "project/.agents/skills/research-topic").unlink()
+        self.assertNotEqual(fixture_sha256(self.run_dir), first_digest)
+
+
+if __name__ == "__main__":
+    unittest.main()

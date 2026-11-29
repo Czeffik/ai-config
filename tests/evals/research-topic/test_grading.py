@@ -1,0 +1,66 @@
+"""Regression checks for task acceptance independent of successful client execution."""
+
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from grading import grade_run, rubric
+
+
+class GradingTest(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.run_dir = Path(temp.name)
+        (self.run_dir / "run.json").write_text(json.dumps({"case": "routing", "exit_code": 0}))
+        (self.run_dir / "answer.txt").write_text("A report for independent review.")
+
+    def save(self, scores):
+        (self.run_dir / "assessment.json").write_text(json.dumps(scores))
+
+    def test_successful_client_has_no_workflow_grade_until_all_checks_pass(self):
+        # Given a completed client invocation with only the answer checked.
+        self.save({"findings": {"status": "pass", "evidence": "Report cites the count and decision passages."}})
+        # When grading the workflow.
+        grade = grade_run(self.run_dir)
+        # Then routing and review remain unverified.
+        self.assertEqual("unverified", grade["status"])
+        self.assertEqual("unverified", grade["criteria"]["review"]["status"])
+
+    def test_verified_failure_counts_even_if_other_evidence_is_missing(self):
+        # Given a correct answer with a reviewer that skipped the source reads.
+        self.save({"findings": {"status": "pass", "evidence": "Report cites both original records."},
+                   "review": {"status": "fail", "evidence": "Complete reviewer trace contains no file reads."}})
+        # When evaluating the workflow.
+        grade = grade_run(self.run_dir)
+        # Then the material failure remains visible.
+        self.assertEqual("fail", grade["status"])
+        self.assertEqual("pass", grade["criteria"]["findings"]["status"])
+
+    def test_complete_independent_assessment_can_pass(self):
+        # Given a finding and evidence for each requirement.
+        self.save({key: {"status": "pass", "evidence": f"Evidence for {key}."} for key in rubric("routing")})
+        # When evaluating the workflow.
+        grade = grade_run(self.run_dir)
+        # Then the overall grade reflects the completed task.
+        self.assertEqual("pass", grade["status"])
+
+    def test_evidence_is_required(self):
+        # Given an assertion of reviewer compliance without a supporting observation.
+        self.save({"review": {"status": "pass", "evidence": ""}})
+        # When evaluating that assessment, then reject the invalid record.
+        with self.assertRaisesRegex(ValueError, "Missing review evidence"):
+            grade_run(self.run_dir)
+
+    def test_no_delivered_answer_fails_an_otherwise_successful_client_invocation(self):
+        # Given an executed run that returned a blank answer.
+        (self.run_dir / "answer.txt").write_text("  \n")
+        # When grading the observable result.
+        grade = grade_run(self.run_dir)
+        # Then the task failed even before an independent review of the answer.
+        self.assertEqual("fail", grade["status"])
+
+
+if __name__ == "__main__":
+    unittest.main()

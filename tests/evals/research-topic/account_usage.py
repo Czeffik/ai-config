@@ -7,7 +7,8 @@ import os
 import sqlite3
 import sys
 from collections import Counter
-from decimal import Decimal
+from contextlib import closing
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 # Standard short-context USD per million uncached input, cached input, and output
@@ -24,20 +25,37 @@ WITH RECURSIVE tree(id) AS (
     SELECT ? UNION
     SELECT child_thread_id FROM thread_spawn_edges JOIN tree ON parent_thread_id = tree.id
 )
-SELECT tree.id, agent_path, model, reasoning_effort, rollout_path
+SELECT tree.id, agent_path, model, reasoning_effort, rollout_path, model_provider
 FROM tree LEFT JOIN threads ON tree.id = threads.id ORDER BY created_at_ms, tree.id
 """
+FIELDS = ("case", "recommendation", "start_model", "role", "actual_model", "effort",
+          "responses", "uncached_input", "cached_input", "output", "usd")
 
 
-def count_responses(path, thread_id, root, model, seen):
+def default_database():
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    return home / "state_5.sqlite"
+
+
+def count_responses(path, thread_id, root, model, seen, known_roles):
     totals = Counter()
     contexts = {}
+    launches = set()
     last = None
     count = 0
     with Path(path).open() as log:
         for line in log:
             event = json.loads(line)
             payload = event["payload"]
+            if event["type"] == "response_item":
+                if payload.get("name") == "spawn_agent":
+                    launches.add(payload["call_id"])
+                elif payload.get("type") == "function_call_output" and payload.get("call_id") in launches:
+                    output = payload["output"]
+                    if isinstance(output, str) and output.startswith("{"):
+                        child = json.loads(output).get("task_name")
+                        if child and child not in known_roles:
+                            raise ValueError("A launched child is missing from the session database")
             if event["type"] == "turn_context":
                 contexts[payload["turn_id"]] = payload["model"]
             if event["type"] != "token_usage_record" or payload["thread_id"] != thread_id:
@@ -61,35 +79,88 @@ def count_responses(path, thread_id, root, model, seen):
     return count, totals
 
 
-def measure(directory, database):
-    meta = json.loads((directory / "run.json").read_text())
-    events = [json.loads(line) for line in (directory / "trace.jsonl").read_text().splitlines()]
-    if meta["exit_code"] or events[-1]["type"] != "turn.completed":
-        raise ValueError(f"Incomplete run in {directory}")
-    root = events[0]["thread_id"]
-    seen = set()
-    for thread, role, model, effort, path in database.execute(THREADS, (root,)):
-        count, usage = count_responses(path, thread, root, model, seen)
-        if thread == root:
-            root_usage = events[-1]["usage"]
-            if any(usage[key] != value for key, value in root_usage.items()):
+TOKEN_TYPES = ("uncached_input", "cached_input", "output")
+STANDARD_PRICES = {
+    "openai": {
+        "basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+        "rates": {model: dict(zip(TOKEN_TYPES, values)) for model, values in RATES.items()},
+    }
+}
+
+
+def cost_usd(tokens, rates):
+    prices = [Decimal(str(rates[key])) for key in TOKEN_TYPES]
+    if any(not rate.is_finite() or rate < 0 for rate in prices):
+        raise ValueError("Token prices must be finite and nonnegative")
+    return format(sum(rate * tokens[key] for key, rate in zip(TOKEN_TYPES, prices)) / 1_000_000, "f")
+
+
+def summarize(directory, database_path=None, rates_file=None):
+    """Price reconciled usage, retaining observed role identities when a price is unknown."""
+    result = {"cost_usd": None, "roles": [], "accounting_error": None,
+              "price_basis": None, "rates_usd_per_million": {}}
+    try:
+        prices = json.loads(Path(rates_file).read_text()) if rates_file else STANDARD_PRICES
+        directory = Path(directory)
+        meta = json.loads((directory / "run.json").read_text())
+        provider = meta.get("provider", "openai")
+        rate_card = prices.get(provider, {})
+        result["price_basis"] = rate_card.get("basis")
+        events = [json.loads(line) for line in (directory / "trace.jsonl").read_text().splitlines()]
+        if not events or events[0].get("type") != "thread.started":
+            raise ValueError("Missing Codex root thread")
+        root = events[0]["thread_id"]
+        path = database_path or default_database()
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            threads = list(db.execute(THREADS, (root,)))
+        for thread, role, model, effort, rollout, actual_provider in threads:
+            result["roles"].append({"role": role or "root", "actual_model": model, "effort": effort,
+                                    "actual_provider": actual_provider, "usd": None})
+        if events[-1].get("type") != "turn.completed":
+            raise ValueError("Missing final Codex usage record")
+        known = {row[0] for row in threads}
+        known_roles = {row[1] for row in threads}
+        for event in events:
+            receivers = event.get("item", {}).get("receiver_thread_ids", [])
+            if set(receivers) - known:
+                raise ValueError("A child in the trace is missing from the session database")
+        seen = set()
+        for thread_data, row in zip(threads, result["roles"]):
+            thread, role, model, effort, rollout, actual_provider = thread_data
+            if not rollout or not model:
+                raise ValueError("Missing Codex rollout or effective model")
+            count, usage = count_responses(rollout, thread, root, model, seen, known_roles)
+            if thread == root and any(usage[k] != v for k, v in events[-1]["usage"].items()):
                 raise ValueError("Root counters do not match the CLI trace")
-        tokens = (usage["input_tokens"] - usage["cached_input_tokens"],
-                  usage["cached_input_tokens"], usage["output_tokens"])
-        cost = sum(Decimal(rate) * n for rate, n in zip(RATES[model], tokens)) / 1_000_000
-        yield (meta["case"], meta.get("recommendation") or "", meta["requested_model"],
-               role or "root", model, effort, count, *tokens, format(cost, "f"))
+            row.update(responses=count, uncached_input=usage["input_tokens"] - usage["cached_input_tokens"],
+                       cached_input=usage["cached_input_tokens"], output=usage["output_tokens"])
+            rates = rate_card.get("rates", {}).get(model)
+            if rates is not None and actual_provider == provider and result["price_basis"]:
+                row["usd"] = cost_usd(row, rates)
+                result["rates_usd_per_million"][model] = rates
+        if not result["roles"] or any(row["usd"] is None for row in result["roles"]):
+            raise ValueError("A role lacks an applicable provider/model rate or a price basis")
+        result["cost_usd"] = format(sum(Decimal(row["usd"]) for row in result["roles"]), "f")
+    except (OSError, sqlite3.Error, KeyError, ValueError, TypeError, InvalidOperation) as exc:
+        result["accounting_error"] = exc.strerror if isinstance(exc, OSError) else str(exc)
+    return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runs", type=Path, nargs="+")
-    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-    parser.add_argument("--database", type=Path, default=home / "state_5.sqlite")
+    parser.add_argument("--database", type=Path, default=default_database())
     args = parser.parse_args()
-    db = sqlite3.connect(args.database.resolve().as_uri() + "?mode=ro", uri=True)
-    rows = [row for directory in args.runs for row in measure(directory, db)]
+    rows = []
+    for directory in args.runs:
+        meta = json.loads((directory / "run.json").read_text())
+        accounting = summarize(directory, args.database)
+        if accounting["accounting_error"]:
+            parser.exit(1, f"Accounting unavailable for {directory}: {accounting['accounting_error']}\n")
+        for role in accounting["roles"]:
+            row = dict(role, case=meta["case"], recommendation=meta.get("recommendation"),
+                       start_model=meta["requested_model"])
+            rows.append([row[key] for key in FIELDS])
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(("case", "recommendation", "start_model", "role", "actual_model", "effort",
-                     "responses", "uncached_input", "cached_input", "output", "usd"))
+    writer.writerow(FIELDS)
     writer.writerows(rows)
