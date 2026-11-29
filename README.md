@@ -40,17 +40,17 @@ Across projects, a reader should be able to find what starts an operation, what 
 
 ## Run the research evaluation
 
-Run these commands from the repository root with Python 3.9 or later. The evaluation uses the Python standard library. To see the latest saved results in Markdown or run the regression tests, use the following commands. Both work offline and consume zero model tokens.
+Run these commands from the repository root with `uv`. It reads [.python-version](.python-version), uses Python 3.12 and downloads a compatible interpreter on first use if needed. The evaluator uses only the standard library. Once Python is available, displaying a saved report and running the regression tests both work offline and consume zero model tokens. Install `uv` once on each machine. On macOS with Homebrew, use `brew install uv`. [Astral installation instructions](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```bash
-python3 tests/evals/research-topic/matrix.py
-python3 -m unittest discover -s tests/evals/research-topic
+uv run tests/evals/research-topic/matrix.py
+uv run python -m unittest discover -s tests/evals/research-topic
 ```
 
 To measure a coordinator, add `--live`. You need Git, an authenticated client on your PATH (Codex CLI for the example below) and access to the models assigned to the coordinator and its team. This command requests **two live attempts**.
 
 ```bash
-python3 tests/evals/research-topic/matrix.py --live --scenario routing --model gpt-6-luna --effort low
+uv run tests/evals/research-topic/matrix.py --live --scenario routing --model gpt-6-luna --effort low
 ```
 
 Python runs the experiment. `--model` selects the coordinator on both attempts. Each receives the same English brief and two source records. With the checked-in OpenAI settings, the skill recommendation assigns both researchers to Terra. Removing the recommendation makes them inherit the coordinator model, Luna in this example. The reviewer is assigned Terra in both attempts. The report records the models the client actually exposes. `--effort low` requests low reasoning effort for the coordinator and, in this scenario, its children. Add `--child-effort low` to hold the children's effort constant when varying the coordinator's effort.
