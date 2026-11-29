@@ -38,6 +38,28 @@ def saved_rubric(metadata):
     return criteria
 
 
+def criterion_score(name, scores, path):
+    missing = "No independent assessment recorded."
+    if name not in scores:
+        return {"status": "unverified", "evidence": missing}
+    score = scores[name]
+    if not isinstance(score, dict) or score.get("status") not in ("pass", "fail", "unverified"):
+        raise ValueError(f"Invalid {name} status in {path}")
+    evidence = score.get("evidence")
+    if not isinstance(evidence, str) or (score["status"] != "unverified" and not evidence.strip()):
+        raise ValueError(f"Missing {name} evidence in {path}")
+    return {"status": score["status"], "evidence": evidence or missing}
+
+
+def task_status(criteria, exit_code):
+    statuses = {score["status"] for score in criteria.values()}
+    if "fail" in statuses:
+        return "fail"
+    if "unverified" in statuses or exit_code:
+        return "unverified"
+    return "pass"
+
+
 def grade_run(directory):
     directory = Path(directory)
     metadata = json.loads((directory / "run.json").read_text())
@@ -46,28 +68,25 @@ def grade_run(directory):
     scores = json.loads(path.read_text()) if path.exists() else {}
     if not isinstance(scores, dict) or set(scores).difference(required):
         raise ValueError(f"Unexpected criteria in {path} for {metadata['case']}")
-    criteria = {}
-    for name in required:
-        score = scores.get(name, {"status": "unverified", "evidence": "No independent assessment recorded."})
-        if not isinstance(score, dict) or score.get("status") not in ("pass", "fail", "unverified"):
-            raise ValueError(f"Invalid {name} status in {path}")
-        if not isinstance(score.get("evidence"), str) or (score["status"] != "unverified" and not score["evidence"].strip()):
-            raise ValueError(f"Missing {name} evidence in {path}")
-        criteria[name] = {"status": score["status"], "evidence": score["evidence"] or "No independent assessment recorded."}
+    criteria = {name: criterion_score(name, scores, path) for name in required}
     answer = directory / "answer.txt"
     if metadata["exit_code"] == 0 and (not answer.is_file() or not answer.read_text().strip()):
         criteria["findings"] = {"status": "fail", "evidence": "The client completed without a final answer."}
-    statuses = {score["status"] for score in criteria.values()}
-    if "fail" in statuses:
-        status = "fail"
-    elif "unverified" in statuses or metadata["exit_code"]:
-        status = "unverified"
-    else:
-        status = "pass"
-    return {"status": status, "criteria": criteria}
+    return {"status": task_status(criteria, metadata["exit_code"]), "criteria": criteria}
 
 
-if __name__ == "__main__":
+def grading_output(directory, template, show_evidence):
+    if not (template or show_evidence):
+        return grade_run(directory)
+    metadata = json.loads((directory / "run.json").read_text())
+    if template:
+        return {name: {"check": instruction, "status": "unverified", "evidence": ""}
+                for name, instruction in saved_rubric(metadata).items()}
+    from review_evidence import evidence
+    return evidence(directory, metadata)
+
+
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directories", nargs="+", type=Path, metavar="RUN")
     options = parser.add_mutually_exclusive_group()
@@ -76,16 +95,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.template and len(args.directories) != 1:
         parser.error("--template accepts exactly one run")
-    results = []
-    for directory in args.directories:
-        metadata = json.loads((directory / "run.json").read_text())
-        if args.template:
-            result = {name: {"check": instruction, "status": "unverified", "evidence": ""}
-                      for name, instruction in saved_rubric(metadata).items()}
-        elif args.evidence:
-            from review_evidence import evidence
-            result = evidence(directory, metadata)
-        else:
-            result = grade_run(directory)
-        results.append(result)
+    results = [grading_output(directory, args.template, args.evidence) for directory in args.directories]
     print(json.dumps(results[0] if len(results) == 1 else results, indent=2, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
