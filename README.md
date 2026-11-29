@@ -59,7 +59,50 @@ Repeat `--model` or `--effort` to compare more settings. Each additional routing
 
 Each live batch writes a new directory under `tests/evals/research-topic/results/` with `summary.md`, `summary.csv` and `details.json`. The Markdown report shows the task verdict, elapsed time and whole-team cost when known. New answers await an independent check against the rubric. You can inspect the saved evidence yourself and collect the grade without calling a model again. [Grading instructions](documentation/research-topic-evals.md#grade-the-cases)
 
-In the historical 20-attempt routing comparison, 17 attempts passed. The three failures gave correct factual answers but assigned the wrong researchers. They consumed an estimated $0.06746830 and 153.26 seconds in total. The current fixtures use English renderings of both source editions. Compare new English runs with each other when measuring a model or effort change. [Markdown report with all 20 attempts](tests/evals/research-topic/results/2026-11-29T144140Z-loxzwyyf/summary.md) · [Historical comparisons and interpretation](documentation/research-model-comparison.md)
+**Four of ten attempts passed on the English task.** Five omitted the required finding that the Swedish edition is a translation. One lacked confirmation that the reviewer received the draft citations. Sol 6.2 with the recommendation delivered the cheapest verified report at **$0.11566760**. Luna without the recommendation cost **$0.01805254** and missed the translation finding. The whole series used an estimated **$2.46662856** at the recorded API rates. [Five-model comparison in Markdown](tests/evals/research-topic/results/2026-11-29T160054Z-870376-93252bbj/summary.md) · [Findings, methodology and earlier multilingual runs](documentation/research-model-comparison.md)
+
+### Repeat the five-model comparison
+
+```bash
+uv run tests/evals/research-topic/matrix.py --live --preset openai-routing
+```
+
+1. The preset assigns the OpenAI `routing` task to five coordinators in order, starting with GPT-6.2 Astra, then GPT-6.2 Sol, GPT-6 Astra, GPT-6.1 Terra and GPT-6 Luna. Every coordinator runs once with and once without the recommendation, at `medium` reasoning effort. The runner alternates the order of the two conditions between adjacent pairs. [Saved experiment](tests/evals/research-topic/presets.json)
+2. Each attempt starts the participant CLI in a fresh Git project with the English prompt, two records, skill and role configuration. The chosen session coordinates the task. It must assign a researcher to each edition, send a draft and citations to an independent reviewer, and deliver a supported answer. The two conditions vary only the recommendation in that project's model configuration.
+3. Python saves the answer, elapsed time and evidence of execution. For Codex it reconciles usage from the coordinator and child sessions, then prices each model's uncached input, cached input and output separately. For Claude it records a team total when the client supplies a recognized price basis. An unavailable price stays unknown.
+4. The runner writes a new snapshot and prints the location of both the Markdown report and the raw runs. The report separates successful client execution from task acceptance. An assessor checks the answer, source reads, review and model assignments, saves the evidence in each raw run's `assessment.json`, and runs `--collect` on the whole batch. This produces the graded report without repeating the experiment. Commit the snapshot directory to track it in Git.
+
+The paired table in `summary.md` shows the cost, time and verdicts side by side for each coordinator and effort. Percentage change uses the cost without the recommendation as its denominator. The batch cost per accepted task includes spending on failed and unverified attempts. An author choosing a skill's default team can use those figures to compare the cost of reaching the same acceptance criteria. To audit the published amounts offline, run `uv run python -m unittest discover -s tests/evals/research-topic -p test_recorded_costs.py`. This recomputes per-role Codex costs from recorded token counts and rates and checks the totals against the CSV exports.
+
+### Evaluation command parameters
+
+The entry point is `uv run tests/evals/research-topic/matrix.py`. Choose at most one of `--report`, `--collect` and `--live`. With no arguments it prints the latest archived Markdown report to standard output.
+
+| Argument | Mode and effect |
+| --- | --- |
+| `-h`, `--help` | Print usage, accepted scenarios and presets, then exit. |
+| `--report DETAILS_JSON` | Offline. Render one saved `details.json` to standard output with its recorded grades, times and prices. |
+| `--collect RAW_RUN [RAW_RUN ...]` | Offline. Read one or more individual raw run directories, their assessment files if present, and available local accounting evidence. Write a fresh snapshot. Pass both conditions to keep a pair together. |
+| `--live` | Start participant sessions. Requires a preset or at least one explicit coordinator model. Each session and any children consume usage. |
+| `--results-dir DIR` | Directory containing snapshots. Defaults to `tests/evals/research-topic/results/`. A live run or collection writes a new directory here. With no mode flag the runner reads the latest snapshot here. |
+| `--preset NAME` | Live. Load the provider, scenario, coordinator list and default effort from a saved experiment. Mutually exclusive with `--provider`, `--scenario` and `--model`. |
+| `--scenario NAME` | Live. Repeat to select multiple scenarios. Defaults to `routing`. `all` selects all seven scenarios and runs eight attempts per model/effort combination because `routing` is paired. [Scenario definitions and criteria](documentation/research-topic-evals.md#other-providers-and-scenarios) |
+| `--model ID` | Live. Exact starting model ID. Repeat once per coordinator to compare. For `routing` the starting model remains the coordinator throughout. |
+| `--effort LEVEL` | Live. Repeat to test multiple coordinator reasoning levels. Defaults to `medium` for this preset and for explicit model selection. Explicit values replace the preset's default. Use a level supported by the client/model, or `default` to omit the client setting. |
+| `--child-effort LEVEL` | Live. Fix the child effort independently for `cost` and `routing`. Otherwise their prompts request the coordinator effort. `default` asks the children to use the provider default. |
+| `--provider ID` | Live. Provider key for the participant client and role configuration. Defaults to `openai`. A paired run needs the provider's tier mappings and scoped recommendation. |
+| `--client codex` or `--client claude` | Live. Select the authenticated CLI. Defaults to `claude` for `anthropic` and `codex` for other providers. The Claude adapter requires provider `anthropic`. |
+| `--models-config FILE` | Live. Copy this role and tier configuration into the participant fixture. Defaults to [config/models.json](config/models.json). |
+| `--rates-file FILE` | Live or collect. Supply the provider-specific price basis and USD per million tokens used for Codex accounting. Include every model actually used. Collection can reprice saved runs on the machine holding the session data. [Rate file format](documentation/research-topic-evals.md#other-providers-and-scenarios) |
+| `--jobs N` | Live. Run 1 to 5 scenario/model/effort combinations concurrently, default 1. The two attempts of each pair still run sequentially. Summed attempt seconds may exceed wall-clock time. |
+
+Three lower-level commands support inspecting a single attempt. Run them with `uv run tests/evals/research-topic/<script>`, replacing `<script>` with the filename below. All three accept `-h` or `--help`.
+
+| Script and arguments | Use |
+| --- | --- |
+| `run.py CASE --model ID` | Run one live attempt. `CASE` is a single scenario name. `--provider`, `--client` and `--models-config` select the same inputs as the matrix. Omitting `--effort` leaves the coordinator setting unset. In `cost` and `routing`, child effort defaults to the requested coordinator effort or `medium`. Override with `--child-effort`. For paired cases supply exactly one `--recommendation present` or `--recommendation absent`. `--run-dir PATH` creates a new raw evidence directory, defaulting to a temporary directory. |
+| `grading.py RAW_RUN [RAW_RUN ...]` | Print the current grade as JSON. `--template` prints an editable assessment for exactly one run. `--evidence` prints local observations for the assessor. Choose at most one of these flags. [Grading example](documentation/research-topic-evals.md#grade-the-cases) |
+| `account_usage.py RAW_RUN [RAW_RUN ...]` | Print per-role Codex usage and estimated cost as CSV. `--database PATH` overrides the session database, which defaults to `state_5.sqlite` in `CODEX_HOME` or `~/.codex`. |
 
 ## What loads when
 

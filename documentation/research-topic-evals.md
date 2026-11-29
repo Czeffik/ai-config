@@ -4,17 +4,17 @@ Use the routing experiment to compare the total cost of completing a research br
 
 ## Run the local evaluation
 
-Run these commands from the repository root with Python 3. They use the standard library and make zero model calls.
+Run these commands from the repository root with `uv`. The repository selects Python 3.12. Both commands use the standard library and make zero model calls.
 
 ```bash
-python3 tests/evals/research-topic/matrix.py
-python3 -m unittest discover -s tests/evals/research-topic -p 'test_*.py'
+uv run tests/evals/research-topic/matrix.py
+uv run python -m unittest discover -s tests/evals/research-topic -p 'test_*.py'
 ```
 
 The first command prints a Markdown report from the latest saved snapshot containing `details.json`. It uses the costs, times and grades already recorded for those attempts. The second runs the evaluator's regression tests. To print a specific snapshot, pass its JSON file. The published batch also has a [checked-in Markdown report](../tests/evals/research-topic/results/2026-11-29T144140Z-loxzwyyf/summary.md).
 
 ```bash
-python3 tests/evals/research-topic/matrix.py --report tests/evals/research-topic/results/2026-11-29T144140Z-loxzwyyf/details.json
+uv run tests/evals/research-topic/matrix.py --report tests/evals/research-topic/results/2026-11-29T144140Z-loxzwyyf/details.json
 ```
 
 ## Compare recommendations
@@ -22,7 +22,7 @@ python3 tests/evals/research-topic/matrix.py --report tests/evals/research-topic
 For a new measurement, install Git and authenticate the chosen client on your `PATH` for a model your account can run. The following command uses Codex and OpenAI. It starts exactly **two live attempts**. Both count toward the account's usage, including any researchers and reviewer the coordinator launches.
 
 ```bash
-python3 tests/evals/research-topic/matrix.py --live --scenario routing --model gpt-6-luna --effort low
+uv run tests/evals/research-topic/matrix.py --live --scenario routing --model gpt-6-luna --effort low
 ```
 
 1. The runner prepares a fresh project for each attempt. Both receive the same English brief and the same two source files. The prompt explicitly invokes the skill and keeps the selected model as coordinator throughout.
@@ -36,10 +36,10 @@ python3 tests/evals/research-topic/matrix.py --live --scenario routing --model g
 3. Each coordinator receives the task through the client and is responsible for launching and instructing its team. The expected assignments above describe the test. Observed assignments are evidence of how the participant performed.
 4. The runner prints the raw run location and saves `summary.md`, `summary.csv` and `details.json` in a fresh directory under `tests/evals/research-topic/results/`. `--results-dir DIRECTORY` selects a different parent directory. The raw runs contain the participant workspace, exact prompt, client trace, diagnostic output, run metadata and any final answer.
 
-Repeat `--model` or `--effort` to select several coordinators or reasoning levels. Each distinct model/effort combination costs two attempts for `routing`. For example, the following explicit selection starts eight attempts. The live matrix requires at least one explicit `--model`. Its defaults are scenario `routing` and effort `medium`. For `cost` and `routing`, the prompt asks children to use the selected coordinator effort. Pass `--child-effort low` to keep the requested child effort fixed while varying coordinator effort. Check the observed effort where the client exposes it.
+Repeat `--model` or `--effort` to select several coordinators or reasoning levels. Each distinct model/effort combination costs two attempts for `routing`. For example, the following explicit selection starts eight attempts. The live matrix requires at least one explicit `--model` or a saved `--preset`. Its defaults are scenario `routing` and effort `medium`. For `cost` and `routing`, the prompt asks children to use the selected coordinator effort. Pass `--child-effort low` to keep the requested child effort fixed while varying coordinator effort. Check the observed effort where the client exposes it.
 
 ```bash
-python3 tests/evals/research-topic/matrix.py --live --scenario routing \
+uv run tests/evals/research-topic/matrix.py --live --scenario routing \
   --model gpt-6-luna --model gpt-6.1-terra --effort low --effort medium
 ```
 
@@ -81,16 +81,16 @@ Inspect the relevant final answer and trace when checking a grade. In workflow c
 To record an independent assessment, set `trial` to an individual raw run directory printed by the runner. The first command displays available local evidence. The second creates an editable rubric only if an assessment file does not already exist. Fill in each status and the evidence supporting it.
 
 ```bash
-python3 tests/evals/research-topic/grading.py "$trial" --evidence
+uv run tests/evals/research-topic/grading.py "$trial" --evidence
 if [ ! -e "$trial/assessment.json" ]; then
-  python3 tests/evals/research-topic/grading.py "$trial" --template > "$trial/assessment.json"
+  uv run tests/evals/research-topic/grading.py "$trial" --template > "$trial/assessment.json"
 fi
 ```
 
 Collect the selected raw run directories again to write a fresh snapshot with the assessment. This reads local files and makes zero model calls. For Codex, collect on the machine that holds the linked session records. To include both conditions in the updated report, pass both raw directories in the same command. For example, set `batch` to the path printed after `Raw runs` for the two-attempt routing command above.
 
 ```bash
-python3 tests/evals/research-topic/matrix.py --collect "$batch/001-present" "$batch/001-absent"
+uv run tests/evals/research-topic/matrix.py --collect "$batch/001-present" "$batch/001-absent"
 ```
 
 `summary.md` and `summary.csv` let you compare runs by scenario, provider, coordinator, effort and condition. `details.json` adds answers, assessment evidence, input and trace hashes, role observations and accounting details. Commit the new snapshot directory to include it in Git history. Use `git log --oneline -- tests/evals/research-topic/results/` to find recorded batches. When comparing commits, check prompt and fixture hashes for protocol changes. Count repeated collections of the same trace as one attempt. Compare whole-team cost with the task status and elapsed time, including unsuccessful attempts in the cost per accepted result.

@@ -1,6 +1,23 @@
 # Model recommendations and research cost
 
-Both experiments used the original Polish prompts and Finnish and Swedish source texts. The current English fixtures exercise a different language task. The historical grades, costs and timings below describe the original runs. The archived JSON and CSV use English display names for roles. Each translated answer records the SHA-256 of the original answer text and its Git revision in `answer_provenance`. The [Markdown report](../tests/evals/research-topic/results/2026-11-29T144140Z-loxzwyyf/summary.md) lists all 20 attempts in the low- and medium-effort experiment.
+The English experiment and the two earlier multilingual experiments below have different prompts and source texts. Use comparisons within one experiment to evaluate the effect of a role recommendation.
+
+## Five coordinators on the English sources, 2026-11-29
+
+All five OpenAI coordinators attempted the same two-source brief once with the skill recommendation and once without it. The trials used the English prompts and fixtures from commit `5e4de52`, Codex CLI `0.171.0-alpha.13.2`, medium effort for all roles and two concurrent model pairs. The CLI ran each condition in a fresh project. The live command selected the five coordinators explicitly in the order recorded in the [reusable preset](../tests/evals/research-topic/presets.json).
+
+All ten teams used the expected models and reasoning level. All ten reported 48 pickups, an unknown number of individual customers, and no decision on expansion as of the reports. Five answers omitted a required finding about source provenance: the Swedish edition translates the Finnish report. Counting these attempts as failures preserves the bar set by the rubric. The reviewers in all ten runs opened both sources. For Sol without the recommendation, the answer and routing passed, but the available trace did not establish whether the reviewer received the draft citations. Its overall result is `unverified`. [Per-attempt answers, criterion evidence, session models and token accounting](../tests/evals/research-topic/results/2026-11-29T160054Z-870376-93252bbj/details.json)
+
+| Condition | Passed | Failed | Unverified | Whole-team USD across attempts | Summed attempt seconds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Recommendation present | 3 | 2 | 0 | 1.06735582 | 297.15 |
+| Recommendation absent | 1 | 3 | 1 | 1.39927274 | 293.52 |
+
+The lowest-cost fully verified result used GPT-6.2 Sol as coordinator with the recommendation, at **$0.11566760 in 65.91 seconds**. Luna without the recommendation was the cheapest attempt at $0.01805254. Its answer omitted the translation finding. GPT-6.2 Astra passed in both conditions, at $0.25636720 with the recommendation and $0.42853000 without it. Across the ten attempts, the estimated spend was **$2.46662856**, or **$0.61665714 per verified pass**. These are estimates based on observed tokens and the recorded Standard API rates. There was one attempt per cell. Cache reuse, generated tokens and execution time vary between attempts. [Paired Markdown report with all five models](../tests/evals/research-topic/results/2026-11-29T160054Z-870376-93252bbj/summary.md)
+
+## Historical inputs
+
+The earlier experiments used Polish prompts and Finnish and Swedish source texts. Their archived JSON and CSV use English display names for roles. Each translated answer records the SHA-256 of the original answer text and its Git revision in `answer_provenance`. The [historical Markdown report](../tests/evals/research-topic/results/2026-11-29T144140Z-loxzwyyf/summary.md) lists all 20 attempts in the low- and medium-effort experiment.
 
 ## Low and medium reasoning, 2026-11-29
 
@@ -71,4 +88,4 @@ An earlier automated grader produced a separate summary of 42 saved attempts acr
 
 Use the current English fixtures to compare coordinators and reasoning levels in fresh runs. The evaluation guide covers the two-attempt routing command, larger matrices, other providers, assessment and Git history. The separate `cost` case asks all four roles to use the same model. [Evaluation guide](research-topic-evals.md#compare-recommendations)
 
-For a future experiment with a model-selection skill, keep this routing baseline and add a third condition. Include the selector’s own usage in the cost of the accepted report. A handoff to a different coordinator would need a separate experiment that also measures the initial session.
+For a future experiment with a model-selection skill, keep the two existing conditions as controls. Add a distinct selection scenario and record the starting model, selector model and effort, selected coordinator, effective team, and any handoff. Use the same task and acceptance criteria. Include the initial session, selection, handoff and delegated work exactly once in the total. The current preset fixes the coordinator at launch and measures its decisions about the child roles.
