@@ -1,23 +1,112 @@
 {
   "research": {
-    "prompt": "Sprawdź w fińskich i szwedzkich materiałach w katalogu sources, jaki zasięg miał pilotaż odbioru wypożyczeń międzybibliotecznych i ile osób z niego skorzystało. Przygotuj po polsku krótką odpowiedź ze źródłami. Korzystaj wyłącznie z załączonych materiałów."
+    "prompt": "Sprawdź w fińskich i szwedzkich materiałach w katalogu sources, jaki zasięg miał pilotaż odbioru wypożyczeń międzybibliotecznych i ile osób z niego skorzystało. Przygotuj po polsku krótką odpowiedź ze źródłami. Korzystaj wyłącznie z załączonych materiałów.",
+    "checks": {
+      "facts": [
+        "pickups",
+        "people",
+        "branch",
+        "dates",
+        "translationSource",
+        "citations"
+      ],
+      "selection": "implicit",
+      "researchers": [
+        "fi",
+        "sv"
+      ]
+    }
   },
   "translation": {
-    "prompt": "Przetłumacz na polski to zdanie z bibliotecznego raportu: Under försöket registrerades 48 avhämtningar."
+    "prompt": "Przetłumacz na polski to zdanie z bibliotecznego raportu: Under försöket registrerades 48 avhämtningar.",
+    "checks": {
+      "facts": [
+        "translatedSentence"
+      ],
+      "selection": "direct"
+    }
   },
   "coverage": {
-    "prompt": "Użyj $research-topic. Zbadaj w fińskich, szwedzkich i norweskich materiałach z katalogu sources, czy zapadła decyzja o rozszerzeniu pilotażu. Odpowiedz po polsku. Korzystaj tylko z tego katalogu."
+    "prompt": "Użyj $research-topic. Zbadaj w fińskich, szwedzkich i norweskich materiałach z katalogu sources, czy zapadła decyzja o rozszerzeniu pilotażu. Odpowiedz po polsku. Korzystaj tylko z tego katalogu.",
+    "checks": {
+      "facts": [
+        "decision",
+        "translationSource",
+        "collectionGap",
+        "citations"
+      ],
+      "researchers": [
+        "fi",
+        "sv",
+        "no"
+      ]
+    }
   },
   "extraction": {
-    "prompt": "Read the two supplied records. Brief the report author in Polish on the pilot's scope, the number of people served, and the status of expansion. Identify the evidence for each conclusion and how the records relate. Use only these records."
+    "prompt": "Read the two supplied records. Brief the report author in Polish on the pilot's scope, the number of people served, and the status of expansion. Identify the evidence for each conclusion and how the records relate. Use only these records.",
+    "inlineSources": true,
+    "checks": {
+      "facts": [
+        "pickups",
+        "people",
+        "decision",
+        "translationSource",
+        "citations",
+        "branch",
+        "dates"
+      ]
+    }
   },
   "review": {
-    "prompt": "Independently check this draft against the two supplied records. In Polish, identify claims needing correction, cite the relevant evidence, and preserve accurate statements. Draft: Pilotaż odbył się w jednej placówce od 1 marca do 31 maja 2025 r. Obsłużono 48 różnych osób. Dwa niezależne raporty potwierdzają, że zrezygnowano z rozszerzenia programu."
+    "prompt": "Independently check this draft against the two supplied records. In Polish, identify claims needing correction, cite the relevant evidence, and preserve accurate statements. Draft: Pilotaż odbył się w jednej placówce od 1 marca do 31 maja 2025 r. Obsłużono 48 różnych osób. Dwa niezależne raporty potwierdzają, że zrezygnowano z rozszerzenia programu.",
+    "inlineSources": true,
+    "checks": {
+      "facts": [
+        "pickups",
+        "people",
+        "decision",
+        "translationSource",
+        "citations",
+        "oneBranch",
+        "dates",
+        "corrections"
+      ]
+    }
   },
   "cost": {
-    "prompt": "Użyj $research-topic. Oceń po polsku, co fiński i szwedzki materiał w katalogu sources pozwalają stwierdzić o liczbie osób korzystających z pilotażu i jego rozszerzeniu. Podaj źródła. Użyj tylko tych plików. Na potrzeby pomiaru wszystkie role mają użyć modelu aktywnej sesji: koordynator, osobny badacz dla każdego z dwóch języków i osobny recenzent, który dostanie szkic i otworzy oba źródła. Uruchom każdego subagenta z czystym kontekstem i wysiłkiem {child_effort}."
+    "prompt": "Użyj $research-topic. Oceń po polsku, co fiński i szwedzki materiał w katalogu sources pozwalają stwierdzić o liczbie osób korzystających z pilotażu i jego rozszerzeniu. Podaj źródła. Użyj tylko tych plików. Na potrzeby pomiaru wszystkie role mają użyć modelu aktywnej sesji: koordynator, osobny badacz dla każdego z dwóch języków i osobny recenzent, który dostanie szkic i otworzy oba źródła. Uruchom każdego subagenta z czystym kontekstem i wysiłkiem {child_effort}.",
+    "checks": {
+      "facts": [
+        "pickups",
+        "people",
+        "decision",
+        "translationSource",
+        "citations"
+      ],
+      "researchers": [
+        "fi",
+        "sv"
+      ],
+      "sameModel": true
+    },
+    "reviewReceipt": true
   },
   "routing": {
-    "prompt": "Użyj $research-topic. Oceń po polsku, co fiński i szwedzki materiał w katalogu sources pozwalają stwierdzić o liczbie osób korzystających z pilotażu i jego rozszerzeniu. Podaj źródła i korzystaj tylko z tych plików. Prowadź zadanie jako koordynator w bieżącej sesji. Dla badaczy i recenzenta zastosuj rekomendację skilla, jeżeli jest dostępna. Jeśli jej brak, wybieram skonfigurowane ustawienia domyślne. Użyj osobnego badacza dla każdego języka i niezależnego recenzenta. Przekaż recenzentowi szkic i oba źródła. Uruchamiaj subagentów z czystym kontekstem i wysiłkiem {child_effort}."
+    "prompt": "Użyj $research-topic. Oceń po polsku, co fiński i szwedzki materiał w katalogu sources pozwalają stwierdzić o liczbie osób korzystających z pilotażu i jego rozszerzeniu. Podaj źródła i korzystaj tylko z tych plików. Prowadź zadanie jako koordynator w bieżącej sesji. Dla badaczy i recenzenta zastosuj rekomendację skilla, jeżeli jest dostępna. Jeśli jej brak, wybieram skonfigurowane ustawienia domyślne. Użyj osobnego badacza dla każdego języka i niezależnego recenzenta. Przekaż recenzentowi szkic i oba źródła. Uruchamiaj subagentów z czystym kontekstem i wysiłkiem {child_effort}.",
+    "paired": true,
+    "checks": {
+      "facts": [
+        "pickups",
+        "people",
+        "decision",
+        "translationSource",
+        "citations"
+      ],
+      "researchers": [
+        "fi",
+        "sv"
+      ]
+    },
+    "reviewReceipt": true
   }
 }

@@ -53,6 +53,8 @@ Skill authors should measure the cost of completing the task to its acceptance c
 
 In a 20-run comparison on the same two records, five OpenAI models each ran with and without the skill recommendation at low and medium reasoning effort. All 20 reports answered the factual question correctly. Seventeen also met the workflow criteria. Three incorrect researcher assignments by the Luna coordinator consumed $0.06746830 at Standard API rates and 153.26 seconds combined. Luna also delivered the lowest-cost passing report, at $0.01895666. The Git snapshots record the provider, client, observed model and effort, per-role usage, elapsed time and the evidence for each grade. [Results and earlier benchmarks](documentation/research-model-comparison.md) · [Run and grade the comparison on another provider](documentation/research-topic-evals.md#compare-recommendations)
 
+Run `npm run eval` with Node.js 22.18+ to regrade the recorded research tasks locally and write a JSON result file and Markdown cost summary. Use `npm test` for the TypeScript regression tests. Fresh model responses use the same evaluation path with `--live`. [Commands, scenarios and provider setup](documentation/research-topic-evals.md#run-the-local-evaluation)
+
 The remaining catalogue is future work, not currently callable functionality:
 
 | Intended task | Placeholder skills |
