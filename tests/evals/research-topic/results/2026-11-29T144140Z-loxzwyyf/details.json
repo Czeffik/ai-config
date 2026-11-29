@@ -136,7 +136,8 @@
       "text": "English translation of the original Polish answer.",
       "original_sha256": "556c542b216493556322c71fc0e6d83d0adbfa18cc3492d582847c84b30adfdc",
       "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
-    }
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711"
   },
   {
     "summary": {
@@ -275,7 +276,8 @@
       "text": "English translation of the original Polish answer.",
       "original_sha256": "ed35d7d8375e5c107b25ebeb360e76047097cd31b407f1e5540ca2f60bb6dc81",
       "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
-    }
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711"
   },
   {
     "summary": {
@@ -414,7 +416,8 @@
       "text": "English translation of the original Polish answer.",
       "original_sha256": "bdeb37ed831a172f1413ff1079b84cbab4dd9b7d6046b7da36d419ba77e21486",
       "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
-    }
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711"
   },
   {
     "summary": {
@@ -553,7 +556,8 @@
       "text": "English translation of the original Polish answer.",
       "original_sha256": "49a96d728881829e7dba72bd63c1447f4e5162ba801b54683383bae79594757f",
       "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
-    }
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711"
   },
   {
     "summary": {
@@ -692,7 +696,8 @@
       "text": "English translation of the original Polish answer.",
       "original_sha256": "3eb42d02be1a8e90862ca247b63943714876d9c0d27155ed8feb1d80dd2d88a3",
       "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
-    }
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711"
   },
   {
     "summary": {
@@ -831,7 +836,8 @@
       "text": "English translation of the original Polish answer.",
       "original_sha256": "19a52a9aeb652f05f023643d0f0f2776e134af2be67e0784e73954b0ca96c951",
       "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
-    }
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711"
   },
   {
     "summary": {
@@ -970,7 +976,8 @@
       "text": "English translation of the original Polish answer.",
       "original_sha256": "96e9be12af8e0751839e0ee498bcf4811cdadcfbae22c608cd4aafa56c68fd33",
       "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
-    }
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711"
   },
   {
     "summary": {
@@ -1109,7 +1116,8 @@
       "text": "English translation of the original Polish answer.",
       "original_sha256": "ad50bf0398f1cf1eaee667b8e19ec35906e7f89c738a489a593439b84499bd98",
       "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
-    }
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711"
   },
   {
     "summary": {
@@ -1243,7 +1251,8 @@
       "text": "English translation of the original Polish answer.",
       "original_sha256": "f30b1027ea8afcdb9c9f6cc31ba1baa8443f8965ebc9a2bcc9ec3a9bf9c9cc16",
       "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
-    }
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711"
   },
   {
     "summary": {
@@ -1377,7 +1386,8 @@
       "text": "English translation of the original Polish answer.",
       "original_sha256": "61261edc65d815a48978a3c724b9f6110ab59d64f47e82dd4124b13c310e44d7",
       "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
-    }
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711"
   },
   {
     "summary": {
@@ -1511,7 +1521,8 @@
       "text": "English translation of the original Polish answer.",
       "original_sha256": "ca75a19bb77103eb06c0e417b48b7737cd7b0209a5aad026eb1d593a87201685",
       "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
-    }
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711"
   },
   {
     "summary": {
@@ -1645,7 +1656,8 @@
       "text": "English translation of the original Polish answer.",
       "original_sha256": "2e9ba0bd66ec802c9844215da1b9abcfac291e0f9b13b1da97de764c240a64ad",
       "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
-    }
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711"
   },
   {
     "summary": {
@@ -1784,7 +1796,8 @@
       "text": "English translation of the original Polish answer.",
       "original_sha256": "1c5d264c800d504e7fff6d4a9aa3e4bba78f0400d86bfea174beee33c109a936",
       "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
-    }
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711"
   },
   {
     "summary": {
@@ -1923,7 +1936,8 @@
       "text": "English translation of the original Polish answer.",
       "original_sha256": "93742569580226c69fde0dca1cd33d81f49552885f210cf8e59a13d7d4f5b0ab",
       "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
-    }
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711"
   },
   {
     "summary": {
@@ -2062,7 +2076,8 @@
       "text": "English translation of the original Polish answer.",
       "original_sha256": "719775889da610c7029b94d04130b5f6fcdbda423f645b3692945c22530bbdc4",
       "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
-    }
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711"
   },
   {
     "summary": {
@@ -2201,7 +2216,8 @@
       "text": "English translation of the original Polish answer.",
       "original_sha256": "578f502328ee752b7e4024773a97c235297bf7a52288ba3e5942c5f96ef7d33e",
       "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
-    }
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711"
   },
   {
     "summary": {
@@ -2340,7 +2356,8 @@
       "text": "English translation of the original Polish answer.",
       "original_sha256": "97ff41edc7a390d4ee26afe9290f72946c88ec6a5a2952a89ad5a6cac27ea404",
       "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
-    }
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711"
   },
   {
     "summary": {
@@ -2479,7 +2496,8 @@
       "text": "English translation of the original Polish answer.",
       "original_sha256": "41327f3182dcd096715bd9a473414f708f4b88b9a63ae6b230e0274042a1f51d",
       "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
-    }
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711"
   },
   {
     "summary": {
@@ -2618,7 +2636,8 @@
       "text": "English translation of the original Polish answer.",
       "original_sha256": "00d68cbffba00a982460d04a9cb07a2025442800e0488bd6f0b9dc694b190dcc",
       "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
-    }
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711"
   },
   {
     "summary": {
@@ -2757,6 +2776,7 @@
       "text": "English translation of the original Polish answer.",
       "original_sha256": "fa77c8d7d69e5cd370e22601eeec92a29b02ee4da1e2c0db60b938e786709a7d",
       "original_git_revision": "a0fdb96c2d37a4d4feb2ca51b84a4f9456dad893"
-    }
+    },
+    "paired_config_sha256": "74ede3e38ba15237ea0809240b985b93f5f94e6ecaf5c6a631a558f51980f711"
   }
 ]

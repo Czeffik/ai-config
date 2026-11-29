@@ -18,7 +18,7 @@ Known USD sums priced attempts. An unverified task lacks a complete assessment. 
 
 ## With and without the skill recommendation
 
-Each cell gives mean team USD per attempt, mean seconds per attempt and task verdict counts. The percentage compares mean cost with the recommendation to mean cost without it. A negative value means lower observed spending with the recommendation. A percentage requires two fully priced arms, a common price basis and matching recorded prompt and source inputs. A zero baseline has no percentage change.
+Each cell gives mean team USD per attempt, mean seconds per attempt and task verdict counts. The percentage compares mean cost with the recommendation to mean cost without it. A negative value means lower observed spending with the recommendation. A percentage requires two fully priced arms, a common price basis, matching recorded prompt and source inputs, and matching model settings after removing the active provider's skill recommendation. Repeats within each arm must use the same original model configuration. A zero baseline has no percentage change.
 
 ### routing · openai · codex-cli 0.171.0-alpha.13.2
 

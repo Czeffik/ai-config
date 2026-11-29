@@ -2,6 +2,7 @@
 
 import csv
 from datetime import datetime, timezone
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -10,6 +11,29 @@ import account_usage
 import grading
 from fixtures import file_digest, fixture_sha256
 from report import markdown_report
+
+
+def paired_config_sha256(path, original_sha256, provider, condition):
+    """Identify the saved experiment settings shared by both recommendation conditions."""
+    if not original_sha256 or condition not in ("present", "absent"):
+        return None
+    try:
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != original_sha256:
+            return None
+        settings = json.loads(raw)
+        if settings["defaults"]["selection"] != "recommended" or not isinstance(settings["providers"][provider], dict):
+            return None
+        recommendations = settings["skills"]["research-topic"]["recommendations"]
+        if not isinstance(recommendations, dict) or ((provider in recommendations) != (condition == "present")):
+            return None
+        if condition == "present" and not (isinstance(recommendations[provider], dict) and recommendations[provider]):
+            return None
+        recommendations.pop(provider, None)
+        shared = json.dumps(settings, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
+    return hashlib.sha256(shared.encode("ascii")).hexdigest()
 
 
 def input_fingerprints(directory, meta):
@@ -27,7 +51,10 @@ def input_fingerprints(directory, meta):
         relative = str(source.relative_to(work))
         if relative not in inputs:
             inputs[relative] = file_digest(source)
-    return {"fixture_sha256": fingerprint, "fixture_sha256_source": fingerprint_source, "input_sha256": inputs}
+    shared = paired_config_sha256(work / "config/models.json", inputs.get("config/models.json"),
+                                  meta.get("provider", "openai"), meta.get("recommendation"))
+    return {"fixture_sha256": fingerprint, "fixture_sha256_source": fingerprint_source,
+            "input_sha256": inputs, "paired_config_sha256": shared}
 
 
 def normalized_answer(directory):

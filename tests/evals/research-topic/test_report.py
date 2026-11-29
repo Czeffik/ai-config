@@ -9,8 +9,8 @@ def trial(condition, usd, grade, seconds, model="sample", prompt="same"):
     row = {"case": "routing", "provider": "test", "client": "test-cli", "requested_model": model,
            "requested_effort": "low", "recommendation": condition, "cost_usd": usd, "price_basis": "test rate",
            "task_status": grade, "seconds": seconds}
-    return {"summary": row, "input_sha256": {"prompt.txt": prompt, "sources/test.txt": "source",
-                                            "config/models.json": condition}}
+    return {"summary": row, "paired_config_sha256": "common settings",
+            "input_sha256": {"prompt.txt": prompt, "sources/test.txt": "source", "config/models.json": condition}}
 
 
 class RecommendationReport(unittest.TestCase):
@@ -43,3 +43,19 @@ class RecommendationReport(unittest.TestCase):
         section = recommendation_comparison([present, absent, other])
         self.assertEqual(3, sum(line.startswith("| sample | low |") for line in section))
         self.assertNotIn("+0.0%", "\n".join(section))
+
+    def test_missing_mixed_or_different_config_provenance_suppresses_the_percentage(self):
+        for present_hash, absent_hash in [(None, None), ("shared", None), ("one", "two")]:
+            with self.subTest(present_hash=present_hash, absent_hash=absent_hash):
+                present = trial("present", "1", "pass", 10)
+                absent = trial("absent", "2", "pass", 10)
+                present["paired_config_sha256"] = present_hash
+                absent["paired_config_sha256"] = absent_hash
+                self.assertTrue(recommendation_comparison([present, absent])[-1].endswith("| — |"))
+
+    def test_repetitions_of_different_recommendations_do_not_establish_a_percentage(self):
+        present = trial("present", "1", "pass", 10)
+        revised = trial("present", "3", "fail", 20)
+        revised["input_sha256"]["config/models.json"] = "second recommendation"
+        absent = trial("absent", "4", "pass", 15)
+        self.assertTrue(recommendation_comparison([present, revised, absent])[-1].endswith("| — |"))

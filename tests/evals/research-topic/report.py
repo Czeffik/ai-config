@@ -62,6 +62,14 @@ def arm_result(rows):
 
 def comparable_inputs(trials):
     # The recommendation is varied by editing models.json in the participant checkout.
+    shared_configs = {t.get("paired_config_sha256") for t in trials}
+    if len(shared_configs) != 1 or not all(shared_configs):
+        return False
+    originals = defaultdict(set)
+    for trial in trials:
+        originals[trial["summary"]["recommendation"]].add(trial.get("input_sha256", {}).get("config/models.json"))
+    if any(len(digests) != 1 or not all(digests) for digests in originals.values()):
+        return False
     fingerprints = [{k: v for k, v in t.get("input_sha256", {}).items() if k != "config/models.json"}
                     for t in trials]
     first = fingerprints[0]
@@ -92,8 +100,10 @@ def recommendation_comparison(trials):
              "Each cell gives mean team USD per attempt, mean seconds per attempt and task verdict counts. "
              "The percentage compares mean cost with the recommendation to mean cost without it. "
              "A negative value means lower observed spending with the recommendation. "
-             "A percentage requires two fully priced arms, a common price basis and matching recorded "
-             "prompt and source inputs. A zero baseline has no percentage change."]
+             "A percentage requires two fully priced arms, a common price basis, matching recorded "
+             "prompt and source inputs, and matching model settings after removing the active provider's "
+             "skill recommendation. Repeats within each arm must use the same original model configuration. "
+             "A zero baseline has no percentage change."]
     section = None
     for key, matched in sorted(groups.items(), key=lambda item: tuple(v or "" for v in item[0])):
         scenario, provider, client, model, effort, child_effort = key
