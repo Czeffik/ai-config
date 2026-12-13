@@ -6,7 +6,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then operation=install; fi
 case "${operation:-}" in install|update|remove) ;; *) echo 'Invalid lifecycle operation.' >&2; exit 1 ;; esac
 
 usage() {
-    echo "Usage: bash $operation.sh [all | skill NAME | rule NAME] [--apply] [--home PATH] [--codex-home PATH]"
+    echo "Usage: bash $operation.sh [all | skill NAME | rule NAME | codex] [--apply] [--home PATH] [--codex-home PATH]"
+    echo 'all selects the shared package. Select codex separately for its agents and profiles.'
     echo 'Preview by default. Add --apply to change links. Empty directories are preserved.'
 }
 fail() { echo "ERROR: $*" >&2; exit 1; }
@@ -28,10 +29,10 @@ while [ "$#" -gt 0 ]; do
             [ "$#" -ge 2 ] && [ -n "$2" ] || fail "$1 requires a path."
             case "$1" in --home) user_dir=$2 ;; --codex-home) codex_dir=$2 ;; esac
             shift 2 ;;
-        all|skill|rule)
+        all|skill|rule|codex)
             ! $selection_set || fail 'Choose only one selector.'
             selection=$1; selection_set=true; shift
-            if [ "$selection" != all ]; then
+            if [ "$selection" = skill ] || [ "$selection" = rule ]; then
                 [ "$#" -gt 0 ] || fail "$selection requires a name."
                 selected_name=$1; shift
                 [ "$selection" != rule ] || selected_name=${selected_name%.md}
@@ -47,11 +48,16 @@ case "$codex_dir" in /*) ;; *) codex_dir=$PWD/$codex_dir ;; esac
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 library=$user_dir/.ai
 
-# Never traverse the old whole-checkout link or a linked library subdirectory.
-for directory in "$library" "$library/rules" "$library/config"; do
-    [ ! -L "$directory" ] || fail "Library directory is a symlink: $directory. Preserve it and migrate deliberately before running this command."
+# Keep the selected package out of linked library or agent directories.
+if [ "$selection" = codex ]; then
+    directories=("$codex_dir/agents")
+else
+    directories=("$library" "$library/rules" "$library/config")
+fi
+for directory in "${directories[@]}"; do
+    [ ! -L "$directory" ] || fail "Directory is a symlink: $directory. Preserve it and migrate deliberately before running this command."
     if exists "$directory" && [ ! -d "$directory" ]; then
-        fail "Library path is not a directory: $directory"
+        fail "Path is not a directory: $directory"
     fi
 done
 
@@ -81,8 +87,31 @@ add_skill() {
     add_link "$source" "$user_dir/.agents/skills/$name" "$available"
     add_link "$source" "$user_dir/.claude/skills/$name" "$available"
 }
+add_codex_files() {
+    local folder=$repo/clients/codex/$1 target=$2 suffix=$3 path filename source
+    for path in "$folder"/*"$suffix"; do
+        filename=${path##*/}
+        valid_name "${filename%"$suffix"}" || continue
+        if [ "$operation" != remove ] && ! active_file "$path"; then
+            fail "Missing or empty Codex configuration: $path"
+        fi
+        add_link "$path" "$target/$filename" true
+    done
+    # Include stale links after removing or renaming a file in this checkout.
+    for path in "$target"/*"$suffix"; do
+        filename=${path##*/}
+        valid_name "${filename%"$suffix"}" || continue
+        source=$folder/$filename
+        if ! exists "$source" && owned_link "$source" "$path"; then
+            add_link "$source" "$path" false
+        fi
+    done
+}
 shopt -s nullglob
 case "$selection" in
+    codex)
+        add_codex_files agents "$codex_dir/agents" .toml
+        add_codex_files profiles "$codex_dir" .config.toml ;;
     all)
         for path in "$repo"/rules/*.md "$library"/rules/*.md; do
             name=${path##*/}; name=${name%.md}

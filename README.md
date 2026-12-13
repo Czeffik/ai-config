@@ -29,6 +29,7 @@ ai-config/
 │   ├── define-task/SKILL.md
 │   ├── research-topic/SKILL.md
 │   └── ...                    # Other skill directories are placeholders
+├── clients/codex/             # Optional agents and CLI profiles
 ├── config/models.json          # Shared defaults, provider model IDs, and per-skill roles
 ├── config/agent-tiers.md       # How clients resolve those assignments
 ├── documentation/            # Requirements and historical decisions
@@ -100,6 +101,8 @@ Keep the checkout's rules, config, and skills together. The installer points bot
 
 Use the built-in `/bin/bash` and macOS utilities. No Python, Node.js, Homebrew package, or other third-party dependency is needed. The shell interface serves a person managing a local checkout; filesystem symlinks keep one source of truth without a package manager, daemon, or provider integration. This extends the existing shell installer locally; it does not migrate its source architecture.
 
+The default `all` selection manages the shared package. Preview the optional [Codex agents and CLI profiles](documentation/codex.md) separately with `bash install.sh codex`. The same selector works with update and removal. Skill policies travel with the shared skill directories.
+
 From this checkout, all three scripts accept the same selection:
 
 ```bash
@@ -141,7 +144,7 @@ Omitting the selection means `all`. `skill NAME` selects both clients' links for
 
 Ownership is determined from the symlink target, including dangling links; there is no installation database. If the checkout moves, links to the old location are not automatically claimed. Conflicts are checked before mutations, and failed operations attempt to roll back this run's changes, reporting cleanup failures. A non-empty Codex `AGENTS.override.md` blocks installation of the global contract because it would hide it.
 
-Links expose source edits as soon as the files change. Review checkout updates deliberately; start new sessions to reload global instructions. Editing this repository does not run any lifecycle script or activate global configuration. The scripts do not configure models, credentials, permissions, or plugins.
+Links expose source edits as soon as the files change. Review checkout updates deliberately; start new sessions to reload global instructions. Editing this repository does not run any lifecycle script or activate global configuration. The scripts leave credentials, plugins and the user’s main configuration untouched. Selecting a Codex profile sets defaults for that session.
 
 ## Verify and use
 

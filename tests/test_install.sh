@@ -18,7 +18,7 @@ start_case() {
     codex_dir=$user_dir/.codex
     mkdir -p "$fixture"
     cp "$repo/install.sh" "$repo/update.sh" "$repo/remove.sh" "$fixture/"
-    cp -R "$repo/rules" "$repo/skills" "$repo/config" "$fixture/"
+    cp -R "$repo/rules" "$repo/skills" "$repo/config" "$repo/clients" "$fixture/"
 }
 run_command() {
     local command=$1; shift
@@ -93,6 +93,8 @@ run_command install --apply
 # Then: rules and implemented skills are linked, with usable references.
 [ -d "$user_dir/.ai" ] && [ ! -L "$user_dir/.ai" ]
 assert_link "$codex_dir/AGENTS.md" "$fixture/rules/collaboration.md"
+assert_absent "$codex_dir/agents"
+assert_absent "$codex_dir/review.config.toml"
 assert_link "$user_dir/.claude/CLAUDE.md" "$fixture/rules/collaboration.md"
 assert_link "$user_dir/.ai/config/agent-tiers.md" "$fixture/config/agent-tiers.md"
 assert_link "$user_dir/.ai/config/models.json" "$fixture/config/models.json"
@@ -116,6 +118,10 @@ for skill in "$fixture"/skills/*/SKILL.md; do
         fi
     done
 done
+# And: both implemented skills expose their explicit Codex discovery policies.
+for name in define-task research-topic; do
+    grep -qx '  allow_implicit_invocation: true' "$user_dir/.agents/skills/$name/agents/openai.yaml"
+done
 # When: the same installation is requested again.
 run_command install all --apply
 # Then: no links need to change.
@@ -124,6 +130,77 @@ if grep -Eq 'LINK:|REMOVE:|CONFLICT:' "$output"; then exit 1; fi
 run_command update all --apply
 # Then: reconciliation is also idempotent.
 if grep -Eq 'LINK:|REMOVE:|CONFLICT:' "$output"; then exit 1; fi
+
+start_case codex_package
+# Given: the Codex home is separate from the shared installation.
+codex_dir="$temp_dir/custom client"
+package=$fixture/clients/codex
+# When: the Codex package is previewed.
+run_command install codex
+# Then: the plan includes agents and profiles without creating directories.
+grep -Fq "$codex_dir/agents/reviewer.toml" "$output"
+grep -Fq "$codex_dir/review.config.toml" "$output"
+assert_absent "$codex_dir"
+# When: the package is installed twice.
+run_command install codex --apply
+run_command install codex --apply
+# Then: the second operation is idempotent and only the selected files exist.
+if grep -Eq 'LINK:|REMOVE:|CONFLICT:' "$output"; then exit 1; fi
+for role in reviewer researcher eval-runner; do
+    assert_link "$codex_dir/agents/$role.toml" "$package/agents/$role.toml"
+done
+for profile in development review research; do
+    assert_link "$codex_dir/$profile.config.toml" "$package/profiles/$profile.config.toml"
+done
+assert_absent "$codex_dir/config.toml"
+assert_absent "$codex_dir/AGENTS.md"
+assert_absent "$user_dir"
+# When: the checkout drops an agent and renames a profile.
+rm "$package/agents/researcher.toml"
+mv "$package/profiles/review.config.toml" "$package/profiles/inspection.config.toml"
+run_command update codex
+# Then: the preview keeps both stale links.
+assert_link "$codex_dir/agents/researcher.toml" "$package/agents/researcher.toml"
+assert_link "$codex_dir/review.config.toml" "$package/profiles/review.config.toml"
+# When: the update is applied.
+run_command update codex --apply
+# Then: owned stale links disappear and new links are installed.
+assert_absent "$codex_dir/agents/researcher.toml"
+assert_absent "$codex_dir/review.config.toml"
+assert_link "$codex_dir/inspection.config.toml" "$package/profiles/inspection.config.toml"
+# When: shared files are removed and Codex removal is only previewed.
+run_command remove all --apply
+run_command remove codex
+# Then: the optional package remains until explicitly removed.
+assert_link "$codex_dir/agents/reviewer.toml" "$package/agents/reviewer.toml"
+run_command remove codex --apply
+assert_absent "$codex_dir/agents/reviewer.toml"
+assert_absent "$codex_dir/inspection.config.toml"
+
+start_case codex_conflict
+# Given: an existing user profile and a foreign agent link.
+mkdir -p "$codex_dir/agents"
+printf 'Personal settings\n' >"$codex_dir/review.config.toml"
+ln -s "$temp_dir/foreign" "$codex_dir/agents/researcher.toml"
+# When: installation and reconciliation would overwrite those paths.
+expect_failure install codex --apply
+expect_failure update codex --apply
+# Then: preflight prevents partial installation and removal keeps both paths.
+assert_absent "$codex_dir/agents/reviewer.toml"
+assert_absent "$codex_dir/development.config.toml"
+run_command remove codex --apply
+[ "$(cat "$codex_dir/review.config.toml")" = 'Personal settings' ]
+assert_link "$codex_dir/agents/researcher.toml" "$temp_dir/foreign"
+
+start_case codex_linked_directory
+# Given: the user's agents directory points elsewhere.
+mkdir -p "$codex_dir" "$temp_dir/personal"
+ln -s "$temp_dir/personal" "$codex_dir/agents"
+# When: any lifecycle command selects the package.
+for command in install update remove; do expect_failure "$command" codex --apply; done
+# Then: no links are created through the parent or alongside it.
+assert_absent "$temp_dir/personal/reviewer.toml"
+assert_absent "$codex_dir/review.config.toml"
 
 start_case install_skill
 # When: only define-task is installed.
@@ -438,6 +515,7 @@ for command in install update remove; do
     expect_failure "$command" skill
     expect_failure "$command" rule ../collaboration
     expect_failure "$command" all skill define-task
+    expect_failure "$command" codex all
     # When: help is requested.
     run_command "$command" --help
     # Then: usage is displayed successfully.

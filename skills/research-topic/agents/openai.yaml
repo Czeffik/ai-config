@@ -1,0 +1,5 @@
+interface:
+  display_name: "Research a topic"
+  short_description: "Compare evidence and deliver a cited answer with explicit coverage gaps."
+policy:
+  allow_implicit_invocation: true

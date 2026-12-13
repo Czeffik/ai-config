@@ -1,0 +1,5 @@
+interface:
+  display_name: "Define tasks"
+  short_description: "Turn an initiative into an actionable plan with acceptance and verification steps."
+policy:
+  allow_implicit_invocation: true
