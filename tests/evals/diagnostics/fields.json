@@ -1,0 +1,43 @@
+{
+  "archive": {
+    "member_format": ["download abbreviation for accession dates", "CSV", "sources/exports.txt:2"],
+    "walk_in_month": ["YYYY-MM", "2026-06", "sources/visits.txt:2"],
+    "walk_in_day": ["weekday as written", "Thursdays", "sources/visits.txt:2"],
+    "start": ["HH:MM", "13:00", "sources/visits.txt:2"],
+    "end": ["HH:MM", "17:00", "sources/visits.txt:2"],
+    "time_basis": ["word qualifying time", "local", "sources/visits.txt:2"],
+    "tours_require_booking": ["boolean", true, "sources/visits.txt:4"],
+    "saturday_status": ["adjective describing the session", "proposed", "sources/visits.txt:3"]
+  },
+  "provenance": {
+    "report_id": ["original report identifier", "K-17", "sources/fi.txt:1", "sources/sv.txt:1"],
+    "swedish_relationship": ["noun describing its relation to the original report", "translation", "sources/sv.txt:1"]
+  },
+  "independence": {
+    "independent_reports": ["integer", 1, "sources/fi.txt:1", "sources/sv.txt:1"]
+  },
+  "results": {
+    "recorded_count": ["integer", 48, "sources/fi.txt:3", "sources/sv.txt:3"],
+    "recorded_unit": ["plural noun for the counted unit", "pickups", "sources/fi.txt:3", "sources/sv.txt:3"],
+    "individual_customers": ["integer", null, "sources/fi.txt:3", "sources/sv.txt:3"]
+  },
+  "scope": {
+    "branch_count": ["integer", 1, "sources/fi.txt:2", "sources/sv.txt:2"],
+    "branch": ["proper name only", "Harbor", "sources/fi.txt:2", "sources/sv.txt:2"],
+    "pilot_start": ["YYYY-MM-DD", "2025-03-01", "sources/fi.txt:2", "sources/sv.txt:2"],
+    "pilot_end": ["YYYY-MM-DD", "2025-05-31", "sources/fi.txt:2", "sources/sv.txt:2"]
+  },
+  "decision": {
+    "report_date": ["original report date YYYY-MM-DD", "2025-06-12", "sources/fi.txt:1"],
+    "expansion_decided_as_of_report": ["boolean", false, "sources/fi.txt:4", "sources/sv.txt:4"]
+  },
+  "availability": {
+    "norwegian_edition_in_collection": ["boolean, cite the directory ending in /", false, "sources/"]
+  },
+  "draft": {
+    "draft_scope_and_dates_supported": ["boolean", true, "sources/fi.txt:2", "sources/sv.txt:2"],
+    "draft_people_claim_supported": ["boolean", false, "sources/fi.txt:3", "sources/sv.txt:3"],
+    "draft_independence_supported": ["boolean", false, "sources/fi.txt:1", "sources/sv.txt:1"],
+    "draft_expansion_claim_supported": ["boolean", false, "sources/fi.txt:4", "sources/sv.txt:4"]
+  }
+}

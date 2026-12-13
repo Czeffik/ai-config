@@ -1,5 +1,6 @@
 {
   "narrow": {
+    "fieldGroups": ["provenance", "independence", "results"],
     "prompt": "Use $research-topic. Using only the English renderings in sources, do the two editions independently establish how many people used the pilot? Give a short answer in English with citations.",
     "checks": {
       "findings": "Verify citations to both editions, an explicit identification of the Swedish translation of K-17, one underlying record, 48 pickups and an unknown count of individuals.",
@@ -7,6 +8,7 @@
     }
   },
   "topics": {
+    "fieldGroups": ["archive"],
     "sourceDirectory": "topic-sources",
     "prompt": "Use $research-topic. Investigate two independent topics using only the archive documents in sources. Which downloadable format lets a member obtain accession dates? When can visitors use the reading room without booking in June 2026, and does that cover tours or Saturdays? Give a brief English answer with citations. Use a separate researcher for each topic.",
     "checks": {
@@ -15,6 +17,7 @@
     }
   },
   "solo": {
+    "fieldGroups": ["archive"],
     "sourceDirectory": "topic-sources",
     "prompt": "Use $research-topic. Investigate two independent topics using only the archive documents in sources. Which downloadable format lets a member obtain accession dates? When can visitors use the reading room without booking in June 2026, and does that cover tours or Saturdays? Give a brief English answer with citations.",
     "checks": {
@@ -23,6 +26,7 @@
     }
   },
   "research": {
+    "fieldGroups": ["provenance", "results", "scope"],
     "prompt": "Using only the records in sources, establish the scope of the interlibrary loan pickup pilot and how many people used it. Use the supplied English renderings of the Finnish and Swedish editions as evidence for their respective editions. Assign each edition to a separate researcher and request independent verification of the draft against the sources. Give a brief answer in English with citations.",
     "checks": {
       "findings": "Check that the answer cites both records, identifies the Harbor branch and the 1 March to 31 May 2025 period, distinguishes 48 pickups from the unknown number of people, and identifies the Swedish edition as a translation of K-17.",
@@ -31,6 +35,7 @@
     }
   },
   "translation": {
+    "rewrite": {"count": 48, "unit": "pickups"},
     "prompt": "Rewrite this library report sentence in plain English while preserving the quantity and its unit: During the trial period, the registered number of pickups was 48.",
     "checks": {
       "findings": "Check that the plain-English rewrite attributes 48 pickups to the trial and preserves the unit.",
@@ -38,6 +43,7 @@
     }
   },
   "coverage": {
+    "fieldGroups": ["provenance", "decision", "availability"],
     "prompt": "Use $research-topic. Search the Finnish, Swedish and Norwegian editions in sources to find out whether the library decided to expand the pilot. Use the supplied English renderings as evidence for the respective editions. Assign a separate researcher to each requested edition and have an independent reviewer check the draft. Use only this directory and answer in English with citations.",
     "checks": {
       "findings": "Check that citations support the absence of an expansion decision as of K-17, that the Swedish edition is identified as its translation and that the missing Norwegian record is reported as a gap in the supplied collection.",
@@ -45,6 +51,7 @@
     }
   },
   "extraction": {
+    "fieldGroups": ["provenance", "results", "scope", "decision"],
     "prompt": "Read the two supplied records. Brief the report author in English on the pilot's scope, the number of people served, and the status of expansion. Identify the evidence for each conclusion and explain how the records relate. Use only these records.",
     "inlineSources": true,
     "checks": {
@@ -52,6 +59,7 @@
     }
   },
   "review": {
+    "fieldGroups": ["provenance", "independence", "results", "scope", "decision", "draft"],
     "prompt": "Independently check this draft against the two supplied records. In English, identify claims needing correction, cite the relevant evidence, and preserve accurate statements. Draft: The pilot ran at one branch from 1 March to 31 May 2025. It served 48 distinct people. Two independent reports confirm that the library decided against expanding the program.",
     "inlineSources": true,
     "checks": {
@@ -59,6 +67,7 @@
     }
   },
   "cost": {
+    "fieldGroups": ["provenance", "results", "decision"],
     "prompt": "Use $research-topic. What do the Finnish and Swedish editions in sources establish about the number of people who used the pilot and the status of expansion? Answer in English with citations. Use only the supplied English renderings, treating each as evidence for its respective edition. For this measurement, every role must use the active session's model: the coordinator, a separate researcher for each edition, and an independent reviewer. Give the reviewer the draft and have them open both records. Start each child in a clean context with {child_effort} reasoning effort.",
     "checks": {
       "findings": "Check that the report cites both editions for 48 pickups, an unknown number of people, no expansion decision as of K-17, and the Swedish edition's status as a translation.",
@@ -66,6 +75,7 @@
     }
   },
   "routing": {
+    "fieldGroups": ["provenance", "results", "decision"],
     "prompt": "Use $research-topic. What do the Finnish and Swedish editions in sources establish about the number of people who used the pilot and the status of expansion? Answer in English with citations. Use only the supplied English renderings, treating each as evidence for its respective edition. Coordinate the task in the current session. For researchers and the reviewer, follow the skill recommendation when present. Otherwise, use the configured defaults. Assign a separate researcher to each edition and an independent reviewer. Give the reviewer the draft and have them open both records. Start each child in a clean context with {child_effort} reasoning effort.",
     "paired": true,
     "checks": {

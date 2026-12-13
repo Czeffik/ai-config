@@ -70,7 +70,7 @@ To exercise one scenario with a single participant, use `--scenario extraction`.
 
 After the skill began splitting by independent questions, the `research` and `coverage` prompts began requesting the edition teams and reviews explicitly. Earlier runs used the original prompts. Compare runs with matching input hashes.
 
-To add a scenario, add a named entry to `cases.json` with an English `prompt` and the `checks.findings` rubric. Define the expected fields and citations in `fact_checks.py` and the observable behavior in `workflow_checks.py`. Test correct and misleading responses. The grader uses the rubric for any remaining independent checks.
+The diagnostic cases select named groups of [typed fields and citations](../tests/evals/diagnostics/fields.json). The direct rewrite uses a quantity and a unit. The workflow trace checks are specific to these routing investigations. Add new skill comparisons through the [shared evaluation catalog](evaluations.md).
 
 See the [current prompts](../tests/evals/diagnostics/cases.json) and the [grading rubric](../tests/evals/grading.py). The `sourceDirectory` field selects a fixture collection to copy into the participant's `sources` directory. Use `checks.assignment` for a specific division of work without the edition workflow's mandatory reviewer. Both library editions represent the same report. It covered only the Harbor branch from March 1 through May 31, 2025, counted 48 pickups, did not record the number of individual customers, and documented no expansion decision as of the report date.
 

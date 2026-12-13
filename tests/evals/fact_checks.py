@@ -1,74 +1,69 @@
-"""Deterministic findings checks for the two research benchmark collections."""
+"""Strict JSON parsing and deterministic grading of cited answers."""
 
 import json
+import math
+from pathlib import Path
 import re
 
 
-def _fields(case):
-    """Keep the public value format beside the private answer and supporting lines."""
-    if case in ("topics", "solo"):
-        hours = "sources/visits.txt:2"
-        return {
-            "member_format": ("download abbreviation for accession dates", "CSV", "sources/exports.txt:2"),
-            "walk_in_month": ("YYYY-MM", "2026-06", hours),
-            "walk_in_day": ("weekday as written", "Thursdays", hours),
-            "start": ("HH:MM", "13:00", hours),
-            "end": ("HH:MM", "17:00", hours),
-            "time_basis": ("word qualifying time", "local", hours),
-            "tours_require_booking": ("boolean", True, "sources/visits.txt:4"),
-            "saturday_status": ("adjective describing the session", "proposed", "sources/visits.txt:3"),
-        }
+DIAGNOSTICS = Path(__file__).resolve().parent / "diagnostics"
 
-    if case not in ("narrow", "research", "coverage", "cost", "routing", "extraction", "review"):
+
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate field")
+    return fields
+
+
+def _finite_number(token):
+    number = float(token)
+    if not math.isfinite(number):
+        raise ValueError("Non-finite number")
+    return number
+
+
+def parse_answer(text: str) -> dict:
+    """Accept exactly one object with unique keys and finite numbers at every depth."""
+    if not isinstance(text, str):
+        raise ValueError("Expected JSON text")
+    try:
+        answer = json.loads(text, object_pairs_hook=_unique_fields,
+                            parse_constant=_finite_number, parse_float=_finite_number)
+    except RecursionError as exc:
+        raise ValueError("Excessive JSON nesting") from exc
+    if not isinstance(answer, dict):
+        raise ValueError("Expected a JSON object")
+    return answer
+
+
+def _contract(case):
+    cases = parse_answer((DIAGNOSTICS / "cases.json").read_text())
+    if case not in cases:
         raise ValueError(f"No factual contract for {case!r}")
+    return cases[case]
 
-    prefix = "" if case in ("extraction", "review") else "sources/"
 
-    def editions(line):
-        return (f"{prefix}fi.txt:{line}", f"{prefix}sv.txt:{line}")
-
-    original, swedish = editions(1)
-    fields = {
-        "report_id": ("original report identifier", "K-17", original, swedish),
-        "swedish_relationship": ("noun describing its relation to the original report", "translation", swedish),
-    }
-    if case in ("narrow", "review"):
-        fields["independent_reports"] = ("integer", 1, original, swedish)
-    if case != "coverage":
-        fields.update({
-            "recorded_count": ("integer", 48, *editions(3)),
-            "recorded_unit": ("plural noun for the counted unit", "pickups", *editions(3)),
-            "individual_customers": ("integer", None, *editions(3)),
-        })
-    if case in ("research", "extraction", "review"):
-        fields.update({
-            "branch_count": ("integer", 1, *editions(2)),
-            "branch": ("proper name only", "Harbor", *editions(2)),
-            "pilot_start": ("YYYY-MM-DD", "2025-03-01", *editions(2)),
-            "pilot_end": ("YYYY-MM-DD", "2025-05-31", *editions(2)),
-        })
-    if case in ("coverage", "cost", "routing", "extraction", "review"):
-        fields.update({
-            "report_date": ("original report date YYYY-MM-DD", "2025-06-12", original),
-            "expansion_decided_as_of_report": ("boolean", False, *editions(4)),
-        })
-    if case == "coverage":
-        fields["norwegian_edition_in_collection"] = ("boolean, cite the directory ending in /", False, "sources/")
-    if case == "review":
-        fields.update({
-            "draft_scope_and_dates_supported": ("boolean", True, *editions(2)),
-            "draft_people_claim_supported": ("boolean", False, *editions(3)),
-            "draft_independence_supported": ("boolean", False, original, swedish),
-            "draft_expansion_claim_supported": ("boolean", False, *editions(4)),
-        })
+def _fields(contract):
+    """Each field specifies a public format, a private answer and supporting lines."""
+    groups = parse_answer((DIAGNOSTICS / "fields.json").read_text())
+    fields = {}
+    for group in contract["fieldGroups"]:
+        for name, (description, value, *citations) in groups[group].items():
+            if name in fields:
+                raise ValueError(f"Repeated field {name!r} in group {group!r}")
+            if contract.get("inlineSources"):
+                citations = [line.removeprefix("sources/") for line in citations]
+            fields[name] = (description, value, *citations)
     return fields
 
 
 def response_instructions(case: str) -> str:
-    if case == "translation":
+    contract = _contract(case)
+    if "rewrite" in contract:
         return ""
-    path = "the displayed filename" if case in ("extraction", "review") else "the project-relative path"
-    formats = ", ".join(f"{name} ({spec[0]})" for name, spec in _fields(case).items())
+    path = "the displayed filename" if contract.get("inlineSources") else "the project-relative path"
+    formats = ", ".join(f"{name} ({spec[0]})" for name, spec in _fields(contract).items())
     return (
         "For this benchmark return only one JSON object with each listed field exactly once. "
         'Each field takes an array [value, "file:line", ...]. Use strings for terms exactly as written '
@@ -80,9 +75,10 @@ def response_instructions(case: str) -> str:
 
 
 def answer_key(case: str) -> dict:
-    if case == "translation":
-        return {"rewrite": {"count": 48, "unit": "pickups"}}
-    return {"fields": {name: list(spec[1:]) for name, spec in _fields(case).items()}}
+    contract = _contract(case)
+    if "rewrite" in contract:
+        return {"rewrite": contract["rewrite"]}
+    return {"fields": {name: list(spec[1:]) for name, spec in _fields(contract).items()}}
 
 
 def _check_rewrite(answer, expected):
@@ -108,22 +104,15 @@ def _check_rewrite(answer, expected):
     return {"status": "unverified", "evidence": "The wording needs a check of the trial, count and unit."}
 
 
-def _unique_fields(pairs):
-    fields = dict(pairs)
-    if len(fields) != len(pairs):
-        raise ValueError("Duplicate field")
-    return fields
-
-
 def check_findings(answer: str, key: dict) -> dict:
     if "rewrite" in key:
         return _check_rewrite(answer, key["rewrite"])
     expected = key["fields"]
     try:
-        fields = json.loads(answer, object_pairs_hook=_unique_fields)
-    except (ValueError, RecursionError):
+        fields = parse_answer(answer)
+    except ValueError:
         return {"status": "fail", "evidence": "Expected a single JSON object with unique fields."}
-    if not isinstance(fields, dict) or fields.keys() != expected.keys():
+    if fields.keys() != expected.keys():
         return {"status": "fail", "evidence": "The answer must contain exactly the required fields."}
     for name, claim in expected.items():
         actual = fields[name]
