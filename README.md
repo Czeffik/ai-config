@@ -49,9 +49,19 @@ Across projects, a reader should be able to find what starts an operation, what 
 
 ## Run evaluations
 
-The [evaluation design](documentation/evaluations.md) defines how to compare skills and shared rules. The research experiments below measure role assignments, evidence and costs.
+Compare the same prompts with plain Codex, with shared rules, and with the rules plus one skill. Two additional scenarios measure the rules alone. [Grading and trend guide](documentation/evaluations.md)
 
-Run the offline regression tests from the repository root with `uv run python -m unittest discover -s tests/evals`. [uv](https://docs.astral.sh/uv/getting-started/installation/) uses Python 3.12 from [.python-version](.python-version). The tests use the standard library and local client stubs. The first run may download Python.
+Run these offline commands from the repository root with [uv](https://docs.astral.sh/uv/getting-started/installation/). The first use may download Python 3.12. The tests use standard-library code and local participant stubs.
+
+```bash
+uv run tests/evals/evaluate.py
+uv run tests/evals/evaluate.py --plan
+uv run python -m unittest discover -s tests/evals
+```
+
+The first command displays the latest report. The second validates the case catalog and lists the proposed comparisons. The third runs regression tests.
+
+**Paid measurement.** With an authenticated Codex CLI and the measured changes committed, run `uv run tests/evals/evaluate.py --live` only when you want a new measurement. The current catalog starts 16 sessions. A complete run replaces `tests/evals/latest.md` and retains up to six trend points. Review the report before committing it. A selected suite such as `--live --suite define-task` previews results without changing the report.
 
 For an explicit investigation of model assignment, source reads, review or team cost, see [research diagnostics](documentation/research-topic-evals.md). Keep generated diagnostics local. The old experiments and their original measurement metadata remain in Git at `d20d216`.
 

@@ -23,6 +23,24 @@ Compare arithmetic means across the same cases. Show differences in percentage p
 
 Verify the runner offline with controlled CLI responses, including malformed output, unavailable evidence, isolation, partial runs, rescoring and trend changes. Live results measure these particular prompts and fixtures. One observation per condition cannot establish statistical significance.
 
+## Run and inspect the comparison
+
+Use the [commands in the README](../README.md#run-evaluations) from the Git checkout. Run `--plan` first to check the session count. Run `--plan --suite rules` to see just the paired rule probes. The full catalog must cover every nonempty skill directory and the rules suite. Commit changes to the measured inputs in `rules/`, `skills/`, `config/` and `tests/evals/` before a full run. A local suite preview may use drafts. Adjacent cases reverse condition order. A filtered live run never changes published scores.
+
+The [runner](../tests/evals/evaluate.py) uses the OpenAI `standard` model in [models.json](../config/models.json) and low effort unless the tier specifies effort. Supply `--model MODEL_ID` or `--effort low|medium|high` with `--plan` or `--live` to override those settings. Each attempt is a new single-agent Codex CLI session. Use a file-backed CLI login and a model available to the account. The participant gets a temporary `HOME` and `CODEX_HOME` with a temporary link to the CLI login. The evaluator never reads or archives credential contents. No global installation is needed.
+
+The [participant adapter](../tests/evals/participant.py) creates a disposable Git project per attempt, with a read-only sandbox, disabled web search, delegation, bundled skills and memory, and a 180-second timeout. The project receives only the declared sources and configuration for its condition. A skill read is confirmed when a tool result contains its body. An unknown read means the evidence is inconclusive. The participant may use the instructions even when a trace omits the body.
+
+The runner prints the private temporary batch directory. Set `batch` to that printed path and run the following command for a local preview using the original code and case definitions.
+
+```bash
+uv run tests/evals/evaluate.py --collect "$batch"
+```
+
+Collection checks the saved prompt, project fingerprint, answer and trace before grading. It never updates the trend. Keep raw batches outside Git and private. They contain sources, session output and diagnostic logs. The report shows CLI-reported token counts, including cached input, without converting them to currency. Before starting the next attempt the runner verifies the observed model and reasoning effort against the request using the isolated CLI session. Missing settings, conflicting settings and client errors stop further calls and preserve the last report. Inspect the indicated local log before deliberately starting a new live run.
+
+The [Markdown renderer](../tests/evals/trends.py) preserves recent scores in a final HTML comment. Keep the comment when editing. Each point includes a batch ID, timestamp, Git revision and protocol fingerprint. The comparison uses the latest earlier point with the same fingerprint. This covers prompts, data, rubrics, protocol version, model, effort, client and participant controls. Changing a skill or a rule is the intended comparison. Bump the protocol version when the meaning of a grade or execution condition changes.
+
 ## Add a case
 
 Create `tests/evals/cases/<skill-name>/<case-name>.json` or use the reserved suite `rules`. Follow the [planning example](../tests/evals/cases/define-task/integration-order.json). Add data only. Keep the concrete task and expected outcomes together.

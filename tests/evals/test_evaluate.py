@@ -1,0 +1,179 @@
+"""Exercise the shared evaluation CLI against an isolated participant executable."""
+
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+from test_trends import Evaluation
+from trends import render
+
+
+SUITE = Path(__file__).resolve().parent
+REPO = SUITE.parents[1]
+CASES = tuple(SUITE.glob("cases/*/*.json"))
+ATTEMPTS = sum(2 if path.parent.name == "rules" else 3 for path in CASES)
+
+
+class Fixture:
+    def __init__(self, base):
+        self.repo = base / "checkout"
+        self.bin = base / "bin"
+        self.home = base / "personal"
+        self.latest = self.repo / "tests/evals/latest.md"
+        self.repo.mkdir()
+        (self.bin / "calls").mkdir(parents=True)
+        (self.home / ".codex").mkdir(parents=True)
+        (self.home / ".agents/skills/personal").mkdir(parents=True)
+        for name in (".codex/AGENTS.md", ".codex/hooks.json", ".codex/config.toml", ".agents/skills/personal/SKILL.md"):
+            (self.home / name).write_text("PRIVATE_MARKER")
+        (self.home / ".codex/auth.json").write_text("{}")
+        self.env = {"PATH": str(self.bin), "TMPDIR": str(base), "HOME": str(self.home),
+                    "CODEX_HOME": str(self.home / ".codex"), "CODEX_THREAD_ID": "parent",
+                    "PRIVATE_MARKER": "personal", "PYTHONDONTWRITEBYTECODE": "1"}
+        # Only the test participant and Git are discoverable, even on a logged-in workstation.
+        (self.bin / "git").symlink_to(shutil.which("git"))
+        executable = self.bin / "codex"
+        executable.write_text(f"#!{sys.executable}\n" + (SUITE / "participant_stub.py").read_text())
+        executable.chmod(0o700)
+        for name in ("config", "skills", "rules", "tests/evals"):
+            shutil.copytree(REPO / name, self.repo / name,
+                            ignore=shutil.ignore_patterns("__pycache__", "results", "latest.md"))
+        shutil.copyfile(REPO / "AGENTS.md", self.repo / "AGENTS.md")
+        for args in (["init", "-q"], ["add", "."],
+                     ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                      "commit", "-qm", "Prepare evaluation inputs"]):
+            subprocess.run(["git", *args], cwd=self.repo, env=self.env, check=True, timeout=10)
+
+    def invoke(self, *args):
+        return subprocess.run([sys.executable, "-B", "tests/evals/evaluate.py", *args],
+                              cwd=self.repo, env=self.env, text=True, capture_output=True, timeout=30)
+
+    def calls(self):
+        return [json.loads(p.read_text()) for p in (self.bin / "calls").iterdir()]
+
+
+class EvaluationCLI(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.fixture = Fixture(Path(directory.name).resolve())
+
+    def test_offline_default_and_plan_never_call_the_client(self):
+        # Given a readable local report.
+        self.fixture.latest.write_text("Existing report\n")
+        # When displaying it, previewing the catalog and specifying a suite without opting in.
+        display = self.fixture.invoke()
+        preview = self.fixture.invoke("--plan")
+        guarded = self.fixture.invoke("--suite", "rules")
+        # Then all three paths stay offline, including the client version check.
+        self.assertEqual(0, display.returncode, display.stderr)
+        self.assertEqual("Existing report", display.stdout.strip())
+        self.assertEqual(0, preview.returncode, preview.stderr)
+        self.assertIn(str(ATTEMPTS), preview.stdout)
+        self.assertNotEqual(0, guarded.returncode)
+        self.assertFalse((self.fixture.bin / "version-check").exists())
+        self.assertEqual([], self.fixture.calls())
+
+    def test_new_skill_without_cases_stops_before_spending_usage(self):
+        # Given a new implementation without an evaluation suite.
+        skill = self.fixture.repo / "skills/untested"
+        skill.mkdir()
+        (skill / "SKILL.md").write_text("---\nname: untested\ndescription: Check a fixture.\n---\nRun a check.")
+        # When requesting the full run.
+        result = self.fixture.invoke("--live")
+        # Then the missing suite is identified before any client invocation.
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("untested", result.stderr)
+        self.assertFalse((self.fixture.bin / "version-check").exists())
+        self.assertEqual([], self.fixture.calls())
+
+    def test_complete_comparison_isolates_each_condition_and_regrades_without_the_client(self):
+        # Given a participant that completes every attempt with an empty JSON object.
+        # When explicitly requesting a complete measurement.
+        run = self.fixture.invoke("--live")
+        self.assertEqual(0, run.returncode, run.stderr + run.stdout)
+        calls = self.fixture.calls()
+        # Then every attempt has its own project and homes, without personal settings or parent identity.
+        self.assertEqual(ATTEMPTS, len(calls))
+        for key in ("project", "home", "codex"):
+            self.assertEqual(len(calls), len({c[key] for c in calls}))
+        for call in calls:
+            self.assertEqual([], call["leaks"])
+            self.assertEqual([], call["personal_files"])
+            self.assertTrue({"read-only", "--ignore-user-config", "agents.enabled=false",
+                             'web_search="disabled"'} <= set(call["args"]))
+            self.assertFalse(Path(call["codex"]).exists())
+        # And only the intended configuration changes between matching prompts.
+        for path in CASES:
+            with self.subTest(case=path.stem):
+                case = json.loads(path.read_text())
+                suite = path.parent.name
+                matched = [c for c in calls if case["prompt"] in c["prompt"]]
+                self.assertEqual(1, len({c["prompt"] for c in matched}))
+                self.assertTrue(all(c["sources"] == case["sources"] for c in matched))
+                plain = ["sources"]
+                rules = sorted(plain + ["AGENTS.md", "rules", "config"])
+                expected = [plain, rules]
+                if suite != "rules":
+                    expected.append(sorted(rules + ["skills", ".agents"]))
+                    skill, = [c for c in matched if c["skills"]]
+                    self.assertEqual({suite: True}, skill["skills"])
+                self.assertCountEqual(expected, [c["contents"] for c in matched])
+        report = self.fixture.latest.read_text()
+        self.assertEqual(ATTEMPTS, report.count("| 0 | fail |"))
+        self.assertEqual(ATTEMPTS, report.count("| 38 |"))
+        self.assertEqual(sum(p.parent.name != "rules" for p in CASES),
+                         report.count("| Rules + skill | 0 | fail | yes |"))
+        # When collecting stored evidence without a participant.
+        raw, = [s.removeprefix("Raw runs: ") for s in run.stdout.splitlines() if s.startswith("Raw runs: ")]
+        (self.fixture.bin / "codex").unlink()
+        replay = self.fixture.invoke("--collect", raw)
+        # Then failed answers retain their scores and collection cannot advance the trend.
+        self.assertEqual(0, replay.returncode, replay.stderr)
+        self.assertEqual(ATTEMPTS, replay.stdout.count("| 0 | fail |"))
+        self.assertEqual(report, self.fixture.latest.read_text())
+        # When an answer or the supporting evidence changes.
+        for name in ("answer.txt", "trace.jsonl", "prompt.txt"):
+            with self.subTest(changed=name):
+                path = Path(raw) / "001" / name
+                original = path.read_text()
+                path.write_text(original + "\n")
+                # Then collection rejects the changed record.
+                self.assertNotEqual(0, self.fixture.invoke("--collect", raw).returncode)
+                self.assertEqual(report, self.fixture.latest.read_text())
+                path.write_text(original)
+
+    def test_subset_and_failed_runs_preserve_the_last_complete_report(self):
+        # Given an earlier complete report.
+        original = render(Evaluation.batch())
+        self.fixture.latest.write_text(original)
+        # When only the rules suite runs.
+        subset = self.fixture.invoke("--live", "--suite", "rules")
+        # Then paired rule cases stay outside published history.
+        self.assertEqual(0, subset.returncode, subset.stderr)
+        self.assertEqual(2 * sum(p.parent.name == "rules" for p in CASES), len(self.fixture.calls()))
+        self.assertEqual(original, self.fixture.latest.read_text())
+        # When a complete request has either a client error or an incomplete trace.
+        for marker in ("fail", "incomplete", "missing", "fallback"):
+            with self.subTest(marker=marker):
+                (self.fixture.bin / marker).touch()
+                before = len(self.fixture.calls())
+                failed = self.fixture.invoke("--live")
+                # Then no incomplete batch can replace the existing measurement.
+                self.assertEqual(before + 1, len(self.fixture.calls()))
+                self.assertNotEqual(0, failed.returncode)
+                self.assertEqual(original, self.fixture.latest.read_text())
+                (self.fixture.bin / marker).unlink()
+
+    def test_uncommitted_rules_cannot_be_attributed_to_the_current_revision(self):
+        # Given changes outside the recorded Git revision.
+        (self.fixture.repo / "rules/architecture.md").write_text("Draft")
+        # When publishing a full comparison.
+        result = self.fixture.invoke("--live")
+        # Then the runner stops before even querying the client.
+        self.assertIn("rules/architecture.md", result.stderr)
+        self.assertFalse((self.fixture.bin / "version-check").exists())

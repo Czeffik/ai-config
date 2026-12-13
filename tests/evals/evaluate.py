@@ -1,0 +1,155 @@
+"""Compare shared rules and skills. Only --live starts Codex sessions."""
+
+import argparse
+from dataclasses import asdict
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from uuid import uuid4
+
+from benchmark import build_case, grade, PASS_MARK
+from fact_checks import parse_answer
+from artifacts import REPO, SUITE
+from participant import SETTINGS, invoke, login, submission
+from trends import publish, render
+
+
+REPORT = SUITE / "latest.md"
+
+
+def catalog():
+    """Require coverage for every implemented skill, while accepting empty placeholders."""
+    skills = {p.parent.name for p in (REPO / "skills").glob("*/SKILL.md") if p.read_text().strip()}
+    cases = []
+    for path in sorted((SUITE / "cases").glob("*/*.json")):
+        try:
+            cases.append(build_case(path.parent.name, path.stem, parse_answer(path.read_text())))
+        except ValueError as error:
+            raise ValueError(f"{path}: {error}") from error
+    difference = {case.suite for case in cases} ^ (skills | {"rules"})
+    if difference:
+        raise ValueError(f"Unmatched skill or suite: {sorted(difference)}")
+    return cases
+
+
+def trials(cases):
+    for index, case in enumerate(cases):
+        # Reverse adjacent comparisons to vary which condition goes first.
+        for condition in (case.conditions if index % 2 == 0 else case.conditions[::-1]):
+            yield case, condition
+
+
+def digest(value):
+    return sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def protocol(cases, model, effort, client):
+    return digest({"version": 1, "cases": [asdict(c) for c in cases], "controls": SETTINGS,
+                   "threshold": PASS_MARK, "model": model, "effort": effort, "client": client})
+
+
+def collect(root, cases):
+    data = parse_answer((root / "batch.json").read_text())
+    model, effort = data["model"], data["effort"]
+    if protocol(cases, model, effort, data["client"]) != data["protocol"]:
+        raise ValueError("Regrade with the original benchmark and participant settings")
+    records = data.pop("records")
+    if len(records) != len(list(trials(cases))):
+        raise ValueError("Incomplete batch. Retain the last published report.")
+    attempts = []
+    for index, ((case, condition), record) in enumerate(zip(trials(cases), records, strict=True), 1):
+        if (case.suite, case.name, condition) != (record["suite"], record["case"], record["condition"]):
+            raise ValueError("Inconsistent attempt order or conditions")
+        directory = root / f"{index:03d}"
+        state, answer, tokens, loaded = submission(directory, record, case, model, effort)
+        attempts.append({**record, "tokens": tokens, "loaded": loaded, **grade(case, answer, state)})
+    return {**data, "attempts": attempts}
+
+
+def measured_revision():
+    paths = ["config", "skills", "rules", "tests/evals", ":(exclude)tests/evals/latest.md"]
+    changes = subprocess.check_output(["git", "status", "--porcelain", "--", *paths], cwd=REPO, text=True)
+    if changes:
+        raise ValueError(f"Commit the measured inputs before publishing a full comparison:\n{changes}")
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
+
+
+def measure(cases, model, effort, suite):
+    revision = "local preview" if suite else measured_revision()
+    auth = login()
+    client = subprocess.check_output(["codex", "--version"], text=True, timeout=15).strip()
+    root = Path(tempfile.mkdtemp(prefix="ai-config-eval-")).resolve()
+    print(f"Raw runs: {root}", flush=True)
+    jobs = list(trials(cases))
+    batch = {"id": uuid4().hex, "utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+             "revision": revision, "client": client, "model": model, "effort": effort,
+             "suite": suite, "protocol": protocol(cases, model, effort, client), "records": []}
+    for index, (case, condition) in enumerate(jobs, 1):
+        print(f"{index}/{len(jobs)} {case.suite}/{case.name} · {condition}", flush=True)
+        record = invoke(root / f"{index:03d}", case, condition, model, effort, auth)
+        batch["records"].append(record)
+        (root / "batch.json").write_text(json.dumps(batch, indent=2) + "\n")
+        if record["exit_code"]:
+            raise ValueError(f"Client failed. See {root}/{index:03d}/stderr.log. Stopped before further calls.")
+        if submission(root / f"{index:03d}", record, case, model, effort)[0] != "completed":
+            raise ValueError(f"Unverified client response or model in attempt {index}. See {root}/batch.json.")
+    if not suite and measured_revision() != revision:
+        raise ValueError("The measured revision changed during the comparison")
+    return collect(root, cases)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--plan", action="store_true", help="Validate the catalog and show the trial count offline")
+    mode.add_argument("--live", action="store_true", help="Spend model usage on the selected comparisons")
+    mode.add_argument("--collect", metavar="BATCH", type=Path, help="Regrade raw attempts offline without publishing")
+    parser.add_argument("--suite", help="Limit a plan or live preview to one skill or rules")
+    parser.add_argument("--model", help="Participant model ID, defaults to the OpenAI standard tier")
+    parser.add_argument("--effort", choices=("low", "medium", "high"), help="Participant reasoning effort, default low")
+    args = parser.parse_args(argv)
+    if not (args.live or args.plan) and (args.suite or args.model or args.effort):
+        parser.error("Choose --plan or --live to select a suite, model or effort")
+    if not (args.live or args.plan or args.collect):
+        print(REPORT.read_text() if REPORT.exists() else "No complete baseline yet. Use --plan to inspect cases.", end="\n")
+        return 0
+    cases = catalog()
+    suite = args.suite
+    if args.collect:
+        suite = parse_answer((args.collect / "batch.json").read_text())["suite"]
+    if suite is not None:
+        cases = [c for c in cases if c.suite == suite]
+        if not cases:
+            parser.error(f"Unknown suite: {suite}")
+    if args.collect:
+        batch = collect(args.collect, cases)
+    else:
+        standard = parse_answer((REPO / "config/models.json").read_text())["providers"]["openai"]["standard"]
+        model = args.model or (standard["model"] if isinstance(standard, dict) else standard)
+        effort = args.effort or (standard.get("effort") if not args.model and isinstance(standard, dict) else None) or "low"
+        print(f"{len(list(trials(cases)))} attempts · {model} · {effort} effort", flush=True)
+        if args.plan:
+            for case in cases:
+                print(f"{case.suite}/{case.name} · {', '.join(case.conditions)} · {len(case.checks)} checks")
+            return 0
+        batch = measure(cases, model, effort, suite)
+    if any(a["score"] is None for a in batch["attempts"]):
+        print(render(batch))
+        return 2
+    if args.live and not suite:
+        publish(REPORT, batch)
+        print(f"Report: {REPORT}")
+    else:
+        print(render(batch))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(f"Evaluation stopped: {error}")
