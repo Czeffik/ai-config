@@ -110,6 +110,15 @@ class ClaudeEvidenceTest(unittest.TestCase):
         self.assertEqual(["fi.txt", "sv.txt"], root["events"][0]["source_listing"])
         self.assertFalse(any("sources" in event for event in root["events"]))
 
+    def test_search_outside_the_collection_cannot_confirm_a_record_read(self):
+        # Given an unrelated file with the same name and contents.
+        calls = assistant(call("g", "Grep", pattern="pickups", path="notes/fi.txt"),
+                          call("r", "Read", file_path="notes/fi.txt"))
+        # When both return the expected text, then neither is a source read.
+        text = "The pilot recorded 48 pickups."
+        root, = self.actors(calls, returned("g", text), returned("r", text), self.result)
+        self.assertEqual([{"time": 4, "final_answer": True}], root["events"])
+
     def test_injected_skill_body_is_distinct_from_a_prompt_mention(self):
         # Given a direct reply with no tools.
         reply = assistant({"type": "text", "text": "Final answer"})

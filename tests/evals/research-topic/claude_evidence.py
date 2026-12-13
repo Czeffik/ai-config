@@ -29,6 +29,7 @@ def launch(call):
 class ClaudeTrace:
     def __init__(self, directory, provider):
         self.records, self.body = fixture_evidence(directory)
+        self.project = (directory / "project").resolve()
         self.actors = {None: participant("root", provider)}
         self.seen = set()
         self.pending = {}
@@ -73,6 +74,12 @@ class ClaudeTrace:
                 actor["skill_loaded"] = True
             command = f"{name} {json.dumps(args, ensure_ascii=False)}"
             observation = source_observation(command, output, self.records)
+            if observation and "sources" in observation:
+                target = (self.project / args.get("file_path", args.get("path", "."))).resolve()
+                for source in observation["sources"]:
+                    record = self.project / "sources" / source
+                    if target != record and not (name == "Grep" and target in (self.project, record.parent)):
+                        return
             if observation:
                 actor["events"].append({"time": time, **observation})
 
