@@ -6,7 +6,6 @@ Apply [shared testing rules](testing.md) and [test setup](testing-setup.md) in e
 
 - Run actual interfaces, domain and infrastructure together. Exercise public inputs and observe responses, events and external effects without domain mocks or internal interaction assertions.
 - Keep a small representative set including critical rejections or failures. Use it as primary regression protection during refactoring. Keep detailed cases at lower levels.
-- Reuse small data and transport builders, domain fixtures, service stubs and verification helpers. Keep scenario-specific inputs and observable assertions explicit.
 
 ## Reusing component tests across environments
 
