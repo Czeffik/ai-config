@@ -1,5 +1,25 @@
 # Skill and rule evaluation
 
+## Full evaluation · 2026-12-13 at 18:09 UTC
+
+[Decision analysis and recommendations](evaluation-2026-12-13-180922Z-950e51a9.md) · [Full matrix](decision-matrix-2026-12-13-180922Z-950e51a9.md) · [Java Wallet and independent assessment](java-wallet-2026-12-13-182245Z-76583cf4.md)
+
+One full run at `3ec034a` completed all **1,008 decisions** and **four Java deliveries**. The models answered 30 cases at each effort. Applied means Rules plus the relevant skill for 24 cases and Rules alone for six. These views share 72 observations.
+
+| Decision policy | Passed | Rate | Mean / 100 | Critical checks missed | Participant seconds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Plain | 268/360 | 74.4% | 88.79 | 182 | 5,541.03 |
+| Rules | 291/360 | 80.8% | 91.65 | 139 | 6,809.19 |
+| Applied | 320/360 | 88.9% | 95.01 | 78 | 6,203.35 |
+
+Terra medium repeated 100/100 on all 28 earlier cases in Applied. With two new delivery cases, medium scored 99.50 and low 98.17. Both passed 29/30. Each supplied command arguments where the recovery key expected names alone. Sol medium was the least expensive fully priced 30/30 setting. Sol high and all Astra settings scored 100. The [comparison](evaluation-2026-12-13-180922Z-950e51a9.md#model-and-effort-decisions) explains the price gaps and ambiguity.
+
+The matrix priced 990/1,008 trials at USD 34.310151. Eighteen Sol trials exceeded the pricing limit. Java cost an estimated USD 5.351740 including the linked teams. All four passed the automated gates, including ArchUnit. None passed all six independent product judgments, so USD per accepted product is undefined. These figures are API equivalents. Actual charges and total cost remain unknown.
+
+The comparison below predates the new delivery cases. Its original matrix report and the separate single-setting history remain unchanged.
+
+---
+
 ## Decision matrix · 2026-12-13
 
 **Shared rules and the applicable skill raised the pass rate from 79.8% to 89.3%.** Three cases account for 28 of the 32 net additional passes. The clearest benefits came from following the project's architecture conventions and planning when to connect real integrations. The results show no consistent dollar savings from adding instructions.
