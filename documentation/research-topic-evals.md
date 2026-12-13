@@ -7,7 +7,7 @@ Use these optional experiments to investigate delegation, model routing and cost
 From the repository root, this command starts three live attempts with the same coordinator and reasoning effort. It requires the authenticated Codex CLI, access to the configured researcher model and model usage for all participants.
 
 ```bash
-uv run tests/evals/research-topic/matrix.py --live --scenario topics --scenario solo --scenario narrow --model gpt-6.2-sol --effort low
+uv run tests/evals/matrix.py --live --scenario topics --scenario solo --scenario narrow --model gpt-6.2-sol --effort low
 ```
 
 `topics` and `solo` use the same two independent questions, fictional English archive records and factual rubric. Only `topics` requests separate researchers. The two short records fit in a single read, so `solo` checks the default decision to work directly. Earlier trials requested solo work explicitly and left the split implicit. Compare within each pair using the recorded prompt and skill revisions.
@@ -19,7 +19,7 @@ The effort flag here controls the coordinator only. Record each worker's actual 
 For a new measurement, install Git and authenticate the chosen client on your `PATH` for a model your account can run. The following command uses Codex and OpenAI. It starts exactly **two live attempts**. Both count toward the account's usage, including any researchers and reviewer the coordinator launches.
 
 ```bash
-uv run tests/evals/research-topic/matrix.py --live --scenario routing --model gpt-6-luna --effort low
+uv run tests/evals/matrix.py --live --scenario routing --model gpt-6-luna --effort low
 ```
 
 1. The runner prepares a fresh project for each attempt. Both receive the same English brief and the same two source files. The prompt explicitly invokes the skill and keeps the selected model as coordinator throughout.
@@ -31,12 +31,12 @@ uv run tests/evals/research-topic/matrix.py --live --scenario routing --model gp
    | Absent | GPT-6 Luna | GPT-6 Luna | GPT-6.1 Terra |
 
 3. Each coordinator receives the task through the client and is responsible for launching and instructing its team. In the absent condition the configured researcher tier is now `lightweight` even for a different coordinator. In the November 2026 experiments researchers inherited the coordinator model in that condition. Check observed assignments against the configuration saved for each run.
-4. The runner prints the raw run location and saves `summary.md`, `summary.csv` and `details.json` in a fresh directory under `tests/evals/research-topic/results/`. `--results-dir DIRECTORY` selects a different parent directory. The raw runs contain the participant workspace, exact prompt, client trace, diagnostic output, run metadata and any final answer.
+4. The runner prints the raw run location and saves `summary.md`, `summary.csv` and `details.json` in a fresh directory under `tests/evals/results/`. `--results-dir DIRECTORY` selects a different parent directory. The raw runs contain the participant workspace, exact prompt, client trace, diagnostic output, run metadata and any final answer.
 
 Repeat `--model` or `--effort` to select several coordinators or reasoning levels. Each distinct model/effort combination costs two attempts for `routing`. For example, the following explicit selection starts eight attempts. The live matrix requires at least one explicit `--model` or a saved `--preset`. Its defaults are scenario `routing` and effort `medium`. For `cost` and `routing`, the prompt asks children to use the selected coordinator effort. Pass `--child-effort low` to keep the requested child effort fixed while varying coordinator effort. Check the observed effort where the client exposes it.
 
 ```bash
-uv run tests/evals/research-topic/matrix.py --live --scenario routing \
+uv run tests/evals/matrix.py --live --scenario routing \
   --model gpt-6-luna --model gpt-6.1-terra --effort low --effort medium
 ```
 
@@ -72,33 +72,33 @@ After the skill began splitting by independent questions, the `research` and `co
 
 To add a scenario, add a named entry to `cases.json` with an English `prompt` and the `checks.findings` rubric. Define the expected fields and citations in `fact_checks.py` and the observable behavior in `workflow_checks.py`. Test correct and misleading responses. The grader uses the rubric for any remaining independent checks.
 
-See the [current prompts](../tests/evals/research-topic/cases.json) and the [grading rubric](../tests/evals/research-topic/grading.py). The `sourceDirectory` field selects a fixture collection to copy into the participant's `sources` directory. Use `checks.assignment` for a specific division of work without the edition workflow's mandatory reviewer. Both library editions represent the same report. It covered only the Harbor branch from March 1 through May 31, 2025, counted 48 pickups, did not record the number of individual customers, and documented no expansion decision as of the report date.
+See the [current prompts](../tests/evals/diagnostics/cases.json) and the [grading rubric](../tests/evals/grading.py). The `sourceDirectory` field selects a fixture collection to copy into the participant's `sources` directory. Use `checks.assignment` for a specific division of work without the edition workflow's mandatory reviewer. Both library editions represent the same report. It covered only the Harbor branch from March 1 through May 31, 2025, counted 48 pickups, did not record the number of individual customers, and documented no expansion decision as of the report date.
 
 ## Grade the cases
 
 Grading runs offline without a judge model. For new trials the runner stores the protocol version, answer key and input and answer hashes in `run.json` outside the participant project. Only the evaluation prompts request structured findings. Normal skill output stays free-form. Compare trials using the same protocol. Older runs without a version keep their assessment-based grading and saved reports retain their original verdicts.
 
-The [factual checks](../tests/evals/research-topic/fact_checks.py) require a JSON object with the requested fields, exact types and the supporting file and line for each claim. An unknown count must remain unknown. A correct value with the wrong citation fails. Duplicate or extra fields and a successful client returning a blank answer also fail. Keep the key and citation lines in sync when changing fixtures. The `translation` control keeps its natural prompt. Whole-sentence regular expressions check the quantity, unit and trial attribution. Unrecognized wording stays unverified.
+The [factual checks](../tests/evals/fact_checks.py) require a JSON object with the requested fields, exact types and the supporting file and line for each claim. An unknown count must remain unknown. A correct value with the wrong citation fails. Duplicate or extra fields and a successful client returning a blank answer also fail. Keep the key and citation lines in sync when changing fixtures. The `translation` control keeps its natural prompt. Whole-sentence regular expressions check the quantity, unit and trial attribution. Unrecognized wording stays unverified.
 
-The [workflow checks](../tests/evals/research-topic/workflow_checks.py) compare observed participants with the saved model configuration and prompt. They check skill loading, direct work or delegation, separate contexts, source reads and the order of returned notes. For review cases the benchmark asks for the final JSON draft and an exact `APPROVED` reply. A review passes automatically only when the last handoff shows the delivered draft with citations, followed by reads of both originals and timely approval. Missing or encrypted evidence and ambiguous aliases can leave checks open.
+The [workflow checks](../tests/evals/workflow_checks.py) compare observed participants with the saved model configuration and prompt. They check skill loading, direct work or delegation, separate contexts, source reads and the order of returned notes. For review cases the benchmark asks for the final JSON draft and an exact `APPROVED` reply. A review passes automatically only when the last handoff shows the delivered draft with citations, followed by reads of both originals and timely approval. Missing or encrypted evidence and ambiguous aliases can leave checks open.
 
 The runner saves local `observations.json` after measuring execution time. It records the hashes of these observations and the client trace in `run.json`. Keep the raw run private. Regrading reads the saved observations offline and rejects changed inputs, answers or traces. Codex cost accounting still needs the linked session records.
 
-Run `uv run tests/evals/research-topic/grading.py "$trial"` on a raw run. A full pass requires successful execution and a pass on every applicable criterion. Any confirmed failure yields `fail`. Otherwise missing evidence or a client error yields `unverified`. Use `--template` only for unresolved checks. Independent evidence can settle an open check or identify a failure. A manual pass cannot override a demonstrated failure.
+Run `uv run tests/evals/grading.py "$trial"` on a raw run. A full pass requires successful execution and a pass on every applicable criterion. Any confirmed failure yields `fail`. Otherwise missing evidence or a client error yields `unverified`. Use `--template` only for unresolved checks. Independent evidence can settle an open check or identify a failure. A manual pass cannot override a demonstrated failure.
 
 To record an independent assessment, set `trial` to an individual raw run directory printed by the runner. The first command displays available local evidence. The second creates an editable rubric only if an assessment file does not already exist. Fill in each status and the evidence supporting it.
 
 ```bash
-uv run tests/evals/research-topic/grading.py "$trial" --evidence
+uv run tests/evals/grading.py "$trial" --evidence
 if [ ! -e "$trial/assessment.json" ]; then
-  uv run tests/evals/research-topic/grading.py "$trial" --template > "$trial/assessment.json"
+  uv run tests/evals/grading.py "$trial" --template > "$trial/assessment.json"
 fi
 ```
 
 Collect the selected raw run directories again to write a fresh snapshot with the assessment. This reads local files and makes zero model calls. For Codex, collect on the machine that holds the linked session records. To include both conditions in the updated report, pass both raw directories in the same command. For example, set `batch` to the path printed after `Raw runs` for the two-attempt routing command above.
 
 ```bash
-uv run tests/evals/research-topic/matrix.py --collect "$batch/001-present" "$batch/001-absent"
+uv run tests/evals/matrix.py --collect "$batch/001-present" "$batch/001-absent"
 ```
 
 `summary.md` and `summary.csv` let you compare runs by scenario, provider, coordinator, effort and condition. `details.json` adds answers, assessment evidence, input and trace hashes, role observations and accounting details. Compare runs with matching input hashes. Count repeated collections of a trace only once.

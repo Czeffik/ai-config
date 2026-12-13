@@ -43,12 +43,12 @@ class ClientProtocols(unittest.TestCase):
             executable.chmod(0o700)
         self.run_dir = self.temp / "run"
         self.args = ["--effort", "high", "--run-dir", str(self.run_dir)]
-        self.config = json.loads((SUITE.parents[2] / "config/models.json").read_text())
+        self.config = json.loads((SUITE.parents[1] / "config/models.json").read_text())
 
     def invoke(self, client_args, events):
         (self.temp / "events.json").write_text(json.dumps(events))
         env = dict(os.environ, PATH=str(self.temp) + os.pathsep + os.environ["PATH"])
-        return subprocess.run([sys.executable, str(SUITE / "run.py"), *client_args, *self.args],
+        return subprocess.run([sys.executable, str(SUITE / "run.py"), "--live", *client_args, *self.args],
                               capture_output=True, text=True, env=env)
 
     def invoke_matrix(self, *args):

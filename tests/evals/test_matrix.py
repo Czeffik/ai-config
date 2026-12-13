@@ -11,7 +11,7 @@ import unittest
 
 
 SUITE = Path(__file__).resolve().parent
-REPO = SUITE.parents[2]
+REPO = SUITE.parents[1]
 
 
 class MatrixTest(unittest.TestCase):

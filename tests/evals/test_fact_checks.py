@@ -70,7 +70,7 @@ class Answers:
 class FactChecksTest(unittest.TestCase):
     def test_complete_cited_answers_pass_with_saved_keys(self):
         # Given the two collections and the questions asked of each.
-        cases = json.loads(Path(__file__).with_name("cases.json").read_text())
+        cases = json.loads((Path(__file__).parent / "diagnostics/cases.json").read_text())
         answers = Answers.by_case()
         self.assertEqual(set(cases) - {"translation"}, set(answers))
         for case, fields in answers.items():

@@ -26,4 +26,4 @@ replay_pid*
 __pycache__/
 
 # Private diagnostic batches
-/tests/evals/research-topic/results/
+/tests/evals/results/

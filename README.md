@@ -36,7 +36,7 @@ ai-config/
 ├── update.sh                  # Reconcile selected links with the checkout
 ├── remove.sh                  # Remove selected links owned by this checkout
 ├── tests/test_install.sh      # Shell installer regression tests
-├── tests/evals/research-topic/ # Research diagnostics and fixtures
+├── tests/evals/               # Evaluation tools and fixtures
 ├── AGENTS.md                  # Instructions for maintaining this repository
 ├── CLAUDE.md                  # Claude entry point for this repository
 └── README.md
@@ -46,11 +46,11 @@ Use English for repository content, including test prompts, source fixtures, and
 
 Across projects, a reader should be able to find what starts an operation, what it decides, and where it talks to external systems. A small script can make those roles clear with named functions in one file. Larger applications can use modules or directories. See the [architecture rules](rules/architecture.md#application-and-component-architecture) for dependency direction and examples.
 
-## Run the research evaluation
+## Run evaluations
 
 The [evaluation design](documentation/evaluations.md) defines how to compare skills and shared rules. The research experiments below measure role assignments, evidence and costs.
 
-Run the offline regression tests from the repository root with `uv run python -m unittest discover -s tests/evals/research-topic`. [uv](https://docs.astral.sh/uv/getting-started/installation/) uses Python 3.12 from [.python-version](.python-version). The tests use the standard library and local client stubs. The first run may download Python.
+Run the offline regression tests from the repository root with `uv run python -m unittest discover -s tests/evals`. [uv](https://docs.astral.sh/uv/getting-started/installation/) uses Python 3.12 from [.python-version](.python-version). The tests use the standard library and local client stubs. The first run may download Python.
 
 For an explicit investigation of model assignment, source reads, review or team cost, see [research diagnostics](documentation/research-topic-evals.md). Keep generated diagnostics local. The old experiments and their original measurement metadata remain in Git at `d20d216`.
 

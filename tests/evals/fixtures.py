@@ -10,8 +10,8 @@ from fact_checks import response_instructions
 
 
 SUITE = Path(__file__).resolve().parent
-REPO = SUITE.parents[2]
-CASES = json.loads((SUITE / "cases.json").read_text())
+REPO = SUITE.parents[1]
+CASES = json.loads((SUITE / "diagnostics/cases.json").read_text())
 
 
 def file_digest(path):
@@ -94,7 +94,7 @@ def prepare_project(args, work):
     work.mkdir()
     subprocess.run(["git", "init", "--quiet", str(work)], check=True)
     case = CASES[args.case]
-    shutil.copytree(SUITE / case.get("sourceDirectory", "sources"), work / "sources")
+    shutil.copytree(SUITE / "diagnostics" / case.get("sourceDirectory", "sources"), work / "sources")
     prompt = case["prompt"]
     if args.child_effort:
         effort = "provider-default" if args.child_effort == "default" else args.child_effort

@@ -71,6 +71,7 @@ def run_case(args, run):
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--live", action="store_true", required=True, help="Start a paid participant session")
     parser.add_argument("case", choices=CASES)
     parser.add_argument("--provider", default="openai", help="Provider key in the model configuration")
     parser.add_argument("--client", choices=("codex", "claude"),
