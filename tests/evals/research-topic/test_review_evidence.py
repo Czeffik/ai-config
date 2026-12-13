@@ -5,10 +5,21 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from review_evidence import source_observation, summarize_thread
+from review_evidence import codex_actors, summarize_thread
+from source_evidence import source_observation
 
 
 class ReviewEvidenceTest(unittest.TestCase):
+    def test_incomplete_or_corrupt_codex_turn_cannot_prove_absence_of_workers(self):
+        # Given a started turn with a missing or unreadable event.
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "trace.jsonl"
+            for tail in ("", 'broken\n{"type":"turn.completed"}\n', 'null\n'):
+                path.write_text('{"type":"thread.started","thread_id":"test"}\n' + tail)
+                # When assembling evidence, then reject the turn before reading local sessions.
+                with self.assertRaises(ValueError):
+                    codex_actors(path.parent)
+
     def test_reviewer_assignment_source_read_and_string_feedback_are_visible_in_order(self):
         assignment = "Check this draft: the library recorded 48 pickups. See both source records."
         passage = "The library recorded 48 pickups."
