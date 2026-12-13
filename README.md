@@ -50,7 +50,7 @@ Across projects, a reader should be able to find what starts an operation, what 
 
 ## Run evaluations
 
-Open the **[latest evaluation report](tests/evals/latest.md)** for the last completed comparison. The current catalog pairs two short cases with two more complex cases in each suite. Skill cases compare plain Codex, shared rules and rules plus one skill. Rule cases compare the first two conditions. See the [case guide](documentation/evaluations.md#interpreting-the-cases) for the decisions each comparison tests.
+Open the **[latest evaluation report](tests/evals/latest.md)** for the last completed comparison. Each suite mixes short and more complex cases. The implementation suite also includes a combined code and handoff exercise. Skill cases compare plain Codex, shared rules and rules plus one skill. Rule cases compare the first two conditions. See the [case guide](documentation/evaluations.md#interpreting-the-cases) for the decisions each comparison tests.
 
 Run these offline commands from the repository root with [uv](https://docs.astral.sh/uv/getting-started/installation/). The first use may download Python 3.12. The tests use standard-library code and local participant stubs.
 
@@ -62,7 +62,7 @@ uv run python -m unittest discover -s tests/evals
 
 The first command displays the latest report. The second validates the case catalog and lists the proposed comparisons. The third runs regression tests.
 
-**Paid measurement.** With an authenticated Codex CLI and the measured changes committed, run `uv run tests/evals/evaluate.py --live` only when you want a new measurement. The 16 cases start 44 sessions. A complete run replaces `tests/evals/latest.md` and retains up to six trend points. Review the report before committing it. A selected suite such as `--live --suite define-task` previews results without changing the report.
+**Paid measurement.** With an authenticated Codex CLI and the measured changes committed, run `uv run tests/evals/evaluate.py --live` only when you want a new measurement. The 17 cases start 47 sessions. A complete run replaces `tests/evals/latest.md` and retains up to six trend points. Review the report before committing it. A selected suite such as `--live --suite define-task` previews results without changing the report.
 
 For an explicit investigation of model assignment, source reads, review or team cost, see [research diagnostics](documentation/research-topic-evals.md). Keep generated diagnostics local. The old experiments and their original measurement metadata remain in Git at `d20d216`.
 
