@@ -28,9 +28,9 @@ uv run tests/evals/matrix.py --live --scenario routing --model gpt-6-luna --effo
    | Condition | Coordinator | Two researchers | Reviewer |
    | --- | --- | --- | --- |
    | Present | GPT-6 Luna | GPT-6.1 Terra | GPT-6.1 Terra |
-   | Absent | GPT-6 Luna | GPT-6 Luna | GPT-6.1 Terra |
+   | Absent | GPT-6 Luna | GPT-6.2 Sol | GPT-6.2 Sol |
 
-3. Each coordinator receives the task through the client and is responsible for launching and instructing its team. In the absent condition the configured researcher tier is now `lightweight` even for a different coordinator. In the November 2026 experiments researchers inherited the coordinator model in that condition. Check observed assignments against the configuration saved for each run.
+3. Each coordinator launches and instructs its team. The absent condition uses the configured worker and reviewer defaults. This example explicitly requests low effort for all roles, overriding the configured effort. Check observed assignments against the prompt and configuration saved for each run.
 4. The runner prints the raw run location and saves `summary.md`, `summary.csv` and `details.json` in a fresh directory under `tests/evals/results/`. `--results-dir DIRECTORY` selects a different parent directory. The raw runs contain the participant workspace, exact prompt, client trace, diagnostic output, run metadata and any final answer.
 
 Repeat `--model` or `--effort` to select several coordinators or reasoning levels. Each distinct model/effort combination costs two attempts for `routing`. For example, the following explicit selection starts eight attempts. The live matrix requires at least one explicit `--model` or a saved `--preset`. Its defaults are scenario `routing` and effort `medium`. For `cost` and `routing`, the prompt asks children to use the selected coordinator effort. Pass `--child-effort low` to keep the requested child effort fixed while varying coordinator effort. Check the observed effort where the client exposes it.

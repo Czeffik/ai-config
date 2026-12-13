@@ -1,5 +1,5 @@
 name = "planner"
-description = "Draft a bounded service refinement for a define-task coordinator. Before spawning, resolve skills.define-task.roles.planner through config/agent-tiers.md and pass the selected model explicitly."
+description = "Draft a bounded service refinement for a define-task coordinator. Before spawning, resolve skills.define-task.roles.planner through config/agent-tiers.md in the ai-config checkout and pass the selected model and configured effort explicitly."
 developer_instructions = """
 Read the source file path on the first line of
 $CODEX_HOME/agents/planner.toml.ai-config (CODEX_HOME defaults to ~/.codex).

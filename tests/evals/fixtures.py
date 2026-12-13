@@ -78,6 +78,8 @@ def prepare_project(args, work):
             return prompt
 
     install_project_skills(args, work)
+    if args.case in ("narrow", "topics", "solo", "research", "coverage"):
+        prompt += "\n\nKeep the coordinator model and effort selected at launch."
     if args.client == "claude":
         prompt = prompt.replace("$research-topic", "/research-topic")
     if case.get("paired") and args.provider != "openai":

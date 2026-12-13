@@ -176,6 +176,7 @@ class ClientProtocols(unittest.TestCase):
         team_brief, team_schema = (team / "prompt.txt").read_text().split("\n\n", 1)
         self.assertEqual(brief + " Use a separate researcher for each topic.", team_brief)
         self.assertEqual(schema, team_schema)
+        self.assertIn("Keep the coordinator model and effort selected at launch.", schema)
         first, second = [json.loads((run / "run.json").read_text()) for run in (team, solo)]
         for meta in (first, second):
             del meta["sha256"]["prompt.txt"]

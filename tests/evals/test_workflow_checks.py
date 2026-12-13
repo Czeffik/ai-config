@@ -1,8 +1,10 @@
 """Verify that only visible and ordered evidence can establish a research workflow."""
 
+import json
 import unittest
 
-from workflow_checks import workflow_checks
+from artifacts import REPO
+from workflow_checks import worker_settings, workflow_checks
 
 
 class Trial:
@@ -46,6 +48,35 @@ class Trial:
 
 
 class WorkflowChecksTest(unittest.TestCase):
+    def test_configured_research_uses_shared_defaults_with_provider_exceptions(self):
+        # Given the shipped settings and a coordinator chosen by the caller.
+        config = json.loads((REPO / "config/models.json").read_text())
+        for provider, researcher, reviewer in (
+            ("openai", ("gpt-6.2-sol", "high"), ("gpt-6.2-sol", "high")),
+            ("anthropic", ("claude-haiku-5-5", None), ("claude-sonnet-5-5", None)),
+        ):
+            with self.subTest(provider=provider):
+                # When resolving both roles without an explicit child effort.
+                meta = {"case": "research", "provider": provider}
+                team = [worker_settings(meta, config, review, "chosen") for review in (False, True)]
+                # Then only OpenAI requests Sol and high effort.
+                self.assertEqual([researcher, reviewer], team)
+
+    def test_provider_overrides_only_affect_the_configured_fallback(self):
+        for condition, researcher, reviewer in (("present", "reader", "expert"), ("absent", "expert", "reader")):
+            with self.subTest(condition=condition):
+                # Given a provider that overrides one role and one shared default.
+                trial = Trial("routing")
+                trial.skill["recommendations"]["lab"]["researcher"] = "small"
+                trial.config["provider_overrides"] = {
+                    "lab": {"roles": {"research-topic": {"researcher": "large"}}, "defaults": {"reviewer": "small"}}
+                }
+                # When the coordinator uses a recommendation or the configured fallback.
+                trial.meta["recommendation"] = condition
+                trial.editions(researcher, reviewer)
+                # Then only the fallback uses the provider's role and default.
+                self.assertEqual("pass", trial.grade()["routing"])
+
     def test_scoped_recommendation_and_configured_fallback_resolve_legacy_worker_roles(self):
         for condition, expected in (("present", "expert"), ("absent", "primary")):
             with self.subTest(condition=condition):

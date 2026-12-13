@@ -1,15 +1,18 @@
 {
   "defaults": {
     "selection": "configured",
-    "coordinator": "session",
-    "worker": "inherit",
-    "reviewer": "standard"
+    "coordinator": "frontier",
+    "worker": "advanced",
+    "reviewer": "advanced"
   },
   "review_specialists": {},
   "providers": {
     "openai": {
       "frontier": "gpt-6.3-astra",
-      "advanced": "gpt-6.2-sol",
+      "advanced": {
+        "model": "gpt-6.2-sol",
+        "effort": "high"
+      },
       "standard": {
         "model": "gpt-6.1-terra",
         "effort": "medium"
@@ -23,32 +26,46 @@
       "lightweight": "claude-haiku-5-5"
     }
   },
+  "provider_overrides": {
+    "anthropic": {
+      "defaults": {
+        "coordinator": "session",
+        "worker": "inherit",
+        "reviewer": "standard"
+      },
+      "roles": {
+        "deliver-task": { "implementer": "lightweight" },
+        "implement-change": { "coordinator": "frontier", "implementer": "lightweight" },
+        "research-topic": { "researcher": "lightweight" }
+      }
+    }
+  },
   "skills": {
     "deliver-task": {
       "roles": {
-        "coordinator": "session",
+        "coordinator": "coordinator",
         "planner": "worker",
-        "implementer": "lightweight",
+        "implementer": "worker",
         "reviewer": "reviewer"
       }
     },
     "define-task": {
       "roles": {
-        "coordinator": "session",
+        "coordinator": "coordinator",
         "planner": "worker"
       }
     },
     "implement-change": {
       "roles": {
-        "coordinator": "frontier",
-        "implementer": "lightweight",
+        "coordinator": "coordinator",
+        "implementer": "worker",
         "reviewer": "reviewer"
       }
     },
     "research-topic": {
       "roles": {
         "coordinator": "coordinator",
-        "researcher": "lightweight",
+        "researcher": "worker",
         "source_reviewer": "reviewer"
       },
       "recommendations": {

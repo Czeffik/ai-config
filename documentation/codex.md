@@ -41,11 +41,11 @@ Choosing a profile leaves the collaboration modes `direct` and `guided` availabl
 
 Use `development` for both coordination and implementation. It already permits project edits and test runs. Workers inherit the session's permissions. A separate implementer profile would duplicate these settings. Git writes may still need approval.
 
-After installing both `all` and `codex`, start in the target project. The following macOS example reads the configured OpenAI coordinator tier and its model ID from [models.json](../config/models.json). It assumes the shipped `configured` selection, a direct tier and a string model ID. Substitute your approved plan path and task in the prompt.
+After installing both `all` and `codex`, start in the target project. This macOS example reads the shared OpenAI coordinator from [models.json](../config/models.json). It assumes the shipped `configured` selection, the shared coordinator assignment and a string model ID. Substitute your approved plan path and task in the prompt.
 
 ```bash
 settings="$HOME/.ai/config/models.json"
-tier=$(plutil -extract skills.implement-change.roles.coordinator raw -expect string "$settings") &&
+tier=$(plutil -extract defaults.coordinator raw -expect string "$settings") &&
 model=$(plutil -extract "providers.openai.$tier" raw -expect string "$settings") &&
 codex --profile development --model "$model" '$implement-change Implement the retry card in documentation/checkout/plan.md.'
 ```
@@ -54,7 +54,7 @@ In an existing session, invoke `$implement-change` with the same task. Changing 
 
 ## Delegate a role
 
-Ask the coordinator for a role by name. [Custom agents](https://learn.chatgpt.com/docs/agent-configuration/subagents) inherit the parent session's permissions. Instructions to avoid edits do not create an isolated sandbox. For independent work, supply the relevant brief and evidence in a fresh context. Before launching an implementer, researcher or reviewer, the coordinator resolves the applicable role, tier and provider using [shared assignments](../config/agent-tiers.md). Pass the selected model explicitly in the launch request and verify the observed model where available. These role files omit fixed model IDs so they can follow the shared settings. If the client cannot launch that model, report the gap and agree on a substitution first. The evaluation runner uses the default worker setting. Its participant model is a separate benchmark input.
+Ask the coordinator for a role by name. [Custom agents](https://learn.chatgpt.com/docs/agent-configuration/subagents) inherit the parent session's permissions. Instructions to avoid edits do not create an isolated sandbox. For independent work, supply the relevant brief and evidence in a fresh context. Before launching any agent, resolve the role, tier and provider using [shared assignments](../config/agent-tiers.md). Pass the model and any configured `reasoning_effort` explicitly in a fresh context and verify both where observable. If a selection is unavailable, report the gap and agree on a substitution first. The evaluation runner uses the default worker setting. Its participant model is a separate benchmark input.
 
 - `planner` optionally drafts [one service refinement](../skills/define-task/references/plan-one-service.md). The coordinator resolves decisions and updates the shared plan. Request it with `$define-task Delegate refinement of the booking service to a planner and integrate its draft into the approved initiative.`
 - `implementer` reads [one assignment](../skills/implement-change/references/implement-one-assignment.md) directly, edits only its scope, adds tests and returns the diff and results. The coordinator owns integration and commits.

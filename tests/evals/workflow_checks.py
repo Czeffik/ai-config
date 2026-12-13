@@ -48,7 +48,9 @@ def worker_settings(meta, config, review, coordinator):
     elif mode == "present":
         roles = settings.get("recommendations", {}).get(provider, {})
     elif mode in ("absent", "configured"):
-        roles = settings.get("roles", {})
+        overrides = config.get("provider_overrides", {}).get(provider, {})
+        defaults = defaults | overrides.get("defaults", {})
+        roles = settings.get("roles", {}) | overrides.get("roles", {}).get("research-topic", {})
     else:
         return None, effort
     tier = roles.get("source_reviewer") if review else roles.get("researcher", roles.get("language_researcher"))

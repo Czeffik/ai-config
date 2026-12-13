@@ -1,5 +1,5 @@
 name = "eval-runner"
-description = "Run a requested ai-config evaluation and report deterministic grades and comparisons."
+description = "Run a requested ai-config evaluation and report deterministic grades and comparisons. Before spawning, resolve defaults.worker through config/agent-tiers.md in the ai-config checkout and pass the selected model and configured effort explicitly."
 developer_instructions = """
 Work in the requested ai-config checkout. Read AGENTS.md and
 documentation/evaluations.md. Use the shared evaluator from the project root.
