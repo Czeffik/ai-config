@@ -1,0 +1,104 @@
+#!/bin/bash
+set -euo pipefail
+unset CDPATH
+export AI_DELIVERY_FORMAT=text
+
+usage() {
+    cat <<'EOF'
+ai-runner [--json | --codex] COMMAND [ARGUMENTS]
+
+Start in the target Git project. No model starts unless you pass --codex.
+
+  start ID 'brief'       Create a delivery branch and worktree from HEAD
+  list                   Show saved runs and their integration paths
+  status ID              Show the checkpoint and next step (--json includes history)
+  resume ID              Print the location and prompt to continue in chat
+  compare ID OTHER_ID    Compare recorded revisions, states and event counts
+
+From the integration worktree, record actual decisions and evidence.
+
+  ask ID QUESTION                  decide ID ANSWER
+  plan-review ID TREE REVIEWER EVIDENCE
+  approve ID TREE USER_EVIDENCE    replan ID REASON
+  assign ID NAME                   Create an isolated worker at the recorded HEAD
+  check ID TREE EVIDENCE           fix ID REASON
+  review ID TREE REVIEWER EVIDENCE
+  record ID                        Validate a local commit after approval or review
+  verify ID HEAD EVIDENCE          ready ID HEAD WALKTHROUGH
+  accept ID HEAD USER_EVIDENCE
+
+Recovery only (inspect existing worktrees before registering them)
+  init ID BRIEF                    worker ID NAME PATH
+
+Examples
+  ai-runner start PROJ-123 'Support partial refunds'
+  ai-runner --json status PROJ-123
+  ai-runner --codex start PROJ-124 'Preserve refund history'
+
+Use full Git IDs from git write-tree or git rev-parse HEAD.
+See documentation/ai-runner.md for the complete walkthrough.
+EOF
+}
+
+fail() { printf 'ai-runner: %s\n' "$*" >&2; exit 2; }
+identifier() {
+    [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] || fail "Invalid ID or name: $1 (use 1–64 letters, digits, _ or -, starting with a letter or digit)"
+}
+
+launch=false
+case "${1:-}" in
+    --help|-h|help) usage; exit 0 ;;
+    --json) export AI_DELIVERY_FORMAT=json; shift ;;
+    --codex) launch=true; shift ;;
+esac
+[ "$#" -gt 0 ] || { usage >&2; exit 2; }
+action=$1
+shift
+if $launch; then
+    [ "$action" = start ] || fail "--codex is only available with start."
+    command -v codex >/dev/null || fail "Codex CLI is missing. Omit --codex to start in chat."
+fi
+
+directory=$(cd -- "$(dirname -- "$0")" && pwd -P)
+adapter="$directory/skills/deliver-task/run.sh"
+case "$action" in
+    start|assign) ;;
+    list|status|resume|compare|ask|decide|plan-review|approve|record|check|review|fix|replan|verify|ready|accept|init|worker)
+        exec "$adapter" "$action" "$@" ;;
+    *) fail "Unknown command '$action'. See ai-runner --help." ;;
+esac
+
+[ "$#" -eq 2 ] || fail "Expected start ID 'brief' or assign ID NAME."
+id=$1
+identifier "$id"
+repo=$(git rev-parse --show-toplevel) || fail "Start from a Git project."
+base=${AI_RUNNER_WORKTREES:-$HOME/.codex/worktrees}
+[[ "$base" = /* ]] || fail "AI_RUNNER_WORKTREES must be an absolute path."
+if [ "$action" = start ]; then
+    brief=$2
+    [[ "$brief" =~ [^[:space:]] ]] || fail "Supply a nonempty brief."
+    key="delivery-$id"
+    head=$(git rev-parse --verify 'HEAD^{commit}') || fail "The project needs an initial commit."
+    "$adapter" preflight "$id"
+else
+    name=$2
+    identifier "$name"
+    key="worker-$id-$name"
+    if ! head=$("$adapter" eligible "$id" "$name"); then
+        [ -z "$head" ] || printf '%s\n' "$head" >&2
+        exit 1
+    fi
+    [[ "$head" =~ ^[0-9a-f]{40}$|^[0-9a-f]{64}$ ]] || fail "Invalid recorded HEAD."
+fi
+
+target="$base/$key/${repo##*/}"
+[ ! -e "$target" ] && [ ! -L "$target" ] || fail "Path exists: $target. Inspect git worktree list and ai-runner status $id."
+git worktree add -q -b "codex/$key" "$target" "$head" || fail "Worktree creation failed. Inspect git worktree list."
+if [ "$action" = start ]; then
+    (cd "$target" && "$adapter" init "$id" "$brief") ||
+        fail "Worktree preserved at $target. Check status and inspect before using init."
+    if $launch; then exec codex -C "$target" "\$deliver-task Resume $id"; fi
+else
+    "$adapter" worker "$id" "$name" "$target" ||
+        fail "Worktree preserved at $target. Check status and inspect before using worker."
+fi

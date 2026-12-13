@@ -1,0 +1,121 @@
+# Use ai-runner
+
+You can start in a chat or a terminal. The agent plans and implements in a session. The CLI creates isolated worktrees, validates Git snapshots and keeps the run history across sessions. It never pushes, merges or opens a merge request.
+
+## First use
+
+Check the [prerequisites and storage settings](delivery.md#start-a-session). Install the shared skills deliberately and open a fresh session before invoking an agent. The CLI itself runs directly from this checkout.
+
+**From chat**, open your target project and type `$deliver-task PROJ-123 Allow partial refunds while preserving audit history` in Codex. Use `/deliver-task` in Claude Code. The coordinator handles the CLI. You answer questions, approve a reviewed plan, then review the finished walkthrough.
+
+**From the terminal**, start in the ai-config root. Run these commands in the same shell, replacing the project path, run ID and brief. Adding the checkout to PATH affects only this shell.
+
+```bash
+export PATH="$PWD:$PATH"
+ai-runner --help
+cd /path/to/your/project
+ai-runner start PROJ-123 'Allow partial refunds while preserving audit history'
+ai-runner list
+ai-runner status PROJ-123
+```
+
+Expect `PLANNING`, the absolute integration worktree path, the recorded commit and a suggested next step. Open that worktree in your agent client and send `$deliver-task Resume PROJ-123`. For a **new** run, `ai-runner --codex start PROJ-124 'Preserve refund history'` instead launches the installed interactive Codex CLI after registration. This option uses your model account. Only the run ID enters the resume prompt. The brief is read from the run record. Default commands never launch models.
+
+Use `ai-runner --json status PROJ-123` to see the full event history, including decisions, reviews, worktrees, commit IDs, timestamps and walkthrough. A nonzero exit means the command failed. Check stderr as well as stdout. The last saved checkpoint may differ from the live checkout.
+
+## Run and assignment commands
+
+Use the following command forms. Replace uppercase arguments, quoting multiword evidence. Run list, status, resume and compare from anywhere. Start from the intended target project. Run every other mutation from the root of the integration worktree.
+
+```text
+ai-runner list
+ai-runner status ID
+ai-runner resume ID
+ai-runner compare ID OTHER_ID
+ai-runner start ID BRIEF
+ai-runner assign ID NAME
+ai-runner init ID BRIEF
+ai-runner worker ID NAME PATH
+```
+
+`list` shows saved runs. `status` shows a checkpoint. `resume` prints its state, worktree path and resume prompt without launching a model. `start` creates a unique integration worktree on `codex/delivery-ID`. `assign` creates a unique worker worktree on `codex/worker-ID-NAME`. IDs and names must match `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`. The integration branch starts at the source HEAD, excluding local edits. Workers start at the clean, recorded integration HEAD. The default paths are `~/.codex/worktrees/delivery-ID/<repo>` and `~/.codex/worktrees/worker-ID-NAME/<repo>`. Set `AI_RUNNER_WORKTREES` to a separate absolute directory outside the project to change that parent. Keep IDs unique across the selected volume.
+
+Use `init` to register an orphaned run only after inspecting its existing worktree and confirming ownership. Use `worker` to register an existing worker worktree by path. Neither recovery operation creates or overwrites worktrees. Follow the [recovery guidance](delivery.md#recovery) before using them.
+
+## Compare two runs
+
+For parallel trials, start two sessions on the same committed project revision with distinct IDs, for example `PROJ-123-A` and `PROJ-123-B`. Keep the brief, human decisions, acceptance tests and environment comparable. Give each run its own ports and test data. Point both at the same delivery volume. Keep the ai-config checkout used by each session fixed for the duration of the trial.
+
+```bash
+ai-runner compare PROJ-123-A PROJ-123-B
+ai-runner --json status PROJ-123-A
+ai-runner --json status PROJ-123-B
+```
+
+Compare shows whether the recorded base commits match, each final or current checkpoint, the ai-config revision at registration, and counts of questions, replans, fixes and passing reviews. Use `--json compare` for the same fields as data. A revision ending in `+unverified` indicates local changes or an incomplete check of the runner, config, rules or skills. A checkout without a readable revision reports `unknown`. Neither identifies the exact settings used. Confirm effective agents, models and effort from the walkthrough.
+
+Inspect both diffs and reproduce the acceptance checks. For example, if one run needed two fixes and the other needed none, verify whether both correctly allow a refund equal to the balance. A shorter history can also mean missed defects. Use the [evaluation guide](delivery.md#evaluate-the-workflow) for a live rehearsal and quality criteria.
+
+## Plan, implementation and acceptance gates
+
+The coordinator runs modifying commands from the integration worktree root. Keep that worktree free of unstaged and untracked changes before each modifying call. Read-only commands such as `status` and `resume` do not require a clean worktree. The CLI records supplied evidence and checks Git state, but it does not verify who supplied an approval or whether the evidence is truthful. The human must actually review and approve the named plan, and a reviewer must be independent of the worker.
+
+1. **Review and approve the plan.** After discussing the task, inspect `documentation/tasks/ID/plan.md`. Use `ai-runner ask ID QUESTION` for an unresolved decision, wait for the user and save the answer with `ai-runner decide ID ANSWER`. The coordinator records the independent review and then your explicit approval of the same version.
+
+   ```text
+   ai-runner plan-review ID TREE REVIEWER EVIDENCE
+   ai-runner approve ID TREE USER_EVIDENCE
+   ```
+
+   `TREE` is the Git tree ID from `git write-tree`. Before review, the coordinator stages only `documentation/tasks/ID/plan.md`. Approve only the exact version you reviewed. Request revisions through the coordinator before approving if needed.
+
+2. **Record and assign implementation.** After the approved plan is manually committed as a direct child with exactly the approved tree, record it. Then create and register worker assignments as agreed in the plan:
+
+   ```text
+   ai-runner record ID
+   ai-runner assign ID NAME
+   ```
+
+   `record` requires the integration worktree to be clean and the commit's parent and tree to match the approved plan. The coordinator can then give the worker the new worktree path and the scoped assignment. Existing or orphaned worktrees can be registered with `worker ID NAME PATH` after checking their ownership.
+
+3. **Check and review the integrated code.** Once worker changes are integrated, run project verification and stage the intended integrated change. Record the exact staged tree and evidence, then obtain independent review of that checked tree:
+
+   ```text
+   ai-runner check ID TREE EVIDENCE
+   ai-runner review ID TREE REVIEWER EVIDENCE
+   ```
+
+   `check` requires a nonempty staged integrated change. `review` accepts only the checked tree and rejects worker self-review. If verification fails or review finds issues, send the findings for correction and repeat verification and review on the resulting tree.
+
+4. **Fix or replan when needed.** Use `fix` to send failed verification, reviewer findings or human feedback to the fixing step. Use `replan` when the agreed plan itself needs to change. Replan retains prior evidence. Obtain fresh plan review and approval before continuing with changed scope.
+
+   ```text
+   ai-runner fix ID REASON
+   ai-runner replan ID REASON
+   ```
+
+5. **Verify and accept.** After the implementation is committed and recorded, verify the clean integration `HEAD`, provide a walkthrough, and ask the user to accept that exact commit:
+
+   ```text
+   ai-runner verify ID HEAD EVIDENCE
+   ai-runner ready ID HEAD WALKTHROUGH
+   ai-runner accept ID HEAD USER_EVIDENCE
+   ```
+
+   `verify` requires a clean worktree at the implementation record. `ready` captures the walkthrough for review. `accept` records the user's decision for the same `HEAD`. Only record a decision the user actually made.
+
+## Conversation and manual intervention
+
+The agent conversation is where task questions, tradeoffs, plan revisions, delegation and review discussion happen. In an existing agent session, resume with `$deliver-task Resume ID`. The CLI's `resume` command displays state and a prompt. Keep the coordinator responsible for integration and state transitions. The CLI does not start background work or automatically run project-specific checks.
+
+When a manual Git operation is required, inspect the branch, `HEAD`, index and status first. The coordinator runs `record` after each manual commit, `check` after staging and testing the integrated change, and `review` after the independent reviewer clears that same tree. Use `git write-tree` to identify the exact index tree for plan or code evidence. Do not invent reviewer, user or verification evidence. No command pushes, merges or opens a merge request.
+
+## Troubleshooting
+
+- **A command refuses a dirty worktree:** inspect `git status` and stage only intended changes after inspecting the diff. Do not hide unrelated files to force a transition.
+- **A tree or parent does not match:** stop and inspect the commit, index and recorded state. Repeat a receipt only when its required parent/tree still match and the receipt is absent. See [recovery](delivery.md#recovery) before retrying interrupted operations.
+- **A run or worktree already exists:** do not recreate or overwrite it. Check `status`, the branch, path and owner. Register an orphan only after confirming the existing state.
+- **The container or state store is unavailable:** check the Docker context and the same `AI_DELIVERY_VOLUME` used by the run. The state commands do not pull images. See [prerequisites and storage](delivery.md#storage-and-isolation).
+- **A gate rejects a transition:** compare the current run state and exact tree with the prior approval, check or review. Resolve the cause before repeating the command.
+
+For durable state, data protection, interrupted commands and volume recovery, use the [delivery guide](delivery.md).

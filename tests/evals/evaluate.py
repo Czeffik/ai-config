@@ -5,6 +5,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -107,6 +108,13 @@ def measure(cases, model, effort, suite, *, root=None):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["workflow"]:
+        parser = argparse.ArgumentParser(description="Exercise the delivery workflow with scripted actors and real Git.")
+        parser.add_argument("--docker", action="store_true", help="Use disposable containers and a test volume")
+        options = parser.parse_args(argv[1:])
+        environment = dict(os.environ, AI_DELIVERY_E2E_DOCKER="1" if options.docker else "0")
+        return subprocess.call([sys.executable, "-B", str(SUITE / "test_pipeline_e2e.py"), "-v"],
+                               env=environment)
     if argv[:1] == ["matrix"]:
         from decision_matrix import main as compare_settings
         return compare_settings(argv[1:])
@@ -114,7 +122,7 @@ def main(argv=None):
         from delivery import main as compare_projects
         return compare_projects(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
-                                     epilog="Use matrix --plan for model settings or delivery --plan for real projects.")
+                                     epilog="Use workflow for offline E2E, matrix --plan for settings or delivery --plan for projects.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--plan", action="store_true", help="Validate the catalog and show the trial count offline")
     mode.add_argument("--live", action="store_true", help="Spend model usage on the selected comparisons")

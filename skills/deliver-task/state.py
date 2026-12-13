@@ -1,0 +1,253 @@
+"""Validate observed Git snapshots and persist one atomic delivery event per command."""
+
+import json
+import os
+import sqlite3
+import sys
+from collections import Counter
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+
+STATE_PATH = Path("/state/runs.sqlite3")
+ARGUMENTS = {
+    "list": "", "status": "", "resume": "", "compare": "OTHER_ID", "preflight": "", "eligible": "NAME",
+    "init": "BRIEF", "ask": "QUESTION", "decide": "ANSWER",
+    "plan-review": "TREE REVIEWER EVIDENCE", "approve": "TREE USER_EVIDENCE",
+    "record": "", "worker": "NAME PATH", "check": "TREE EVIDENCE",
+    "review": "TREE REVIEWER EVIDENCE", "fix": "REASON", "replan": "REASON",
+    "verify": "HEAD EVIDENCE", "ready": "HEAD WALKTHROUGH", "accept": "HEAD USER_EVIDENCE",
+}
+NEXT = {
+    "PLANNING": "Resolve tradeoffs, stage only the plan and obtain independent plan-review.",
+    "WAITING_FOR_DECISION": "Wait for the user's answer before decide.",
+    "WAITING_FOR_APPROVAL": "Show the reviewed plan. Wait for explicit approval of this tree.",
+    "PLAN_APPROVED": "Inspect Git. Commit the approved plan if still pending, then record the commit.",
+    "IMPLEMENTING": "Assign another worker or verify the completed implementation.",
+    "CHECKED": "Request independent review of the checked tree.",
+    "REVIEWED": "Inspect Git. Commit the reviewed tree if still pending, then record the commit.",
+    "FIXING": "Correct the finding, rerun checks and get a new review.",
+    "VERIFIED": "Prepare the walkthrough and mark ready.",
+    "READY_FOR_HUMAN_REVIEW": "Ask for human review. Record acceptance or return to fix or replan.",
+    "ACCEPTED": "Finished locally. No publication or merge.",
+}
+
+
+class Rejected(Exception):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise Rejected(message)
+
+
+def validate(action, args):
+    require(action in ARGUMENTS, "Unknown command. See ai-runner --help.")
+    fields = ARGUMENTS[action].split()
+    require(len(args) == len(fields), f"Expected {action} ID {ARGUMENTS[action]}".strip())
+    for label, value in zip(fields, args):
+        require(value.strip(), f"{label} must not be blank")
+
+
+def transition(run, action, args, ctx):
+    """Decide without Git or SQLite access. Rejected calls leave the old state intact."""
+    validate(action, args)
+    head, tree, plan = ctx["head"], ctx["staged_tree"], ctx["plan_blob"]
+    clean = tree == ctx["head_tree"]
+    if action == "init":
+        require(run is None, "Run ID already exists. Inspect status or choose another ID.")
+        require(clean, "Start with a clean index.")
+        return dict(id=ctx["id"], root=ctx["root"], state="PLANNING", base=head, head=head,
+                    tree=tree, brief=args[0], plan_blob="-", workers=[], implemented=False,
+                    config_revision=ctx.get("config_revision", "unknown"))
+
+    require(run is not None, "Unknown run. Check list and AI_DELIVERY_VOLUME.")
+    require(ctx["root"] == run["root"], "Run belongs to a different worktree.")
+    state = run["state"]
+    require(state != "ACCEPTED", "Accepted run is closed.")
+    if action != "record":
+        require(head == run["head"], "Stale HEAD. Inspect status and any unrecorded commit.")
+    if action in {"worker", "eligible", "record", "verify", "ready", "accept"}:
+        require(clean, "This action requires a clean index.")
+    if action not in {"ask", "decide", "plan-review", "approve", "replan"}:
+        require(plan == run["plan_blob"], "Plan changed. Replan and obtain approval again.")
+
+    result = dict(run, tree=tree)
+    if action == "ask":
+        require(state == "PLANNING", "Replan before opening a new decision.")
+        result.update(state="WAITING_FOR_DECISION", question=args[0])
+    elif action == "decide":
+        require(state == "WAITING_FOR_DECISION", "No pending question.")
+        result.update(state="PLANNING", question=None)
+    elif action == "replan":
+        result.update(state="PLANNING", plan_blob="-", workers=[], implemented=False,
+                      question=None, walkthrough=None)
+    elif action == "plan-review":
+        require(state == "PLANNING", "Resolve open decisions or replan first.")
+        require(ctx["path_ok"] == "yes" and not clean and tree == args[0] and plan != "-",
+                "Review requires only the staged plan at the supplied tree.")
+        result.update(state="WAITING_FOR_APPROVAL", plan_blob=plan)
+    elif action == "approve":
+        require(state == "WAITING_FOR_APPROVAL", "Independent plan review required.")
+        require(tree == args[0] == run["tree"] and plan == run["plan_blob"],
+                "Plan differs from review. Replan before approval.")
+        result.update(state="PLAN_APPROVED")
+    elif action == "record":
+        require(state in {"PLAN_APPROVED", "REVIEWED"}, "Missing plan approval or code review.")
+        require(ctx["parents"] == run["head"] and head != run["head"] and tree == run["tree"],
+                "Expected one direct child with exactly the approved or reviewed tree.")
+        result.update(state="IMPLEMENTING", head=head, workers=[], implemented=state == "REVIEWED")
+    elif action in {"eligible", "worker"}:
+        require(state in {"IMPLEMENTING", "FIXING"}, "Record the approved plan or finish review first.")
+        require(all(w["name"] != args[0] for w in run["workers"]), "Worker already assigned.")
+        if action == "worker":
+            result["workers"] = [*run["workers"], dict(name=args[0], path=args[1])]
+    elif action == "check":
+        require(state in {"IMPLEMENTING", "FIXING", "CHECKED"}, "Not awaiting checks.")
+        require(not clean and tree == args[0], "Expected a nonempty staged change at this tree.")
+        require(run["workers"], "Register a worker before checking its integrated work.")
+        result.update(state="CHECKED")
+    elif action == "review":
+        require(state == "CHECKED" and tree == args[0] == run["tree"], "Check this exact tree first.")
+        require(all(w["name"] != args[1].strip() for w in run["workers"]), "A worker cannot self-review.")
+        result.update(state="REVIEWED")
+    elif action == "fix":
+        require(state in {"CHECKED", "REVIEWED", "IMPLEMENTING", "FIXING", "VERIFIED",
+                          "READY_FOR_HUMAN_REVIEW"}, "No implementation to fix.")
+        result.update(state="FIXING", walkthrough=None)
+    elif action == "verify":
+        require(state == "IMPLEMENTING" and run["implemented"] and not run["workers"],
+                "Record every reviewed implementation commit before final verification.")
+        require(head == args[0], "Verify the current HEAD.")
+        result.update(state="VERIFIED")
+    elif action == "ready":
+        require(state == "VERIFIED" and head == args[0], "Verify the current HEAD first.")
+        result.update(state="READY_FOR_HUMAN_REVIEW", walkthrough=args[1])
+    elif action == "accept":
+        require(state == "READY_FOR_HUMAN_REVIEW" and head == args[0], "Review the current handoff first.")
+        result.update(state="ACCEPTED")
+    else:
+        raise Rejected("Expected a workflow transition.")
+    return result
+
+
+def saved_run(db, ident):
+    row = db.execute("SELECT payload FROM runs WHERE id=?", (ident,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def history(db, ident):
+    events = db.execute("SELECT payload FROM events WHERE id=? ORDER BY rowid", (ident,))
+    return [json.loads(row[0]) for row in events]
+
+
+def summary(run, events):
+    counts = Counter(event["action"] for event in events)
+    return dict(id=run["id"], base=run["base"], head=run["head"], state=run["state"],
+                config_revision=run.get("config_revision", "unknown"),
+                questions=counts["ask"], replans=counts["replan"], fixes=counts["fix"],
+                plan_reviews=counts["plan-review"], code_reviews=counts["review"])
+
+
+def execute(db, action, args, ctx):
+    validate(action, args)
+    ident = ctx["id"]
+    db.execute("BEGIN IMMEDIATE")
+    db.execute("CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS events (id TEXT, payload TEXT NOT NULL)")
+    if action == "list":
+        return {"runs": [json.loads(row[0]) for row in db.execute("SELECT payload FROM runs ORDER BY id")]}
+    run = saved_run(db, ident)
+    if action == "preflight":
+        require(run is None, "Run ID already exists. Inspect status or choose another ID.")
+        return None
+    if action in {"status", "resume", "compare"}:
+        require(run is not None, "Unknown run. Check list and AI_DELIVERY_VOLUME.")
+        events = history(db, ident)
+        if action == "compare":
+            other = saved_run(db, args[0])
+            require(other is not None, "Unknown second run. Check list and AI_DELIVERY_VOLUME.")
+            return dict(same_base=run["base"] == other["base"],
+                        comparison=[summary(run, events), summary(other, history(db, args[0]))])
+        return dict(run, events=events)
+
+    updated = transition(run, action, args, ctx)
+    if action == "eligible":
+        return updated["head"]
+    event = dict(action=action, args=args, head=updated["head"], tree=updated["tree"],
+                 state=updated["state"], utc=datetime.now(timezone.utc).isoformat())
+    db.execute("INSERT INTO runs VALUES (?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
+               (ident, json.dumps(updated)))
+    db.execute("INSERT INTO events VALUES (?,?)", (ident, json.dumps(event)))
+    return updated
+
+
+def display(result, as_json):
+    if result is None:
+        return
+    if isinstance(result, str):
+        print(result)
+    elif "comparison" in result:
+        if as_json:
+            print(json.dumps(result))
+            return
+        print("Same base" if result["same_base"] else "Different bases")
+        for item in result["comparison"]:
+            print(f"{item['id']}  {item['state']}\n  Base {item['base']}  HEAD {item['head']}")
+            print(f"  ai-config at registration  {item['config_revision']}")
+            print(f"  Questions {item['questions']}  Replans {item['replans']}  Fixes {item['fixes']}  "
+                  f"Plan reviews {item['plan_reviews']}  Code reviews {item['code_reviews']}")
+        print("Event counts only. Check the briefs, models, walkthroughs and results before drawing conclusions.")
+    elif "runs" in result:
+        if as_json:
+            print(json.dumps(result))
+        elif not result["runs"]:
+            print("No runs yet. Start one with ai-runner start ID 'brief'.")
+        else:
+            for run in result["runs"]:
+                print(f"{run['id']:<20} {run['state']:<24} {run['head'][:10]}  {run['root']}")
+    else:
+        next_step = NEXT[result["state"]]
+        if result["state"] == "IMPLEMENTING":
+            if result["workers"]:
+                next_step = "Integrate assigned work, stage it and check the exact tree."
+            elif not result["implemented"]:
+                next_step = f"Assign the first worker with ai-runner assign {result['id']} NAME."
+        if as_json:
+            print(json.dumps(dict(result, next=next_step)))
+            return
+        print(f"{result['id']}  {result['state']}\n{result['brief']}\nWorktree  {result['root']}")
+        print(f"HEAD      {result['head']}\nTree      {result['tree']}")
+        for worker in result["workers"]:
+            print(f"Worker    {worker['name']}  {worker['path']}")
+        for field in ("question", "walkthrough"):
+            if result.get(field):
+                print(result[field])
+        print(f"Next      {next_step}")
+        if result["state"] != "ACCEPTED":
+            print(f"Chat      $deliver-task Resume {result['id']}")
+
+
+def main(argv):
+    as_json = os.getenv("AI_DELIVERY_FORMAT", "json") == "json"
+    try:
+        action, ident, root, head, parents, head_tree, staged_tree, plan_blob, path_ok, *args = argv
+        ctx = dict(id=ident, root=root, head=head, parents=parents, head_tree=head_tree,
+                   staged_tree=staged_tree, plan_blob=plan_blob, path_ok=path_ok,
+                   config_revision=os.getenv("AI_CONFIG_REVISION", "unknown"))
+        with closing(sqlite3.connect(STATE_PATH, timeout=10)) as db, db:
+            result = execute(db, action, args, ctx)
+        display(result, as_json)
+        return 0
+    except (Rejected, ValueError, sqlite3.Error) as error:
+        if as_json:
+            print(json.dumps({"error": str(error)}))
+        else:
+            print(f"ai-runner: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    sys.exit(main(sys.argv[1:]))

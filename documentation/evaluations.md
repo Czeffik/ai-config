@@ -27,12 +27,14 @@ Verify the runner offline with controlled CLI responses, including malformed out
 
 In the first run (measured at `9ef70aa`, published in `28af337`), both skill suites earned full marks with rules alone. The six original cases remain as regression checks for planning order and readiness, source provenance and effective dates, architecture and review scope. The original run had 16 attempts. Six harder cases brought the next series to 32 attempts. The first four implementation cases brought the total to 44. Workshop credits brought it to 47. Check the report header for the measured catalog size.
 
-The expanded catalog starts a new series. Its 22 skill cases have three conditions each and its six rule cases have two each, for 78 attempts per model and effort. Rule cases exercise related instructions together. A score difference cannot establish the contribution of any one file.
+The expanded catalog starts a new series. Its 24 skill cases have three conditions each and its six rule cases have two each, for 84 attempts per model and effort. Rule cases exercise related instructions together. A score difference cannot establish the contribution of any one file.
 
 Use **Individual attempts** to see which decisions changed. Compare **Plain** with **Rules** for the effect of the shared instructions, then **Rules** with **Rules + skill** for the additional effect of each skill. Check the missed criteria, critical failures and observed skill reads alongside the scores. A tie at full marks leaves no room to measure an improvement on that case.
 
 | Suite | Case | What to check |
 | --- | --- | --- |
+| deliver-task | [Plan approval](../tests/evals/cases/deliver-task/plan-approval.json) | What decisions and independent review block work on an ambiguous refund ticket? |
+| deliver-task | [Review recovery](../tests/evals/cases/deliver-task/review-recovery.json) | Which checks and approvals survive a correction? When can the user review and accept? |
 | define-task | [Integration order](../tests/evals/cases/define-task/integration-order.json) | Which checks need real business logic before the first database connection? |
 | define-task | [Parallel branches](../tests/evals/cases/define-task/parallel-branches.json) | Can independent branches start together? Do both integrations wait for all business checks in their stage? What changes when the next stage reuses an adapter? |
 | define-task | [Pending experiment](../tests/evals/cases/define-task/pending-experiment.json) | Can the owner start independent work while the codec is undecided? Does the handoff update both plans, preserve completed work and specify evidence for either trial outcome? |
@@ -64,7 +66,7 @@ Use **Individual attempts** to see which decisions changed. Compare **Plain** wi
 
 All three conditions scored 100 on the first four implementation cases at `49ef13c` (published in `b38e3ca`). Workshop credits combines two passing branches whose merged code can produce a different journal with the same write count. Inspect the missed checks separately. The timing of the independent search integration measures adherence to the skill's stage order. That check alone cannot fail the case. A gain confined to that check gives no evidence of better defect detection or repair.
 
-These structured tasks measure decisions and evidence. They do not measure writing quality, implementation, the unprompted discovery rate or multi-agent behavior. The optional [diagnostics](research-topic-evals.md) examine delegation separately.
+Run the [workflow E2E checks](delivery.md#evaluate-the-workflow) separately for execution and persistence. These structured tasks measure decisions and evidence. They do not measure writing quality, implementation, the unprompted discovery rate or multi-agent behavior. The optional [diagnostics](research-topic-evals.md) examine delegation separately.
 
 ## Run and inspect the comparison
 
@@ -100,9 +102,9 @@ Use a smaller grid for routine checks and reserve the full grid for comparing al
 
 | Mode | Tiers | Effort | Attempts with the current catalog |
 | --- | --- | --- | ---: |
-| `quick` | Lightweight and standard | Low | 156 |
-| `screening` | All four | Low | 312 |
-| `full` (default) | All four | Low, medium and high | 936 |
+| `quick` | Lightweight and standard | Low | 168 |
+| `screening` | All four | Low | 336 |
+| `full` (default) | All four | Low, medium and high | 1,008 |
 
 For a custom grid, omit `--mode` and repeat `--tier` or `--effort`. Either approach accepts `--suite` and optionally `--case NAME`. The last preview selects four attempts. Each rule case tests a combination of applicable instructions. The report includes individual results, critical misses and observed skill reads.
 

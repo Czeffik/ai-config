@@ -100,11 +100,17 @@ for command in install update remove; do
 done
 
 start_case install_all
+# The delivery skill resolves the CLI and guide in its source checkout.
+cp -R "$repo/documentation" "$repo/ai-runner" "$fixture/"
 # When: the default selection is installed.
 run_command install --apply
 # Then: rules and implemented skills are linked, with usable references.
 [ -d "$user_dir/.ai" ] && [ ! -L "$user_dir/.ai" ]
 check_references "$repo/README.md"
+check_references "$repo/documentation/delivery.md"
+check_references "$repo/documentation/ai-runner.md"
+runner_root=$(cd -- "$user_dir/.agents/skills/deliver-task" && cd -P ../.. && pwd -P)
+"$runner_root/ai-runner" --help | grep -q 'ai-runner start PROJ-123'
 assert_link "$codex_dir/AGENTS.md" "$fixture/rules/collaboration.md"
 assert_absent "$codex_dir/agents"
 assert_absent "$codex_dir/review.config.toml"
@@ -135,7 +141,7 @@ done
 for name in define-task implement-change research-topic; do
     grep -qx '  allow_implicit_invocation: true' "$user_dir/.agents/skills/$name/agents/openai.yaml"
 done
-for name in design-test-cases explore-architecture review-change verify-change; do
+for name in deliver-task design-test-cases explore-architecture review-change verify-change; do
     grep -qx '  allow_implicit_invocation: false' "$user_dir/.agents/skills/$name/agents/openai.yaml"
     grep -qx 'disable-model-invocation: true' "$user_dir/.claude/skills/$name/SKILL.md"
 done

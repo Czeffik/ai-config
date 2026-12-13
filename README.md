@@ -4,6 +4,14 @@ Shared collaboration obligations, scoped standards, default preferences, and tas
 
 See [what loads when](#what-loads-when) for available skills and their invocation policies. The installer skips empty skill placeholders.
 
+## Deliver a change
+
+After [installation](#install-update-or-remove-on-macos), start a new session in a target Git project. Try `$deliver-task PROJ-123. <paste the ticket text>` in Codex or `/deliver-task` with the same brief in Claude Code. Replace the example ID and text. The coordinator asks about business rules, validation and architecture, then waits for your explicit approval of the independently reviewed plan. Each writing agent has its own branch and worktree. The coordinator integrates, tests, obtains independent review, resolves findings and makes local commits. Review the final walkthrough before accepting. No merge request is opened.
+
+The [delivery guide](documentation/delivery.md) covers prerequisites, decisions, recovery, isolation and [end-to-end evaluation](documentation/delivery.md#evaluate-the-workflow). This optional workflow uses Git and Bash on the host and a local Docker image with SQLite in a named volume. It runs in your session. Installing the shared package never starts Docker or an agent.
+
+For a terminal quick start, run `./ai-runner --help` in this checkout. See the [CLI guide](documentation/ai-runner.md) for PATH setup, worktrees, status, JSON evidence and the optional interactive `--codex start` command. Use [compare](documentation/ai-runner.md#compare-two-runs) to inspect two runs side by side.
+
 ## Structure
 
 ```text
@@ -27,6 +35,7 @@ ai-config/
 │   └── decision-records.md      # ADR examples and historical decisions
 ├── skills/
 │   ├── define-task/SKILL.md
+│   ├── deliver-task/          # Coordinator, Git checks and containerized run history
 │   ├── design-test-cases/SKILL.md
 │   ├── explore-architecture/SKILL.md
 │   ├── implement-change/SKILL.md
@@ -38,6 +47,7 @@ ai-config/
 ├── config/models.json          # Shared defaults, provider model IDs, and per-skill roles
 ├── config/agent-tiers.md       # How clients resolve those assignments
 ├── documentation/            # Requirements and historical decisions
+├── ai-runner                 # Optional delivery CLI for a target project
 ├── install.sh                 # Shared shell implementation and install entry point
 ├── update.sh                  # Reconcile links and agent copies with the checkout
 ├── remove.sh                  # Remove selected entries owned by this checkout
@@ -65,6 +75,8 @@ uv run python -m unittest discover -s tests/evals
 ```
 
 The first command displays the latest report. The second validates the case catalog and lists the proposed comparisons. The third runs regression tests.
+
+Exercise the [delivery workflow](documentation/delivery.md#evaluate-the-workflow) with scripted actors and temporary Git repositories using `uv run tests/evals/evaluate.py workflow`. Add `--docker` to test persistence across fresh containers. Neither mode calls a model.
 
 **Paid measurement.** With an authenticated Codex CLI and the measured changes committed, run `uv run tests/evals/evaluate.py --live` only when you want a new measurement. Check the current session count with `--plan` first. A complete run replaces `tests/evals/latest.md` and retains up to six trend points. Review the report before committing it. A selected suite such as `--live --suite define-task` previews results without changing the report.
 
@@ -98,6 +110,7 @@ Invoke these standalone skills with `$name` in Codex or `/name` in Claude Code. 
 
 | Skill | Example request |
 | --- | --- |
+| [deliver-task](skills/deliver-task/SKILL.md) | `$deliver-task Resume PROJ-123` |
 | [design-test-cases](skills/design-test-cases/SKILL.md) | `$design-test-cases Map the agreed checkout criteria to scenarios and identify missing coverage. Leave test code unchanged.` |
 | [explore-architecture](skills/explore-architecture/SKILL.md) | `$explore-architecture Compare the feed recovery options and document the design and affected diagrams in the project.` |
 | [review-change](skills/review-change/SKILL.md) | `$review-change Independently review the pagination patch and report findings without editing files.` |

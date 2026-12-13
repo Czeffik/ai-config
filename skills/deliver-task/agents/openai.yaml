@@ -1,0 +1,5 @@
+interface:
+  display_name: "Deliver a task"
+  short_description: "Coordinate an approved task through reviewed changes and human acceptance."
+policy:
+  allow_implicit_invocation: false

@@ -21,6 +21,14 @@
     }
   },
   "skills": {
+    "deliver-task": {
+      "roles": {
+        "coordinator": "session",
+        "planner": "worker",
+        "implementer": "lightweight",
+        "reviewer": "reviewer"
+      }
+    },
     "define-task": {
       "roles": {
         "coordinator": "session",
