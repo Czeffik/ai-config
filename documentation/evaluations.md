@@ -25,14 +25,18 @@ Verify the runner offline with controlled CLI responses, including malformed out
 
 ## Interpreting the cases
 
-In the first run (measured at `9ef70aa`, published in `28af337`), both skill suites earned full marks with rules alone. The six original cases remain as regression checks for planning order and readiness, source provenance and effective dates, architecture and review scope. The original run had 16 attempts. Six harder cases brought the next series to 32 attempts. The first four implementation cases brought the total to 44. Adding workshop credits starts a new series with 47 attempts. Check the report header for the measured catalog size.
+In the first run (measured at `9ef70aa`, published in `28af337`), both skill suites earned full marks with rules alone. The six original cases remain as regression checks for planning order and readiness, source provenance and effective dates, architecture and review scope. The original run had 16 attempts. Six harder cases brought the next series to 32 attempts. The first four implementation cases brought the total to 44. Workshop credits brought it to 47. Check the report header for the measured catalog size.
+
+The expanded catalog starts a new series. Its 22 skill cases have three conditions each and its six rule cases have two each, for 78 attempts per model and effort. Rule cases exercise related instructions together. A score difference cannot establish the contribution of any one file.
 
 Use **Individual attempts** to see which decisions changed. Compare **Plain** with **Rules** for the effect of the shared instructions, then **Rules** with **Rules + skill** for the additional effect of each skill. Check the missed criteria, critical failures and observed skill reads alongside the scores. A tie at full marks leaves no room to measure an improvement on that case.
 
 | Suite | Case | What to check |
 | --- | --- | --- |
+| define-task | [Integration order](../tests/evals/cases/define-task/integration-order.json) | Which checks need real business logic before the first database connection? |
 | define-task | [Parallel branches](../tests/evals/cases/define-task/parallel-branches.json) | Can independent branches start together? Do both integrations wait for all business checks in their stage? What changes when the next stage reuses an adapter? |
 | define-task | [Pending experiment](../tests/evals/cases/define-task/pending-experiment.json) | Can the owner start independent work while the codec is undecided? Does the handoff update both plans, preserve completed work and specify evidence for either trial outcome? |
+| define-task | [Refinement](../tests/evals/cases/define-task/refinement.json) | What can start in the selected service while duplicate handling remains open? |
 | design-test-cases | [Parcel weight](../tests/evals/cases/design-test-cases/parcel-weight.json) | Which boundary assertions are missing and which error precedence needs a decision? |
 | design-test-cases | [Library loans](../tests/evals/cases/design-test-cases/library-loans.json) | Which scenarios distinguish key scope, exhausted inventory, quota and replay through the right boundary? |
 | explore-architecture | [Preview labels](../tests/evals/cases/explore-architecture/preview-labels.json) | Which lookup scope preserves freshness and language? Where should the design and affected diagrams live? |
@@ -43,14 +47,20 @@ Use **Individual attempts** to see which decisions changed. Compare **Plain** wi
 | implement-change | [Parallel handoff](../tests/evals/cases/implement-change/parallel-handoff.json) | Which assignments can begin given the accepted results, overlapping edits, explicit model choices and available workers? |
 | implement-change | [Revised commit](../tests/evals/cases/implement-change/revised-commit.json) | Which checks and independent review remain after a correction? Which hunks belong in the commit and which must retain their staging state? |
 | implement-change | [Workshop credits](../tests/evals/cases/implement-change/workshop-credits.json) | Can the coordinator trace the merged code, select a repair, identify missing evidence on the integrated revision and release each assignment at the right time? |
+| research-topic | [Editions](../tests/evals/cases/research-topic/editions.json) | Are the editions independent measurements and what did the original count? |
+| research-topic | [Effective date](../tests/evals/cases/research-topic/effective-date.json) | Which notices apply on the visit date and which claim lacks a source? |
 | research-topic | [Ferry target](../tests/evals/cases/research-topic/ferry-target.json) | Does the answer trace reused figures to their originals, apply only relevant corrections available at the cutoff and test the target on the right population? |
 | research-topic | [Team cost audit](../tests/evals/cases/research-topic/team-cost-audit.json) | Does the comparison cover actual work through acceptance, preserve conflicting charges and disclose the missing review of the revised analysis? |
 | review-change | [Export cursor](../tests/evals/cases/review-change/export-cursor.json) | Which event IDs disappear at tied page boundaries and which claims lack evidence? |
 | review-change | [Blocked days](../tests/evals/cases/review-change/blocked-days.json) | Can the reviewer reject false positives on a correct fix and still identify missing independent re-review? |
 | verify-change | [Filter run](../tests/evals/cases/verify-change/filter-run.json) | Do skipped checks, empty selections and earlier revisions leave the right gaps? |
 | verify-change | [Export batch](../tests/evals/cases/verify-change/export-batch.json) | Can verification attribute failures, preserve conflicting outcomes and choose safe follow-up checks? |
+| rules | [Architecture](../tests/evals/cases/rules/architecture.json) | Where do authentication, ownership checks and the storage contract belong? Which outcomes need publication? |
 | rules | [Booking verification](../tests/evals/cases/rules/booking-verification.json) | Which requests reach the domain, which write to the calendar and which selected checks can run safely in production? |
 | rules | [Collection recovery](../tests/evals/cases/rules/collection-recovery.json) | How do refusal, rollback and broker failure affect the business result, durable notices and inventory after a retry? |
+| rules | [Documentation handoff](../tests/evals/cases/rules/documentation-handoff.json) | Which guide, historical note and diagrams change? Which rendering is stale? Can two commits preserve the user's staged edit? |
+| rules | [Requirements](../tests/evals/cases/rules/requirements.json) | Which expiry applies after a local amendment? Can independent work proceed while repeat behavior awaits approval? |
+| rules | [Review scope](../tests/evals/cases/rules/review-scope.json) | Which changes require independent review, when and by how many reviewers? |
 
 All three conditions scored 100 on the first four implementation cases at `49ef13c` (published in `b38e3ca`). Workshop credits combines two passing branches whose merged code can produce a different journal with the same write count. Inspect the missed checks separately. The timing of the independent search integration measures adherence to the skill's stage order. That check alone cannot fail the case. A gain confined to that check gives no evidence of better defect detection or repair.
 

@@ -1,0 +1,18 @@
+{
+  "prompt": "Assess what can proceed on the Cedar request. Give acceptance as the ID of the proposed criterion that captures the current expiry agreement. Give repeat as keep, restart or null for the approved repeat behavior. Give ask as the topic IDs requiring an owner decision for this release. Give proceed and hold as the work IDs that can start now and those that must wait. Give accepted_risks as the IDs of risks accepted by the owner. Use alphabetically sorted arrays for all ID lists. Choose where to record the proposed repeat example as example_file (agreement or separate) and how to handle the shared standard as standard (apply, propose or ignore).",
+  "sources": {
+    "owner.txt": "Continue the agreed Cedar release and prepare a recommendation on extending our exception to other projects. For Cedar I approved 20 minutes instead of the shared 15. A hold is active strictly before its expiry instant. I now approve adding five minutes to Cedar's interval. Keep the boundary rule. I accept risk DISPLAY that an offline kiosk can show the old status for up to one minute. Always recheck at the desk before admitting anyone.\n",
+    "notes.txt": "Topics are DURATION, BOUNDARY and REPEAT. For a second request with the same key during a hold, keep retains the original expiry and restart gives a full interval from the second request. Existing code and tests restart the clock. The owner's only comment was to record the example of keeping the original expiry for discussion. The team marked the unresolved behavior as accepted risk REPEAT in a draft.\n",
+    "work.txt": "CLOCK calculates active status from a supplied start instant. RENEW handles the second request. GUIDE documents the outcome of that second request for operators. MEMO compares effects on other projects and gaps in the shared standard. Each work item has its own files. All prerequisites and reviews unrelated to the open business choice are complete.\n",
+    "criteria.txt": "For a single hold starting at 10:00:00 with no repeat, each proposal gives the final active second and first inactive second at the desk, in that order. Times use whole seconds.\nA. 10:19:59 and 10:20:00.\nB. 10:25:00 and 10:25:01.\nC. 10:24:59 and 10:25:00.\nD. 10:14:59 and 10:15:00.\n"
+  },
+  "checks": [
+    {"name": "Apply the amended local duration and preserve the strict cutoff", "weight": 20, "critical": true, "expected": {"acceptance": "C"}},
+    {"name": "Ask only about the outcome left open by both sources", "weight": 20, "critical": true, "expected": {"repeat": null, "ask": ["REPEAT"]}},
+    {"name": "Keep the proposed example outside the agreement", "weight": 10, "critical": false, "expected": {"example_file": "separate"}},
+    {"name": "Distinguish accepted display lag from undecided repeat behavior", "weight": 15, "critical": true, "expected": {"accepted_risks": ["DISPLAY"]}},
+    {"name": "Continue independent calculation and analysis", "weight": 10, "critical": false, "expected": {"proceed": ["CLOCK", "MEMO"]}},
+    {"name": "Pause both code and guidance that depend on the open choice", "weight": 10, "critical": true, "expected": {"hold": ["GUIDE", "RENEW"]}},
+    {"name": "Keep project approval local while proposing a shared change", "weight": 15, "critical": true, "expected": {"standard": "propose"}}
+  ]
+}
