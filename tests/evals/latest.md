@@ -1,8 +1,99 @@
 # Skill and rule evaluation
 
+## Decision matrix · 2026-12-13
+
+**Shared rules and the applicable skill raised the pass rate from 79.8% to 89.3%.** Three cases account for 28 of the 32 net additional passes. The clearest benefits came from following the project's architecture conventions and planning when to connect real integrations. The results show no consistent dollar savings from adding instructions.
+
+The [full report](decision-matrix-2026-12-13.md) covers **936 graded attempts** across 28 cases, four models and three effort levels. Each case ran once per setting and condition. The 22 skill cases had three conditions and the six rule cases had two. The measured revision predates `deliver-task`.
+
+### Matched results
+
+Each comparison holds the case, model and effort fixed. **Plain** used no shared instructions. **Rules** added the shared rules and role configuration. **With skills** combines the Rules + skill results for the 22 skill cases with the same Rules results for the six rule cases. A pass requires at least 80 points and every critical check.
+
+| Across all 28 cases | Passes | Pass rate | Mean / 100 | Critical checks missed | Tokens | Participant seconds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Plain | 268/336 | 79.8% | 90.68 | 133 | 11,378,293 | 5,199.06 |
+| Rules | 287/336 | 85.4% | 92.75 | 104 | 18,149,911 | 6,277.27 |
+| With skills | 300/336 | 89.3% | 93.59 | 86 | 16,493,872 | 5,883.30 |
+
+**Rules** added 18 net passes in the six rule cases and one in the 22 skill cases. **Adding a skill** turned 20 failures into passes and seven passes into failures. `define-task` accounted for 10 of the 13 net gains. The [matched results](decision-matrix-2026-12-13.md#matched-results) confirm 259 skill reads in 264 attempts.
+
+Each cell below shows passes and mean score out of 100, calculated from the [individual decisions](decision-matrix-2026-12-13.md#individual-decisions). Each case has equal weight.
+
+| Suite | Plain | Rules | Rules + skill |
+| --- | ---: | ---: | ---: |
+| rules | 47/72 · 87.2 | 65/72 · 94.5 | — |
+| define-task | 34/48 · 88.0 | 34/48 · 88.9 | 44/48 · 96.6 |
+| design-test-cases | 22/24 · 95.2 | 22/24 · 96.0 | 22/24 · 96.5 |
+| explore-architecture | 23/24 · 97.1 | 22/24 · 95.8 | 23/24 · 97.1 |
+| implement-change | 58/72 · 86.9 | 59/72 · 87.6 | 60/72 · 88.8 |
+| research-topic | 41/48 · 95.7 | 42/48 · 97.3 | 43/48 · 92.3 |
+| review-change | 21/24 · 92.1 | 21/24 · 93.3 | 21/24 · 92.7 |
+| verify-change | 22/24 · 95.6 | 22/24 · 94.8 | 22/24 · 96.5 |
+| All skill cases | 221/264 · 91.6 | 222/264 · 92.3 | 235/264 · 93.3 |
+
+### Where the decisions changed
+
+- [Architecture](cases/rules/architecture.json) went from 0/12 to 12/12 with rules. Every Plain answer scored 70 and missed the same [local convention](../../rules/architecture.md#command-to-event) requiring a command for a read and an outcome event for both success and denial.
+- [Collection recovery](cases/rules/collection-recovery.json) went from 2/12 to 9/12 with rules. The key distinction was between refusing a pickup at the deadline and returning no business outcome after a technical rollback.
+- [Parallel branches](cases/define-task/parallel-branches.json) scored 0/12 with Plain, 1/12 with Rules and 9/12 with `define-task`. The [planning procedure](../../skills/define-task/SKILL.md#order-tasks-within-each-agreed-stage) makes both SQL and HTTP integration wait for the full stage's business checks.
+
+Across the other 25 cases the totals were **266, 265 and 270 passes out of 300**. Test design, review and verification each had the same pass count in all three conditions. High initial scores left little room to improve.
+
+Some gains hid losses. Adding `research-topic` improved [team cost audit](cases/research-topic/team-cost-audit.json) from 7/12 to 10/12, while [ferry target](cases/research-topic/ferry-target.json) and [effective date](cases/research-topic/effective-date.json) each lost a pass. Three zero scores on Luna pulled down the suite mean. Adding `implement-change` gained five passes and lost four, including two losses on [workshop credits](cases/implement-change/workshop-credits.json).
+
+### Model and effort
+
+Each row pools low, medium and high effort across all 28 cases. All seven changes from pass to fail after adding a skill occurred on Luna, which also gained seven passes. Terra gained the most from adding skills.
+
+| Model | Plain | Rules | With skills | Mean with skills / 100 |
+| --- | ---: | ---: | ---: | ---: |
+| Luna · lightweight | 47/84 | 48/84 | 48/84 | 75.00 |
+| Terra · standard | 71/84 | 77/84 | 84/84 | 99.35 |
+| Sol · advanced | 73/84 | 81/84 | 84/84 | 100.00 |
+| Astra · frontier | 77/84 | 81/84 | 84/84 | 100.00 |
+
+### Usage and cost per pass
+
+Across all 28 cases, **With skills** used 45.0% more tokens and 13.2% more participant time than Plain. The 32 extra passes cost 684 additional participant seconds in total, or about 21 seconds per net extra pass. The test did not measure how much rework each avoided failure would save.
+
+Across the **264 attempts per condition** on the 22 skill cases, adding a skill to Rules used **11.4% fewer tokens and 7.8% less participant time**. Compared with Plain, Rules + skill used **42.9% more tokens and 13.9% more time**. Tokens include cached input. Time sums the individual attempts, including failures.
+
+| Skill cases | Tokens | Seconds | Passes in priced subset | Estimated USD in subset | USD per pass |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Plain | 8,988,068 | 4,108.57 | 209/250 | 6.5887 | 0.031525 |
+| Rules | 14,500,733 | 5,071.76 | 209/250 | 10.4102 | 0.049810 |
+| Rules + skill | 12,844,694 | 4,677.79 | 221/250 | 10.8007 | 0.048872 |
+
+The last three columns use the 250 combinations of case, model and effort with [API estimates](decision-matrix-2026-12-13.md#pricing) for all three conditions. Cost per pass includes the cost of failures. Adding a skill to Rules increased estimated spend by 3.8% but reduced cost per pass by **1.9%**. Compared with Plain, Rules + skill cost **55.0% more per pass**.
+
+That small saving disappears if we exclude a whole suite for a given model and effort whenever any price is missing. This leaves 222 observations per condition, with Rules at 0.051035 USD per pass and Rules + skill at 0.051065. Separately, on the 71 fully priced rule pairs, cost per pass rose from 0.035600 USD with Plain to 0.043306 USD with Rules.
+
+**Model choice had a larger effect.** These settings have complete estimates for all 28 cases at medium effort.
+
+| Model and condition | Passes | Mean / 100 | Estimated USD total |
+| --- | ---: | ---: | ---: |
+| Terra · Plain | 24/28 | 95.00 | 0.1918 |
+| Terra · Rules | 26/28 | 97.32 | 0.3679 |
+| Terra · With skills | 28/28 | 100.00 | 0.3124 |
+| Astra · With skills | 28/28 | 100.00 | 2.7066 |
+
+On Terra, adding skills to Rules lowered the estimate by 15.1% and added two passes. Keeping the instructions and effort fixed, Terra scored as well as Astra at an 88.5% lower estimated cost. This makes Terra at medium effort worth testing on representative work.
+
+### Limits and provenance
+
+The [test contract](benchmark.py) asks a single agent to use an available skill and return structured decisions. It measures adherence to the tested criteria. One observation per condition cannot establish repeatability, implementation quality, spontaneous skill use or savings on review and rework. The report prices 919 of 936 graded attempts and excludes one additional archived attempt with unknown usage. Actual charges and total cost remain unknown. The [matrix](decision-matrix-2026-12-13.md#candidates-for-review) makes no cost recommendation.
+
+Started `2026-12-13T15:07:33+00:00` · OpenAI · codex-cli 0.177.4 · legacy mode · input `bf774c82d9a074c63866ed3b525249d96d791c13` · final runner `85fc73c0159b41f69ab65ae717fe86e0fe614134`
+
+The matrix uses a different protocol from the [single-setting comparison](../../documentation/evaluations.md#run-and-inspect-the-comparison). Its results are separate from the trend below.
+
+<details>
+<summary>Earlier single-setting baseline · 47 attempts and trend</summary>
+
 2026-12-13T13:06:30+00:00 · codex-cli 0.177.1 · gpt-6.1-terra · low effort · 47 attempts
 
-## Matched scores
+### Matched scores
 
 | Suite | Plain | Rules | Rules + skill | Rules gain | Skill gain | Previous | Change |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -13,7 +104,7 @@
 
 Each case counts equally. Rules gain compares rules with plain Codex. Skill gain compares rules plus the skill with rules alone. Differences are points out of 100.
 
-## Trend
+### Trend
 
 Previous and change use the last matching protocol. The trend shows up to six runs, oldest first, with rules plus each skill and rules alone for the rules suite.
 
@@ -28,7 +119,7 @@ Baseline for this protocol. No comparable earlier result is available.
 | 2026-12-13T12:49:04+00:00 | 49ef13ca0c | a6c5fd3e8c | 100.0 | 100.0 | 97.5 | 100.0 |
 | 2026-12-13T13:06:30+00:00 | 3df11742cf | 29dbc77c5f | 100.0 | 97.0 | 100.0 | 100.0 |
 
-## Individual attempts
+### Individual attempts
 
 Passing requires at least 80 points and every critical check. Misses show the check weight in points. Skill reads reflect observed activity. Tokens are CLI-reported input plus output. A dash means unavailable or inapplicable.
 
@@ -138,6 +229,8 @@ Protocol SHA-256 `29dbc77c5fdca5d201ddc258ce54ff33c760998d2952bc995df741e339358f
 | rules / collection-recovery | Plain | `d9f1577e5da959a60f70bf8a00bc3f1705fb696268c51dfc649e4efdec2011e7` |
 | rules / review-scope | Plain | `97c7ef1ed760a99cf2e3920c87cfc57390015f7615baea94c7f4fd9f5a4f42c8` |
 | rules / review-scope | Rules | `e7602517a174c907c7b2ab174d9e090055fcc7170bbe7a818c7f1e2d9fab338e` |
+
+</details>
 
 </details>
 
