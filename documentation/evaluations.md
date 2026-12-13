@@ -91,6 +91,12 @@ Cost uses [standard short-context API rates](https://developers.openai.com/api/d
 
 Compare only settings with complete pricing and evidence. The report highlights the highest mean among settings that pass every case, breaking ties on cost. Check observed reads before attributing a result to a skill. Repeat promising settings on representative work before considering a scoped recommendation under the [selection guide](../config/agent-tiers.md). No measurement changes the shared defaults.
 
+## Shuttle booking project
+
+The [starter](../tests/evals/delivery_fixture/project/README.md) contains a working ticket desk with a Python CLI, SQLite storage and two regression tests. The [approved task](../tests/evals/delivery_fixture/project/TASK.md) adds durable group reservations, strict queue order and cancellation. Participants receive only the starter directory as project input. The [acceptance suite](../tests/evals/delivery_fixture/acceptance.py) and [reference implementation](../tests/evals/delivery_fixture/reference.py) stay outside it.
+
+Run `uv run python -m unittest discover -s tests/evals -p 'test_delivery_fixture.py'` to check the trusted fixture offline. The starter passes the sales regression and fails the six probes for the new features. The reference passes all seven probes. This tests the grader itself and consumes no model usage.
+
 ## Add a case
 
 Create `tests/evals/cases/<skill-name>/<case-name>.json` or use the reserved suite `rules`. Follow the [planning example](../tests/evals/cases/define-task/integration-order.json). Add data only. Keep the concrete task and expected outcomes together.
