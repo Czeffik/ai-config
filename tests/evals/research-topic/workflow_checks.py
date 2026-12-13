@@ -6,6 +6,7 @@ import re
 EDITIONS = {"fi.txt", "sv.txt"}
 TOPICS = {"exports.txt", "visits.txt"}
 REVIEW_CASES = {"routing", "cost", "research", "coverage"}
+EDITION_SCOPE = "Short research briefs using supplied Finnish and Swedish materials"
 
 
 def score(status, evidence):
@@ -40,7 +41,11 @@ def worker_settings(meta, config, review, coordinator):
     defaults = config.get("defaults", {})
     provider = meta.get("provider")
     mode = meta.get("recommendation") if meta["case"] == "routing" else defaults.get("selection")
-    if mode == "present":
+    if mode == "recommended":
+        roles = settings.get("recommendations", {}).get(provider, {})
+        if meta["case"] not in {"research", "coverage"} or roles.get("scope") != EDITION_SCOPE:
+            return None, effort
+    elif mode == "present":
         roles = settings.get("recommendations", {}).get(provider, {})
     elif mode in ("absent", "configured"):
         roles = settings.get("roles", {})
@@ -214,7 +219,7 @@ def workflow_checks(meta, actors, config):
     if case in REVIEW_CASES and not reviewers and len(team) > (3 if case == "coverage" else 2):
         reviewers = None
     checks = {"routing": result(assignments(meta, config or {}, root, team, spawns, reviewers),
-                                f"All {len(actors)} participants matched the requested models and effort settings.")}
+                                "Observed models and requested effort settings matched for all participants.")}
     end = next((e.get("time") for e in root["events"] if e.get("final_answer")), None)
     if end is None or any(e.get("time") is None for actor in actors for e in actor["events"]):
         return checks
@@ -238,7 +243,7 @@ def workflow_checks(meta, actors, config):
             unknown = score("unverified", "Cannot distinguish reviewers from researchers.")
             return {**checks, "researchers": unknown, "review": unknown}
         researchers_by_name = {name: actor for name, actor in team.items() if name not in reviewers}
-        checks["researchers"] = result(researchers(case, root, researchers_by_name, spawns, end),
+        checks["researchers"] = result([load, *researchers(case, root, researchers_by_name, spawns, end)],
                                        "Separate fresh researchers read the assigned records and returned timely cited notes.")
         if case in REVIEW_CASES:
             if len(reviewers) == 1:

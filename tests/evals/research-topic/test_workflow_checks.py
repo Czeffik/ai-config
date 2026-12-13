@@ -60,6 +60,27 @@ class WorkflowChecksTest(unittest.TestCase):
                 # Then the two researchers, reviewer and selected team are confirmed.
                 self.assertEqual({"researchers": "pass", "review": "pass", "routing": "pass"}, checks)
 
+    def test_recommendations_outside_the_paired_case_need_a_recognized_scope(self):
+        # Given the project's recommendation for the supplied editions.
+        trial = Trial("research")
+        trial.config["defaults"]["selection"] = "recommended"
+        policy = trial.skill["recommendations"]["lab"]
+        policy["scope"] = "Short research briefs using supplied Finnish and Swedish materials"
+        trial.editions(reader="expert")
+        # When both researchers use the recommended model, then routing is established.
+        self.assertEqual("pass", trial.grade()["routing"])
+        # When the scope is not recognized, then leave that decision open.
+        policy["scope"] = "Open-ended product comparisons"
+        self.assertEqual("unverified", trial.grade()["routing"])
+
+    def test_assignments_alone_do_not_prove_skill_selection(self):
+        # Given two correct assignments with no trace of the requested skill.
+        trial = Trial("topics")
+        trial.topics()
+        trial.root["skill_loaded"] = False
+        # When checking the workflow, then the required use remains open.
+        self.assertEqual("unverified", trial.grade()["researchers"])
+
     def test_cost_overrides_configuration_and_inherits_the_effective_coordinator(self):
         # Given separate default models and an explicit whole-team measurement.
         trial = Trial("cost")
