@@ -43,7 +43,8 @@ class Fixture:
             shutil.copytree(REPO / name, self.repo / name,
                             ignore=shutil.ignore_patterns("__pycache__", "results", "latest.md"))
         shutil.copyfile(REPO / "AGENTS.md", self.repo / "AGENTS.md")
-        for args in (["init", "-q"], ["add", "."],
+        # Background Git maintenance can recreate .git/info after fixture cleanup starts.
+        for args in (["init", "-q"], ["config", "maintenance.auto", "false"], ["add", "."],
                      ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                       "commit", "-qm", "Prepare evaluation inputs"]):
             subprocess.run(["git", *args], cwd=self.repo, env=self.env, check=True, timeout=10)
