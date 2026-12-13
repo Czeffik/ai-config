@@ -10,6 +10,7 @@ The implemented skills are `define-task` and `research-topic`. The installer ski
 ai-config/
 ├── rules/
 │   ├── collaboration.md         # Always-loaded contract, work modes, reading map
+│   ├── commits.md               # Atomic changes and commit messages
 │   ├── requirements.md          # Business intent, evidence, and acceptance
 │   ├── architecture.md          # Shared principles, applications, components and scripts
 │   ├── system-architecture.md   # Service boundaries, delivery guarantees and cloud choices
@@ -17,8 +18,9 @@ ai-config/
 │   ├── clean-code.md            # Implementation clarity, state, and abstractions
 │   ├── engineering.md           # Technical mechanisms and delivery practices
 │   ├── testing.md               # Coverage, scenario structure, architecture and domain tests
+│   ├── testing-setup.md         # Shared integration and component test setup
 │   ├── testing-adapters.md      # Entry points and external integrations
-│   ├── testing-flows.md         # Component, end-to-end and acceptance tests
+│   ├── testing-flows.md         # Component, end-to-end, acceptance and smoke tests
 │   ├── review-scope.md          # When independent review is needed
 │   ├── review.md                # Independent assessment and corrections
 │   ├── documentation.md         # Maintained purpose, design context, and operations
