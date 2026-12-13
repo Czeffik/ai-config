@@ -56,8 +56,10 @@ def routing_config(config, provider, recommendation):
         if (not isinstance(assignment, dict) or not isinstance(assignment.get("scope"), str)
                 or not assignment["scope"].strip()):
             raise ValueError(f"Missing recommendation scope for {provider!r}")
-        for role in ("language_researcher", "source_reviewer"):
+        for role in ("researcher", "source_reviewer"):
             tier = assignment.get(role)
+            if role == "researcher" and role not in assignment:
+                tier = assignment.get("language_researcher")
             if tier in ("inherit", "session"):
                 continue
             model = config["providers"][provider].get(tier)

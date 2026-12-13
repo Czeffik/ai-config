@@ -24,14 +24,14 @@
     "research-topic": {
       "roles": {
         "coordinator": "coordinator",
-        "language_researcher": "worker",
+        "researcher": "worker",
         "source_reviewer": "reviewer"
       },
       "recommendations": {
         "openai": {
           "scope": "Short research briefs using supplied Finnish and Swedish materials",
           "coordinator": "standard",
-          "language_researcher": "standard",
+          "researcher": "standard",
           "source_reviewer": "standard"
         }
       }

@@ -12,6 +12,8 @@ For remaining skill roles, follow `defaults.selection`.
 
 For [independent reviews](../rules/review.md#reviewer-tiers), use `defaults.reviewer` unless overridden. Requested specialists use `review_specialists.<role>` or, if absent, `defaults.reviewer`.
 
+In `research-topic`, use `researcher` for any research assignment. In older role maps and recommendations, read `language_researcher` only when `researcher` is absent from that map.
+
 ## Launch agents
 
 - `session` keeps the current coordinator. `inherit` uses the coordinator's effective model.

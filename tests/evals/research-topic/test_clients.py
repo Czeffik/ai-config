@@ -180,6 +180,32 @@ class ClientProtocols(unittest.TestCase):
         self.assertNotIn("reported_total_cost_usd", observed)
         self.assertIsNone(observed["effective_root_model"])
 
+    def test_legacy_researcher_tier_is_used_only_when_the_new_key_is_absent(self):
+        # Given a custom role map and recommendation from the language-only skill.
+        skill = self.config["skills"]["research-topic"]
+        recommendation = skill["recommendations"]["openai"]
+        for mapping in (skill["roles"], recommendation):
+            mapping["language_researcher"] = mapping.pop("researcher")
+        settings = self.temp / "legacy.json"
+        settings.write_text(json.dumps(self.config))
+        args = ["routing", "--model", "test", "--models-config", str(settings), "--recommendation", "present"]
+
+        # When the older configuration is used, then the original assignment reaches the client.
+        result = self.invoke(args, [])
+        self.assertEqual(0, result.returncode, result.stderr)
+        copied = json.loads((self.run_dir / "project/config/models.json").read_text())
+        self.assertEqual(skill, copied["skills"]["research-topic"])
+
+        # When the explicit new tier is invalid, then the legacy value cannot mask the error.
+        recommendation["researcher"] = "missing-tier"
+        settings.write_text(json.dumps(self.config))
+        self.run_dir = self.temp / "conflicting"
+        self.args[-1] = str(self.run_dir)
+        result = self.invoke(args, [])
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("missing-tier", result.stderr)
+        self.assertFalse((self.run_dir / "received.json").exists())
+
     def test_missing_recommendation_rejects_present_arm_before_launch(self):
         # Given settings without an Anthropic recommendation for these sources.
         self.config["skills"]["research-topic"]["recommendations"].pop("anthropic", None)
