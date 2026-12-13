@@ -80,7 +80,7 @@ def prompt(team, effort):
         "$implement-change\n\n" + request +
         f" Coordinate on {team['coordinator']}. Launch fresh implementers on {team['implementer']} and "
         f"an independent reviewer on {team['reviewer']}, all at {effort} effort. Use task names "
-        "implementer and reviewer with optional numeric suffixes such as implementer-2. "
+        "implementer and reviewer with optional numeric suffixes such as implementer_2. "
         "Give each a fresh context with fork_turns set to none and pass the requested model and effort "
         "explicitly at launch. Use the assignment reference for workers and shared review rules "
         "for the reviewer. Do not substitute unavailable models."

@@ -121,6 +121,25 @@ class DeliveryTeam(unittest.TestCase):
         self.assertIn("Reviewed revision 24.", evidence)
         self.assertNotIn("private", evidence)
 
+    def test_only_confirmed_invalid_names_are_excluded_from_session_matching(self):
+        # Given a rejected launch followed by two successful workers with CLI-supported names.
+        s = self.session
+        s.skill()
+        s.add("reviewer", TEAM["reviewer"])
+        s.add("implementer2", TEAM["implementer"])
+        s.add("implementer_3", TEAM["implementer"])
+        s.event("root", {"type": "function_call", "name": "spawn_agent", "call_id": "bad",
+                         "arguments": json.dumps({"task_name": "implementer-2"})})
+        # When the response is missing, then routing is still open.
+        self.assertEqual("unverified", s.observe()["routing"])
+        # When the same call is explicitly rejected, retain that evidence without charging a phantom child.
+        s.event("root", {"type": "function_call_output", "call_id": "bad",
+                         "output": "agent_name must use only lowercase letters, digits, and underscores"})
+        result = s.observe()
+        self.assertEqual("pass", result["routing"], result["gaps"])
+        self.assertEqual(4, len(result["roles"]))
+        self.assertIn("rejected", json.dumps(result["observations"]))
+
     def test_missing_price_does_not_discard_verified_tokens_or_effective_roles(self):
         # Given a complete team and prices for the coordinator only.
         self.session.skill()

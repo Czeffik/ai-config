@@ -28,7 +28,7 @@ def review_observation(data, role, commands, records):
                  if key in args}
         if isinstance(args.get("message"), str) and not args["message"].startswith("gAAAA"):
             spawn["assignment_excerpt"] = args["message"][:2400]
-        return {"spawn": spawn}
+        return {"spawn": spawn, "call_id": data.get("call_id")}
     if kind in ("function_call", "custom_tool_call"):
         field = "arguments" if kind == "function_call" else "input"
         commands[data["call_id"]] = data.get(field, "")

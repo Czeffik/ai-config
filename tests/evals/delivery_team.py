@@ -10,7 +10,8 @@ from account_usage import TOKEN_TYPES, read_team, summarize
 from review_evidence import summarize_thread
 
 
-CHILD = re.compile(r"(implementer|reviewer)(?:-[1-9][0-9]*)?")
+CHILD = re.compile(r"(implementer|reviewer)(?:[-_]?[1-9][0-9]*)?")
+NAME_REJECTION = "agent_name must use only lowercase letters, digits, and underscores"
 
 
 def _name(path):
@@ -80,9 +81,14 @@ def _records(directory, threads, root, effort):
         role = None if coordinator else thread.role
         evidence = summarize_thread(thread.rollout, role, {}, body if coordinator else "")
         # A session row may reflect only the last turn of a resumed assignment.
+        rejected = set()
         with Path(thread.rollout).open() as rollout:
             for line in rollout:
                 record = json.loads(line)
+                payload = record["payload"]
+                if (coordinator and record["type"] == "response_item" and payload["type"] == "function_call_output"
+                        and payload.get("output") == NAME_REJECTION and payload.get("call_id")):
+                    rejected.add(payload["call_id"])
                 if record["type"] == "turn_context" and record["payload"].get("effort") not in (None, effort):
                     failures.append(f"{role or 'root'} used a different effort during the assignment")
                     break
@@ -92,7 +98,11 @@ def _records(directory, threads, root, effort):
         for event in evidence["events"]:
             if coordinator and "spawn" in event:
                 launch = event["spawn"]
-                launches[_name(launch.get("task_name"))].append(launch)
+                # Only a confirmed client-side name rejection proves no child started.
+                if event["call_id"] in rejected:
+                    event["rejected"] = NAME_REJECTION
+                else:
+                    launches[_name(launch.get("task_name"))].append(launch)
                 events.append(event)
             elif "message" in event and not event.get("contains_encrypted_content"):
                 events.append(event)
