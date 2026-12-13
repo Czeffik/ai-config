@@ -72,6 +72,8 @@ For an explicit investigation of model assignment, source reads, review or team 
 
 Preview [model and effort comparisons](documentation/evaluations.md#compare-decision-settings) offline with `uv run tests/evals/evaluate.py matrix --plan`. The matrix covers every decision suite and reports quality, elapsed time, tokens and estimated cost separately for each setting. Its local reports leave the published baseline untouched.
 
+Preview [implementation delivery](documentation/evaluations.md#shuttle-booking-project) with `uv run tests/evals/evaluate.py delivery --plan`. Four variants start from a working SQLite project. The grader checks committed code against trusted and hidden tests, preserves the team's work and prepares an independent assessment. To verify the grader alone with a local Python 3.12 Docker image, run `uv run tests/evals/evaluate.py delivery --check-image --image python:3.12-slim`. This uses no models and pulls no images.
+
 ## What loads when
 
 Only [collaboration](rules/collaboration.md) loads globally. Its [reading map](rules/collaboration.md#rules-for-the-task) applies with or without a skill. Follow every matching condition, including those in the selected rules. Reuse sections across phases. Navigation links alone require no extra reads.

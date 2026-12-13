@@ -110,7 +110,11 @@ def main(argv=None):
     if argv[:1] == ["matrix"]:
         from decision_matrix import main as compare_settings
         return compare_settings(argv[1:])
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    if argv[:1] == ["delivery"]:
+        from delivery import main as compare_projects
+        return compare_projects(argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
+                                     epilog="Use matrix --plan for model settings or delivery --plan for real projects.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--plan", action="store_true", help="Validate the catalog and show the trial count offline")
     mode.add_argument("--live", action="store_true", help="Spend model usage on the selected comparisons")

@@ -51,6 +51,7 @@ class DeliveryProject(unittest.TestCase):
         note.write_text("pending")
         git(project, "add", "notes.md")
         (project / "pending.txt").write_text("extra")
+        (project / "notes.db").write_text("not committed")
         # When capturing the delivered tree.
         packet = self.root / "packet"
         record = freeze(self.root, packet, base)
@@ -63,6 +64,8 @@ class DeliveryProject(unittest.TestCase):
         self.assertIn("Include desk notes", (packet / "commits.txt").read_text())
         self.assertIn("+delivery", (packet / "changes.patch").read_text())
         self.assertIn("pending.txt", (self.root / "status.txt").read_text())
+        self.assertIn("notes.db", (self.root / "ignored.txt").read_text())
+        self.assertEqual(1, record["omitted"])
 
     def test_altered_brief_and_untrusted_links_cannot_be_graded_as_normal(self):
         # Given a participant who changed the requirements.

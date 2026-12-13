@@ -1,0 +1,186 @@
+"""Compare shuttle implementations. Planning and collection never run a participant or Docker."""
+
+import argparse
+from datetime import datetime, timezone
+import os
+from pathlib import Path
+import signal
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from uuid import uuid4
+
+from account_usage import STANDARD_PRICES
+from artifacts import file_digest
+from decision_matrix import EFFORTS, TIERS, configured_models, price_card
+from delivery_checks import preflight, run_checks
+from delivery_project import FIXTURE, freeze, prepare, tree_hash, write_json
+from delivery_report import collect
+from delivery_review import prepare_review
+from delivery_team import observe
+from evaluate import measured_revision
+from fact_checks import parse_answer
+from participant import isolated_home, login
+
+
+TIMEOUT = 1800
+
+
+def variants(models):
+    solo = {"coordinator": models["frontier"]}
+    workers = {**solo, "implementer": models["lightweight"]}
+    return {"A": solo, "B": solo, "C": dict(workers, reviewer=models["standard"]),
+            "D": dict(workers, reviewer=models["advanced"])}
+
+
+def run_client(command, project, env, request, out, err):
+    with subprocess.Popen(command, cwd=project, env=env, stdin=subprocess.PIPE, start_new_session=True,
+                          text=True, stdout=out, stderr=err) as process:
+        try:
+            process.communicate(request, timeout=TIMEOUT)
+        except BaseException:
+            # Stop the owned session before the checkout or temporary login can be reused.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait(timeout=10)
+            raise
+        return process.returncode
+
+
+def launch(directory, team, effort, auth, rates):
+    project = directory / "project"
+    # --approve-for-me selects workspace-write. The CLI rejects combining it with --sandbox.
+    command = ["codex", "exec", "--ignore-user-config", "--approve-for-me", "--json",
+               "--model", team["coordinator"], "--cd", str(project), "-o", str(directory / "answer.txt"),
+               "-c", 'model_provider="openai"', "-c", f'model_reasoning_effort="{effort}"',
+               "-c", "agents.enabled=" + ("true" if "implementer" in team else "false"),
+               "-c", "skills.bundled.enabled=false", "-c", "features.memories=false",
+               "-c", 'web_search="disabled"', "-c", "sandbox_workspace_write.network_access=false", "-"]
+    write_json(directory / "run.json", {"provider": "openai", "team": team, "effort": effort})
+    with isolated_home(auth) as env:
+        with (directory / "trace.jsonl").open("w") as out, (directory / "stderr.log").open("w") as err:
+            start = time.monotonic()
+            code = run_client(command, project, env, (directory / "prompt.txt").read_text(), out, err)
+            seconds = round(time.monotonic() - start, 2)
+        usage = observe(directory, Path(env["CODEX_HOME"]), team, effort, rates)
+    return {"exit_code": code, "seconds": seconds, **usage}
+
+
+def attempt(root, batch, variant, effort, auth):
+    candidate = uuid4().hex
+    directory = root / "runs" / candidate
+    packet = root / "reviews" / candidate
+    team = batch["teams"][variant]
+    inputs = prepare(directory, variant, team, effort)
+    if inputs["starter"] != batch.setdefault("starter", inputs["starter"]):
+        raise ValueError("The starter changed between attempts")
+    fingerprint = file_digest(directory / "prompt.txt")
+    usage = launch(directory, team, effort, auth, root / "rates.json")
+    if file_digest(directory / "prompt.txt") != fingerprint:
+        raise ValueError("The participant prompt changed")
+    if measured_revision() != batch["revision"]:
+        raise ValueError("The measured checkout changed during delivery")
+    delivery = freeze(directory, packet, inputs["base"])
+    prepare_review(packet, candidate, delivery["revision"])
+    checks = run_checks(packet / "source", batch["image"], directory)
+    result = {"variant": variant, "effort": effort, "candidate": candidate, **inputs, **delivery, **usage,
+              "checks": checks, "packet_hash": tree_hash(packet, exclude=("assessment.json",))}
+    evidence = ["prompt.txt", "trace.jsonl", "run.json", "status.txt", "ignored.txt"]
+    if (directory / "answer.txt").is_file():
+        evidence.append("answer.txt")
+    else:
+        result["gaps"].append("Missing final answer")
+    evidence.extend(check["log"] for check in checks.values())
+    result["hashes"] = {name: file_digest(directory / name) for name in evidence}
+    write_json(directory / "result.json", result)
+    batch["runs"].append({"candidate": candidate, "sha256": file_digest(directory / "result.json")})
+    write_json(root / "delivery.json", batch)
+    if usage["exit_code"] or usage["routing"] != "pass" or any(c["status"] == "error" for c in checks.values()):
+        raise ValueError(f"Client, routing or grader issue. Inspect {directory} before any further calls.")
+
+
+def measure(teams, efforts, prices, image):
+    revision = measured_revision()
+    pinned = preflight(image)
+    auth = login()
+    client = subprocess.check_output(["codex", "--version"], text=True, timeout=15).strip()
+    root = Path(tempfile.mkdtemp(prefix="delivery-")).resolve()
+    print(f"Raw runs: {root}", flush=True)
+    write_json(root / "rates.json", {"openai": prices})
+    batch = {"version": 1, "utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+             "revision": revision, "image": pinned, "client": client, "teams": teams, "efforts": efforts,
+             "acceptance": file_digest(FIXTURE / "acceptance.py"),
+             "prices": file_digest(root / "rates.json"), "runs": []}
+    write_json(root / "delivery.json", batch)
+    for effort in efforts:
+        for variant in teams:
+            print(f"{variant} · {effort}", flush=True)
+            attempt(root, batch, variant, effort, auth)
+    return root
+
+
+def check_image(image):
+    """Prove the local grader distinguishes trusted fixtures without starting Codex."""
+    pinned = preflight(image)
+    print(f"Local runtime {pinned}")
+    with tempfile.TemporaryDirectory() as work:
+        for label, expected in (("starter", 1), ("reference", 7)):
+            path = Path(work).resolve() / label
+            project = shutil.copytree(FIXTURE / "project", path / "source",
+                                      ignore=shutil.ignore_patterns("__pycache__"))
+            if label == "reference":
+                shutil.copyfile(FIXTURE / "reference.py", project / "shuttle.py")
+            checks = run_checks(project, pinned, path)
+            print(label, *(f"{name} {c['passed']}/{c['total']} {c['status']}" for name, c in checks.items()))
+            wanted = {"public": ("pass", 2, 2), "hidden": ("pass" if expected == 7 else "fail", expected, 7),
+                      "submitted": ("fail", 0, 0)}
+            for name, result in checks.items():
+                if (result["status"], result["passed"], result["total"]) != wanted[name]:
+                    log = (path / result["log"]).read_text()
+                    raise ValueError(f"Unexpected {label} {name} result. {log[-1500:]}")
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--plan", action="store_true", help="Preview variants without launching anything")
+    mode.add_argument("--check-image", action="store_true", help="Run only trusted fixtures in local Docker")
+    mode.add_argument("--live", action="store_true", help="Start paid participants on a disposable host")
+    mode.add_argument("--collect", metavar="BATCH", type=Path, help="Check evidence and assessments offline")
+    parser.add_argument("--effort", choices=EFFORTS, action="append", help="Repeat to compare efforts, default medium")
+    parser.add_argument("--image", help="Trusted local Docker image with Python 3.12 for grading")
+    parser.add_argument("--rates-file", type=Path, help="Dated OpenAI API-equivalent price card")
+    args = parser.parse_args(argv)
+    if args.check_image:
+        if not args.image or args.effort or args.rates_file:
+            parser.error("--check-image requires only --image")
+        return check_image(args.image)
+    if args.collect:
+        if args.effort or args.image or args.rates_file:
+            parser.error("Collection uses the recorded settings")
+        print(collect(args.collect), end="")
+        return 0
+    teams = variants(configured_models(TIERS))
+    efforts = list(dict.fromkeys(args.effort or ["medium"]))
+    card = parse_answer(args.rates_file.read_text()) if args.rates_file else STANDARD_PRICES
+    prices = price_card(card, {model for team in teams.values() for model in team.values()})
+    print(f"{len(teams) * len(efforts)} coordinator sessions plus delegated work · {', '.join(efforts)}")
+    for variant, team in teams.items():
+        labels = ["solo", "rules", "rules + skill", "rules + skill"]
+        roles = ", ".join(f"{role} {model}" for role, model in team.items())
+        print(f"{variant} · {labels['ABCD'.index(variant)]} · {roles}")
+    print(f"Grading image · {args.image or 'supply a local Python 3.12 image before launch'}")
+    print(f"Estimated USD · {prices['basis']}")
+    if args.plan:
+        return 0
+    if not args.image:
+        parser.error("--live requires --image with a trusted local Python 3.12 runtime")
+    root = measure(teams, efforts, prices, args.image)
+    (root / "summary.md").write_text(collect(root))
+    print(f"Report awaiting independent review: {root / 'summary.md'}")
+    return 0

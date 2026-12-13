@@ -97,6 +97,43 @@ The [starter](../tests/evals/delivery_fixture/project/README.md) contains a work
 
 Run `uv run python -m unittest discover -s tests/evals -p 'test_delivery_fixture.py'` to check the trusted fixture offline. The starter passes the sales regression and fails the six probes for the new features. The reference passes all seven probes. This tests the grader itself and consumes no model usage.
 
+### Compare implementation teams
+
+The [delivery runner](../tests/evals/delivery.py) uses a fresh Git repository per variant and effort. The business agreement, existing code and public tests are identical. The assignment prompt varies only to specify how to work. A separate assessor reviews the resulting artifacts in every condition.
+
+| Variant | Instructions | Coordinator | Implementers | Internal reviewer |
+| --- | --- | --- | --- | --- |
+| A | Project only | Frontier | Solo | None |
+| B | Shared rules | Frontier | Solo | None |
+| C | Rules and implement-change | Frontier | Lightweight | Standard |
+| D | Rules and implement-change | Frontier | Lightweight | Advanced |
+
+With the current [OpenAI mapping](../config/models.json), these tiers select Astra, Luna, Terra and Sol respectively. C and D use the same execution procedure and vary the reviewer. A comparison of A and C measures the combined effect of the rules, skill and team. It cannot isolate the skill. Solo variants must disclose any unmet internal review. The later assessment evaluates the product and cannot retroactively establish an internal review.
+
+Run these commands from the repository root. Planning only needs the shared evaluation prerequisites. The second preview requests all three effort levels for every participating role. The default effort for this experiment is medium.
+
+```bash
+uv run tests/evals/evaluate.py delivery --plan
+uv run tests/evals/evaluate.py delivery --plan --effort low --effort medium --effort high
+uv run tests/evals/evaluate.py delivery --check-image --image python:3.12-slim
+```
+
+The third command uses a running local Docker daemon with a Unix socket and a trusted, already present Linux image containing Python 3.12 as `python` and SQLite. Use an image with no declared volumes. Docker must be able to bind the checkout and temporary directories. The runner resolves the local image ID and refuses pulls. Each public, hidden and submitted suite uses a separate non-root container with networking disabled, a read-only project, temporary storage, a 60-second limit and a 512 KiB combined log limit. The starter and reference must produce the results above. Neither has additional participant tests, so both deliberately report `submitted 0/0 fail` in this check. The command succeeds when all expected outcomes match.
+
+### Live delivery and private evidence
+
+Live comparisons require an explicit request for the intended effort levels, a clean committed benchmark, an authenticated Codex CLI supporting the selected models and delegation, Git and Python 3.12 on the participant PATH, plus the checked Docker runtime. Use a disposable evaluation machine with no unrelated data and a dedicated file-backed login. The [CLI approval option](https://learn.chatgpt.com/docs/developer-commands?surface=cli) selects workspace-write and automatic approval review for local operations including Git. The participant gets a fresh home with a link to that login. Model access requires network connectivity. The runner disables web search and sandbox network access, but the live workspace is not an isolation boundary for secrets or other readable files. Docker isolates the subsequent checks only. Hidden tests are withheld from the participant project. Use a controlled host and inspect traces for access outside that project.
+
+For an authorized medium run, use `uv run tests/evals/evaluate.py delivery --live --image python:3.12-slim --effort medium`. This requests four coordinator sessions plus the work they delegate. Each participant has 30 minutes. The runner stops on client failure, unverified team assignments or grader errors. It never retries automatically. A failed business assertion is a measured outcome. A timeout stops the owned process group before grading. Incomplete runs cannot support a comparison. Keep the printed batch directory private, including its raw traces and answers. It is temporary, so preserve it locally if needed before system cleanup.
+
+1. Inspect `delivery.json` for the revision, image, model assignments, prices fingerprint and result receipts. Under `runs/<candidate>/`, review the prompt, repository, status, ignored paths, logs, answer and `result.json`. The result records the input tree, actual roles, observed assignments, evidence hashes and delivery revision. Only committed product files enter the snapshot. Changed instructions, dirty Git state or no submitted commit fail the product check. Ignored files other than Python bytecode leave the result open.
+2. Give the independent assessor only the randomly named `reviews/<candidate>/` packet first. Follow its `RUBRIC.md` and fill in `assessment.json` with evidence. Include any accidental disclosure from the diff or history. After product inspection, supply the matching handoff and relevant private records separately. The assessor attests independence. A missing judgment stays unverified and a positive judgment cannot override a demonstrated failure.
+3. Set `batch` to the printed location and run `uv run tests/evals/evaluate.py delivery --collect "$batch"`. This checks saved evidence, incorporates assessments and prints Markdown offline. The original `summary.md` remains the pre-assessment snapshot. Neither report changes the published decision scores. Use the same checkout for collection.
+
+The public and hidden tests use trusted originals. Submitted counts exclude the original test IDs and come from participant-controlled code. Treat them as diagnostics and inspect the assertions independently. Product acceptance requires trusted checks, a complete submission and all six independent product judgments. Record internal review quality and defect detection separately. A reviewer can only be credited with catching an error when the reviewed version and error are known. With no demonstrated opportunity, detection remains unverified. Retention of earlier constraints is assessed across the two tasks. This short project cannot measure behavior across a full context window or prove a general cost advantage.
+
+The [accounting code](../tests/evals/account_usage.py) reconciles linked threads before deleting the isolated home. Worker corrections in those threads count toward time, tokens and API-equivalent USD. Use `--rates-file FILE` for a different price card. Missing prices or unreconciled responses cannot establish savings. External assessment, Docker time, unlinked client overhead and separate attempts fall outside a candidate's reported cost. Retain all attempts, including failed ones, when calculating cost per accepted result across repeated runs. Before selecting defaults, agree on acceptable quality and savings, repeat on representative tasks and review the evidence independently.
+
 ## Add a case
 
 Create `tests/evals/cases/<skill-name>/<case-name>.json` or use the reserved suite `rules`. Follow the [planning example](../tests/evals/cases/define-task/integration-order.json). Add data only. Keep the concrete task and expected outcomes together.

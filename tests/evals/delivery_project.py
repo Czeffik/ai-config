@@ -132,7 +132,9 @@ def freeze(directory, packet, base):
     git(project, "merge-base", "--is-ancestor", base, revision)
     status = git(project, "status", "--porcelain=v1", "--untracked-files=all")
     (directory / "status.txt").write_bytes(status)
-    (directory / "ignored.txt").write_bytes(git(project, "ls-files", "-o", "-i", "--exclude-standard"))
+    ignored = git(project, "ls-files", "-z", "-o", "-i", "--exclude-standard").decode().split("\0")
+    (directory / "ignored.txt").write_text("\n".join(ignored))
+    omitted = [p for p in ignored if p and not Path(p).match("__pycache__/*.pyc")]
     packet.mkdir(parents=True)
     export_commit(project, revision, packet / "source")
     patch = ("--no-ext-diff", "--no-textconv", "--no-color")
@@ -140,5 +142,5 @@ def freeze(directory, packet, base):
     commits = git(project, "log", *patch, "--reverse", "--format=%H%n%B", "-p", f"{base}..{revision}")
     (packet / "commits.txt").write_bytes(commits)
     changed_inputs = git(project, "diff", *patch, "--name-only", base, revision, "--", "TASK.md", *SUPPORT)
-    return {"revision": revision, "clean": not status, "inputs_intact": not changed_inputs,
+    return {"revision": revision, "clean": not status, "omitted": len(omitted), "inputs_intact": not changed_inputs,
             "commits": int(git(project, "rev-list", "--count", f"{base}..{revision}"))}
