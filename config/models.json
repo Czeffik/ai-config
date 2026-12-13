@@ -21,6 +21,12 @@
     }
   },
   "skills": {
+    "define-task": {
+      "roles": {
+        "coordinator": "session",
+        "planner": "worker"
+      }
+    },
     "implement-change": {
       "roles": {
         "coordinator": "frontier",

@@ -17,6 +17,8 @@ Inspect project instructions, supplied material, approved plans, relevant code a
 - **Selected services** — Cover flows, component responsibilities, ports, data and effect contracts, adapters and verification. Specify types or interfaces only where coordination depends on them.
 - **Refinement** — Start from the parent task and approved sources. Expand only the selected scope at the required depth. Preserve external dependencies, exclusions and unaffected decisions.
 
+Work directly by default. For independent service refinements, optionally delegate a [bounded planning assignment](references/plan-one-service.md) to a fresh `planner`. Only then resolve `skills.define-task.roles` through the [selection guide](../../config/agent-tiers.md) and [model settings](../../config/models.json). Send the parent card, relevant sources, fixed contracts, exclusions and open questions. Reconcile proposals and dependencies centrally. The coordinator owns decisions with the user, edits to the shared plan and review.
+
 ## Resolve decisions that affect the plan
 
 Reuse agreements in either working mode. In direct mode proceed when authoritative sources settle the question. Address one topic at a time in small groups of related questions. Ask a single question when the answer determines what comes next. Explain options and consequences with concrete scenarios and recommend a supported choice.

@@ -52,12 +52,13 @@ In an existing session, invoke `$implement-change` with the same task. Changing 
 
 Ask the coordinator for a role by name. [Custom agents](https://learn.chatgpt.com/docs/agent-configuration/subagents) inherit the parent session's permissions. Instructions to avoid edits do not create an isolated sandbox. For independent work, supply the relevant brief and evidence in a fresh context. Before launching an implementer, researcher or reviewer, the coordinator resolves the applicable role, tier and provider using [shared assignments](../config/agent-tiers.md). Pass the selected model explicitly in the launch request and verify the observed model where available. These role files omit fixed model IDs so they can follow the shared settings. If the client cannot launch that model, report the gap and agree on a substitution first. The evaluation runner uses the default worker setting. Its participant model is a separate benchmark input.
 
+- `planner` optionally drafts [one service refinement](../skills/define-task/references/plan-one-service.md). The coordinator resolves decisions and updates the shared plan. Request it with `$define-task Delegate refinement of the booking service to a planner and integrate its draft into the approved initiative.`
 - `implementer` reads [one assignment](../skills/implement-change/references/implement-one-assignment.md) directly, edits only its scope, adds tests and returns the diff and results. The coordinator owns integration and commits.
 - `reviewer` checks an artifact against [review criteria](../rules/review.md) and returns findings to its author.
 - `researcher` investigates a bounded question and returns cited findings for [research-topic](../skills/research-topic/SKILL.md).
 - `eval-runner` inspects [evaluations](evaluations.md) offline in the requested ai-config checkout. Only an explicit user request for a live measurement authorizes paid participant sessions. Publishing a report needs write access to the checkout.
 
-For an offline discovery check on Codex CLI 0.177.1, run `codex --profile development debug prompt-input | grep -oE '(eval-runner|implementer|researcher|reviewer):'`. Expect all four role names with a model that supports delegation. This checks discovery only. A fresh offline home may lack the selected model's capabilities until the client has a current model catalog.
+For an offline discovery check on Codex CLI 0.177.1, run `codex --profile development debug prompt-input | grep -oE '(eval-runner|implementer|planner|researcher|reviewer):'`. Expect all five role names with a model that supports delegation. This checks discovery only. A fresh offline home may lack the selected model's capabilities until the client has a current model catalog.
 
 ## Skill policies
 

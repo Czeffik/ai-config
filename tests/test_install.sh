@@ -146,7 +146,7 @@ run_command install codex --apply
 run_command install codex --apply
 # Then: the second operation is idempotent and only the selected files exist.
 if grep -Eq 'LINK:|REMOVE:|CONFLICT:' "$output"; then exit 1; fi
-for role in reviewer researcher implementer eval-runner; do
+for role in reviewer researcher implementer planner eval-runner; do
     assert_link "$codex_dir/agents/$role.toml" "$package/agents/$role.toml"
 done
 for profile in development review research; do
@@ -155,13 +155,18 @@ done
 assert_absent "$codex_dir/config.toml"
 assert_absent "$codex_dir/AGENTS.md"
 assert_absent "$user_dir"
-# And: the implementer can reach its instructions without a shared skill installation.
-agent_source=$(readlink "$codex_dir/agents/implementer.toml")
-skill_reference=../../../skills/implement-change/references/implement-one-assignment.md
-grep -Fq "$skill_reference" "$agent_source"
-worker_skill=$(dirname -- "$agent_source")/$skill_reference
-[ -s "$worker_skill" ]
-check_references "$worker_skill"
+# And: each worker can reach its instructions without a shared skill installation.
+for role in implementer planner; do
+    agent_source=$(readlink "$codex_dir/agents/$role.toml")
+    case "$role" in
+        implementer) skill_reference=../../../skills/implement-change/references/implement-one-assignment.md ;;
+        planner) skill_reference=../../../skills/define-task/references/plan-one-service.md ;;
+    esac
+    grep -Fq "$skill_reference" "$agent_source"
+    worker_skill=$(dirname -- "$agent_source")/$skill_reference
+    [ -s "$worker_skill" ]
+    check_references "$worker_skill"
+done
 # When: the checkout drops an agent and renames a profile.
 rm "$package/agents/researcher.toml"
 mv "$package/profiles/review.config.toml" "$package/profiles/inspection.config.toml"
@@ -183,6 +188,7 @@ assert_link "$codex_dir/agents/reviewer.toml" "$package/agents/reviewer.toml"
 run_command remove codex --apply
 assert_absent "$codex_dir/agents/reviewer.toml"
 assert_absent "$codex_dir/agents/implementer.toml"
+assert_absent "$codex_dir/agents/planner.toml"
 assert_absent "$codex_dir/inspection.config.toml"
 
 start_case codex_conflict
