@@ -21,4 +21,4 @@ Follow global `AGENTS.md` or `CLAUDE.md` symlinks to `rules/collaboration.md`. R
 - Design or technical mechanisms → [Architecture](architecture.md) for boundaries, [Engineering](engineering.md) for affected integrations, resources and operations
 - Service contracts, data ownership, delivery, recovery or cloud decisions → [System architecture](system-architecture.md)
 - Maintained documents → [Documentation](documentation.md)
-- Before implementing decisions or handing off work, and for requested reviews → read “Scope and timing” in [Review](review.md). Read remaining criteria if independent review applies.
+- Before implementing decisions or handing off work, and for requested reviews → check [review scope](review-scope.md). Follow [Review](review.md) when independent review applies.

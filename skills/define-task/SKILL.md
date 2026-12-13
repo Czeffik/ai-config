@@ -105,7 +105,7 @@ State prerequisites, shared contract ownership, conflicting work areas, tasks th
 
 ## 5. Review and hand off
 
-Apply the [review rules](../../rules/review.md) to decide whether the plan needs independent review. When required, give the reviewer the business agreement, proposed design, task dependencies, and evidence. The review covers the planning artifacts.
+Check [review scope](../../rules/review-scope.md) for the plan. When independent review applies, follow the [review rules](../../rules/review.md) and provide the business agreement, proposed design, task dependencies and evidence. The review covers the planning artifacts.
 
 Check that every agreed behavior in the stage has an implementation and verification path; every task has sufficient context for its next action; dependencies respect the business-first milestone; and parallel work has stable contracts and integration responsibility. Define the later implementation reviews required by the review rules in the tasks, separately from reviews performed on this plan.
 

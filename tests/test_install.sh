@@ -158,8 +158,12 @@ assert_absent "$user_dir/.ai/config/agent-tiers.md"
 # Then: following either entrypoint reaches the rule library and reviewer configuration.
 for entrypoint in "$codex_dir/AGENTS.md" "$user_dir/.claude/CLAUDE.md"; do
     contract=$(readlink "$entrypoint")
+    grep -Fq '](review-scope.md)' "$contract"
     grep -Fq '](review.md)' "$contract"
     check_references "$contract"
+    scope_rule=$(dirname -- "$contract")/review-scope.md
+    grep -Fq '](review.md)' "$scope_rule"
+    check_references "$scope_rule"
     review_rule=$(dirname -- "$contract")/review.md
     grep -Fq '](../config/agent-tiers.md)' "$review_rule"
     check_references "$review_rule"

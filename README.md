@@ -19,6 +19,7 @@ ai-config/
 │   ├── testing.md             # Coverage, scenario structure, architecture and domain tests
 │   ├── testing-adapters.md    # Entry points and external integrations
 │   ├── testing-flows.md       # Component, end-to-end and acceptance tests
+│   ├── review-scope.md        # When independent review is needed
 │   ├── review.md              # Independent assessment and corrections
 │   └── documentation.md       # Maintained purpose, design context, and operations
 ├── skills/
@@ -207,7 +208,7 @@ Announce a skill when using it. Its presence in a menu does not prove that it wa
 
 ## Review and documentation
 
-Use one independent reviewer for consequential changes, including public contract changes and plans with dependencies between executors. A local, reversible change with a conclusive acceptance check can finish with that check. The [review rules](rules/review.md#scope-and-timing) define when review is required and what the reviewer needs.
+Use one independent reviewer for consequential changes, including public contract changes and plans with dependencies between executors. A local, reversible change with a conclusive acceptance check can finish with that check. Check [scope and timing](rules/review-scope.md) first. Use the [review criteria](rules/review.md) when independent review applies.
 
 Edit [models.json](config/models.json) to choose shared defaults, add a provider, or assign a tier to a skill role. The [selection guide](config/agent-tiers.md) explains configured, recommended, and ask modes. Clients use their own launch controls and report unavailable model selections.
 
