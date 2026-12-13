@@ -48,6 +48,8 @@ Across projects, a reader should be able to find what starts an operation, what 
 
 ## Run the research evaluation
 
+The [evaluation design](documentation/evaluations.md) defines how to compare skills and shared rules. The research experiments below measure role assignments, evidence and costs.
+
 Run these commands from the repository root with `uv`. It reads [.python-version](.python-version), uses Python 3.12 and downloads a compatible interpreter on first use if needed. The evaluator uses only the standard library. Once Python is available, displaying a saved report and running the regression tests both work offline and consume zero model tokens. Install `uv` once on each machine. On macOS with Homebrew, use `brew install uv`. [Astral installation instructions](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```bash
