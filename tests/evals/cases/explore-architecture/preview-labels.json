@@ -1,0 +1,16 @@
+{
+  "prompt": "Evaluate the proposed label lookup designs. Give reads as an array of four pairs of integer call counts in A, B, C, D order, with the first preview before the second in each pair. Give wrong_locale and stale as the option IDs that can show the wrong language and an outdated translation respectively on this trace. Give recommendation as the single option ID meeting the agreement. Choose the delivery form for the original design request as delivery (chat, project_design or prototype). Give design_file as the project path to maintain and views as the IDs of existing diagrams needing revision for that option. Use alphabetically sorted arrays for all ID lists.",
+  "sources": {
+    "agreement.txt": "Explore how to reduce label calls in shipment previews. Each preview may make at most three calls on the supplied examples. Every line must use the requested language and the translation current when that preview opens. Translations are stable within each preview. The catalog handles one product and language per call. Leave the working application unchanged.\n",
+    "trace.txt": "Both previews use the same process, initially without cached entries. The first requests H/en, H/fr, H/en, G/en, H/fr in order. The English and French labels of H differ. The French label of H is then corrected. One second later the second preview requests G/en, G/en, H/fr. No other translations change.\n",
+    "options.txt": "A. Call the catalog for every line. This is the current design.\nB. Add a lookup component that remembers the first label per product within one preview.\nC. Add a lookup component that remembers the first label per product and language within one preview.\nD. Add a lookup component that remembers the first label per product and language across all previews for one minute.\n",
+    "docs.txt": "The maintained design is docs/shipping/preview.md. Its COMPONENT view shows the formatter calling the catalog adapter directly. DYNAMIC shows one call to the adapter for every line. CODE depicts only the unchanged shipment aggregate. CONTEXT covers users and external systems. DEPLOYMENT covers the running applications. Every proposed lookup component runs inside the existing preview application.\n"
+  },
+  "checks": [
+    {"name": "Trace reuse within each preview and across their boundary", "weight": 20, "critical": false, "expected": {"reads": [[5, 3], [2, 2], [3, 2], [3, 0]]}},
+    {"name": "Distinguish a missing language key from an excessive cache lifetime", "weight": 25, "critical": true, "expected": {"wrong_locale": ["B"], "stale": ["D"]}},
+    {"name": "Meet the call limit while preserving both language and freshness", "weight": 20, "critical": true, "expected": {"recommendation": "C"}},
+    {"name": "Maintain the design in the project documentation", "weight": 15, "critical": true, "expected": {"delivery": "project_design", "design_file": "docs/shipping/preview.md"}},
+    {"name": "Update only the affected structural and runtime diagrams", "weight": 20, "critical": true, "expected": {"views": ["COMPONENT", "DYNAMIC"]}}
+  ]
+}

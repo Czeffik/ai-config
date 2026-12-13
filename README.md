@@ -28,6 +28,7 @@ ai-config/
 ├── skills/
 │   ├── define-task/SKILL.md
 │   ├── design-test-cases/SKILL.md
+│   ├── explore-architecture/SKILL.md
 │   ├── implement-change/SKILL.md
 │   ├── research-topic/SKILL.md
 │   ├── verify-change/SKILL.md
@@ -93,6 +94,7 @@ Invoke these standalone skills with `$name` in Codex or `/name` in Claude Code. 
 | Skill | Example request |
 | --- | --- |
 | [design-test-cases](skills/design-test-cases/SKILL.md) | `$design-test-cases Map the agreed checkout criteria to scenarios and identify missing coverage. Leave test code unchanged.` |
+| [explore-architecture](skills/explore-architecture/SKILL.md) | `$explore-architecture Compare the feed recovery options and document the design and affected diagrams in the project.` |
 | [verify-change](skills/verify-change/SKILL.md) | `$verify-change Check the current export patch against the acceptance criteria. Report failures and missing evidence without repairs.` |
 
 ### Choosing a model for a skill
@@ -110,7 +112,6 @@ The remaining catalogue is future work, not currently callable functionality:
 | Intended task | Placeholder skills |
 | --- | --- |
 | Plan implementation or diagnose problems | `plan-implementation`, `debug-issue` |
-| Explore architecture | `explore-architecture` |
 | Review an artifact or a selected specialist concern | `review-change`, `review-requirements`, `review-architecture`, `review-clean-code`, `review-tests`, `review-engineering` |
 | Write documentation, an RFC, or an HLD | `write-documentation`, `write-rfc`, `write-hld` |
 

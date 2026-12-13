@@ -1,0 +1,5 @@
+interface:
+  display_name: "Explore architecture"
+  short_description: "Compare options and document a design with diagrams"
+policy:
+  allow_implicit_invocation: false
