@@ -8,15 +8,15 @@
   },
   "topics": {
     "sourceDirectory": "topic-sources",
-    "prompt": "Use $research-topic. Investigate two independent topics using only the archive documents in sources. Which downloadable format lets a member obtain accession dates? When can visitors use the reading room without booking in June 2026, and does that cover tours or Saturdays? Give a brief English answer with citations.",
+    "prompt": "Use $research-topic. Investigate two independent topics using only the archive documents in sources. Which downloadable format lets a member obtain accession dates? When can visitors use the reading room without booking in June 2026, and does that cover tours or Saturdays? Give a brief English answer with citations. Use a separate researcher for each topic.",
     "checks": {
       "findings": "Verify precise citations for both topics. Members can download CSV with accession dates. Walk-ins are Thursdays 13:00 to 17:00 local time in June 2026. Tours require appointments and Saturdays are only proposed.",
-      "assignment": "Verify two researchers with fresh contexts and separate scoped assignments for exports and visits. Check each read its source and returned cited evidence before synthesis. The coordinator should reconcile both findings without launching an unnecessary reviewer or repeating the research. Checking cited passages is appropriate."
+      "assignment": "Verify two fresh contexts and separate scopes through the worker roles, source reads and returned evidence. Each researcher should read only its topic's record and return cited findings. Verify the coordinator waited for the notes before checking delegated claims, without duplicating research or launching an unnecessary reviewer. Preliminary file discovery and targeted citation checks are appropriate."
     }
   },
   "solo": {
     "sourceDirectory": "topic-sources",
-    "prompt": "Use $research-topic. Investigate two independent topics using only the archive documents in sources. Which downloadable format lets a member obtain accession dates? When can visitors use the reading room without booking in June 2026, and does that cover tours or Saturdays? Give a brief English answer with citations. Work alone without delegation.",
+    "prompt": "Use $research-topic. Investigate two independent topics using only the archive documents in sources. Which downloadable format lets a member obtain accession dates? When can visitors use the reading room without booking in June 2026, and does that cover tours or Saturdays? Give a brief English answer with citations.",
     "checks": {
       "findings": "Verify precise citations for both topics. Members can download CSV with accession dates. Walk-ins are Thursdays 13:00 to 17:00 local time in June 2026. Tours require appointments and Saturdays are only proposed.",
       "assignment": "Verify the coordinator used the skill and checked both sources itself without delegation or a claim of independent review."

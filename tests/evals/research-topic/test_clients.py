@@ -139,9 +139,9 @@ class ClientProtocols(unittest.TestCase):
         raw, = self.temp.glob("research-matrix-*")
         team, solo = raw / "001-topics", raw / "002-solo"
 
-        # Then the prompts differ only by the explicit instruction to work alone.
-        brief = (team / "prompt.txt").read_text()
-        self.assertEqual(brief + " Work alone without delegation.", (solo / "prompt.txt").read_text())
+        # Then the prompts differ only by the explicit request for separate researchers.
+        brief = (solo / "prompt.txt").read_text()
+        self.assertEqual(brief + " Use a separate researcher for each topic.", (team / "prompt.txt").read_text())
         first, second = [json.loads((run / "run.json").read_text()) for run in (team, solo)]
         for meta in (first, second):
             del meta["sha256"]["prompt.txt"]

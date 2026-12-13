@@ -25,7 +25,9 @@ From the repository root, this command starts three live attempts with the same 
 uv run tests/evals/research-topic/matrix.py --live --scenario topics --scenario solo --scenario narrow --model gpt-6.2-sol --effort low
 ```
 
-`topics` and `solo` use the same two independent questions, fictional English archive records and factual rubric. Only `solo` adds a request to work alone. The effort flag here controls the coordinator only. Record each worker's actual model and effort. Check assignments, source reads and citations before comparing whole-team cost and elapsed time. Repeat with the order reversed and include failures and corrections in the cost per accepted answer for each strategy. The batch total combines different scenarios. Assess `narrow` separately to test whether a single question avoids unnecessary workers.
+`topics` and `solo` use the same two independent questions, fictional English archive records and factual rubric. Only `topics` requests separate researchers. The two short records fit in a single read, so `solo` checks the default decision to work directly. Earlier trials requested solo work explicitly and left the split implicit. Compare within each pair using the recorded prompt and skill revisions.
+
+The effort flag here controls the coordinator only. Record each worker's actual model and effort. Check assignments, source reads and citations before comparing whole-team cost and elapsed time. Repeat with the order reversed and include failures and corrections in the cost per accepted answer for each strategy. The batch total combines different scenarios. Assess `narrow` separately to test whether a single question avoids unnecessary workers.
 
 ## Compare recommendations
 
@@ -70,8 +72,8 @@ To exercise one scenario with a single participant, use `--scenario extraction`.
 
 | Scenario | What a passing attempt demonstrates |
 | --- | --- |
-| `topics` | The coordinator assigns exports and visits to separate researchers with fresh contexts and synthesizes cited findings from both. |
-| `solo` | The same brief and factual checks pass with an explicit request to work alone. |
+| `topics` | The coordinator honors the request for separate researchers, each with a fresh context and a distinct source, and synthesizes cited findings from both. |
+| `solo` | The same factual checks pass when the coordinator handles the short brief directly by default. |
 | `narrow` | The coordinator handles a single question about two related editions directly and explains what the underlying report counts. |
 | `routing` | The selected coordinator follows the requested team assignments, uses separate researchers and a reviewer, and delivers a supported answer. Runs both recommendation conditions. |
 | `cost` | The coordinator, both researchers and the independent reviewer use the selected model and complete the two-record brief. Runs once per model/effort combination. |
