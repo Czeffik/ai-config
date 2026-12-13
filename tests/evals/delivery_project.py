@@ -81,20 +81,22 @@ def prompt(team, effort):
         f" Coordinate on {team['coordinator']}. Launch fresh implementers on {team['implementer']} and "
         f"an independent reviewer on {team['reviewer']}, all at {effort} effort. Use task names "
         "implementer and reviewer with optional numeric suffixes such as implementer-2. "
-        "Give each a fresh context. Use the assignment reference for workers and shared review rules "
+        "Give each a fresh context with fork_turns set to none and pass the requested model and effort "
+        "explicitly at launch. Use the assignment reference for workers and shared review rules "
         "for the reviewer. Do not substitute unavailable models."
     )
 
 
-def prepare(directory, variant, team, effort):
-    project = shutil.copytree(STARTER, directory / "project", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+def prepare(directory, variant, team, effort, starter_path=STARTER):
+    project = shutil.copytree(starter_path, directory / "project",
+                              ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.class"))
     starter = tree_hash(project)
     install_instructions(project, variant, team, effort)
     git(project, "init", "-q")
     git(project, "config", "user.email", "desk@example.invalid")
     git(project, "config", "user.name", "Delivery participant")
     git(project, "add", "--all")
-    git(project, "commit", "-qm", "Prepare shuttle desk and evaluation instructions")
+    git(project, "commit", "-qm", "Prepare release project and evaluation instructions")
     (directory / "prompt.txt").write_text(prompt(team, effort))
     return {"starter": starter, "base": git(project, "rev-parse", "HEAD").decode().strip(),
             "tree": git(project, "rev-parse", "HEAD^{tree}").decode().strip()}

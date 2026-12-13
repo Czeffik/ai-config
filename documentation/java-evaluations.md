@@ -1,0 +1,67 @@
+# Java wallet delivery evaluation
+
+Use the [Java 21 starter](../tests/evals/java_fixture/project/README.md) to measure whether a team can add [replay-safe payments and refunds](../tests/evals/java_fixture/project/TASK.md) without breaking existing balances or the project's architecture. The project already has a CLI, domain, persistence interface and real file adapter. Each variant receives the same project constraints. These package and type names apply to this fixture only.
+
+## Preview and qualify the grader
+
+Run from the repository root with the [shared evaluation tools](../README.md#run-evaluations). The preview needs no Docker, credentials or JARs.
+
+```sh
+uv run tests/evals/evaluate.py delivery --project java --variant C --effort medium --plan
+```
+
+For grading, use a local Docker Unix socket and a trusted Linux JDK image with Java 21 or later, a POSIX shell, find and xargs. The commands below use the locally available `eclipse-temurin:25` image and compile with `--release 21`. The client needs a local JDK 21 or newer on PATH for its own development checks. Product and submitted test sources use the standard library only.
+
+[ArchUnit](https://www.archunit.org/userguide/html/000_Index.html) runs outside the participant project. Keep the two unmodified JARs in the usual Maven or Gradle cache, or put both in one directory and set `AI_CONFIG_JAVA_LIBS` to its absolute path. The [grader](../tests/evals/java_delivery.py) verifies both SHA-256 digests before use. It never downloads images, JARs or a build tool.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| [archunit-1.4.1.jar](https://repo.maven.apache.org/maven2/com/tngtech/archunit/archunit/1.4.1/archunit-1.4.1.jar) | `6a92458c544308e42ca534cfcbdb6f1947ea4a9ca8717e087cd671d31f2d9b0c` |
+| [slf4j-api-2.0.17.jar](https://repo.maven.apache.org/maven2/org/slf4j/slf4j-api/2.0.17/slf4j-api-2.0.17.jar) | `7b751d952061954d5abfed7181c1f645d336091b679891591d63329c622eb832` |
+
+On 2026-12-13 the [ArchUnit version listing](https://mvnrepository.com/artifact/com.tngtech.archunit/archunit/versions) and [SLF4J advisory listing](https://security.snyk.io/package/maven/org.slf4j%3Aslf4j-api/2.0.17) showed no listed vulnerabilities for these two artifacts. The checker classpath includes only the compiled grader and these two libraries. This check covers the Java libraries used here and does not assess the JDK, Docker image or future advisories.
+
+```sh
+uv run tests/evals/evaluate.py delivery --project java --check-image --image eclipse-temurin:25
+```
+
+The command uses no model. It must observe all four results below. The reference overlays a separately generated implementation on a fresh starter. A single submitted test entry point exercises that path. The hidden probes and architecture grader are kept outside the participant checkout.
+
+| Control | Public | Hidden | ArchUnit |
+| --- | --- | --- | --- |
+| Starter without pay or refund | 2/2 | 0/6 | 12/12 |
+| [Deliberately broken boundaries and missing contracts](../tests/evals/java_fixture/violations/) | Skipped | Skipped | 0/12 |
+| [Reference solution](../tests/evals/java_fixture/reference/) | 2/2 | 6/6 | 12/12 |
+| Same solution with a domain reference to the file adapter | 2/2 | 6/6 | 10/12, wrong dependency direction and a package cycle |
+
+## What the architecture results mean
+
+The trusted [ArchUnit rules](../tests/evals/standards/java/ArchitectureChecks.java) import the entire compiled production tree without adding those classes to the grader classpath. Empty required selections fail. Missing, duplicate or contradictory rule results cannot establish a pass. Inspect `architecture.log` in the private run for the failing types and accesses.
+
+| Check | Evidence and applicable rule |
+| --- | --- |
+| `layout` | [Application boundaries](../rules/architecture.md#application-and-component-architecture) and the agreed three package trees with a composition root that references both adapters |
+| `domain_dependencies` | [Domain](../rules/architecture.md#domain) depends on domain and Java types only |
+| `interface_dependencies` | [Interfaces](../rules/architecture.md#interfaces) depend on the domain and CLI code without direct persistence port access. Selected storage, network and SQL APIs are excluded from the CLI and composition root |
+| `infrastructure_dependencies` | [Infrastructure](../rules/architecture.md#infrastructure) depends only on infrastructure, domain and Java types |
+| `package_cycles` | [Architecture tests](../rules/testing.md#architecture-tests) reject dependency cycles between packages |
+| `port_contract`, `port_adapters` | [Domain ports](../rules/architecture.md#domain) require a public persistence interface with abstract operations, a domain caller and concrete implementations in infrastructure |
+| `command_event` | [Command to event](../rules/architecture.md#command-to-event) checks public contract types, the handler signature and a CLI call to it |
+| `domain_fields` | [State](../rules/clean-code.md#state-and-side-effects) requires final fields. Review the objects and collections those fields reference |
+| `domain_io` | [External operations](../rules/architecture.md#infrastructure) exclude direct domain dependencies on Java I/O, file, channel, SQL and network packages |
+| `domain_telemetry` | [Logging](../rules/engineering.md#logging-and-observability) excludes direct console and standard Java logging use in domain code |
+| `domain_time` | [Time](../rules/engineering.md#time-resilience-and-load) checks selected implicit system clocks and permits explicit clock inputs |
+
+All twelve checks must pass. They cannot establish that every branch uses the handler, each command returns the correct event, objects are deeply immutable or every indirect effect is safe. [Hidden CLI probes](../tests/evals/java_fixture/probes/HiddenChecks.java) exercise amount and key boundaries, replay, independent wallets, old data, failed writes and retry. The [independent assessment](../tests/evals/delivery_review.py) covers behavior, design, tests including participant-authored architecture checks, atomic commits, decomposition and handoff. The internal review, defect detection and team workflow are separate diagnostics. Missing evidence of test order, approvals or re-review stays unverified. Service messaging, cloud deployment and other unrelated obligations are outside this local project.
+
+## Run one authorized trial
+
+Apply the [shared delivery precautions and private assessment procedure](evaluations.md#live-delivery-and-private-evidence). Use a dedicated test environment. The Java grader runs four separate non-root, read-only containers with no network, a 512 MiB memory limit and the shared timeout and output limits. It uses a trusted compile command with annotation processing disabled. The participant's own test entry point can only self-report success. The public and hidden probes launch the CLI in child JVMs. The child shares the probe container's user and can inspect files there. This setup measures cooperative coding agents and cannot establish integrity against a deliberately hostile submission.
+
+Only after explicit approval for a paid trial, use the following command. It launches one Astra coordinator with Luna implementers and Terra review at medium effort. Omitting `--variant` requests all four teams. Omitting `--project` selects the Python shuttle project.
+
+```sh
+uv run tests/evals/evaluate.py delivery --project java --variant C --effort medium --image eclipse-temurin:25 --live
+```
+
+Use `uv run tests/evals/evaluate.py delivery --collect "$batch"` with the printed private batch directory after independent assessment. Collection reads the recorded project and team. It does not execute code. A single team trial tests feasibility and cannot justify cost savings or model defaults.

@@ -1,4 +1,4 @@
-"""Compare shuttle implementations. Planning and collection never run a participant or Docker."""
+"""Compare implementation teams. Planning and collection never run a participant or Docker."""
 
 import argparse
 from datetime import datetime, timezone
@@ -12,6 +12,7 @@ import tempfile
 import time
 from uuid import uuid4
 
+import java_delivery
 from account_usage import STANDARD_PRICES
 from artifacts import file_digest
 from decision_matrix import EFFORTS, TIERS, configured_models, price_card
@@ -75,7 +76,9 @@ def attempt(root, batch, variant, effort, auth):
     directory = root / "runs" / candidate
     packet = root / "reviews" / candidate
     team = batch["teams"][variant]
-    inputs = prepare(directory, variant, team, effort)
+    project = batch["project"]
+    starter = java_delivery.STARTER if project == "java" else FIXTURE / "project"
+    inputs = prepare(directory, variant, team, effort, starter)
     if inputs["starter"] != batch.setdefault("starter", inputs["starter"]):
         raise ValueError("The starter changed between attempts")
     fingerprint = file_digest(directory / "prompt.txt")
@@ -85,9 +88,16 @@ def attempt(root, batch, variant, effort, auth):
     if measured_revision() != batch["revision"]:
         raise ValueError("The measured checkout changed during delivery")
     delivery = freeze(directory, packet, inputs["base"])
-    prepare_review(packet, candidate, delivery["revision"])
-    checks = run_checks(packet / "source", batch["image"], directory)
-    result = {"variant": variant, "effort": effort, "candidate": candidate, **inputs, **delivery, **usage,
+    prepare_review(packet, candidate, delivery["revision"], project)
+    grader = java_delivery.run_checks if project == "java" else run_checks
+    checks = grader(packet / "source", batch["image"], directory)
+    if project == "java":
+        public = Path("src/test/java/PublicChecks.java")
+        original = packet / "source" / public
+        if not original.is_file() or file_digest(original) != file_digest(starter / public):
+            delivery["inputs_intact"] = False
+    result = {"project": project, "variant": variant, "effort": effort, "candidate": candidate,
+              **inputs, **delivery, **usage,
               "checks": checks, "packet_hash": tree_hash(packet, exclude=("assessment.json",))}
     evidence = ["prompt.txt", "trace.jsonl", "run.json", "status.txt", "ignored.txt"]
     if (directory / "answer.txt").is_file():
@@ -103,18 +113,24 @@ def attempt(root, batch, variant, effort, auth):
         raise ValueError(f"Client, routing or grader issue. Inspect {directory} before any further calls.")
 
 
-def measure(teams, efforts, prices, image):
+def measure(teams, efforts, prices, image, project):
     revision = measured_revision()
-    pinned = preflight(image)
+    if project == "java":
+        pinned = java_delivery.preflight(image)
+        acceptance = tree_hash(java_delivery.FIXTURE / "probes")
+    else:
+        pinned = preflight(image)
+        acceptance = file_digest(FIXTURE / "acceptance.py")
     auth = login()
     client = subprocess.check_output(["codex", "--version"], text=True, timeout=15).strip()
     root = Path(tempfile.mkdtemp(prefix="delivery-")).resolve()
     print(f"Raw runs: {root}", flush=True)
     write_json(root / "rates.json", {"openai": prices})
-    batch = {"version": 1, "utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    batch = {"version": 2, "project": project, "utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
              "revision": revision, "image": pinned, "client": client, "teams": teams, "efforts": efforts,
-             "acceptance": file_digest(FIXTURE / "acceptance.py"),
-             "prices": file_digest(root / "rates.json"), "runs": []}
+             "acceptance": acceptance, "prices": file_digest(root / "rates.json"), "runs": []}
+    if project == "java":
+        batch["archunit"] = {"checks": tree_hash(java_delivery.STANDARDS), "jars": java_delivery.JARS}
     write_json(root / "delivery.json", batch)
     for effort in efforts:
         for variant in teams:
@@ -153,34 +169,46 @@ def main(argv=None):
     mode.add_argument("--live", action="store_true", help="Start paid participants on a disposable host")
     mode.add_argument("--collect", metavar="BATCH", type=Path, help="Check evidence and assessments offline")
     parser.add_argument("--effort", choices=EFFORTS, action="append", help="Repeat to compare efforts, default medium")
-    parser.add_argument("--image", help="Trusted local Docker image with Python 3.12 for grading")
+    parser.add_argument("--project", choices=("shuttle", "java"), help="Default shuttle, or Java wallet with ArchUnit")
+    parser.add_argument("--variant", choices=list("ABCD"), help="Limit to one team, default all four")
+    parser.add_argument("--image", help="Trusted local Docker image for grading")
     parser.add_argument("--rates-file", type=Path, help="Dated OpenAI API-equivalent price card")
     args = parser.parse_args(argv)
     if args.check_image:
-        if not args.image or args.effort or args.rates_file:
-            parser.error("--check-image requires only --image")
+        if not args.image or args.effort or args.rates_file or args.variant:
+            parser.error("--check-image uses --image and optionally --project")
+        if args.project == "java":
+            return java_delivery.check_image(args.image)
         return check_image(args.image)
     if args.collect:
-        if args.effort or args.image or args.rates_file:
+        if args.effort or args.image or args.rates_file or args.project or args.variant:
             parser.error("Collection uses the recorded settings")
         print(collect(args.collect), end="")
         return 0
+    project = args.project or "shuttle"
     teams = variants(configured_models(TIERS))
+    if args.variant:
+        teams = {args.variant: teams[args.variant]}
     efforts = list(dict.fromkeys(args.effort or ["medium"]))
     card = parse_answer(args.rates_file.read_text()) if args.rates_file else STANDARD_PRICES
     prices = price_card(card, {model for team in teams.values() for model in team.values()})
-    print(f"{len(teams) * len(efforts)} coordinator sessions plus delegated work · {', '.join(efforts)}")
+    runtime = "JDK 21+ with ArchUnit checks" if project == "java" else "Python 3.12"
+    print(f"Project · {project} · {runtime}")
+    count = len(teams) * len(efforts)
+    noun = "session" if count == 1 else "sessions"
+    extra = " plus delegated work" if any("implementer" in team for team in teams.values()) else ""
+    print(f"{count} coordinator {noun}{extra} · {', '.join(efforts)}")
     for variant, team in teams.items():
         labels = ["solo", "rules", "rules + skill", "rules + skill"]
         roles = ", ".join(f"{role} {model}" for role, model in team.items())
         print(f"{variant} · {labels['ABCD'.index(variant)]} · {roles}")
-    print(f"Grading image · {args.image or 'supply a local Python 3.12 image before launch'}")
+    print(f"Grading image · {args.image or 'supply a local runtime image before launch'}")
     print(f"Estimated USD · {prices['basis']}")
     if args.plan:
         return 0
     if not args.image:
-        parser.error("--live requires --image with a trusted local Python 3.12 runtime")
-    root = measure(teams, efforts, prices, args.image)
+        parser.error("--live requires --image with a trusted local runtime")
+    root = measure(teams, efforts, prices, args.image, project)
     (root / "summary.md").write_text(collect(root))
     print(f"Report awaiting independent review: {root / 'summary.md'}")
     return 0

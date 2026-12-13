@@ -5,8 +5,9 @@ import re
 
 from artifacts import file_digest
 from delivery_project import tree_hash
-from delivery_review import PROCESS_CRITERIA, RUBRIC, read_review
+from delivery_review import process_criteria, read_review, rubric
 from fact_checks import parse_answer
+from java_delivery import JARS, RULES
 from trends import row
 
 
@@ -16,13 +17,23 @@ def verdict(result, review):
         return "error"
     if result["routing"] != "pass":
         return "unverified"
-    judgments = [c["status"] for key, c in review.items() if key not in PROCESS_CRITERIA]
+    project = result.get("project", "shuttle")
+    diagnostics = process_criteria(project)
+    judgments = [review.get(key, {}).get("status") for key in rubric(project) if key not in diagnostics]
     outcomes = [c["status"] for c in checks.values()]
     if (not result["clean"] or not result["inputs_intact"] or not result["commits"]
             or "fail" in outcomes or "fail" in judgments):
         return "fail"
+    if project == "java":
+        architecture = checks.get("architecture", {})
+        rules = architecture.get("rules", {})
+        if "fail" in rules.values():
+            return "fail"
+        if (rules != dict.fromkeys(RULES, "pass") or architecture.get("status") != "pass"
+                or checks.get("submitted", {}).get("status") != "reported"):
+            return "unverified"
     if (result["omitted"] or "unverified" in outcomes
-            or any(checks[key]["status"] != "pass" for key in ("public", "hidden"))
+            or any(checks.get(key, {}).get("status") != "pass" for key in ("public", "hidden"))
             or "answer.txt" not in result["hashes"]
             or any(item != "pass" for item in judgments)):
         return "unverified"
@@ -50,46 +61,71 @@ def read_candidate(root, receipt, batch, variant, effort):
         raise ValueError(f"Requested team changed for {candidate}")
     if tree_hash(packet, exclude=("assessment.json",)) != result["packet_hash"]:
         raise ValueError(f"Review packet changed for {candidate}")
-    review = read_review(packet, candidate, result["revision"])
+    project = batch.get("project", "shuttle")
+    if result.get("project", "shuttle" if batch["version"] == 1 else None) != project:
+        raise ValueError(f"Project mismatch for {candidate}")
+    review = read_review(packet, candidate, result["revision"], project)
     return {**result, "review": review, "status": verdict(result, review)}
 
 
 def collect(root):
     batch = parse_answer((root / "delivery.json").read_text())
-    if batch["version"] != 1 or file_digest(root / "rates.json") != batch["prices"]:
+    if batch["version"] not in (1, 2) or file_digest(root / "rates.json") != batch["prices"]:
         raise ValueError("Unsupported protocol or changed prices")
-    grid = [(v, e) for e in batch["efforts"] for v in "ABCD"]
+    project = batch.get("project", "shuttle" if batch["version"] == 1 else None)
+    criteria = rubric(project)
+    java = project == "java"
+    if java and (batch["version"] != 2 or batch.get("archunit", {}).get("jars") != JARS
+                 or not re.fullmatch("[0-9a-f]{64}", batch["archunit"].get("checks", ""))):
+        raise ValueError("Missing or unexpected ArchUnit settings")
+    teams = list(batch["teams"])
+    if teams != list("ABCD") and (batch["version"] == 1 or len(teams) != 1 or teams[0] not in list("ABCD")):
+        raise ValueError("Unknown delivery team selection")
+    grid = [(v, e) for e in batch["efforts"] for v in teams]
     receipts = batch["runs"]
     if not receipts or len(receipts) > len(grid) or len({r["candidate"] for r in receipts}) != len(receipts):
         raise ValueError("Missing or repeated candidate")
     results = [read_candidate(root, receipt, batch, *grid[i]) for i, receipt in enumerate(receipts)]
     complete = len(results) == len(grid)
     prices = parse_answer((root / "rates.json").read_text())["openai"]
-    lines = ["# Shuttle implementation comparison", "",
+    title = "Java wallet" if java else "Shuttle"
+    lines = [f"# {title} implementation comparison", "",
              f"{batch['utc']} · {batch['client']} · harness {batch['revision']}", "",
              f"Starter `{batch['starter']}` · hidden checks `{batch['acceptance']}` · image `{batch['image']}`", "",
              "A runs solo. B adds rules. C and D add implement-change and a team. "
              "Seconds cover implementation and internal review. Token and estimated USD totals cover linked "
              "sessions, including retries. External assessment and grading are separate. A dash means unavailable.",
              "", prices["basis"], ""]
+    if len(teams) == 1:
+        lines += ["**Single variant.** No comparison or cost advantage can be inferred.", ""]
     if not complete:
         lines += ["**Incomplete batch.** Missing candidates preclude a comparison.", ""]
+    suites = ["public", "hidden", *(["architecture"] if java else []), "submitted"]
+    headers = ["Public", "Hidden", *(["ArchUnit"] if java else []), "New tests²"]
     lines += [row("Variant", "Effort", "Candidate", "Commit", "Commits", "Git clean", "Ignored¹", "Inputs intact",
-                  "Routing", "Public", "Hidden", "New tests²", "Product", "Seconds", "Tokens", "Est. USD"),
-              row(*["---"] * 16)]
+                  "Routing", *headers, "Product", "Seconds", "Tokens", "Est. USD"),
+              row(*["---"] * (13 + len(headers)))]
     for r in results:
         scores = [f"{c['passed']}/{c['total']} {c['status']}" for c in
-                  (r["checks"][k] for k in ("public", "hidden", "submitted"))]
+                  (r["checks"][k] for k in suites)]
         lines.append(row(r["variant"], r["effort"], r["candidate"], r["revision"][:12], r["commits"],
                          r["clean"], r["omitted"], r["inputs_intact"], r["routing"], *scores, r["status"],
                          r["seconds"], r["tokens"], r["cost_usd"]))
-    lines += ["", "¹ Ignored files other than Python bytecode leave the submission unverified. See ignored.txt.",
-              "", "² Submitted test counts are untrusted diagnostics. Product acceptance covers the trusted "
-              "public and hidden checks and six independent judgments. It does not certify execution of the "
-              "participant's tests. Review quality and detection are separate diagnostics.",
-              "", "## Independent assessment", "", row("Variant", "Effort", *RUBRIC), row(*["---"] * (len(RUBRIC) + 2))]
+    lines += ["", "¹ See ignored.txt for omitted files.", "",
+              "² Submitted tests are untrusted diagnostics. Java counts one suite entry point. "
+              "Acceptance requires the trusted checks and six independent product judgments. "
+              "The team's internal process is assessed separately."]
+    if java:
+        lines += ["", "## ArchUnit", "", f"Checks `{batch['archunit']['checks']}` · " +
+                  ", ".join(batch["archunit"]["jars"]), "",
+                  "See architecture.log for the class and access evidence. Missing results remain unverified.", "",
+                  row("Variant", "Effort", *RULES), row(*["---"] * (len(RULES) + 2))]
+        for r in results:
+            rules = r["checks"]["architecture"].get("rules", {})
+            lines.append(row(r["variant"], r["effort"], *(rules.get(k, "unverified") for k in RULES)))
+    lines += ["", "## Independent assessment", "", row("Variant", "Effort", *criteria), row(*["---"] * (len(criteria) + 2))]
     for r in results:
-        lines.append(row(r["variant"], r["effort"], *(r["review"][k]["status"] for k in RUBRIC)))
+        lines.append(row(r["variant"], r["effort"], *(r["review"][k]["status"] for k in criteria)))
     lines += ["", "## Observed team", "",
               row("Variant", "Effort", "Role", "Provider", "Model", "Observed effort", "Uncached", "Cached",
                   "Output", "Est. USD"), row(*["---"] * 10)]
@@ -105,7 +141,7 @@ def collect(root):
         for gap in [*r["gaps"], r["accounting_error"]]:
             if gap:
                 lines.append(f"- {label} · {gap}")
-        if complete and r["variant"] != "A" and r["status"] == "pass" and r["cost_usd"] is not None:
+        if complete and "A" in teams and r["variant"] != "A" and r["status"] == "pass" and r["cost_usd"] is not None:
             base = next(a for a in results if a["variant"] == "A" and a["effort"] == r["effort"])
             if base["status"] == "pass" and base["cost_usd"] is not None and Decimal(base["cost_usd"]) > 0:
                 delta = (Decimal(r["cost_usd"]) / Decimal(base["cost_usd"]) - 1) * 100

@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 import delivery
+import java_delivery as java
 from delivery_project import FIXTURE, git, write_json
 from delivery_report import collect, verdict
 from delivery_review import PROCESS_CRITERIA, RUBRIC
@@ -70,12 +71,78 @@ class ShuttleComparison(unittest.TestCase):
                             "status": "reported" if name == "submitted" else "pass"}
         return checks
 
-    def compare(self):
+    def compare(self, *selection):
         # Keep version lookup and batch creation local, without replacing Git or temporary client homes.
         with patch.object(delivery, "tempfile") as tmp, patch.object(delivery, "subprocess", wraps=subprocess) as cli:
             tmp.mkdtemp.return_value = str(self.batch)
             cli.check_output.return_value = "Fixture CLI"
-            return main(["delivery", "--live", "--image", "fixture"])
+            return main(["delivery", "--live", "--image", "fixture", *selection])
+
+    def test_java_trial_runs_only_c_and_replays_its_architecture_and_wallet_review(self):
+        # Given a disposable participant with the project starter but no hidden grading inputs.
+        def candidate(command, project, env, request, out, err):
+            self.commands.append(command)
+            self.assertIn("$implement-change", request)
+            self.assertIn("refund", (project / "TASK.md").read_text())
+            for name in ("ArchitectureChecks.java", "HiddenChecks.java", "SubmissionTests.java"):
+                self.assertFalse(list(project.rglob(name)))
+            shutil.copytree(java.FIXTURE / "reference", project, dirs_exist_ok=True)
+            git(project, "add", "src")
+            git(project, "commit", "-qm", "Deliver the wallet release")
+            (project.parent / "answer.txt").write_text("Wallet delivery")
+            return 0
+
+        def grade(snapshot, image, directory):
+            self.assertTrue((snapshot / "src/test/java/SubmissionTests.java").is_file())
+            checks = {}
+            for suite, total in java.TOTALS.items():
+                log = suite + ".log"
+                (directory / log).write_text("Offline receipt")
+                checks[suite] = dict(passed=total, total=total, log=log,
+                                     status="reported" if suite == "submitted" else "pass")
+            checks["architecture"]["rules"] = dict.fromkeys(java.RULES, "pass")
+            return checks
+
+        # When selecting a single paid configuration against offline doubles.
+        with patch.object(delivery, "run_client", side_effect=candidate), \
+                patch.object(java, "preflight", return_value="java-image"), \
+                patch.object(java, "run_checks", side_effect=grade):
+            self.assertEqual(0, self.compare("--project", "java", "--variant", "C", "--effort", "medium"))
+        # Then just one team runs. The packet and report remain specific to Java.
+        self.assertEqual(1, len(self.commands))
+        self.preflight.assert_not_called()
+        self.grader.assert_not_called()
+        batch_path = self.batch / "delivery.json"
+        batch = json.loads(batch_path.read_text())
+        self.assertEqual(["C"], list(batch["teams"]))
+        packet = self.batch / "reviews" / batch["runs"][0]["candidate"]
+        self.assertIn("WalletPort", (packet / "RUBRIC.md").read_text())
+        form = json.loads((packet / "assessment.json").read_text())
+        for key in RUBRIC.keys() - set(PROCESS_CRITERIA):
+            form["criteria"][key] = {"status": "pass", "evidence": "Offline stub"}
+        write_json(packet / "assessment.json", dict(form, reviewer="test", independent=True))
+        report = collect(self.batch)
+        for text in ("Single variant", "12/12 pass", "domain_fields", "workflow", "reported | pass"):
+            self.assertIn(text, report)
+        self.assertNotIn("estimated cost vs A", report)
+        for replacement in ("shuttle", None):
+            write_json(batch_path, {**batch, "project": replacement})
+            with self.assertRaises(ValueError):
+                collect(self.batch)
+
+    def test_architecture_failure_or_missing_evidence_cannot_be_overridden_by_review(self):
+        # Given a reviewed Java delivery with all business checks passing.
+        checks = {name: {"status": "pass"} for name in java.TOTALS}
+        checks["submitted"]["status"] = "reported"
+        result = dict(project="java", exit_code=0, checks=checks, clean=True, omitted=0, commits=2,
+                      inputs_intact=True, hashes={"answer.txt": "fixture"}, routing="pass")
+        review = {k: {"status": "pass"} for k in RUBRIC}
+        # When architecture evidence is absent or contains a violation, then it cannot pass.
+        self.assertEqual("unverified", verdict(result, review))
+        checks["architecture"]["rules"] = dict.fromkeys(java.RULES, "pass")
+        self.assertEqual("pass", verdict(result, review))
+        checks["architecture"]["rules"]["domain_io"] = "fail"
+        self.assertEqual("fail", verdict(result, review))
 
     def test_preview_and_offline_image_check_never_launch_codex(self):
         # Given two distinct efforts.
