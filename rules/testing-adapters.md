@@ -1,6 +1,6 @@
 # Adapter integration tests
 
-Apply [shared testing rules](testing.md) to each affected adapter. Add unit tests only for narrowly justified cases such as complex mapping. Retain integration coverage.
+Apply [shared testing rules](testing.md) and [test setup](testing-setup.md) to each affected adapter. Add unit tests only for narrowly justified cases such as complex mapping. Retain integration coverage.
 
 ## Infrastructure: integration tests
 
@@ -12,7 +12,7 @@ Apply [shared testing rules](testing.md) to each affected adapter. Add unit test
 
 - Exercise real triggers (HTTP, GraphQL, gRPC, MCP, messages, CLI, scheduler) with realistic inputs. Check filtering, security, validation and responses. Keep business validation in the domain. Verify its integration here.
 - Mock or stub the downstream domain service or infrastructure as appropriate. Verify command, invocation count and outcome mapping. Check invalid or unauthorized inputs cause no prohibited work.
-- Await readiness and observable processing with bounded timeouts. Avoid fixed sleeps. Derive counts from agreed delivery and duplicate semantics. Never assume exactly-once delivery.
+- Derive counts from agreed delivery and duplicate semantics. Never assume exactly-once delivery.
 
 **Examples of real entry paths**
 
