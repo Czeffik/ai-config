@@ -22,7 +22,7 @@ class Trial:
     def worker(self, name, model, records, note):
         launch = {"task_name": name, "model": model, "fork_turns": "none"}
         self.events.insert(0, {"time": 1, "spawn": launch})
-        events = [{"time": 3, "sources": records}, {"time": 6, "final_answer": note}]
+        events = [{"time": 3, "sources": records}, {"time": 6, "final_answer": note, "delivered_to_root": True}]
         self.actors.append({"role": f"/root/{name}", "model": model, "effort": "high", "events": events})
         return launch
 
@@ -143,10 +143,28 @@ class WorkflowChecksTest(unittest.TestCase):
         trial.root["provider"] = "other"
         self.assertEqual("fail", trial.grade()["routing"])
 
+    def test_worker_completion_does_not_prove_delivery_of_findings_or_approval(self):
+        # Given successful worker turns with no corresponding delivery evidence.
+        trial = Trial("research")
+        trial.editions()
+        for actor in trial.actors[1:]:
+            actor["events"][-1].pop("delivered_to_root")
+        # When only the worker transcripts are available, then both handoffs remain open.
+        self.assertEqual("unverified", trial.grade()["researchers"])
+        self.assertEqual("unverified", trial.grade()["review"])
+        # When the coordinator receipts are visible, then both can be verified.
+        for actor in trial.actors[1:]:
+            last = actor["events"][-1]
+            trial.events.insert(-1, {"time": last["time"] + 0.1, "from": actor["role"], "to": "/root",
+                                     "message": last["final_answer"]})
+        self.assertEqual("pass", trial.grade()["researchers"])
+        self.assertEqual("pass", trial.grade()["review"])
+
     def test_worker_final_is_insufficient_when_delivery_to_coordinator_is_delayed(self):
         # Given the researcher finishes at 6 and the coordinator checks at 7.
         trial = Trial("topics")
         trial.topics()
+        trial.actors[1]["events"][-1].pop("delivered_to_root")
         trial.events.insert(-1, {"time": 7, "sources": ["exports.txt"]})
         # When the coordinator receives the finding at 8.
         trial.events.insert(-1, {"time": 8, "from": "/root/exports", "to": "/root",
@@ -261,7 +279,8 @@ class WorkflowChecksTest(unittest.TestCase):
         # When the correction has no re-review, then the review remains unverified.
         self.assertEqual("unverified", trial.grade()["review"])
         # When the reviewer opens both records again and confirms the correction, then it passes.
-        events.extend([{"time": 11, "sources": ["fi.txt", "sv.txt"]}, {"time": 11.5, "final_answer": "APPROVED"}])
+        events.extend([{"time": 11, "sources": ["fi.txt", "sv.txt"]},
+                       {"time": 11.5, "final_answer": "APPROVED", "delivered_to_root": True}])
         self.assertEqual("pass", trial.grade()["review"])
 
     def test_direct_and_implicit_selection_need_positive_evidence(self):

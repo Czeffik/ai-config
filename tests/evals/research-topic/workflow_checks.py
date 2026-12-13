@@ -101,11 +101,11 @@ def sources(events):
 
 
 def responses(root, name, actor):
-    # A worker can finish before its message is delivered. Prefer coordinator receipts.
+    # Accept a coordinator receipt or a linked tool result returned to the coordinator.
     received = [(e["time"], e.get("message", "").split("Payload:\n")[-1]) for e in root["events"]
                 if role_name(e.get("from")) == name and role_name(e.get("to")) == "root"]
     return received or [(e["time"], e["final_answer"]) for e in actor["events"]
-                        if isinstance(e.get("final_answer"), str)]
+                        if e.get("delivered_to_root") and isinstance(e.get("final_answer"), str)]
 
 
 def cited_note(source, text):

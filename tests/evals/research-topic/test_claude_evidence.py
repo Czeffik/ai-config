@@ -88,8 +88,8 @@ class ClaudeEvidenceTest(unittest.TestCase):
         self.assertTrue(root["events"][-1]["final_answer"])
         self.assertEqual(["fi.txt"], first["events"][0]["sources"])
         self.assertEqual(["sv.txt"], second["events"][0]["sources"])
-        self.assertEqual({"time": 9, "final_answer": note}, first["events"][1])
-        self.assertEqual({"time": 7, "final_answer": "See sv.txt:1."}, second["events"][1])
+        self.assertEqual({"time": 9, "final_answer": note, "delivered_to_root": True}, first["events"][1])
+        self.assertEqual({"time": 7, "final_answer": "See sv.txt:1.", "delivered_to_root": True}, second["events"][1])
         # And requested model and effort are preserved independently of observed settings.
         self.assertEqual({"task_name": "a", "model": "haiku", "reasoning_effort": "high",
                           "description": "Finnish researcher", "assignment_excerpt": "Check fi.txt."},

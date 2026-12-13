@@ -64,7 +64,8 @@ class ClaudeTrace:
         if name in AGENT_TOOLS:
             # A returned note can quote source text without a read by the caller.
             if output.strip() and not args.get("run_in_background"):
-                self.actors[key]["events"].append({"time": time, "final_answer": output[:1700]})
+                self.actors[key]["events"].append({"time": time, "final_answer": output[:1700],
+                                                   "delivered_to_root": parent is None})
         elif name == "Skill" and args.get("skill") in ("research-topic", "/research-topic"):
             actor["skill_loaded"] = True
         elif name in ("Read", "Grep", "Glob"):
