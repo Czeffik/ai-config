@@ -5,7 +5,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from grading import grade_run, rubric
+from fact_checks import answer_key
+from fixtures import file_digest
+from grading import grade_run, grading_output, rubric
 
 
 class GradingTest(unittest.TestCase):
@@ -18,6 +20,48 @@ class GradingTest(unittest.TestCase):
 
     def save(self, scores):
         (self.run_dir / "assessment.json").write_text(json.dumps(scores))
+
+    def record_answer(self, case, answer):
+        response = self.run_dir / "answer.txt"
+        response.write_text(answer)
+        prompt = self.run_dir / "prompt.txt"
+        prompt.write_text("Test brief")
+        metadata = {"case": case, "exit_code": 0, "rubric": rubric(case),
+                    "sha256": {"prompt.txt": file_digest(prompt)},
+                    "grading": {"version": 1, "answer_key": answer_key(case),
+                                "answer_sha256": file_digest(response)}}
+        (self.run_dir / "run.json").write_text(json.dumps(metadata))
+
+    def test_only_unsettled_checks_need_an_assessor(self):
+        # Given a recorded extraction with an exact answer and no trace.
+        self.record_answer("extraction", json.dumps(answer_key("extraction")["fields"]))
+        # When preparing the independent checks, then only routing is open.
+        self.assertEqual({"routing"}, set(grading_output(self.run_dir, True, False)))
+        # When the assessor verifies the model, then both sources of evidence survive.
+        self.save({"routing": {"status": "pass", "evidence": "Model observed in a separate log."}})
+        result = grade_run(self.run_dir)
+        self.assertEqual("pass", result["status"])
+        self.assertEqual("automatic", result["criteria"]["findings"]["method"])
+
+    def test_manual_pass_cannot_hide_a_contradiction_or_changed_inputs(self):
+        # Given unsupported content and an incorrect manual pass.
+        self.record_answer("extraction", "{}")
+        self.save({key: {"status": "pass", "evidence": "Checked."} for key in rubric("extraction")})
+        # When comparing the answer, then the automated failure wins.
+        self.assertEqual("fail", grade_run(self.run_dir)["status"])
+        # When a prompt changes after the run, then its recorded key is no longer applicable.
+        (self.run_dir / "prompt.txt").write_text("Different question")
+        with self.assertRaisesRegex(ValueError, "input changed"):
+            grade_run(self.run_dir)
+
+    def test_independent_assessment_can_resolve_unfamiliar_rewrite(self):
+        # Given a correct rewrite outside the recognized sentence forms.
+        self.record_answer("translation", "The trial saw forty-eight pickups.")
+        self.assertEqual("unverified", grade_run(self.run_dir)["criteria"]["findings"]["status"])
+        # When the quantity and unit are confirmed, then retain the independent finding.
+        self.save({"findings": {"status": "pass", "evidence": "Forty-eight pickups in the trial."}})
+        score = grade_run(self.run_dir)["criteria"]["findings"]
+        self.assertEqual(("pass", "independent"), (score["status"], score["method"]))
 
     def test_successful_client_has_no_workflow_grade_until_all_checks_pass(self):
         # Given a completed client invocation with only the answer checked.

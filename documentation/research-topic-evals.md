@@ -91,7 +91,11 @@ See the [current prompts](../tests/evals/research-topic/cases.json) and the [gra
 
 ## Grade the cases
 
-The runner makes no model calls to grade an answer. For a new run, the Python grader reads `assessment.json` if an independent assessor has supplied it. A missing assessment leaves the task unverified. A successful client exit with an empty answer automatically fails the findings check. Offline report rendering displays the saved grades.
+Grading runs offline without a judge model. For new trials the runner stores the protocol version, answer key and input and answer hashes in `run.json` outside the participant project. Only the evaluation prompts request structured findings. Normal skill output stays free-form. Compare trials using the same protocol. Older runs without a version keep their assessment-based grading and saved reports retain their original verdicts.
+
+The [factual checks](../tests/evals/research-topic/fact_checks.py) require a JSON object with the requested fields, exact types and the supporting file and line for each claim. An unknown count must remain unknown. A correct value with the wrong citation fails. Duplicate or extra fields and a successful client returning a blank answer also fail. Keep the key and citation lines in sync when changing fixtures. The `translation` control keeps its natural prompt. Whole-sentence regular expressions check the quantity, unit and trial attribution. Unrecognized wording stays unverified.
+
+Use `--template` for unresolved criteria. Independent evidence may settle an unverified check or identify a failure. A manual pass cannot override a demonstrated failure. The grader rejects changed inputs and answers.
 
 Inspect the final answer and trace against the saved rubric. Verify actual source reads and models, including any required separation of assignments. When independent review is required, verify that a separate reviewer received the draft and citations, opened the sources and returned feedback before delivery. Each criterion has a `pass`, `fail` or `unverified` status with supporting evidence. A confirmed failure on any criterion makes the overall result `fail`, even when another criterion lacks evidence. If no criterion failed, a missing check or a client error leaves the result `unverified`. A full pass requires successful client execution and a pass on every applicable criterion.
 

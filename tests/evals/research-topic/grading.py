@@ -1,11 +1,12 @@
-"""Grade research evals from an independent assessment of the report and trace."""
+"""Grade saved research evidence locally and accept assessments of unresolved checks."""
 
 import argparse
 import json
 from pathlib import Path
 
 
-CASES = json.loads(Path(__file__).with_name("cases.json").read_text())
+from fact_checks import check_findings
+from fixtures import CASES, file_digest
 
 
 def rubric(case):
@@ -62,6 +63,39 @@ def task_status(criteria, exit_code):
     return "pass"
 
 
+def automatic_checks(directory, metadata):
+    protocol = metadata.get("grading")
+    if not protocol or metadata["exit_code"] != 0:
+        return {}
+    if protocol.get("version") != 1:
+        raise ValueError(f"Unknown grading protocol in {directory}")
+    for name, digest in metadata["sha256"].items():
+        path = (directory if name == "prompt.txt" else directory / "project") / name
+        if not path.is_file() or file_digest(path) != digest:
+            raise ValueError(f"Participant input changed since the run: {name}")
+
+    answer = directory / "answer.txt"
+    if not answer.is_file() or not answer.read_text().strip():
+        return {"findings": {"status": "fail", "evidence": "The client completed without a final answer."}}
+    if file_digest(answer) != protocol["answer_sha256"]:
+        raise ValueError(f"Answer changed since the run in {directory}")
+    text = answer.read_text()
+    return {"findings": check_findings(text, protocol["answer_key"])}
+
+
+def resolve_score(name, automatic, scores, path):
+    manual = criterion_score(name, scores, path)
+    check = automatic.get(name)
+    if check is None:
+        return manual
+    # A confirmed failure wins. Independent evidence can settle inconclusive checks.
+    if check["status"] != "fail" and manual["status"] == "fail":
+        return {**manual, "method": "independent"}
+    if check["status"] == "unverified" and manual["status"] == "pass":
+        return {**manual, "method": "independent"}
+    return {**check, "method": "automatic"}
+
+
 def grade_run(directory):
     directory = Path(directory)
     metadata = json.loads((directory / "run.json").read_text())
@@ -70,9 +104,10 @@ def grade_run(directory):
     scores = json.loads(path.read_text()) if path.exists() else {}
     if not isinstance(scores, dict) or set(scores).difference(required):
         raise ValueError(f"Unexpected criteria in {path} for {metadata['case']}")
-    criteria = {name: criterion_score(name, scores, path) for name in required}
+    automatic = automatic_checks(directory, metadata)
+    criteria = {name: resolve_score(name, automatic, scores, path) for name in required}
     answer = directory / "answer.txt"
-    if metadata["exit_code"] == 0 and (not answer.is_file() or not answer.read_text().strip()):
+    if not automatic and metadata["exit_code"] == 0 and (not answer.is_file() or not answer.read_text().strip()):
         criteria["findings"] = {"status": "fail", "evidence": "The client completed without a final answer."}
     return {"status": task_status(criteria, metadata["exit_code"]), "criteria": criteria}
 
@@ -82,8 +117,10 @@ def grading_output(directory, template, show_evidence):
         return grade_run(directory)
     metadata = json.loads((directory / "run.json").read_text())
     if template:
+        checks = automatic_checks(directory, metadata)
         return {name: {"check": instruction, "status": "unverified", "evidence": ""}
-                for name, instruction in saved_rubric(metadata).items()}
+                for name, instruction in saved_rubric(metadata).items()
+                if checks.get(name, {}).get("status", "unverified") == "unverified"}
     from review_evidence import evidence
     return evidence(directory, metadata)
 

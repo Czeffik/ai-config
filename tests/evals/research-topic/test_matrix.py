@@ -120,8 +120,10 @@ print(json.dumps({"type": "result", "subtype": "error" if failed else "success",
                 with self.subTest(row=row):
                     self.assertEqual(row["requested_model"], row["effective_root_model"])
                     self.assertEqual("", row["effective_root_effort"])
-                    self.assertEqual("unverified", row["task_status"])
-                    self.assertEqual("unverified", row["findings_status"])
+                    # The echo client returns the prompt rather than the requested findings.
+                    expected = "unverified" if row["execution"] == "client_error" else "fail"
+                    self.assertEqual(expected, row["task_status"])
+                    self.assertEqual(expected, row["findings_status"])
                     self.assertEqual("", row["selection_status"])
                     self.assertEqual("0.25", row["cost_usd"])
                     self.assertIn(f"{row['requested_model']} {row['recommendation']}", detail["answer"])
@@ -150,7 +152,8 @@ print(json.dumps({"type": "result", "subtype": "error" if failed else "success",
             self.assertEqual("fail", new["summary"]["review_status"])
             self.assertEqual("0.25", new["summary"]["cost_usd"])
             original = next(row for row in details if row["trace_sha256"] == new["trace_sha256"])
-            self.assertEqual("unverified", original["summary"]["task_status"])
+            self.assertEqual("fail", original["summary"]["findings_status"])
+            self.assertEqual("unverified", original["summary"]["review_status"])
             self.assertEqual(original["summary"]["started_at_utc"], new["summary"]["started_at_utc"])
 
     def test_missing_provider_recommendation_stops_before_launch(self):

@@ -10,8 +10,9 @@ import tempfile
 import time
 
 from clients import client_command, read_client_result
-from fixtures import fixture_sha256, prepare_project, routing_config, save_participant_inputs
-from grading import CASES, rubric
+from fact_checks import answer_key
+from fixtures import CASES, file_digest, fixture_sha256, prepare_project, routing_config, save_participant_inputs
+from grading import rubric
 
 
 def invoke_client(args, run, prompt, metadata):
@@ -45,10 +46,14 @@ def run_case(args, run):
         metadata["error"] = str(error)
 
     metadata["seconds"] = round(time.monotonic() - started, 2)
+    if metadata["exit_code"] == 0:
+        answer = run / "answer.txt"
+        metadata["grading"] = {"version": 1, "answer_key": answer_key(args.case),
+                               "answer_sha256": file_digest(answer) if answer.is_file() else None}
     (run / "run.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n")
     if metadata.get("error"):
         print(metadata["error"], file=sys.stderr)
-    print(f"Client exit {metadata['exit_code']}. Grade using the rubric and saved trace.")
+    print(f"Client exit {metadata['exit_code']}. Check the saved grade for any unresolved criteria.")
     return metadata["exit_code"]
 
 

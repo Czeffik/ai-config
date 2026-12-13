@@ -6,11 +6,12 @@ from pathlib import Path
 import shutil
 import subprocess
 
-from grading import CASES
+from fact_checks import response_instructions
 
 
 SUITE = Path(__file__).resolve().parent
 REPO = SUITE.parents[2]
+CASES = json.loads((SUITE / "cases.json").read_text())
 
 
 def file_digest(path):
@@ -98,6 +99,11 @@ def prepare_project(args, work):
     if args.child_effort:
         effort = "provider-default" if args.child_effort == "default" else args.child_effort
         prompt = prompt.replace("{child_effort}", effort)
+    if instructions := response_instructions(args.case):
+        prompt += "\n\n" + instructions
+    if case["checks"].get("researchers"):
+        prompt += (" Send the proposed final JSON with citations to the reviewer. Ask them to reply exactly "
+                   "APPROVED if correct, otherwise list corrections. Resubmit material changes for review.")
     if case.get("inlineSources"):
         for source in sorted((work / "sources").glob("*.txt")):
             prompt += f"\n\n{source.name}\n{source.read_text().rstrip()}"
