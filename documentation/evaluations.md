@@ -43,6 +43,8 @@ Use **Individual attempts** to see which decisions changed. Compare **Plain** wi
 | implement-change | [Workshop credits](../tests/evals/cases/implement-change/workshop-credits.json) | Can the coordinator trace the merged code, select a repair, identify missing evidence on the integrated revision and release each assignment at the right time? |
 | research-topic | [Ferry target](../tests/evals/cases/research-topic/ferry-target.json) | Does the answer trace reused figures to their originals, apply only relevant corrections available at the cutoff and test the target on the right population? |
 | research-topic | [Team cost audit](../tests/evals/cases/research-topic/team-cost-audit.json) | Does the comparison cover actual work through acceptance, preserve conflicting charges and disclose the missing review of the revised analysis? |
+| verify-change | [Filter run](../tests/evals/cases/verify-change/filter-run.json) | Do skipped checks, empty selections and earlier revisions leave the right gaps? |
+| verify-change | [Export batch](../tests/evals/cases/verify-change/export-batch.json) | Can verification attribute failures, preserve conflicting outcomes and choose safe follow-up checks? |
 | rules | [Booking verification](../tests/evals/cases/rules/booking-verification.json) | Which requests reach the domain, which write to the calendar and which selected checks can run safely in production? |
 | rules | [Collection recovery](../tests/evals/cases/rules/collection-recovery.json) | How do refusal, rollback and broker failure affect the business result, durable notices and inventory after a retry? |
 

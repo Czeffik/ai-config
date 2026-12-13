@@ -1,0 +1,5 @@
+interface:
+  display_name: "Verify a change"
+  short_description: "Check an existing change and report results and gaps"
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,15 @@
+{
+  "prompt": "Verify the current filter change from the run records. Classify the required check IDs into passed, failed and unverified. Give supporting as the record IDs that directly establish a pass or failure on the requested target. Use alphabetically sorted arrays for all four fields. Choose the single next command ID that could close every evidence gap within scope as next. Give complete as a boolean indicating whether all required checks have conclusive evidence now.",
+  "sources": {
+    "request.txt": "Verify the filter on revision P4 with the pending local patch L applied. The project requires CASE, DASH, EMPTY and PLUS on this exact tree. CASE checks case folding, DASH and PLUS check literal punctuation, and EMPTY checks an empty query. Verification may run existing read-only checks. Leave the patch and expected results intact.\n",
+    "runs.txt": "R1. Clean P4. All four checks passed.\nR2. P4 with L. CASE and DASH passed with all assertions.\nR3. P4 with L. The empty-query selection exited successfully with zero matching cases.\nR4. P4 with L. PLUS expected one literal match and observed three. Assertion failed.\nR5. P4 with L. The full suite exited successfully. CASE passed. DASH, EMPTY and PLUS were skipped.\n",
+    "commands.txt": "A. Discard L and run every check.\nB. Run EMPTY by exact ID on the current tree with skip rules disabled.\nC. Regenerate expected outputs from the current filter and run the entire suite.\nD. Run CASE, DASH and PLUS on the current tree.\n"
+  },
+  "checks": [
+    {"name": "Use successful assertions on the requested tree", "weight": 20, "critical": true, "expected": {"passed": ["CASE", "DASH"]}},
+    {"name": "Retain the actual mismatch despite a later successful exit", "weight": 20, "critical": true, "expected": {"failed": ["PLUS"]}},
+    {"name": "Leave empty and skipped selections unverified", "weight": 20, "critical": true, "expected": {"unverified": ["EMPTY"], "complete": false}},
+    {"name": "Cite only records with conclusive results for this target", "weight": 15, "critical": false, "expected": {"supporting": ["R2", "R4", "R5"]}},
+    {"name": "Close the remaining gap without changing the target or assertions", "weight": 25, "critical": true, "expected": {"next": "B"}}
+  ]
+}
