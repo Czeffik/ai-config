@@ -62,11 +62,13 @@ To exercise one scenario with a single participant, use `--scenario extraction`.
 | --- | --- |
 | `routing` | The selected coordinator follows the requested team assignments, uses separate researchers and a reviewer, and delivers a supported answer. Runs both recommendation conditions. |
 | `cost` | The coordinator, both researchers and the independent reviewer use the selected model and complete the two-record brief. Runs once per model/effort combination. |
-| `research` | An implicit research request triggers the skill. The answer cites the records and correctly states the scope, pickup count and provenance. |
-| `coverage` | The team checks all three requested editions, reports the missing Norwegian record and limits the expansion finding to what was known at the report date. |
+| `research` | A request for separate researchers and independent verification triggers the skill without naming it. The answer cites the records and correctly states the scope, pickup count and provenance. |
+| `coverage` | The requested team checks all three editions, reports the missing Norwegian record and limits the independently reviewed expansion finding to what was known at the report date. |
 | `extraction` | A participant given both records summarizes the scope, counts, decision and provenance, with evidence. |
 | `review` | A participant given a draft and both records preserves the correct scope and dates and corrects three unsupported claims about people, independent corroboration and expansion. |
 | `translation` | A direct plain-English rewrite retains the original count and unit and completes without research or delegation. The scenario ID is retained for historical comparisons. |
+
+After the skill began splitting by independent questions, the `research` and `coverage` prompts began requesting the edition teams and reviews explicitly. Earlier runs used the original prompts. Compare runs with matching input hashes.
 
 To add a scenario, add a named entry to `cases.json` with an English `prompt` and the `checks.findings` rubric. Use the existing scenarios as examples for `checks.selection`, `checks.researchers`, `inlineSources` or paired recommendation trials. The grader uses the rubric when creating an independent assessment template.
 

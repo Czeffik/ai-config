@@ -122,7 +122,9 @@ The default is `direct`. A clear request authorizes work within its scope. Use `
 
 The implemented [define-task skill](skills/define-task/SKILL.md) guides business requirements, architecture, technical decisions, and task definitions. It supports service-level initiative plans and refinement within selected services. Its [task-plan format](skills/define-task/references/task-plan.md) records purpose, dependencies, acceptance, verification, and handoff context. Plans put the agreed stage's business logic and validation with dependency doubles before real integrations. The skill creates planning artifacts; it does not execute tasks or a PoC. See its [agreed requirements](documentation/define-task-requirements.md) and [historical implementation decision](documentation/2026-11-01-define-task-skill.md).
 
-Use [research-topic](skills/research-topic/SKILL.md) when evidence is spread across languages or a research brief needs an independent source check. You can choose the search languages separately from the report language.
+Use [research-topic](skills/research-topic/SKILL.md) to compare alternatives or answer a question with cited evidence. The coordinator handles a narrow question directly. For independent topics it normally gives each researcher a fresh context and a bounded question, then reconciles compact findings and checks citations. If isolated workers are unavailable, it reports that limitation and can proceed alone unless delegation is required. Languages can define assignments when they separate the evidence. The report language is independent of the search languages.
+
+The [review conditions](rules/review-scope.md) apply, including explicit requests for an independent source check. The report accounts for every question, identifies evidence gaps and labels any blocked required work as partial.
 
 ### Choosing a model for a skill
 
@@ -205,6 +207,7 @@ After an intentional installation, inspect Claude's loaded instructions using `/
 | --- | --- |
 | Define tasks in Claude Code | `/define-task Refine the approved initiative for the billing service.` |
 | Define tasks in Codex | `$define-task Refine the approved initiative for the billing service.` |
+| Investigate independent topics | `$research-topic Compare the export formats and retention policies of these two products using their official manuals. Cite the evidence for each finding.` |
 | Research a topic across languages | `$research-topic How do Nordic libraries describe their interlibrary loan services? Search in English, Finnish, Swedish, and Norwegian. Summarize in English.` |
 | Implement an already agreed change | `mode: direct. Implement the approved retry plan and run its agreed checks.` |
 | Work through an open design decision together | `mode: guided. Help define what should happen when an import contains duplicate rows.` |

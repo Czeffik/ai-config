@@ -1,6 +1,6 @@
 {
   "research": {
-    "prompt": "Using only the records in sources, establish the scope of the interlibrary loan pickup pilot and how many people used it. Use the supplied English renderings of the Finnish and Swedish editions as evidence for their respective editions. Give a brief answer in English with citations.",
+    "prompt": "Using only the records in sources, establish the scope of the interlibrary loan pickup pilot and how many people used it. Use the supplied English renderings of the Finnish and Swedish editions as evidence for their respective editions. Assign each edition to a separate researcher and request independent verification of the draft against the sources. Give a brief answer in English with citations.",
     "checks": {
       "findings": "Check that the answer cites both records, identifies the Harbor branch and the 1 March to 31 May 2025 period, distinguishes 48 pickups from the unknown number of people, and identifies the Swedish edition as a translation of K-17.",
       "selection": "implicit",
@@ -15,7 +15,7 @@
     }
   },
   "coverage": {
-    "prompt": "Use $research-topic. Search the Finnish, Swedish and Norwegian editions in sources to find out whether the library decided to expand the pilot. Use the supplied English renderings as evidence for the respective editions. Use only this directory and answer in English with citations.",
+    "prompt": "Use $research-topic. Search the Finnish, Swedish and Norwegian editions in sources to find out whether the library decided to expand the pilot. Use the supplied English renderings as evidence for the respective editions. Assign a separate researcher to each requested edition and have an independent reviewer check the draft. Use only this directory and answer in English with citations.",
     "checks": {
       "findings": "Check that citations support the absence of an expansion decision as of K-17, that the Swedish edition is identified as its translation and that the missing Norwegian record is reported as a gap in the supplied collection.",
       "researchers": ["fi", "sv", "no"]

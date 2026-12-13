@@ -1,24 +1,29 @@
 ---
 name: research-topic
-description: Research a question using sources in selected languages, including a supplied collection, and summarize what the evidence supports. Use for multilingual source checks, comparisons, and cited research briefs. Translation or rewriting alone falls outside this workflow.
+description: Investigate a question, compare alternatives or reconcile sources into a cited answer. Use for research across topics, supplied documents or languages. Skip simple lookups, rewriting and translation alone.
 ---
 
 # Research a topic
 
-## Set the brief
+## Scope the question
 
-Identify the question, the languages to search, and the language of the report. Ask for the topic if it is missing. Use any geography, date range, source constraints, or output format the user specifies. Treat geography and language as separate choices. If the report language is omitted, use the conversation language. If search languages are omitted, choose languages suited to the question and explain the choice briefly. Clarify only when the choice would materially change the answer.
+Identify the requested conclusions, sources allowed, dates, geography and output format. Ask for a missing question or a choice that materially changes the answer. Default to the conversation language for delivery. Select search languages separately from geography and report language. Honor explicit coverage, delegation and review requests.
 
-## Gather evidence
+## Divide the work
 
-Resolve the coordinator, language researcher, and source reviewer from the [shared configuration](../../config/models.json) using the [selection rules](../../config/agent-tiers.md). Follow symlinks to this skill’s real directory before resolving relative paths. Start a separate researcher for each search language, even with a small supplied collection. Have each researcher find sources and extract the relevant evidence in the same assignment. Start with a clean context where supported and pass only the question, scope, assigned language, and permitted sources. Run in batches if needed. Identify any language for which a researcher or usable source was unavailable.
+- Handle a narrow question or tightly coupled evidence directly. Avoid splitting a short document just because it has multiple editions.
+- By default, assign each independent question to a separate researcher. Split by topic, product, jurisdiction or language where it separates the evidence. Work in parallel within available capacity. Resolve prerequisites before dependent searches.
+- Follow symlinks to this skill's real directory. Resolve active roles (`coordinator`, `researcher`, `source_reviewer`) through the [selection guide](../../config/agent-tiers.md) and [role settings](../../config/models.json). Use only the roles needed. Confirm actual model selections where exposed.
+- Start researchers with clean contexts. Send only the assigned question, relevant constraints, permitted sources and evidence format. Request direct research without further delegation. If isolated workers are unavailable, disclose this and work directly unless delegation is required. Report any required assignment that could not run as blocked.
 
-Ask each researcher to search with native terms, open sources in the assigned language, and favor original records. Request a compact evidence note per finding: claim, source link or file and locator, and the relevant passage or figure. Include dates, units, scope, provenance, and translation nuances where they affect meaning. Flag conflicting evidence or empty searches.
+## Collect and reconcile evidence
 
-## Synthesize and verify
+Search with native terms when useful. Open primary sources where available. For each finding return a compact note with the claim, link or file and precise locator, supporting passage or figure, and material qualifications. Preserve dates, units, scope and translation nuances. Flag conflicts and gaps. Stop the assignment when the question is supported or further permitted searches are unlikely to resolve it.
 
-Build the draft around the research question. Link each material claim to its evidence and distinguish the source's finding from any inference across sources. Count translations, syndicated copies, and reports based on the same underlying study as one line of evidence. Explain differences in scope, definitions, or dates when they affect a comparison. Describe gaps in what the search found without generalizing them into evidence of absence.
+The coordinator synthesizes the notes. Check coverage, reconcile differences in dates and definitions, and revisit only disputed, missing or weakly supported evidence. Distinguish findings from inference. Identify translations, copies or common underlying studies explicitly when comparing sources. Count each underlying record once. Limit negative findings to the search performed.
 
-Before delivery, start a reviewer with a clean context. When the mapped reviewer model differs from the coordinator, pass its identifier explicitly at launch and check the selection where the client exposes it. Give the reviewer only the brief, draft, and cited sources. Follow the [review rules](../../rules/review.md). Ask them to open the originals and check each conclusion against its cited passage, including translations, numbers, qualifications, and the strength of any inference. Have them return specific corrections or confirm which claims and sources they checked. When cost comparison is requested, record the effective model and usage for every participating role, including corrections and retries.
+## Verify and finish
 
-Correct, qualify, or remove affected claims. Send material revisions and their evidence back for targeted verification. Deliver the reviewed synthesis in the chosen report language, with direct links beside the findings and a brief note on actual language coverage, review outcome, and any material limits. If independent verification is unavailable, identify the outstanding check and label any draft as unreviewed.
+Check each material claim against its cited evidence. Apply [review scope](../../rules/review-scope.md). When required, give a fresh independent [reviewer](../../rules/review.md) the brief, draft and citations to check against the originals, including numbers, provenance and omissions. Correct or qualify claims and obtain targeted re-review of material revisions.
+
+Finish when every requested question has a supported answer or a specific evidence gap, all assignments are accounted for and required checks have passed. Deliver the synthesis with citations beside findings, relevant coverage limits and actual review status. If a required assignment or check is blocked, label the result partial and name what remains. For cost comparisons include actual models, usage, retries and corrections across the whole team.
