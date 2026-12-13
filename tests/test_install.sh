@@ -80,7 +80,7 @@ check_references() {
         case "$reference" in *://*|mailto:*|/*|~/*) continue ;; esac
         path=${reference%%#*}
         [ -n "$path" ] || path=${file##*/}
-        if [ ! -f "$directory/$path" ]; then
+        if [ ! -e "$directory/$path" ]; then
             echo "Missing reference in $file: $reference" >&2; status=1
         elif [[ "$directory/$path" == */rules/*.md && "$reference" == *#* ]] &&
              ! has_rule_heading "$directory/$path" "${reference#*#}"; then
@@ -104,6 +104,7 @@ start_case install_all
 run_command install --apply
 # Then: rules and implemented skills are linked, with usable references.
 [ -d "$user_dir/.ai" ] && [ ! -L "$user_dir/.ai" ]
+check_references "$repo/README.md"
 assert_link "$codex_dir/AGENTS.md" "$fixture/rules/collaboration.md"
 assert_absent "$codex_dir/agents"
 assert_absent "$codex_dir/review.config.toml"

@@ -2,7 +2,7 @@
 
 Shared collaboration obligations, scoped standards, default preferences, and task procedures for Claude Code and Codex. The aim is predictable collaboration and architecture across projects, with enough context to understand why a capability exists and why its interfaces and infrastructure were chosen.
 
-See [what loads when](#what-loads-when) for available skills and their invocation policies. The installer skips empty skill placeholders. Previous drafts in [`archive/2026-10-22-drafts/`](archive/2026-10-22-drafts/) are historical.
+See [what loads when](#what-loads-when) for available skills and their invocation policies. The installer skips empty skill placeholders.
 
 ## Structure
 
@@ -84,7 +84,7 @@ For example, a local change to an existing validation rule can use the applicati
 
 The default is `direct`. A clear request authorizes work within its scope. Use `mode: guided` to work through a solution together and agree on the approach before implementation. [Working modes](rules/collaboration.md#working-mode)
 
-The implemented [define-task skill](skills/define-task/SKILL.md) guides business requirements, architecture, technical decisions, and task definitions. It supports service-level initiative plans and refinement within selected services. Its [task-plan format](skills/define-task/references/task-plan.md) records purpose, dependencies, acceptance, verification, and handoff context. Plans put the agreed stage's business logic and validation with dependency doubles before real integrations. The skill creates planning artifacts; it does not execute tasks or a PoC. See its [agreed requirements](documentation/define-task-requirements.md) and [historical implementation decision](documentation/2026-11-01-define-task-skill.md).
+The implemented [define-task skill](skills/define-task/SKILL.md) guides business requirements, architecture, technical decisions, and task definitions. It supports service-level initiative plans and refinement within selected services. Its [task-plan format](skills/define-task/references/task-plan.md) records purpose, dependencies, acceptance, verification, and handoff context. Plans put the agreed stage's business logic and validation with dependency doubles before real integrations. The skill creates planning artifacts; it does not execute tasks or a PoC. See its [agreed requirements](documentation/define-task-requirements.md).
 
 Use [implement-change](skills/implement-change/SKILL.md) in a separate request to execute an agreed card, stage or equivalent brief. The coordinator reuses approved contracts, scenarios and reviews, checks prerequisites against the checkout and fills in execution details. Only affected decisions reopen when evidence conflicts or scope is incomplete. Domain work declares ports and verifies the stage with doubles before connecting real adapters. The coordinator reviews each result, verifies it with earlier changes and creates an atomic local commit unless commits are excluded. See the [Codex launch example](documentation/codex.md#implement-a-planned-change).
 
@@ -222,6 +222,6 @@ The checks use temporary homes and fixture checkouts. They cover lifecycle selec
 
 For another local machine, copy or clone the complete repository and preview installation there. Remote/cloud sessions need their own supported delivery of the package; a local macOS installation does not configure them.
 
-Historical records remain under `documentation/`, including the [documentation and catalogue decision](documentation/2026-11-01-documentation-rules-and-skill-catalog.md) and [define-task decision](documentation/2026-11-01-define-task-skill.md). They describe their original context and verification, with notes pointing to superseding policy.
+Current guidance lives in the [documentation rules](rules/documentation.md) and the [define-task requirements](documentation/define-task-requirements.md).
 
 Client discovery and loading behavior checked against the official documentation linked above on 2026-11-12. The filesystem tests verify our scripts independently of those clients.
