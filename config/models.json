@@ -21,6 +21,13 @@
     }
   },
   "skills": {
+    "implement-change": {
+      "roles": {
+        "coordinator": "frontier",
+        "implementer": "lightweight",
+        "reviewer": "reviewer"
+      }
+    },
     "research-topic": {
       "roles": {
         "coordinator": "coordinator",

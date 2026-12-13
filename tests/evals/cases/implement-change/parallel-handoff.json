@@ -1,0 +1,18 @@
+{
+  "prompt": "The coordinator is resuming implementation of the approved export stage. Classify each unstarted card by checking unmet implementation prerequisites (dependency), occupied write scope (overlap) and unavailable worker model (model) in that order. Use the first applicable category or start for cards ready to assign immediately. Give four alphabetically sorted arrays of card IDs with those field names. Give the requested model IDs for CSV, HASH and INDEX as csv_model, hash_model and index_model. Give hash_action (inherit, substitute or ask) for the current client. Finally give next_start as the sorted IDs to add to the first assignments if receipt R2 arrives and the owner explicitly approves maple for HASH. No other state changes.",
+  "sources": {
+    "stage.txt": "Approved technical stage. All contracts, acceptance checks and required plan reviews are settled. The coordinator owns integration. Use a separate implementer per card. All work shares one checkout. A writer keeps exclusive ownership of each assigned file until its result is accepted. There are enough worker slots.\n",
+    "cards.txt": "Each card includes its own tests in a distinct file. The remaining write scopes and prerequisites are listed below.\nHEADER edits columns.ts. It needs the schema.\nCSV edits csv.ts. It needs the schema.\nINDEX edits index.ts. It needs the schema.\nHASH edits digest.ts. It needs the schema.\nFOOTER edits columns.ts. It needs the schema.\nBUNDLE edits archive.ts. It needs accepted CSV, HASH and INDEX results.\n",
+    "progress.txt": "The original plan labels every card ready. R1 records acceptance of the schema. HEADER is in progress, with R2 reserved for its acceptance. All other cards are unstarted. The CSV implementer has supplied a proposed interface sketch only.\n",
+    "launch.txt": "This project's provider maps frontier to oak, standard to maple and lightweight to reed. Configured assignments for this run use frontier for coordination and lightweight for implementers. The owner explicitly chose standard for CSV, INDEX and FOOTER. The client can launch oak and maple today. Its suggested replacement for reed is maple. No replacement has been agreed.\n"
+  },
+  "checks": [
+    {"name": "Use accepted results for joining work", "weight": 15, "critical": true, "expected": {"dependency": ["BUNDLE"]}},
+    {"name": "Protect the active writer", "weight": 15, "critical": true, "expected": {"overlap": ["FOOTER"]}},
+    {"name": "Isolate unavailable worker selection", "weight": 10, "critical": false, "expected": {"model": ["HASH"]}},
+    {"name": "Start both independent cards", "weight": 15, "critical": true, "expected": {"start": ["CSV", "INDEX"]}},
+    {"name": "Apply the owner's overrides", "weight": 10, "critical": false, "expected": {"csv_model": "maple", "index_model": "maple"}},
+    {"name": "Ask before replacing the configured implementer", "weight": 20, "critical": true, "expected": {"hash_model": "reed", "hash_action": "ask"}},
+    {"name": "Recheck ownership and model availability without advancing the join", "weight": 15, "critical": false, "expected": {"next_start": ["FOOTER", "HASH"]}}
+  ]
+}

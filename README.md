@@ -2,7 +2,7 @@
 
 Shared collaboration obligations, scoped standards, default preferences, and task procedures for Claude Code and Codex. The aim is predictable collaboration and architecture across projects, with enough context to understand why a capability exists and why its interfaces and infrastructure were chosen.
 
-The implemented skills are `define-task` and `research-topic`. The installer skips the 15 empty skill placeholders. Previous drafts in [`archive/2026-10-22-drafts/`](archive/2026-10-22-drafts/) are historical reference, not current guidance.
+The implemented skills are `define-task`, `implement-change` and `research-topic`. The installer skips empty skill placeholders. Previous drafts in [`archive/2026-10-22-drafts/`](archive/2026-10-22-drafts/) are historical.
 
 ## Structure
 
@@ -27,6 +27,7 @@ ai-config/
 │   └── decision-records.md      # ADR examples and historical decisions
 ├── skills/
 │   ├── define-task/SKILL.md
+│   ├── implement-change/SKILL.md
 │   ├── research-topic/SKILL.md
 │   └── ...                    # Other skill directories are placeholders
 ├── clients/codex/             # Optional agents and CLI profiles
@@ -61,7 +62,7 @@ uv run python -m unittest discover -s tests/evals
 
 The first command displays the latest report. The second validates the case catalog and lists the proposed comparisons. The third runs regression tests.
 
-**Paid measurement.** With an authenticated Codex CLI and the measured changes committed, run `uv run tests/evals/evaluate.py --live` only when you want a new measurement. The 12 cases start 32 sessions. A complete run replaces `tests/evals/latest.md` and retains up to six trend points. Review the report before committing it. A selected suite such as `--live --suite define-task` previews results without changing the report.
+**Paid measurement.** With an authenticated Codex CLI and the measured changes committed, run `uv run tests/evals/evaluate.py --live` only when you want a new measurement. The 16 cases start 44 sessions. A complete run replaces `tests/evals/latest.md` and retains up to six trend points. Review the report before committing it. A selected suite such as `--live --suite define-task` previews results without changing the report.
 
 For an explicit investigation of model assignment, source reads, review or team cost, see [research diagnostics](documentation/research-topic-evals.md). Keep generated diagnostics local. The old experiments and their original measurement metadata remain in Git at `d20d216`.
 
@@ -75,11 +76,15 @@ The default is `direct`. A clear request authorizes work within its scope. Use `
 
 The implemented [define-task skill](skills/define-task/SKILL.md) guides business requirements, architecture, technical decisions, and task definitions. It supports service-level initiative plans and refinement within selected services. Its [task-plan format](skills/define-task/references/task-plan.md) records purpose, dependencies, acceptance, verification, and handoff context. Plans put the agreed stage's business logic and validation with dependency doubles before real integrations. The skill creates planning artifacts; it does not execute tasks or a PoC. See its [agreed requirements](documentation/define-task-requirements.md) and [historical implementation decision](documentation/2026-11-01-define-task-skill.md).
 
+Use [implement-change](skills/implement-change/SKILL.md) in a separate request to execute an agreed task card or stage. The coordinator checks the project and prerequisites, settles the component contracts and scenarios, then assigns small changes with tests. Domain work declares ports and verifies the stage with doubles before connecting real adapters. The coordinator reviews each result, verifies it with earlier changes and creates an atomic local commit unless commits are excluded. See the [Codex launch example](documentation/codex.md#implement-a-planned-change).
+
 Use [research-topic](skills/research-topic/SKILL.md) to compare alternatives or answer a question with cited evidence. Unless you specify a team, the coordinator handles narrow questions and briefs that fit in a single short read directly. Independent searches normally get separate researchers with fresh contexts and bounded questions. The coordinator checks the returned passages and follows up on gaps or conflicts. If isolated workers are unavailable, it reports that limitation and can proceed alone unless delegation is required. Languages can define assignments when they separate the evidence. The report language is independent of the search languages.
 
 The [review conditions](rules/review-scope.md) apply, including explicit requests for an independent source check. The report accounts for every question, identifies evidence gaps and labels any blocked required work as partial.
 
 ### Choosing a model for a skill
+
+For `implement-change`, edit `skills.implement-change.roles` in [models.json](config/models.json). The coordinator requests `frontier`, each implementer requests `lightweight` and independent review follows the shared `reviewer` default. Set `implementer` to `standard` to try a stronger worker, or `coordinator` to `session` to keep the current model. These are configurable preferences. The project has no measured cost recommendation for implementation.
 
 By default, `research-topic` keeps your session as coordinator, uses `lightweight` for bounded evidence collection and uses the shared reviewer tier when review is needed. This is a cost preference. Whether it saves money depends on the work, model rates and corrections. Change `skills.research-topic.roles.researcher` in [models.json](config/models.json) to `standard` for a different tier or `worker` to follow the shared worker default. Other skills keep their own settings. The saved OpenAI recommendation is limited to the supplied Finnish and Swedish materials and only applies under the [selection rules](config/agent-tiers.md).
 
@@ -89,7 +94,7 @@ The remaining catalogue is future work, not currently callable functionality:
 
 | Intended task | Placeholder skills |
 | --- | --- |
-| Plan or implement code and diagnose problems | `plan-implementation`, `implement-change`, `debug-issue` |
+| Plan implementation or diagnose problems | `plan-implementation`, `debug-issue` |
 | Explore architecture | `explore-architecture` |
 | Define or perform verification | `design-test-cases`, `verify-change` |
 | Review an artifact or a selected specialist concern | `review-change`, `review-requirements`, `review-architecture`, `review-clean-code`, `review-tests`, `review-engineering` |
@@ -166,7 +171,8 @@ After an intentional installation, inspect Claude's loaded instructions using `/
 | Define tasks in Codex | `$define-task Refine the approved initiative for the billing service.` |
 | Investigate independent topics | `$research-topic Compare the export formats and retention policies of these two products using their official manuals. Cite the evidence for each finding.` |
 | Research a topic across languages | `$research-topic How do Nordic libraries describe their interlibrary loan services? Search in English, Finnish, Swedish, and Norwegian. Summarize in English.` |
-| Implement an already agreed change | `mode: direct. Implement the approved retry plan and run its agreed checks.` |
+| Implement one approved card in Codex | `$implement-change Implement the retry card in documentation/checkout/plan.md. Leave the circuit breaker for later.` |
+| Implement a stage in Claude Code | `/implement-change Implement stage one of documentation/checkout/plan.md.` |
 | Work through an open design decision together | `mode: guided. Help define what should happen when an import contains duplicate rows.` |
 
 Announce a skill when using it. Its presence in a menu does not prove that it was used or completed.

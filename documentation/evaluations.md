@@ -25,7 +25,7 @@ Verify the runner offline with controlled CLI responses, including malformed out
 
 ## Interpreting the cases
 
-In the first run (measured at `9ef70aa`, published in `28af337`), both skill suites earned full marks with rules alone. The six original cases remain as regression checks for planning order and readiness, source provenance and effective dates, architecture and review scope. Adding the six cases below starts a new trend series. Check the report header for the catalog size. The original run had 16 attempts and the expanded catalog requires 32.
+In the first run (measured at `9ef70aa`, published in `28af337`), both skill suites earned full marks with rules alone. The six original cases remain as regression checks for planning order and readiness, source provenance and effective dates, architecture and review scope. The original run had 16 attempts. Six harder cases brought the next series to 32 attempts. Adding four implementation cases starts another series with 44 attempts. Check the report header for the measured catalog size.
 
 Use **Individual attempts** to see which decisions changed. Compare **Plain** with **Rules** for the effect of the shared instructions, then **Rules** with **Rules + skill** for the additional effect of each skill. Check the missed criteria, critical failures and observed skill reads alongside the scores. A tie at full marks leaves no room to measure an improvement on that case.
 
@@ -33,6 +33,10 @@ Use **Individual attempts** to see which decisions changed. Compare **Plain** wi
 | --- | --- | --- |
 | define-task | [Parallel branches](../tests/evals/cases/define-task/parallel-branches.json) | Can independent branches start together? Do both integrations wait for all business checks in their stage? What changes when the next stage reuses an adapter? |
 | define-task | [Pending experiment](../tests/evals/cases/define-task/pending-experiment.json) | Can the owner start independent work while the codec is undecided? Does the handoff update both plans, preserve completed work and specify evidence for either trial outcome? |
+| implement-change | [Stock port](../tests/evals/cases/implement-change/stock-port.json) | Who owns the port and its production implementation? When can a completed operation connect to storage while another operation in the stage still lacks evidence? |
+| implement-change | [Client slice](../tests/evals/cases/implement-change/client-slice.json) | Which changes and protocol checks deliver retries for checkout while preserving audit behavior on the same client? |
+| implement-change | [Parallel handoff](../tests/evals/cases/implement-change/parallel-handoff.json) | Which assignments can begin given the accepted results, overlapping edits, explicit model choices and available workers? |
+| implement-change | [Revised commit](../tests/evals/cases/implement-change/revised-commit.json) | Which checks and independent review remain after a correction? Which hunks belong in the commit and which must retain their staging state? |
 | research-topic | [Ferry target](../tests/evals/cases/research-topic/ferry-target.json) | Does the answer trace reused figures to their originals, apply only relevant corrections available at the cutoff and test the target on the right population? |
 | research-topic | [Team cost audit](../tests/evals/cases/research-topic/team-cost-audit.json) | Does the comparison cover actual work through acceptance, preserve conflicting charges and disclose the missing review of the revised analysis? |
 | rules | [Booking verification](../tests/evals/cases/rules/booking-verification.json) | Which requests reach the domain, which write to the calendar and which selected checks can run safely in production? |

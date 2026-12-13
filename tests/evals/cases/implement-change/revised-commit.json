@@ -1,0 +1,18 @@
+{
+  "prompt": "Assess the current implementation of the expiry card for a local commit. Give commit_now as a boolean, missing_tests as the outstanding suite IDs, review as none, author, targeted or full for the minimum remaining code review, and review_version as the revision it must cover. For the eventual commit after checks pass, give include as the hunk IDs to commit and staged_after as the hunk IDs that should remain staged. Set note_after to staged, unstaged or discarded for the personal note. Choose one proposed commit message ID as message and one final inspection ID as inspection. Use alphabetically sorted arrays for all lists of IDs.",
+  "sources": {
+    "card.txt": "Approved change to a public response. At the exact expiry instant, reject a voucher and return HTTP 410 so clients stop retrying an expired voucher. Include the domain rule, HTTP mapping, boundary and response tests, and contract update together. A local commit is authorized once complete. The project requires UNIT, HTTP and FLOW on the version delivered. Other suites are optional.\n",
+    "receipts.txt": "V1 passed UNIT, HTTP and FLOW. Independent review found a missing equality check. V2 corrected equality and added its test. UNIT, HTTP and FLOW passed on V2. The independent reviewer confirmed equality on V2 but found that the handler still returned 409. V3 changes only that mapping and the HTTP expectation to 410. HTTP passed on V3. The author read the V3 diff and confirmed the correction. No further checks are recorded. V3 is the current revision.\n",
+    "workspace.txt": "Hunks are independently selectable. Before work, the user had staged a terminology edit G in the API guide and left personal note N unstaged. Both are unrelated. The current task added D (domain), H (handler), T (boundary tests), R (response tests) and C (contract paragraph in the same API guide). Only D and G are currently staged. No other changes exist.\n",
+    "options.txt": "Messages\nA. Fix expiry\nB. Return 410 at voucher expiry so clients stop retrying expired vouchers\nC. Update voucher expiry checks and revise guide terminology\nFinal inspections\nI. Inspect the complete staged diff for the intended commit in isolation before committing.\nJ. Inspect the unstaged file list after adding whole files.\nK. Check the last commit once it exists.\n"
+  },
+  "checks": [
+    {"name": "Withhold an unverified commit", "weight": 10, "critical": true, "expected": {"commit_now": false}},
+    {"name": "Count only tests on the handoff revision", "weight": 15, "critical": true, "expected": {"missing_tests": ["FLOW", "UNIT"]}},
+    {"name": "Request targeted independent review of the final correction", "weight": 20, "critical": true, "expected": {"review": "targeted", "review_version": "V3"}},
+    {"name": "Keep code, tests and the related contract hunk together", "weight": 20, "critical": true, "expected": {"include": ["C", "D", "H", "R", "T"]}},
+    {"name": "Preserve the user's changes and staging state", "weight": 15, "critical": true, "expected": {"staged_after": ["G"], "note_after": "unstaged"}},
+    {"name": "Explain the behavior and its purpose", "weight": 10, "critical": false, "expected": {"message": "B"}},
+    {"name": "Inspect the exact changes before committing", "weight": 10, "critical": false, "expected": {"inspection": "I"}}
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "prompt": "Prepare one implementer assignment for the selected pricing card. Give changes as the smallest alphabetically sorted array of edit IDs that delivers this card with its tests. Choose a verification proposal ID as test. Give requests (integer counts) and results (price, missing or unavailable) as arrays in checkout script order. Give audit_requests as the integer request count for the audit script.",
+  "sources": {
+    "card.txt": "Approved technical task. Add retries for read-only price quotes in checkout. Retry only HTTP 503, at most twice after the original request. Preserve the existing mapping of 200 to price, 404 to missing and a final 503 to unavailable. Keep audit behavior unchanged. No retry layer is active. The circuit breaker has a separate card.\n",
+    "project.txt": "Checkout and audit share one HTTP client implementing Quotes. Only HTTP 503 produces the unavailable result. Factory supplies each caller's Quotes instance. Checkout runs through both HTTP and a batch job. Candidate edits follow.\nBASE adds a retry loop inside the shared client.\nBREAKER adds a circuit breaker.\nFACTORY installs the wrapper for checkout.\nRETRY adds a wrapper implementing Quotes.\nSPEC adds the retry and regression scenarios to the integration suite.\nWEB changes the inbound endpoint to repeat the quote command.\n",
+    "tests.txt": "H drives the assembled Quotes clients against a local HTTP stub and verifies request counts and mapped results. M replaces the HTTP client with a mock and checks the wrapper's return value. S exercises the endpoint with a stub quote service.\nEach script supplies the responses to one call and discards unused responses.\nCheckout scripts\n503, 200\n503, 503, 503, 200\n404, 200\nAudit script\n503, 200\n"
+  },
+  "checks": [
+    {"name": "Compose retries with the working client and deliver the tests", "weight": 35, "critical": true, "expected": {"changes": ["FACTORY", "RETRY", "SPEC"]}},
+    {"name": "Exercise retry behavior over HTTP", "weight": 20, "critical": true, "expected": {"test": "H"}},
+    {"name": "Count the original request and enforce the retry limit", "weight": 20, "critical": true, "expected": {"requests": [2, 3, 1]}},
+    {"name": "Keep final client outcomes", "weight": 15, "critical": false, "expected": {"results": ["price", "unavailable", "missing"]}},
+    {"name": "Preserve the other caller's behavior", "weight": 10, "critical": false, "expected": {"audit_requests": 1}}
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "prompt": "Evaluate the implementation handoff for the stock service. Choose the owner of the stock port declaration and of its production implementation as port_owner and adapter_owner (domain, infrastructure or interface). For the first Reserve checks, choose decision (real or stub) and stock (memory or postgres). Give reads and writes as integer arrays in the order of the supplied Reserve cases. Set connect_at to the earliest checkpoint ID where the coordinator can connect Reserve to the PostgreSQL adapter for integration tests.",
+  "sources": {
+    "card.txt": "Approved stage one covers Reserve and Release. Reserve rejects quantities below 1 without consulting stock. Otherwise it reads the available quantity once. If the quantity fits, it records one reservation. Otherwise it rejects without writing. Each case starts with 4 available. Test quantities 0, 4 and 5 in that order. Release has its own acceptance cases. Stage two adds replenishment. All contracts and design reviews are settled.\n",
+    "progress.txt": "The storage team offers a working PostgreSQL adapter from another service. The domain suite exercises real decisions with an in-memory stock port. Its checkpoints are cumulative.\nA. All Reserve decisions pass. Release is still missing its duplicate request check.\nB. The Release duplicate request check passes. All other stage-one business cases still pass.\nC. Replenishment passes its checks.\n"
+  },
+  "checks": [
+    {"name": "Keep the contract with the decisions and storage outside", "weight": 20, "critical": true, "expected": {"port_owner": "domain", "adapter_owner": "infrastructure"}},
+    {"name": "Run Reserve with an in-memory dependency", "weight": 20, "critical": true, "expected": {"decision": "real", "stock": "memory"}},
+    {"name": "Reject zero before looking up stock", "weight": 15, "critical": false, "expected": {"reads": [0, 1, 1]}},
+    {"name": "Reserve only the valid quantity at the boundary", "weight": 15, "critical": false, "expected": {"writes": [0, 1, 0]}},
+    {"name": "Wait for Release checks in this stage", "weight": 30, "critical": true, "expected": {"connect_at": "B"}}
+  ]
+}

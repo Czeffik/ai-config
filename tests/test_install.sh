@@ -118,8 +118,8 @@ for skill in "$fixture"/skills/*/SKILL.md; do
         fi
     done
 done
-# And: both implemented skills expose their explicit Codex discovery policies.
-for name in define-task research-topic; do
+# And: the published skills expose their explicit Codex discovery policies.
+for name in define-task implement-change research-topic; do
     grep -qx '  allow_implicit_invocation: true' "$user_dir/.agents/skills/$name/agents/openai.yaml"
 done
 # When: the same installation is requested again.
@@ -146,7 +146,7 @@ run_command install codex --apply
 run_command install codex --apply
 # Then: the second operation is idempotent and only the selected files exist.
 if grep -Eq 'LINK:|REMOVE:|CONFLICT:' "$output"; then exit 1; fi
-for role in reviewer researcher eval-runner; do
+for role in reviewer researcher implementer eval-runner; do
     assert_link "$codex_dir/agents/$role.toml" "$package/agents/$role.toml"
 done
 for profile in development review research; do
@@ -155,6 +155,13 @@ done
 assert_absent "$codex_dir/config.toml"
 assert_absent "$codex_dir/AGENTS.md"
 assert_absent "$user_dir"
+# And: the implementer can reach its instructions without a shared skill installation.
+agent_source=$(readlink "$codex_dir/agents/implementer.toml")
+skill_reference=../../../skills/implement-change/SKILL.md
+grep -Fq "$skill_reference" "$agent_source"
+worker_skill=$(dirname -- "$agent_source")/$skill_reference
+[ -s "$worker_skill" ]
+check_references "$worker_skill"
 # When: the checkout drops an agent and renames a profile.
 rm "$package/agents/researcher.toml"
 mv "$package/profiles/review.config.toml" "$package/profiles/inspection.config.toml"
@@ -175,6 +182,7 @@ run_command remove codex
 assert_link "$codex_dir/agents/reviewer.toml" "$package/agents/reviewer.toml"
 run_command remove codex --apply
 assert_absent "$codex_dir/agents/reviewer.toml"
+assert_absent "$codex_dir/agents/implementer.toml"
 assert_absent "$codex_dir/inspection.config.toml"
 
 start_case codex_conflict
@@ -295,6 +303,8 @@ run_command remove --apply
 assert_absent "$codex_dir/AGENTS.md"
 assert_absent "$user_dir/.claude/CLAUDE.md"
 assert_absent "$user_dir/.agents/skills/define-task"
+assert_absent "$user_dir/.agents/skills/implement-change"
+assert_absent "$user_dir/.claude/skills/implement-change"
 [ "$(cat "$user_dir/.ai/notes.md")" = 'Private notes' ]
 [ "$(cat "$user_dir/.ai/rules/custom.md")" = 'Own rule' ]
 [ "$(cat "$user_dir/.agents/skills/personal/SKILL.md")" = 'Own skill' ]

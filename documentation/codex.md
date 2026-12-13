@@ -33,16 +33,32 @@ Use Codex CLI 0.134.0 or later with [separate profile files](https://learn.chatg
 
 Choosing a profile leaves the collaboration modes `direct` and `guided` available. A profile alone does not start a skill or delegate work.
 
+## Implement a planned change
+
+Use `development` for both coordination and implementation. It already permits project edits and test runs. Workers inherit the session's permissions. A separate implementer profile would duplicate these settings. Git writes may still need approval.
+
+After installing both `all` and `codex`, start in the target project. The following macOS example reads the configured OpenAI coordinator tier and its model ID from [models.json](../config/models.json). It assumes the shipped `configured` selection, a direct tier and a string model ID. Substitute your approved plan path and task in the prompt.
+
+```bash
+settings="$HOME/.ai/config/models.json"
+tier=$(plutil -extract skills.implement-change.roles.coordinator raw -expect string "$settings") &&
+model=$(plutil -extract "providers.openai.$tier" raw -expect string "$settings") &&
+codex --profile development --model "$model" '$implement-change Implement the retry card in documentation/checkout/plan.md.'
+```
+
+In an existing session, invoke `$implement-change` with the same task. Changing the JSON alone cannot switch a running model. To keep the current coordinator, request it explicitly or set the role to `session` and omit the model lookup and `--model`. For other selection modes or model objects with reasoning effort, follow the [selection guide](../config/agent-tiers.md).
+
 ## Delegate a role
 
-Ask the coordinator for a role by name. [Custom agents](https://learn.chatgpt.com/docs/agent-configuration/subagents) inherit the parent session's permissions. Instructions to avoid edits do not create an isolated sandbox. For independent work, supply the relevant brief and evidence in a fresh context. Keep model selection with the coordinator using [shared assignments](../config/agent-tiers.md). Before launching a researcher or reviewer, the coordinator resolves the applicable role, tier and provider with that guide. Pass the selected model explicitly in the launch request and verify the observed model where available. A role file alone inherits session defaults and cannot select a model from `models.json`. If the client cannot launch that model, report the gap and agree on a substitution first. The evaluation runner uses the default worker setting. Its participant model is a separate benchmark input.
+Ask the coordinator for a role by name. [Custom agents](https://learn.chatgpt.com/docs/agent-configuration/subagents) inherit the parent session's permissions. Instructions to avoid edits do not create an isolated sandbox. For independent work, supply the relevant brief and evidence in a fresh context. Before launching an implementer, researcher or reviewer, the coordinator resolves the applicable role, tier and provider using [shared assignments](../config/agent-tiers.md). Pass the selected model explicitly in the launch request and verify the observed model where available. These role files omit fixed model IDs so they can follow the shared settings. If the client cannot launch that model, report the gap and agree on a substitution first. The evaluation runner uses the default worker setting. Its participant model is a separate benchmark input.
 
+- `implementer` takes [one assignment](../skills/implement-change/SKILL.md#implement-one-assignment), edits only its scope, adds tests and returns the diff and results. The coordinator owns integration and commits.
 - `reviewer` checks an artifact against [review criteria](../rules/review.md) and returns findings to its author.
 - `researcher` investigates a bounded question and returns cited findings for [research-topic](../skills/research-topic/SKILL.md).
 - `eval-runner` inspects [evaluations](evaluations.md) offline in the requested ai-config checkout. Only an explicit user request for a live measurement authorizes paid participant sessions. Publishing a report needs write access to the checkout.
 
-For an offline discovery check on Codex CLI 0.177.1, run `codex --profile review debug prompt-input | grep -oE '(eval-runner|researcher|reviewer):'`. Expect all three role names. This checks discovery only.
+For an offline discovery check on Codex CLI 0.177.1, run `codex --profile development debug prompt-input | grep -oE '(eval-runner|implementer|researcher|reviewer):'`. Expect all four role names with a model that supports delegation. This checks discovery only. A fresh offline home may lack the selected model's capabilities until the client has a current model catalog.
 
 ## Skill policies
 
-The normal skill installation carries each skill's `agents/openai.yaml`. Both [define-task](../skills/define-task/agents/openai.yaml) and [research-topic](../skills/research-topic/agents/openai.yaml) set `policy.allow_implicit_invocation` to `true` so Codex can match a natural-language request. Explicit `$define-task` and `$research-topic` remain available. For a procedure intended only for explicit invocation, set this [Codex policy](https://learn.chatgpt.com/docs/build-skills#optional-metadata) to `false`.
+The normal skill installation carries each skill's `agents/openai.yaml`. [define-task](../skills/define-task/agents/openai.yaml), [implement-change](../skills/implement-change/agents/openai.yaml) and [research-topic](../skills/research-topic/agents/openai.yaml) set `policy.allow_implicit_invocation` to `true` so Codex can match a natural-language request. Explicit invocation with `$` and the skill name remains available. For a procedure intended only for explicit invocation, set this [Codex policy](https://learn.chatgpt.com/docs/build-skills#optional-metadata) to `false`.
