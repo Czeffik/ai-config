@@ -182,7 +182,9 @@ class EvidenceTests(unittest.TestCase):
                 source = checks.PROBES[suite]
                 result = subprocess.run([sys.executable, "-I", "-B", "-c", checks.RUNNER, suite],
                                         input=source.read_text() if source else "", cwd=root, text=True,
-                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
+                                        capture_output=True, timeout=30)
                 # Then the two starter IDs receive no credit, even alongside the new test.
+                self.assertEqual("", result.stderr, "Docker can deliver stderr after the receipt")
+                self.assertIn("Ran ", result.stdout)
                 self.assertEqual(expected, checks._verdict(suite, result.returncode, result.stdout),
                                  result.stdout)

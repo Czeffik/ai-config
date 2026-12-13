@@ -59,7 +59,8 @@ else:
     exec(compile(sys.stdin.buffer.read(), sys.argv[1] + ".py", "exec"), vars(probe))
     tests = unittest.defaultTestLoader.loadTestsFromModule(probe)
 
-result = unittest.TextTestRunner(verbosity=2, resultclass=Counts).run(tests)
+# Docker may interleave stderr and stdout. Keep the final receipt after the test log.
+result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2, resultclass=Counts).run(tests)
 print("\nDELIVERY " + json.dumps([result.testsRun, result.passed, result.wasSuccessful(),
                                   bool(result.skipped or result.expectedFailures), result.timed_out]))
 sys.exit(0 if result.wasSuccessful() else 1)
