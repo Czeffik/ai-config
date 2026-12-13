@@ -70,7 +70,7 @@ The first command displays the latest report. The second validates the case cata
 
 For an explicit investigation of model assignment, source reads, review or team cost, see [research diagnostics](documentation/research-topic-evals.md). Keep generated diagnostics local. The old experiments and their original measurement metadata remain in Git at `d20d216`.
 
-Preview [model and effort comparisons](documentation/evaluations.md#compare-decision-settings) offline with `uv run tests/evals/evaluate.py matrix --plan`. The matrix covers every decision suite and reports quality, elapsed time, tokens and estimated cost separately for each setting. Its local reports leave the published baseline untouched.
+Preview [model and effort comparisons](documentation/evaluations.md#compare-decision-settings) offline with `uv run tests/evals/evaluate.py matrix --plan --mode quick --jobs 4`. Choose `quick`, `screening` or `full` (default). The matrix runs one case at a time unless you set `--jobs`. It reports progress, ETA, errors and estimated usage. [Inspect or resume an interrupted matrix](documentation/evaluations.md#resume-an-interrupted-matrix) using its private batch directory. Matrix reports leave the published baseline untouched.
 
 Preview [implementation delivery](documentation/evaluations.md#shuttle-booking-project) with `uv run tests/evals/evaluate.py delivery --plan`. Four variants start from a working SQLite project. The grader checks committed code against trusted and hidden tests, preserves the team's work and prepares an independent assessment. To verify the grader alone with a local Python 3.12 Docker image, run `uv run tests/evals/evaluate.py delivery --check-image --image python:3.12-slim`. This uses no models and pulls no images.
 

@@ -2,9 +2,7 @@
 
 import argparse
 from collections import defaultdict
-from decimal import Decimal, InvalidOperation
-from itertools import product
-import json
+from decimal import InvalidOperation
 from pathlib import Path
 from statistics import mean
 import subprocess
@@ -12,6 +10,8 @@ import sys
 import tempfile
 
 import evaluate
+import matrix_checkpoint as checkpoint
+from matrix_run import attempt_cost, measure, trace_cost
 from account_usage import STANDARD_PRICES, TOKEN_TYPES, cost_usd
 from artifacts import REPO, file_digest
 from benchmark import nonempty
@@ -21,6 +21,7 @@ from trends import CONDITIONS, row
 
 TIERS = ("lightweight", "standard", "advanced", "frontier")
 EFFORTS = ("low", "medium", "high")
+MODES = {"quick": (TIERS[:2], ("low",)), "screening": (TIERS, ("low",)), "full": (TIERS, EFFORTS)}
 
 
 def configured_models(tiers):
@@ -52,39 +53,28 @@ def price_card(prices, models):
 
 
 def plan(args):
-    if args.collect:
-        saved = parse_answer((args.collect / "matrix.json").read_text())
-        if saved["version"] != 1 or saved["provider"] != "openai":
+    if args.collect or args.resume:
+        saved = checkpoint.load((args.collect or args.resume) / "matrix.json", legacy=True)
+        if saved["version"] not in (1, 2) or saved["provider"] != "openai":
             raise ValueError("Unsupported decision matrix protocol")
         models, efforts = saved["models"], saved["efforts"]
         if (not isinstance(models, dict) or not models or not set(models) <= set(TIERS)
                 or not all(map(nonempty, models.values())) or not isinstance(efforts, list)
                 or not efforts or len(efforts) != len(set(efforts)) or not set(efforts) <= set(EFFORTS)):
             raise ValueError("Invalid recorded tiers or efforts")
-        if len(saved.get("batch_sha256", [])) != len(models) * len(efforts):
+        if args.collect and len(saved.get("batch_sha256", [])) != len(models) * len(efforts):
             raise ValueError("Incomplete decision matrix")
+        if args.resume and configured_models(models) != models:
+            raise ValueError("Configured tier models differ from the saved selection")
     else:
-        models = configured_models(args.tier or TIERS)
-        saved = {"version": 1, "provider": "openai", "suite": args.suite, "case": args.case, "models": models,
-                 "efforts": list(dict.fromkeys(args.effort or EFFORTS)), "prices": STANDARD_PRICES["openai"]}
+        tiers, efforts = MODES[args.mode] if args.mode else (args.tier or TIERS, args.effort or EFFORTS)
+        models = configured_models(tiers)
+        saved = {"version": 2, "provider": "openai", "suite": args.suite, "case": args.case, "models": models,
+                 "mode": args.mode or ("custom" if args.tier or args.effort else "full"),
+                 "efforts": list(dict.fromkeys(efforts)), "prices": STANDARD_PRICES["openai"]}
     prices = parse_answer(args.rates_file.read_text()) if args.rates_file else {"openai": saved["prices"]}
     saved["prices"] = price_card(prices, models.values())
     return saved
-
-
-def attempt_cost(events, rates):
-    """Price a verified single-agent, single-turn trace conservatively at short-context rates."""
-    if rates is None or sum(event.get("type") == "turn.completed" for event in events) != 1:
-        return None
-    if any(event.get("item", {}).get("receiver_thread_ids") for event in events):
-        return None
-    usage = events[-1].get("usage") or {}
-    inputs, cached, outputs = (usage.get(k) for k in ("input_tokens", "cached_input_tokens", "output_tokens"))
-    if (any(type(n) is not int or n < 0 for n in (inputs, cached, outputs))
-            or not cached <= inputs <= 100_000 or usage.get("cache_write_input_tokens", 0) != 0):
-        return None
-    counts = {"uncached_input": inputs - cached, "cached_input": cached, "output": outputs}
-    return Decimal(cost_usd(counts, rates))
 
 
 def summarize(attempts):
@@ -98,27 +88,28 @@ def summarize(attempts):
             "per_pass": usd / passed if passed and usd is not None else None}
 
 
-def compare(root, selection, cases, live):
+def compare(root, selection, cases):
     """Keep inputs and the client fixed. Reuse the same verification on live and offline paths."""
     groups = defaultdict(list)
     receipts = []
     reference = None
-    cells = product(selection["models"].items(), selection["efforts"])
-    for index, ((tier, model), effort) in enumerate(cells, 1):
+    for index, ((tier, model), effort) in enumerate(checkpoint.settings(selection), 1):
         path = root / f"{index:03d}"
         suite = selection["suite"]
-        if live:
-            print(f"{index:03d} · {tier} · {model} · {effort}", flush=True)
-            batch = evaluate.measure(cases, model, effort, suite, root=path)
-        else:
-            batch = evaluate.collect(path, cases)
+        if selection["version"] == 2:
+            checkpoint.load(path / "batch.json")
+        batch = evaluate.collect(path, cases)
         receipts.append(file_digest(path / "batch.json"))
-        if not live and receipts[-1] != selection["batch_sha256"][index - 1]:
+        if "batch_sha256" in selection and receipts[-1] != selection["batch_sha256"][index - 1]:
             raise ValueError(f"Saved measurement changed in {path}")
         if (batch["suite"], batch["model"], batch["effort"]) != (suite, model, effort):
             raise ValueError(f"Unexpected suite, model or effort in {path}")
         inputs = [a["input_sha256"] for a in batch["attempts"]]
         identity = (batch["client"], batch["revision"], inputs)
+        if selection["version"] == 2:
+            context = selection["context"]
+            if identity != (context["client"], context["revision"], context["inputs"]):
+                raise ValueError(f"Client, revision or participant inputs changed in {path}")
         if reference is None:
             reference, first = identity, batch
         elif identity != reference:
@@ -128,8 +119,7 @@ def compare(root, selection, cases, live):
             if attempt["status"] not in ("pass", "fail"):
                 raise ValueError(f"Incomplete attempt in {path}/{number:03d}")
             trace = path / f"{number:03d}/trace.jsonl"
-            events = [parse_answer(line) for line in trace.read_text().splitlines()]
-            usd = attempt_cost(events, selection["prices"]["rates"].get(model))
+            usd = trace_cost(trace, selection["prices"]["rates"].get(model))
             attempts[attempt["suite"], attempt["condition"]].append({**attempt, "usd": usd})
         for key, records in attempts.items():
             groups[key].append({"tier": tier, "model": model, "effort": effort, "records": records,
@@ -166,6 +156,15 @@ def report(first, groups, selection):
              row(*(["---"] * 5 + ["---:"] * 8))]
     if selection.get("case"):
         lines[2:2] = [f"Single case · {selection['suite']} / {selection['case']}", ""]
+    if "elapsed" in selection:
+        seconds = sum(result["seconds"] for results in groups.values() for result in results)
+        lines[2:2] = [f"Mode {selection.get('mode', 'legacy')} · wall time {selection['elapsed']:.1f}s "
+                      f"including pauses · summed participant time {seconds:.2f}s", ""]
+        if selection["runs"][-1]["revision"] != first["revision"]:
+            lines[2:2] = [f"Original input revision retained. Final runner revision {selection['runs'][-1]['revision']}.", ""]
+        if selection["interrupted"]:
+            lines[2:2] = [f"Partial cost coverage. Excluded {selection['interrupted']} archived "
+                          "attempt(s) with unknown usage. No cost recommendation.", ""]
     options = []
     for (suite, condition), results in sorted(groups.items()):
         for result in results:
@@ -174,7 +173,7 @@ def report(first, groups, selection):
                              result["critical"], result["reads"] if condition == "skill" else None,
                              f"{result['seconds']:.2f}", result["tokens"], dollars(result["usd"]),
                              dollars(result["per_pass"])))
-        for result in candidates(results):
+        for result in ([] if selection.get("interrupted") else candidates(results)):
             options.append(row(suite, CONDITIONS[condition], result["tier"], result["model"], result["effort"]))
     lines += ["", "## Candidates for review", "",
               "Among settings passing every case, these have the highest mean score, with ties broken by "
@@ -206,58 +205,88 @@ def report(first, groups, selection):
     return "\n".join(lines) + "\n"
 
 
-def main(argv=None):
+def arguments(argv):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--plan", action="store_true", help="List settings and count attempts without calling Codex")
     mode.add_argument("--live", action="store_true", help="Spend model usage on the selected attempts")
     mode.add_argument("--collect", metavar="BATCH", type=Path, help="Regrade the saved matrix offline")
+    parser.add_argument("--mode", choices=MODES, help="Choose a predefined grid. Default: full")
+    parser.add_argument("--jobs", type=int, help="Maximum concurrent cases within a setting. Default: 1")
+    parser.add_argument("--resume", metavar="BATCH", type=Path, help="Inspect with --plan or continue with --live")
+    parser.add_argument("--retry-incomplete", action="store_true",
+                        help="Archive and retry ambiguous attempts. May duplicate usage")
     parser.add_argument("--suite", help="Limit to one skill or rules")
     parser.add_argument("--case", help="Limit the selected suite to a single case name from evaluate.py --plan")
     parser.add_argument("--tier", choices=TIERS, action="append", help="Repeat to select tiers. Defaults to all")
     parser.add_argument("--effort", choices=EFFORTS, action="append", help="Repeat to select efforts. Defaults to all")
     parser.add_argument("--rates-file", type=Path, help="Use an OpenAI USD price card, including for offline repricing")
     args = parser.parse_args(argv)
-    if args.collect and any((args.suite, args.case, args.tier, args.effort)):
-        parser.error("Collection uses the recorded suite, cases, tiers and efforts")
+    if args.collect and (args.resume or args.jobs is not None):
+        parser.error("Collection cannot resume or schedule calls")
+    if args.jobs is not None and args.jobs < 1:
+        parser.error("--jobs must be positive")
+    args.jobs = args.jobs or 1
+    if (args.collect or args.resume) and any((args.suite, args.case, args.tier, args.effort, args.mode)):
+        parser.error("Use the recorded suite, cases, tiers and efforts")
+    if args.retry_incomplete and not (args.live and args.resume):
+        parser.error("--retry-incomplete requires --live --resume")
+    if args.resume and args.rates_file:
+        parser.error("Resume uses the recorded prices. Reprice offline with --collect")
+    if args.mode and (args.effort or args.tier):
+        parser.error("Choose either --mode or explicit tiers and efforts")
     if args.case is not None and not args.suite:
         parser.error("--case requires --suite")
-    try:
-        selection = plan(args)
-        suite = selection["suite"]
-        cases = [case for case in evaluate.catalog() if suite is None or case.suite == suite]
-        if not cases:
-            parser.error(f"Unknown suite: {suite}")
-        if selection.get("case") is not None:
-            cases = [case for case in cases if case.name == selection["case"]]
-            if len(cases) != 1:
-                parser.error(f"Unknown case in {suite}: {selection['case']}")
-        if args.collect:
-            root = args.collect
-        else:
-            models, efforts = selection["models"], selection["efforts"]
-            count = len(list(evaluate.trials(cases))) * len(models) * len(efforts)
-            print(f"{count} attempts · {', '.join(sorted({case.suite for case in cases}))}")
-            if selection.get("case"):
-                print(f"Case · {selection['case']}")
-            print(f"OpenAI · {selection['prices']['basis']}")
-            for tier, model in models.items():
-                note = "" if model in selection["prices"]["rates"] else " · unpriced"
-                print(f"{tier} · {model} · {', '.join(efforts)}{note}")
-            if args.plan:
-                return 0
-            root = Path(tempfile.mkdtemp(prefix="decision-matrix-")).resolve()
+    return args
+
+
+def run(args, root):
+    selection = plan(args)
+    suite = selection["suite"]
+    cases = [case for case in evaluate.catalog() if suite is None or case.suite == suite]
+    if not cases:
+        raise ValueError(f"Unknown suite: {suite}")
+    if selection.get("case") is not None:
+        cases = [case for case in cases if case.name == selection["case"]]
+        if len(cases) != 1:
+            raise ValueError(f"Unknown case in {suite}: {selection['case']}")
+    if not args.collect:
+        models, efforts = selection["models"], selection["efforts"]
+        count = len(list(evaluate.trials(cases))) * len(models) * len(efforts)
+        print(f"{count} attempts · {', '.join(sorted({case.suite for case in cases}))}")
+        print(f"Mode {selection.get('mode', 'legacy')} · concurrent case limit {min(args.jobs, len(cases))}")
+        if selection.get("case"):
+            print(f"Case · {selection['case']}")
+        print(f"OpenAI · {selection['prices']['basis']}")
+        for tier, model in models.items():
+            note = "" if model in selection["prices"]["rates"] else " · unpriced"
+            print(f"{tier} · {model} · {', '.join(efforts)}{note}")
+        if args.live or args.resume:
             print(f"Raw runs: {root}", flush=True)
-            (root / "matrix.json").write_text(json.dumps(selection, indent=2) + "\n")
-        first, groups, receipts = compare(root, selection, cases, args.live)
-        markdown = report(first, groups, selection)
+            measure(root, selection, cases, args)
+        if args.plan:
+            return
+    first, groups, receipts = compare(root, selection, cases)
+    markdown = report(first, groups, selection)
+    if args.live:
+        selection["batch_sha256"] = receipts
+        checkpoint.save(root / "matrix.json", selection)
+        checkpoint.atomic_write(root / "summary.md", markdown)
+        print(f"Report: {root / 'summary.md'}")
+    else:
+        print(markdown, end="")
+
+
+def main(argv=None):
+    args = arguments(argv)
+    try:
+        root = args.resume or args.collect
         if args.live:
-            selection["batch_sha256"] = receipts
-            (root / "matrix.json").write_text(json.dumps(selection, indent=2) + "\n")
-            (root / "summary.md").write_text(markdown)
-            print(f"Report: {root / 'summary.md'}")
+            root = root.resolve() if root else Path(tempfile.mkdtemp(prefix="decision-matrix-")).resolve()
+            with checkpoint.writer(root):
+                run(args, root)
         else:
-            print(markdown, end="")
+            run(args, root)
         return 0
     except (OSError, KeyError, TypeError, ValueError, InvalidOperation, subprocess.SubprocessError) as error:
         print(f"Decision matrix stopped: {error}", file=sys.stderr)

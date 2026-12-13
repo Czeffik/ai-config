@@ -90,17 +90,49 @@ Run from the checkout with the same prerequisites as the shared comparison. Thes
 
 ```bash
 uv run tests/evals/evaluate.py matrix --plan
+uv run tests/evals/evaluate.py matrix --plan --mode quick --jobs 4
+uv run tests/evals/evaluate.py matrix --plan --mode screening --jobs 4
 uv run tests/evals/evaluate.py matrix --plan --suite define-task --tier lightweight --tier standard --effort low --effort medium
 uv run tests/evals/evaluate.py matrix --plan --suite rules --case architecture --tier standard --effort low --effort high
 ```
 
-By default the matrix uses all OpenAI tiers in [model settings](../config/models.json), from lightweight to frontier, at low, medium and high effort. Repeat either selector to limit the grid. Use `--suite rules` for rule scenarios. Add `--case NAME` to any selected suite to compare a single case. The third preview selects four attempts. Each rule case tests a combination of applicable instructions. The report includes individual results, critical misses and observed skill reads.
+Use a smaller grid for routine checks and reserve the full grid for comparing all [configured OpenAI tiers](../config/models.json) and efforts. Results apply only to the selected tasks and settings.
+
+| Mode | Tiers | Effort | Attempts with the current catalog |
+| --- | --- | --- | ---: |
+| `quick` | Lightweight and standard | Low | 156 |
+| `screening` | All four | Low | 312 |
+| `full` (default) | All four | Low, medium and high | 936 |
+
+For a custom grid, omit `--mode` and repeat `--tier` or `--effort`. Either approach accepts `--suite` and optionally `--case NAME`. The last preview selects four attempts. Each rule case tests a combination of applicable instructions. The report includes individual results, critical misses and observed skill reads.
+
+`--jobs N` permits up to N concurrent cases within one setting (default 1). Each case keeps its condition order. One case can use only one slot. The coordinator records results in planned order regardless of completion order. More slots can reduce elapsed time but consume subscription capacity faster. They do not reduce the planned call count. Each result updates the verified count, remaining attempts, technical errors, elapsed time, estimated time remaining at this session's throughput, priced subtotal and unpriced count. The summary distinguishes wall time including pauses from summed participant seconds.
 
 Only on explicit request, replace `--plan` with `--live` after inspecting the session count. Collection requires the original cases and client settings. Set `batch` to the private directory printed by the run, then use `uv run tests/evals/evaluate.py matrix --collect "$batch"` for offline replay. The live comparison writes `summary.md` there and checks that every cell used matching inputs. Collection prints the report without replacing it. An incomplete grid cannot establish a winner.
 
 Cost uses [standard short-context API rates](https://developers.openai.com/api/docs/pricing) or the [rates file format](research-topic-evals.md#other-providers-and-scenarios) with `--rates-file FILE`, including during replay. The price basis and applied rates appear in the report. Missing cache counts, cache writes, more than 100,000 input tokens per attempt or missing prices leave costs unknown. USD per pass includes failed answers. Estimates may differ from account charges.
 
 Compare only settings with complete pricing and evidence. The report highlights the highest mean among settings that pass every case, breaking ties on cost. Check observed reads before attributing a result to a skill. Repeat promising settings on representative work before considering a scoped recommendation under the [selection guide](../config/agent-tiers.md). No measurement changes the shared defaults.
+
+### Resume an interrupted matrix
+
+Keep the entire private directory printed after `Raw runs`. Move it intact to a private location outside the checkout before temporary storage expires. Wait for the previous process and its children to exit, especially with older runners that lack a writer lock. Set `batch` to the saved directory. Inspect it offline first.
+
+```bash
+uv run tests/evals/evaluate.py matrix --plan --resume "$batch" --jobs 4
+```
+
+The preview validates the recorded grid, case protocol, prepared inputs, stored evidence and observed settings. A live resume also checks the installed client version before spending usage. Full-catalog runs require committed inputs. A runner upgrade can continue a legacy full-catalog run if its original commit is available and the measured files match. Legacy filtered previews lack a reliable snapshot for unfinished cases. New previews retain fingerprints for every planned input. Keep the saved scope and prices when resuming. You may adjust `--jobs`.
+
+Only with approval for the remaining calls, continue a cleanly interrupted batch from the repository root.
+
+```bash
+uv run tests/evals/evaluate.py matrix --live --resume "$batch" --jobs 4
+```
+
+Each cell has an atomic checkpoint. A verified answer counts as completed even if it fails the rubric. A client or evidence error stops new work and lets already started calls finish. A hard interruption may leave an attempt directory without a verified result. Inspect the listed directories before authorizing a repeat. Adding `--retry-incomplete` to the live resume command archives those failed or uncertain attempts beside their replacements and **may spend usage twice**. Corrupt evidence or changed inputs must be restored before resuming. Archived attempts leave total usage unknown, so the report withholds cost recommendations.
+
+Only a complete verified matrix produces a final comparison. Use `matrix --collect "$batch"` for offline replay of a finished run. This recovery procedure applies only to the decision matrix.
 
 ## Shuttle booking project
 
