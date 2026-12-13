@@ -13,8 +13,10 @@ from pathlib import Path
 from typing import NamedTuple
 
 # Standard short-context USD per million uncached input, cached input, and output
-# tokens. Snapshot for 2026-11-29: https://developers.openai.com/api/docs/pricing
+# tokens. https://developers.openai.com/api/docs/pricing
+# The 2026-11-29 snapshot is extended with GPT-6.3 Astra on 2026-12-13.
 RATES = {
+    "gpt-6.3-astra": ("8", "0.40", "40"),
     "gpt-6.2-astra": ("8", "0.40", "40"),
     "gpt-6.2-sol": ("2", "0.10", "10"),
     "gpt-6-astra": ("10", "1", "50"),
@@ -90,7 +92,7 @@ def count_responses(path, thread_id, root, model, seen, known_roles):
 TOKEN_TYPES = ("uncached_input", "cached_input", "output")
 STANDARD_PRICES = {
     "openai": {
-        "basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+        "basis": "OpenAI Standard short-context API equivalent, 2026-11-29 (GPT-6.3 Astra 2026-12-13)",
         "rates": {model: dict(zip(TOKEN_TYPES, values)) for model, values in RATES.items()},
     }
 }
