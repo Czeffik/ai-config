@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from review_evidence import summarize_thread
+from review_evidence import source_observation, summarize_thread
 
 
 class ReviewEvidenceTest(unittest.TestCase):
@@ -25,9 +25,35 @@ class ReviewEvidenceTest(unittest.TestCase):
             path = Path(temp) / "session.jsonl"
             path.write_text("".join(json.dumps({"timestamp": i, "type": "response_item", "payload": event}) + "\n"
                                     for i, event in enumerate(events)))
-            result = summarize_thread(path, "review", [passage])
+            result = summarize_thread(path, "review", {"fi.txt": [passage]})["events"]
         self.assertEqual([0, 2, 3], [entry["time"] for entry in result])
         self.assertEqual(assignment, result[0]["spawn"]["assignment_excerpt"])
         self.assertEqual("cat sources/fi.txt", result[1]["command"])
         self.assertEqual([passage], result[1]["tool_result_contains"])
+        self.assertEqual(["fi.txt"], result[1]["sources"])
         self.assertEqual("Confirmed both cited source records.", result[2]["message"])
+
+    def test_listing_shared_text_and_distinct_records_are_not_interchangeable(self):
+        # Given two records that share a sentence.
+        records = {"fi.txt": ["Same.", "Original."], "sv.txt": ["Same.", "Translation."]}
+        # When only names or common text are returned, then neither is a proven read.
+        listing = source_observation("ls sources", "fi.txt\nsv.txt", records)
+        self.assertEqual(["fi.txt", "sv.txt"], listing["source_listing"])
+        self.assertNotIn("sources", listing)
+        self.assertIsNone(source_observation("cat sources/fi.txt", "Same.", records))
+        # When both unique passages are returned, then each source is identified.
+        reads = source_observation("cat sources/*", "Original.\nTranslation.", records)
+        self.assertEqual(["fi.txt", "sv.txt"], reads["sources"])
+
+    def test_skill_injection_is_visible_even_without_a_separate_read(self):
+        # Given a participant who mentions the skill and a client that injects it.
+        body = "A complete skill body."
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "session.jsonl"
+            for content, expected in [("Use $research-topic.", False), (f"Skill\n{body}", True)]:
+                # When summarizing the session, then only the full body establishes loading.
+                data = {"type": "message", "role": "user", "content": [{"text": content}]}
+                path.write_text(json.dumps({"timestamp": 1, "type": "response_item", "payload": data}))
+                evidence = summarize_thread(path, None, {}, body)
+                self.assertEqual(expected, evidence["skill_loaded"])
+                self.assertFalse(evidence["used_tools"])

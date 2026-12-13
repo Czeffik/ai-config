@@ -1,6 +1,7 @@
 """Show local, run-scoped evidence to the reviewer without changing session state."""
 
 import json
+import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -26,13 +27,27 @@ def agent_message(data):
     return entry
 
 
-def review_observation(data, role, commands, passages):
+def source_observation(command, output, records):
+    """Names alone prove discovery. Match unique returned passages to establish reads."""
+    matches = {name: [line for line in lines if line in output] for name, lines in records.items()}
+    sources = [name for name, lines in matches.items()
+               if any(sum(line in record for record in records.values()) == 1 for line in lines)]
+    if sources:
+        return {"command": command[:500], "sources": sources,
+                "tool_result_contains": [line for name in sources for line in matches[name]]}
+    if records and re.search(r"\b(ls|find|rg|glob|listdir)\b", command, re.I):
+        if all(re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w.-])", output) for name in records):
+            return {"command": command[:500], "source_listing": sorted(records)}
+    return None
+
+
+def review_observation(data, role, commands, records):
     kind = data["type"]
     if kind == "function_call" and data.get("name") == "spawn_agent":
         args = json.loads(data["arguments"])
         spawn = {key: args[key] for key in ("task_name", "fork_turns", "model", "reasoning_effort")
                  if key in args}
-        if isinstance(args.get("message"), str):
+        if isinstance(args.get("message"), str) and not args["message"].startswith("gAAAA"):
             spawn["assignment_excerpt"] = args["message"][:2400]
         return {"spawn": spawn}
     if kind in ("function_call", "custom_tool_call"):
@@ -40,9 +55,9 @@ def review_observation(data, role, commands, passages):
         commands[data["call_id"]] = data.get(field, "")
     elif kind in ("custom_tool_call_output", "function_call_output"):
         output = visible_text(data.get("output", ""))
-        excerpts = [passage for passage in passages if passage in output]
-        if excerpts:
-            return {"command": commands.get(data["call_id"], "")[:500], "tool_result_contains": excerpts}
+        command = commands.get(data["call_id"])
+        if command is not None:
+            return source_observation(command, output, records)
     elif kind == "agent_message":
         return agent_message(data)
     elif kind == "message" and data.get("role") == "assistant" and data.get("phase") == "final_answer":
@@ -50,17 +65,27 @@ def review_observation(data, role, commands, passages):
     return None
 
 
-def summarize_thread(path, role, passages):
+def summarize_thread(path, role, records, skill_body=""):
     timeline = []
     commands = {}
+    loaded = used_tools = False
     with Path(path).open() as log:
         for line in log:
             event = json.loads(line)
             if event["type"] == "response_item":
-                observation = review_observation(event["payload"], role, commands, passages)
+                data = event["payload"]
+                kind = data["type"]
+                if kind in ("function_call", "custom_tool_call"):
+                    used_tools = True
+                if skill_body and not loaded:
+                    if kind == "message" and data.get("role") == "user":
+                        loaded = skill_body in visible_text(data["content"])
+                    elif kind in ("function_call_output", "custom_tool_call_output"):
+                        loaded = skill_body in visible_text(data.get("output", ""))
+                observation = review_observation(data, role, commands, records)
                 if observation is not None:
                     timeline.append({"time": event["timestamp"], **observation})
-    return timeline
+    return {"events": timeline, "skill_loaded": loaded, "used_tools": used_tools}
 
 
 def codex_actors(directory):
@@ -68,8 +93,10 @@ def codex_actors(directory):
                  if ev.get("type") == "thread.started"), None)
     if root is None:
         raise ValueError("No root thread in the trace")
-    passages = [line for source in sorted((directory / "project/sources").glob("*.txt"))
-                for line in source.read_text().splitlines() if line.strip()]
+    project = directory / "project"
+    records = {p.name: p.read_text().splitlines() for p in sorted((project / "sources").glob("*.txt"))}
+    skill = project / "skills/research-topic/SKILL.md"
+    body = skill.read_text().split("---\n", 2)[-1].strip() if skill.is_file() else ""
     database = default_database().resolve().as_uri() + "?mode=ro"
     with closing(sqlite3.connect(database, uri=True)) as conn:
         rows = list(conn.execute(THREADS, (root,)))
@@ -78,7 +105,7 @@ def codex_actors(directory):
         if not path:
             raise ValueError("Missing linked session")
         actors.append({"role": role or "root", "provider": provider, "model": model, "effort": effort,
-                       "events": summarize_thread(path, role, passages)})
+                       **summarize_thread(path, role, records, body)})
     return actors
 
 
