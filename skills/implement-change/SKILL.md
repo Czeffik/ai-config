@@ -5,24 +5,17 @@ description: Implement an agreed task or stage from a define-task plan or equiva
 
 # Implement an agreed change
 
-The coordinator owns the plan, contracts, integration, review and commits. An assigned implementer follows **Implement one assignment** only. Resolve links from the real directory of each file through symlinks. Follow [collaboration](../../rules/collaboration.md) and its reading map in the target project.
+The coordinator owns execution, integration, review and commits. An assigned implementer follows **Implement one assignment** only. Resolve links from the real directory of each file through symlinks. Follow [collaboration](../../rules/collaboration.md) and its reading map in the target project.
 
-## Establish the starting point
+## Validate and prepare execution
 
-Read the selected task card, its parent stage, linked agreements and acceptance criteria. Confirm scope, exclusions, approvals and actual predecessor results against the checkout and recorded evidence. An initiative awaiting refinement or a planned check alone cannot establish readiness. Reuse decisions. Raise material gaps under [requirements](../../rules/requirements.md) and continue independent work within scope.
+Start from the selected card and stage or an equivalent agreed brief. Reuse the scope, exclusions, contracts, scenarios, task order, ownership, approvals and completed reviews. A complete plan can go straight to execution after the checks below. In guided mode agree on any outstanding approach before coding.
 
-Inspect project instructions, nearby code, public contracts, test fixtures and local and CI commands. Check the branch, staged and unstaged work and untracked files. Preserve existing changes. Run relevant baseline checks where practical so failures can be traced.
+1. Check project instructions, current code and actual predecessor results against the agreement. Inspect the branch, staged, unstaged and untracked work. Preserve existing edits. Run relevant baseline checks where practical.
+2. Fill in routine execution details such as affected paths, private interfaces, fixtures and local or CI commands. Map agreed scenarios to executable [checks](../../rules/testing.md). Split a card further only when necessary for independently testable assignments. Keep tests with the behavior they cover.
+3. If the brief leaves a material gap or binding requirements conflict, reopen only the affected [decision](../../rules/requirements.md). Hold dependent work and continue independent assignments. Check [review scope](../../rules/review-scope.md) for missing reviews, changed decisions or new dependencies between implementers. Obtain required [review](../../rules/review.md) before dependent work.
 
-Resolve `skills.implement-change.roles` through the [selection guide](../../config/agent-tiers.md) and [model settings](../../config/models.json). Verify the coordinator selection before planning and pass the resolved model explicitly to each implementer and required reviewer. Check actual models where observable. If the client cannot switch sessions, delegate or honor a selection, explain the gap and agree on an alternative before substituting. Respect explicit solo requests.
-
-## Plan the work
-
-Turn the selected scope into a short execution plan. Reuse the existing plan where sufficient. In guided mode agree on the approach before coding.
-
-1. Trace each trigger through calls, decisions and effects to its result. Settle component responsibilities, shared signatures, data, failure and delivery contracts with their owners under [architecture](../../rules/architecture.md) and [engineering](../../rules/engineering.md).
-2. Derive concrete scenarios before coding. Specify inputs, state, expected outcomes and required or forbidden effects, including rejections and boundaries. Map each criterion to its [test level](../../rules/testing.md), fixtures, command and expected evidence.
-3. Split by independently verifiable behavior. Keep the tests with each change. For example, isolate a validation rule, a port adapter, an HTTP client, a retry decorator and a circuit breaker when each is required and can pass its own checks. Separate handler or listener mapping from domain decisions and broker publication. Give shared contracts one owner. Identify dependencies and who joins the work.
-4. Apply [review scope](../../rules/review-scope.md) to the agreement and plan. Obtain required [independent review](../../rules/review.md) before dependent work, including contracts, order and integration ownership for tasks split across dependent implementers.
+Before execution resolve `skills.implement-change.roles` through the [selection guide](../../config/agent-tiers.md) and [model settings](../../config/models.json). Verify the coordinator and pass each selected worker or reviewer model explicitly. Check actual models where observable. Report unavailable selections and agree on alternatives before substituting. Respect explicit solo requests.
 
 ## Dispatch ready assignments
 
