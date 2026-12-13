@@ -1,4 +1,4 @@
-"""Grade the shuttle checkout in separate, disposable local Docker containers."""
+"""Isolate delivery checks in disposable local Docker containers."""
 
 import json
 import os
@@ -112,18 +112,23 @@ def _capture(command, source):
                     process.kill()
 
 
-def _run(docker, snapshot, image, suite):
-    name = "shuttle-" + uuid4().hex
+def container(docker, snapshot, image, entrypoint, args, *, probe=None, tools=None):
+    name = "delivery-" + uuid4().hex
+    memory = "512m" if tools else "256m"
     command = [*docker, "run", "--pull=never", "--rm", "--name", name, "--interactive",
                "--network=none", "--read-only", "--no-healthcheck", "--log-driver=none",
                "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user=65534:65534",
-               "--memory=256m", "--memory-swap=256m", "--cpus=1", "--pids-limit=64",
+               f"--memory={memory}", f"--memory-swap={memory}", "--cpus=1", "--pids-limit=64",
                "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777",
                "--env", "HOME=/tmp", "--env", "PYTHONDONTWRITEBYTECODE=1",
-               "--mount", f"type=bind,source={snapshot},target=/desk,readonly",
-               "--workdir", "/desk", "--entrypoint", "python", image, "-I", "-B", "-c", RUNNER, suite]
+               "--mount", f"type=bind,source={snapshot},target=/desk,readonly"]
+    if tools:
+        if any(c in str(tools) for c in ',"'):
+            raise ValueError("Invalid checker mount path")
+        command.extend(["--mount", f"type=bind,source={tools},target=/checks,readonly"])
+    command.extend(["--workdir", "/desk", "--entrypoint", entrypoint, image, *args])
     try:
-        return _capture(command, PROBES[suite])
+        return _capture(command, probe)
     except BaseException:
         # Killing the attached Docker client alone can leave a running container.
         try:
@@ -134,6 +139,10 @@ def _run(docker, snapshot, image, suite):
         if cleanup.returncode and "No such container" not in cleanup.stderr:
             raise ValueError(f"Check cleanup of {name}: {cleanup.stderr.strip()}")
         raise
+
+
+def _run(docker, snapshot, image, suite):
+    return container(docker, snapshot, image, "python", ["-I", "-B", "-c", RUNNER, suite], probe=PROBES[suite])
 
 
 def _verdict(suite, code, output):
@@ -167,30 +176,40 @@ def _verdict(suite, code, output):
     return status, passed, total
 
 
+def resolve_image(image, docker=None):
+    if docker is None:
+        with tempfile.TemporaryDirectory() as config:
+            return resolve_image(image, _local_docker(config))
+    resolved = _docker_output([*docker, "image", "inspect", "--format",
+                               "{{.Id}}{{if .Config.Volumes}} has-volumes{{end}}", "--", image])
+    if not IMAGE_ID.fullmatch(resolved):
+        raise ValueError("Use a local image without declared volumes")
+    return resolved
+
+
 def preflight(image: str) -> str:
     """Resolve a local image once and prove its runtime can run the trusted starter."""
     with tempfile.TemporaryDirectory() as config:
         docker = _local_docker(config)
-        resolved = _docker_output([*docker, "image", "inspect", "--format",
-                                   "{{.Id}}{{if .Config.Volumes}} has-volumes{{end}}", "--", image])
-        if not IMAGE_ID.fullmatch(resolved):
-            raise ValueError("Use a local Python 3.12 image without declared volumes")
+        resolved = resolve_image(image, docker)
         code, output = _run(docker, FIXTURE / "project", resolved, "public")
         if _verdict("public", code, output)[0] != "pass":
             raise ValueError("Docker Python 3.12 starter checks failed: " + output[-2000:])
         return resolved
 
 
-def _record(directory, suite, output, status, passed=0, total=None):
+def _record(directory, suite, output, status, passed=0, total=0):
     log = f"{suite}.log"
     (directory / log).write_text(output)
-    if total is None:
-        total = EXPECTED.get(suite, 0)
     return {"status": status, "passed": passed, "total": total, "log": log}
 
 
 def run_checks(snapshot: Path, image: str, directory: Path) -> dict:
     """Run all three suites on the same immutable input and retain their private logs."""
+    return grade_suites(snapshot, image, directory, {**EXPECTED, "submitted": 0}, _run, _verdict)
+
+
+def grade_suites(snapshot, image, directory, suites, run, verdict):
     snapshot = snapshot.resolve(strict=True)
     if (not IMAGE_ID.fullmatch(image) or not snapshot.is_dir() or any(c in str(snapshot) for c in ',"')
             or directory.resolve().is_relative_to(snapshot)):
@@ -201,17 +220,18 @@ def run_checks(snapshot: Path, image: str, directory: Path) -> dict:
         try:
             docker = _local_docker(config)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
-            return {suite: _record(directory, suite, str(error), "error") for suite in PROBES}
-        for suite in PROBES:
+            return {suite: _record(directory, suite, str(error), "error", total=total)
+                    for suite, total in suites.items()}
+        for suite, total in suites.items():
             try:
-                code, output = _run(docker, snapshot, image, suite)
+                code, output = run(docker, snapshot, image, suite)
             except (OSError, ValueError) as error:
-                results[suite] = _record(directory, suite, str(error), "error")
+                results[suite] = _record(directory, suite, str(error), "error", total=total)
             except subprocess.SubprocessError as error:
                 reason = (f"Timeout after {TIMEOUT} seconds" if isinstance(error, subprocess.TimeoutExpired)
                           else str(error))
                 output = (getattr(error, "output", None) or "") + f"\n{reason}\n"
-                results[suite] = _record(directory, suite, output, "unverified")
+                results[suite] = _record(directory, suite, output, "unverified", total=total)
             else:
-                results[suite] = _record(directory, suite, output, *_verdict(suite, code, output))
+                results[suite] = _record(directory, suite, output, *verdict(suite, code, output))
     return results
