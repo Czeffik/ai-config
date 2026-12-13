@@ -37,7 +37,7 @@ Expose only responsibilities present. Follow project naming. A single script can
 ### Infrastructure
 
 - Implement domain ports. Map between domain concepts and technical requests and responses. Own databases, storage, REST/SOAP clients and broker publication (SNS, SQS, Kafka).
-- Use frameworks and specialized libraries here. Own wiring, client lifetimes, caching, UTC clock setup, resilience, logging and observability under [engineering](engineering.md). Preserve agreed staleness, retry and effect limits.
+- Use frameworks and specialized libraries here. Follow [engineering](engineering.md) for client composition, wiring, lifetimes, caching, UTC clock setup, resilience, logging and observability. Preserve agreed staleness, retry and effect limits.
 
 ### Interfaces
 

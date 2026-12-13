@@ -7,6 +7,8 @@ Apply to affected mechanisms within [architectural boundaries](architecture.md).
 - Choose maintained, widely used, reputable libraries suited to the integration. Verify current quality beyond popularity. Build generic clients only for a concrete need.
 - Check selected versions, including resolved transitive dependencies, against current public vulnerability data. Choose versions with no known CVEs affecting them. Record scope and date. Never silently waive a CVE for severity or assumed unreachability. Raise conflicts if no version qualifies. Checks cannot exclude undiscovered flaws.
 - Configure frameworks, clients, pools and wiring in the responsible infrastructure or interface adapter. Reuse costly clients and services when concurrency permits. Scope singletons to one application or process lifetime within a distributed deployment.
+- Separate reusable protocol access from integration-specific operations. For example, share one HTTP transport implementation across service-specific REST clients.
+- Design every integration, including database and messaging clients, for composition behind a stable contract. Add caching, resilience or other capabilities as separate proxies or decorators that implement the same contract and delegate to the wrapped client. Change the wiring without changing tested clients or callers.
 - Consider loading stable data once or caching repeated work. Define ownership, expiry, invalidation and concurrency. Respect agreed staleness limits.
 
 ## Time, resilience, and load
