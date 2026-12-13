@@ -65,7 +65,7 @@ def plan(args):
             raise ValueError("Incomplete decision matrix")
     else:
         models = configured_models(args.tier or TIERS)
-        saved = {"version": 1, "provider": "openai", "suite": args.suite, "models": models,
+        saved = {"version": 1, "provider": "openai", "suite": args.suite, "case": args.case, "models": models,
                  "efforts": list(dict.fromkeys(args.effort or EFFORTS)), "prices": STANDARD_PRICES["openai"]}
     prices = parse_answer(args.rates_file.read_text()) if args.rates_file else {"openai": saved["prices"]}
     saved["prices"] = price_card(prices, models.values())
@@ -164,6 +164,8 @@ def report(first, groups, selection):
              row("Suite", "Condition", "Tier", "Model", "Effort", "Mean / 100", "Pass", "Critical misses", "Reads", "Seconds",
                  "Tokens", "Est. USD", "USD per pass"),
              row(*(["---"] * 5 + ["---:"] * 8))]
+    if selection.get("case"):
+        lines[2:2] = [f"Single case · {selection['suite']} / {selection['case']}", ""]
     options = []
     for (suite, condition), results in sorted(groups.items()):
         for result in results:
@@ -211,24 +213,33 @@ def main(argv=None):
     mode.add_argument("--live", action="store_true", help="Spend model usage on the selected attempts")
     mode.add_argument("--collect", metavar="BATCH", type=Path, help="Regrade the saved matrix offline")
     parser.add_argument("--suite", help="Limit to one skill or rules")
+    parser.add_argument("--case", help="Limit the selected suite to a single case name from evaluate.py --plan")
     parser.add_argument("--tier", choices=TIERS, action="append", help="Repeat to select tiers. Defaults to all")
     parser.add_argument("--effort", choices=EFFORTS, action="append", help="Repeat to select efforts. Defaults to all")
     parser.add_argument("--rates-file", type=Path, help="Use an OpenAI USD price card, including for offline repricing")
     args = parser.parse_args(argv)
-    if args.collect and any((args.suite, args.tier, args.effort)):
-        parser.error("Collection uses the recorded suite, tiers and efforts")
+    if args.collect and any((args.suite, args.case, args.tier, args.effort)):
+        parser.error("Collection uses the recorded suite, cases, tiers and efforts")
+    if args.case is not None and not args.suite:
+        parser.error("--case requires --suite")
     try:
         selection = plan(args)
         suite = selection["suite"]
         cases = [case for case in evaluate.catalog() if suite is None or case.suite == suite]
         if not cases:
             parser.error(f"Unknown suite: {suite}")
+        if selection.get("case") is not None:
+            cases = [case for case in cases if case.name == selection["case"]]
+            if len(cases) != 1:
+                parser.error(f"Unknown case in {suite}: {selection['case']}")
         if args.collect:
             root = args.collect
         else:
             models, efforts = selection["models"], selection["efforts"]
             count = len(list(evaluate.trials(cases))) * len(models) * len(efforts)
             print(f"{count} attempts · {', '.join(sorted({case.suite for case in cases}))}")
+            if selection.get("case"):
+                print(f"Case · {selection['case']}")
             print(f"OpenAI · {selection['prices']['basis']}")
             for tier, model in models.items():
                 note = "" if model in selection["prices"]["rates"] else " · unpriced"

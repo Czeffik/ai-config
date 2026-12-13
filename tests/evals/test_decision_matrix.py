@@ -61,12 +61,31 @@ class MatrixCLI(unittest.TestCase):
         price = self.fixture.prices({settings["providers"]["openai"]["standard"]: {"output": 1}})
         # When the opt-in, suite, effort or price card is invalid.
         for args in ((), ("--tier", "lightweight"), ("--live", "--suite", "missing"),
+                     ("--live", "--case", "architecture"), ("--live", "--suite", "rules", "--case", "missing"),
                      ("--live", "--effort", "excessive"), ("--live", "--rates-file", price)):
             with self.subTest(args=args):
                 # Then validation stops before the first participant or version check.
                 self.assertNotEqual(0, self.fixture.invoke(*args).returncode)
         self.assertFalse((self.fixture.bin / "version-check").exists())
         self.assertEqual([], self.fixture.calls())
+
+    def test_single_rule_case_has_only_two_controls_per_setting_and_replays_offline(self):
+        # Given one selected scenario and two reasoning levels.
+        options = ("--suite", "rules", "--case", "architecture", "--tier", "standard",
+                   "--effort", "low", "--effort", "high")
+        # When previewing then running against the private participant stub.
+        self.assertIn("4 attempts", self.fixture.invoke("--plan", *options).stdout)
+        run = self.fixture.invoke("--live", *options)
+        self.assertEqual(0, run.returncode, run.stderr)
+        # Then all four prompts are identical and replay keeps the selected case.
+        calls = self.fixture.calls()
+        self.assertEqual(4, len(calls))
+        self.assertEqual(1, len({c["prompt"] for c in calls}))
+        (self.fixture.bin / "codex").unlink()
+        report = self.fixture.invoke("--collect", self.fixture.batch(run))
+        self.assertEqual(0, report.returncode, report.stderr)
+        self.assertIn("Single case · rules / architecture", report.stdout)
+        self.assertNotIn("review-scope", report.stdout)
 
     def test_complete_run_preserves_published_scores_and_reprices_verified_traces_offline(self):
         # Given a single-agent CLI reporting a known cache split but no supplied model prices.

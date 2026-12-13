@@ -81,9 +81,10 @@ Run from the checkout with the same prerequisites as the shared comparison. Thes
 ```bash
 uv run tests/evals/evaluate.py matrix --plan
 uv run tests/evals/evaluate.py matrix --plan --suite define-task --tier lightweight --tier standard --effort low --effort medium
+uv run tests/evals/evaluate.py matrix --plan --suite rules --case architecture --tier standard --effort low --effort high
 ```
 
-By default the matrix uses all OpenAI tiers in [model settings](../config/models.json), from lightweight to frontier, at low, medium and high effort. Repeat either selector to limit the grid. Use `--suite rules` for rule scenarios. Each case tests a combination of applicable instructions. The report includes individual results, critical misses and observed skill reads.
+By default the matrix uses all OpenAI tiers in [model settings](../config/models.json), from lightweight to frontier, at low, medium and high effort. Repeat either selector to limit the grid. Use `--suite rules` for rule scenarios. Add `--case NAME` to any selected suite to compare a single case. The third preview selects four attempts. Each rule case tests a combination of applicable instructions. The report includes individual results, critical misses and observed skill reads.
 
 Only on explicit request, replace `--plan` with `--live` after inspecting the session count. Collection requires the original cases and client settings. Set `batch` to the private directory printed by the run, then use `uv run tests/evals/evaluate.py matrix --collect "$batch"` for offline replay. The live comparison writes `summary.md` there and checks that every cell used matching inputs. Collection prints the report without replacing it. An incomplete grid cannot establish a winner.
 
