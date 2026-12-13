@@ -13,6 +13,7 @@ from clients import client_command, read_client_result
 from fact_checks import answer_key
 from fixtures import CASES, file_digest, fixture_sha256, prepare_project, routing_config, save_participant_inputs
 from grading import rubric
+from review_evidence import evidence
 
 
 def invoke_client(args, run, prompt, metadata):
@@ -26,6 +27,19 @@ def invoke_client(args, run, prompt, metadata):
     read_client_result(args.client, run, metadata)
     if result.returncode and "error" not in metadata:
         metadata["error"] = f"{args.client} exited with status {result.returncode}; see stderr.log"
+
+
+def save_grading_inputs(run, metadata):
+    observations = evidence(run, metadata)
+    observations.pop("answer")
+    saved = run / "observations.json"
+    saved.write_text(json.dumps(observations, ensure_ascii=False, indent=2) + "\n")
+    answer = run / "answer.txt"
+    return {
+        "version": 1, "answer_key": answer_key(metadata["case"]),
+        "answer_sha256": file_digest(answer) if answer.is_file() else None,
+        "observations_sha256": file_digest(saved), "trace_sha256": file_digest(run / "trace.jsonl"),
+    }
 
 
 def run_case(args, run):
@@ -47,13 +61,11 @@ def run_case(args, run):
 
     metadata["seconds"] = round(time.monotonic() - started, 2)
     if metadata["exit_code"] == 0:
-        answer = run / "answer.txt"
-        metadata["grading"] = {"version": 1, "answer_key": answer_key(args.case),
-                               "answer_sha256": file_digest(answer) if answer.is_file() else None}
+        metadata["grading"] = save_grading_inputs(run, metadata)
     (run / "run.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n")
     if metadata.get("error"):
         print(metadata["error"], file=sys.stderr)
-    print(f"Client exit {metadata['exit_code']}. Check the saved grade for any unresolved criteria.")
+    print(f"Client exit {metadata['exit_code']}. Use grading.py on the run directory to check the verdict offline.")
     return metadata["exit_code"]
 
 

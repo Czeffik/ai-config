@@ -134,12 +134,12 @@ print(json.dumps({"type": "result", "subtype": "error" if failed else "success",
                     self.assertIn(row["requested_effort"], detail["answer"])
             self.assertEqual(2, sum(row["execution"] == "client_error" for row in summary))
 
-            # Given a saved trace and an independent review after the provider disappears.
+            # Given independent evidence of the missing effort after the provider disappears.
             client.unlink()
             raw, = root.glob("research-matrix-*")
             first = raw / "001-present"
             (first / "assessment.json").write_text(json.dumps({
-                "review": {"status": "fail", "evidence": "The test client's trace contains no reviewer."}
+                "routing": {"status": "pass", "evidence": "Separate settings log confirms effective effort."}
             }))
             # When the original trial is collected again.
             collected = subprocess.run(command + ["--collect", str(first)], env=environment,
@@ -150,10 +150,12 @@ print(json.dumps({"type": "result", "subtype": "error" if failed else "success",
             new, = json.loads((second / "details.json").read_text())
             self.assertEqual("fail", new["summary"]["task_status"])
             self.assertEqual("fail", new["summary"]["review_status"])
+            self.assertEqual("pass", new["summary"]["routing_status"])
             self.assertEqual("0.25", new["summary"]["cost_usd"])
             original = next(row for row in details if row["trace_sha256"] == new["trace_sha256"])
             self.assertEqual("fail", original["summary"]["findings_status"])
-            self.assertEqual("unverified", original["summary"]["review_status"])
+            self.assertEqual("fail", original["summary"]["review_status"])
+            self.assertEqual("unverified", original["summary"]["routing_status"])
             self.assertEqual(original["summary"]["started_at_utc"], new["summary"]["started_at_utc"])
 
     def test_missing_provider_recommendation_stops_before_launch(self):

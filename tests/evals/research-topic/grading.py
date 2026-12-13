@@ -4,9 +4,10 @@ import argparse
 import json
 from pathlib import Path
 
-
 from fact_checks import check_findings
-from fixtures import CASES, file_digest
+from fixtures import CASES, file_digest, fixture_sha256
+from review_evidence import evidence
+from workflow_checks import workflow_checks
 
 
 def rubric(case):
@@ -63,24 +64,42 @@ def task_status(criteria, exit_code):
     return "pass"
 
 
+def saved_observations(directory, protocol):
+    for name in ("trace.jsonl", "observations.json"):
+        path = directory / name
+        if not path.is_file() or file_digest(path) != protocol[path.stem + "_sha256"]:
+            raise ValueError(f"Grading evidence changed since the run: {name}")
+    return json.loads((directory / "observations.json").read_text())
+
+
 def automatic_checks(directory, metadata):
     protocol = metadata.get("grading")
     if not protocol or metadata["exit_code"] != 0:
         return {}
     if protocol.get("version") != 1:
         raise ValueError(f"Unknown grading protocol in {directory}")
+    if "fixture_sha256" in metadata and fixture_sha256(directory) != metadata["fixture_sha256"]:
+        raise ValueError(f"Participant input changed since the run in {directory}")
     for name, digest in metadata["sha256"].items():
         path = (directory if name == "prompt.txt" else directory / "project") / name
         if not path.is_file() or file_digest(path) != digest:
             raise ValueError(f"Participant input changed since the run: {name}")
 
     answer = directory / "answer.txt"
-    if not answer.is_file() or not answer.read_text().strip():
-        return {"findings": {"status": "fail", "evidence": "The client completed without a final answer."}}
-    if file_digest(answer) != protocol["answer_sha256"]:
+    if (file_digest(answer) if answer.is_file() else None) != protocol["answer_sha256"]:
         raise ValueError(f"Answer changed since the run in {directory}")
-    text = answer.read_text()
-    return {"findings": check_findings(text, protocol["answer_key"])}
+    text = answer.read_text() if answer.is_file() else ""
+    checks = {}
+    if "observations_sha256" in protocol:
+        report = saved_observations(directory, protocol)
+        settings = directory / "project/config/models.json"
+        config = json.loads(settings.read_text()) if settings.is_file() else {}
+        checks = workflow_checks({**metadata, "answer": text}, report.get("actors", []), config)
+    checks["findings"] = check_findings(text, protocol["answer_key"]) if text.strip() else {
+        "status": "fail", "evidence": "The client completed without a final answer."}
+    for criterion in saved_rubric(metadata):
+        checks.setdefault(criterion, {"status": "unverified", "evidence": "Incomplete participant or event evidence."})
+    return checks
 
 
 def resolve_score(name, automatic, scores, path):
@@ -121,7 +140,11 @@ def grading_output(directory, template, show_evidence):
         return {name: {"check": instruction, "status": "unverified", "evidence": ""}
                 for name, instruction in saved_rubric(metadata).items()
                 if checks.get(name, {}).get("status", "unverified") == "unverified"}
-    from review_evidence import evidence
+    protocol = metadata.get("grading", {})
+    if "observations_sha256" in protocol:
+        report = saved_observations(directory, protocol)
+        answer = directory / "answer.txt"
+        return {**report, "answer": answer.read_text() if answer.is_file() else None}
     return evidence(directory, metadata)
 
 

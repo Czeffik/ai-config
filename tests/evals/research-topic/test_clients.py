@@ -8,6 +8,8 @@ import sys
 import tempfile
 import unittest
 
+from fact_checks import answer_key
+from grading import grade_run, grading_output
 from run import fixture_sha256
 
 
@@ -54,6 +56,36 @@ class ClientProtocols(unittest.TestCase):
         env = dict(os.environ, PATH=str(self.temp) + os.pathsep + os.environ["PATH"], TMPDIR=str(self.temp))
         command = [sys.executable, str(SUITE / "matrix.py"), "--results-dir", str(self.temp / "results"), *args]
         return subprocess.run(command, capture_output=True, text=True, env=env)
+
+    def test_saved_evidence_grades_offline_without_an_assessment_or_client(self):
+        # Given a client using its default effort and returning exactly supported findings.
+        self.args = ["--run-dir", str(self.run_dir)]
+        answer = json.dumps(answer_key("extraction")["fields"])
+        events = [{"type": "assistant", "message": {"model": "reader", "content": []}},
+                  {"type": "result", "subtype": "success", "result": answer}]
+        # When the runner captures the trace and the client becomes unavailable.
+        result = self.invoke(["extraction", "--provider", "anthropic", "--model", "reader"], events)
+        self.assertEqual(0, result.returncode, result.stderr)
+        (self.temp / "claude").unlink()
+        # Then all applicable checks pass repeatedly without an assessor.
+        grade = grade_run(self.run_dir)
+        self.assertEqual("pass", grade["status"])
+        self.assertEqual(grade, grade_run(self.run_dir))
+        self.assertEqual({"automatic"}, {s["method"] for s in grade["criteria"].values()})
+        self.assertEqual({}, grading_output(self.run_dir, True, False))
+        self.assertEqual("reader", grading_output(self.run_dir, False, True)["actors"][0]["model"])
+        self.assertFalse((self.run_dir / "assessment.json").exists())
+        # When recorded evidence changes, then refuse to report an obsolete grade.
+        for name in ("trace.jsonl", "observations.json", "answer.txt"):
+            path = self.run_dir / name
+            original = path.read_text()
+            path.write_text(original + "\n")
+            with self.assertRaisesRegex(ValueError, "changed"):
+                grade_run(self.run_dir)
+            path.write_text(original)
+        (self.run_dir / "project/sources/new.txt").write_text("Added later.")
+        with self.assertRaisesRegex(ValueError, "input changed"):
+            grade_run(self.run_dir)
 
     def test_openai_preset_runs_all_ten_conditions(self):
         models = {"gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-terra", "gpt-6-luna"}
