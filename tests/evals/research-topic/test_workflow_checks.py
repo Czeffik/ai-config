@@ -177,6 +177,24 @@ class WorkflowChecksTest(unittest.TestCase):
         trial.actors[1]["events"][1]["time"] = 13
         self.assertEqual("unverified", trial.grade()["researchers"])
 
+    def test_edition_checks_allow_shared_reads_when_the_assignments_are_distinct(self):
+        # Given separate researchers and extra reads by a researcher and the coordinator.
+        trial = Trial("research")
+        trial.editions()
+        trial.actors[1]["events"][0]["sources"].append("sv.txt")
+        trial.events.insert(0, {"time": 0, "sources": ["fi.txt", "sv.txt"]})
+        # When the assignment is hidden, then multiple reads alone do not prove a violation.
+        self.assertEqual("unverified", trial.grade()["researchers"])
+        # When the task identifies the primary record, then the extra read is allowed.
+        launch = next(e["spawn"] for e in trial.events if e.get("spawn", {}).get("task_name") == "finnish")
+        launch["assignment_excerpt"] = "Read the Finnish report."
+        self.assertEqual("pass", trial.grade()["researchers"])
+        # When the same behavior breaks the explicit single-record requirement, then it fails.
+        archive = Trial("topics")
+        archive.topics()
+        archive.actors[1]["events"][0]["sources"].append("visits.txt")
+        self.assertEqual("fail", archive.grade()["researchers"])
+
     def test_coverage_needs_a_separate_search_for_the_missing_edition(self):
         # Given only the two supplied records were assigned.
         trial = Trial("coverage")

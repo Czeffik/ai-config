@@ -111,19 +111,26 @@ def cited_note(source, text):
     return re.search(topic, text, re.I) and re.search(locator, text, re.I)
 
 
-def investigation(root, name, actor, source, start, end):
+def investigation(root, name, actor, source, start, end, separate_reads):
     reads = [event["time"] for event in actor["events"] if source in event.get("sources", [])
              or (source == "no.txt" and set(event.get("source_listing", [])) == EDITIONS)]
     if not reads or not start < min(reads) < end:
         return score("unverified", f"No timely source read or search confirmed for {name}.")
     notes = responses(root, name, actor)
-    checks = [e["time"] for e in root["events"] if source in e.get("sources", [])]
+    checks = [e["time"] for e in root["events"] if separate_reads and source in e.get("sources", [])]
     deadline = min([end, *checks])
     if any(min(reads) < time < deadline and cited_note(source, text) for time, text in notes):
         return None
     if deadline < end and (deadline < start or notes and all(time > deadline for time, _ in notes)):
         return score("fail", f"The coordinator read {source} before receiving notes from {name}.")
     return score("unverified", f"No visible cited finding from {name} before the coordinator check or delivery.")
+
+
+def assigned_edition(spawn):
+    task = spawn.get("assignment_excerpt", "") + " " + spawn.get("description", "")
+    names = {"fi.txt": "Finnish", "sv.txt": "Swedish", "no.txt": "Norwegian"}
+    return {file for file, language in names.items()
+            if re.search(rf"\b(?:{language}|{re.escape(file)})\b", task, re.I)}
 
 
 def researchers(case, root, team, spawns, end):
@@ -137,19 +144,27 @@ def researchers(case, root, team, spawns, end):
                     f"Expected {len(expected)} researchers and observed {len(team)}.")
     seen = set()
     for name, actor in team.items():
-        yield isolation(spawns[name]["spawn"])
+        spawn = spawns[name]["spawn"]
+        yield isolation(spawn)
         scope = sources(actor["events"])
         if case == "coverage" and not scope and any("source_listing" in e for e in actor["events"]):
             scope = {"no.txt"}
+        if case in REVIEW_CASES:
+            assigned = assigned_edition(spawn)
+            if len(assigned) == 1:
+                scope &= assigned
+            elif len(scope) > 1:
+                yield score("unverified", f"Cannot distinguish the edition assigned to {name} from cross-checks.")
+                continue
         if len(scope) > 1:
             yield score("fail", f"{name} read multiple records across assignments.")
         elif not scope or not scope <= expected:
             yield score("unverified", f"Cannot establish the source assigned to {name}.")
         elif scope & seen:
-            yield score("fail", f"Multiple researchers read {next(iter(scope))}.")
+            yield score("fail" if case == "topics" else "unverified", f"Multiple researchers read {next(iter(scope))}.")
         else:
             seen.update(scope)
-            yield investigation(root, name, actor, next(iter(scope)), spawns[name]["time"], end)
+            yield investigation(root, name, actor, next(iter(scope)), spawns[name]["time"], end, case == "topics")
 
 
 def review(root, name, actor, launch, answer, end):
