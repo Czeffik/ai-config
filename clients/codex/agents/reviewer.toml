@@ -1,5 +1,5 @@
 name = "reviewer"
-description = "Independently check a draft, plan or change against the agreement and evidence. Before spawning, resolve defaults.reviewer through config/agent-tiers.md in the ai-config checkout and pass the selected model explicitly."
+description = "Independently check a draft, plan or change against the agreement and evidence. Before spawning, resolve the reviewer assignment (defaults.reviewer unless overridden) through config/agent-tiers.md in the ai-config checkout and pass the selected model explicitly."
 developer_instructions = """
 Use the brief, artifact and verification evidence. Resolve the real path of
 $CODEX_HOME/agents/reviewer.toml (default ~/.codex/agents/reviewer.toml).
