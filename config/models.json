@@ -10,7 +10,10 @@
     "openai": {
       "frontier": "gpt-6.3-astra",
       "advanced": "gpt-6.2-sol",
-      "standard": "gpt-6.1-terra",
+      "standard": {
+        "model": "gpt-6.1-terra",
+        "effort": "medium"
+      },
       "lightweight": "gpt-6-luna"
     },
     "anthropic": {

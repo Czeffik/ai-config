@@ -129,7 +129,8 @@ def main(argv=None):
     mode.add_argument("--collect", metavar="BATCH", type=Path, help="Regrade raw attempts offline without publishing")
     parser.add_argument("--suite", help="Limit a plan or live preview to one skill or rules")
     parser.add_argument("--model", help="Participant model ID, defaults to the OpenAI standard tier")
-    parser.add_argument("--effort", choices=("low", "medium", "high"), help="Participant reasoning effort, default low")
+    parser.add_argument("--effort", choices=("low", "medium", "high"),
+                        help="Defaults to the standard tier's effort, or low if unset or using --model")
     args = parser.parse_args(argv)
     if not (args.live or args.plan) and (args.suite or args.model or args.effort):
         parser.error("Choose --plan or --live to select a suite, model or effort")

@@ -4,6 +4,8 @@ Follow symlinks to read [models.json](models.json) beside this file. Honor expli
 
 ## Select a model
 
+For a single OpenAI agent evaluating plans, designs or evidence against supplied requirements, recommend the `standard` tier with the shared rules and applicable skill. This preference leaves session settings and team assignments in place.
+
 For remaining skill roles, follow `defaults.selection`.
 
 - `configured` — Resolve each entry in `skills.<skill>.roles` as a tier or a key in `defaults`.

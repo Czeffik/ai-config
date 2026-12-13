@@ -79,6 +79,26 @@ class EvaluationCLI(unittest.TestCase):
         self.assertFalse((self.fixture.bin / "version-check").exists())
         self.assertEqual([], self.fixture.calls())
 
+    def test_plan_uses_standard_effort_only_for_the_configured_model(self):
+        # Given a standard tier with an explicit reasoning effort.
+        path = self.fixture.repo / "config/models.json"
+        settings = json.loads(path.read_text())
+        settings["providers"]["openai"]["standard"] = {"model": "fixture-standard", "effort": "medium"}
+        path.write_text(json.dumps(settings))
+        # When previewing the default and explicit choices.
+        for args, model, effort in (
+            ((), "fixture-standard", "medium"),
+            (("--effort", "high"), "fixture-standard", "high"),
+            (("--model", "other"), "other", "low"),
+            (("--model", "other", "--effort", "high"), "other", "high"),
+        ):
+            with self.subTest(args=args):
+                preview = self.fixture.invoke("--plan", *args)
+                # Then explicit effort wins and a model override leaves the tier's effort behind.
+                self.assertEqual(0, preview.returncode, preview.stderr)
+                self.assertIn(f"{model} · {effort} effort", preview.stdout)
+        self.assertEqual([], self.fixture.calls())
+
     def test_new_skill_without_cases_stops_before_spending_usage(self):
         # Given a new implementation without an evaluation suite.
         skill = self.fixture.repo / "skills/untested"

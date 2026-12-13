@@ -118,11 +118,15 @@ Invoke these standalone skills with `$name` in Codex or `/name` in Claude Code. 
 
 ### Choosing a model for a skill
 
+For single-agent decisions, we recommend **GPT-6.1 Terra at medium effort** (OpenAI `standard` in [models.json](config/models.json)). With the rules and applicable skill, Terra scored 100/100 across all 28 cases in the [December 2026 matrix](tests/evals/decision-matrix-2026-12-13.md). Low effort also passed every case at a lower estimated cost but averaged 98.57. The test did not measure team costs.
+
+OpenAI roles mapped to `standard`, including the default reviewer, request medium effort where supported. Existing sessions keep their current model. The `recommended` selection mode applies separately to skill teams.
+
 `define-task` normally plans directly. Its optional [planner](skills/define-task/references/plan-one-service.md) drafts one independent service refinement without editing the shared plan. The coordinator stays in the current session. `skills.define-task.roles.planner` follows the shared worker default, currently `inherit`.
 
 For `implement-change`, edit `skills.implement-change.roles` in [models.json](config/models.json). The coordinator requests `frontier`, each implementer requests `lightweight` and independent review follows the shared `reviewer` default. Set `implementer` to `standard` to try a stronger worker, or `coordinator` to `session` to keep the current model. These are configurable preferences. The project has no measured cost recommendation for implementation.
 
-By default, `research-topic` keeps your session as coordinator, uses `lightweight` for bounded evidence collection and uses the shared reviewer tier when review is needed. This is a cost preference. Whether it saves money depends on the work, model rates and corrections. Change `skills.research-topic.roles.researcher` in [models.json](config/models.json) to `standard` for a different tier or `worker` to follow the shared worker default. Other skills keep their own settings. The saved OpenAI recommendation is limited to the supplied Finnish and Swedish materials and only applies under the [selection rules](config/agent-tiers.md).
+By default, `research-topic` keeps your session as coordinator, uses `lightweight` for bounded evidence collection and uses the shared reviewer tier when review is needed. This is a cost preference. Whether it saves money depends on the work, model rates and corrections. Change `skills.research-topic.roles.researcher` in [models.json](config/models.json) to `standard` for a different tier or `worker` to follow the shared worker default. Other skills keep their own settings. The saved OpenAI research team recommendation is limited to the supplied Finnish and Swedish materials and only applies under the [selection rules](config/agent-tiers.md).
 
 Skill authors should measure the cost of completing the task to its acceptance criteria. Test automatic selection, research, and review separately when the roles differ. Compare candidate models on the same materials, check which model actually ran, and include delegated work and retries. Publish the measured scope and limits with the recommendation so users can decide whether it fits their tasks.
 

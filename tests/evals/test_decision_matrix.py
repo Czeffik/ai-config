@@ -58,7 +58,9 @@ class MatrixCLI(unittest.TestCase):
     def test_invalid_options_and_invalid_prices_do_not_spend_usage(self):
         # Given an incomplete tariff for the standard tier.
         settings = json.loads((self.fixture.repo / "config/models.json").read_text())
-        price = self.fixture.prices({settings["providers"]["openai"]["standard"]: {"output": 1}})
+        standard = settings["providers"]["openai"]["standard"]
+        model = standard["model"] if isinstance(standard, dict) else standard
+        price = self.fixture.prices({model: {"output": 1}})
         # When the opt-in, suite, effort or price card is invalid.
         for args in ((), ("--tier", "lightweight"), ("--live", "--suite", "missing"),
                      ("--live", "--case", "architecture"), ("--live", "--suite", "rules", "--case", "missing"),
