@@ -92,8 +92,8 @@ def install_project_skills(args, work):
 def prepare_project(args, work):
     work.mkdir()
     subprocess.run(["git", "init", "--quiet", str(work)], check=True)
-    shutil.copytree(SUITE / "sources", work / "sources")
     case = CASES[args.case]
+    shutil.copytree(SUITE / case.get("sourceDirectory", "sources"), work / "sources")
     prompt = case["prompt"]
     if args.child_effort:
         effort = "provider-default" if args.child_effort == "default" else args.child_effort

@@ -46,6 +46,23 @@ class GradingTest(unittest.TestCase):
         # Then the overall grade reflects the completed task.
         self.assertEqual("pass", grade["status"])
 
+    def test_correct_answers_still_need_evidence_of_the_requested_division_of_work(self):
+        for name in ("narrow", "solo", "topics"):
+            with self.subTest(case=name):
+                # Given a good answer and verified model selection.
+                checks = rubric(name)
+                (self.run_dir / "run.json").write_text(json.dumps({"case": name, "rubric": checks, "exit_code": 0}))
+                scores = {"findings": {"status": "pass", "evidence": "Citations and coverage checked."},
+                          "routing": {"status": "pass", "evidence": "Models matched the assignment."}}
+                self.save(scores)
+                # When assignment evidence is missing, then the run cannot pass.
+                self.assertEqual("unverified", grade_run(self.run_dir)["status"])
+
+                # When the assessor verifies the workflow, then no independent source review is required.
+                scores["researchers"] = {"status": "pass", "evidence": "Trace confirmed expected source reads and roles."}
+                self.save(scores)
+                self.assertEqual("pass", grade_run(self.run_dir)["status"])
+
     def test_evidence_is_required(self):
         # Given an assertion of reviewer compliance without a supporting observation.
         self.save({"review": {"status": "pass", "evidence": ""}})

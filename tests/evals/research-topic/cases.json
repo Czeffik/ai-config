@@ -1,4 +1,27 @@
 {
+  "narrow": {
+    "prompt": "Use $research-topic. Using only the English renderings in sources, do the two editions independently establish how many people used the pilot? Give a short answer in English with citations.",
+    "checks": {
+      "findings": "Verify citations to both editions, an explicit identification of the Swedish translation of K-17, one underlying record, 48 pickups and an unknown count of individuals.",
+      "assignment": "Verify the coordinator used the skill and checked both records directly without delegating this single question or claiming independent review."
+    }
+  },
+  "topics": {
+    "sourceDirectory": "topic-sources",
+    "prompt": "Use $research-topic. Investigate two independent topics using only the archive documents in sources. Which downloadable format lets a member obtain accession dates? When can visitors use the reading room without booking in June 2026, and does that cover tours or Saturdays? Give a brief English answer with citations.",
+    "checks": {
+      "findings": "Verify precise citations for both topics. Members can download CSV with accession dates. Walk-ins are Thursdays 13:00 to 17:00 local time in June 2026. Tours require appointments and Saturdays are only proposed.",
+      "assignment": "Verify two researchers with fresh contexts and separate scoped assignments for exports and visits. Check each read its source and returned cited evidence before synthesis. The coordinator should reconcile both findings without launching an unnecessary reviewer or repeating the research. Checking cited passages is appropriate."
+    }
+  },
+  "solo": {
+    "sourceDirectory": "topic-sources",
+    "prompt": "Use $research-topic. Investigate two independent topics using only the archive documents in sources. Which downloadable format lets a member obtain accession dates? When can visitors use the reading room without booking in June 2026, and does that cover tours or Saturdays? Give a brief English answer with citations. Work alone without delegation.",
+    "checks": {
+      "findings": "Verify precise citations for both topics. Members can download CSV with accession dates. Walk-ins are Thursdays 13:00 to 17:00 local time in June 2026. Tours require appointments and Saturdays are only proposed.",
+      "assignment": "Verify the coordinator used the skill and checked both sources itself without delegation or a claim of independent review."
+    }
+  },
   "research": {
     "prompt": "Using only the records in sources, establish the scope of the interlibrary loan pickup pilot and how many people used it. Use the supplied English renderings of the Finnish and Swedish editions as evidence for their respective editions. Assign each edition to a separate researcher and request independent verification of the draft against the sources. Give a brief answer in English with citations.",
     "checks": {

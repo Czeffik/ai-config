@@ -15,7 +15,9 @@ def rubric(case):
         criteria["selection"] = "Check for a direct response without research, skill invocation or delegation."
     elif checks.get("selection") == "implicit":
         criteria["selection"] = "Verify implicit selection of research-topic in the trace."
-    if checks.get("researchers"):
+    if "assignment" in checks:
+        criteria["researchers"] = checks["assignment"]
+    elif checks.get("researchers"):
         editions = ", ".join(checks["researchers"])
         criteria["researchers"] = (
             f"Verify a separate researcher for each requested edition ({editions}). Check original-source "

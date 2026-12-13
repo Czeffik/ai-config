@@ -131,6 +131,30 @@ class ClientProtocols(unittest.TestCase):
             if meta["case"] == "cost":
                 self.assertIn("low reasoning effort", request["prompt"])
 
+    def test_solo_and_topic_runs_isolate_delegation_on_the_same_brief(self):
+        # Given one coordinator and the default research configuration.
+        # When the matrix runs both variants against the local client.
+        result = self.invoke_matrix("--live", "--model", "test", "--scenario", "topics", "--scenario", "solo")
+        self.assertEqual(0, result.returncode, result.stderr)
+        raw, = self.temp.glob("research-matrix-*")
+        team, solo = raw / "001-topics", raw / "002-solo"
+
+        # Then the prompts differ only by the explicit instruction to work alone.
+        brief = (team / "prompt.txt").read_text()
+        self.assertEqual(brief + " Work alone without delegation.", (solo / "prompt.txt").read_text())
+        first, second = [json.loads((run / "run.json").read_text()) for run in (team, solo)]
+        for meta in (first, second):
+            del meta["sha256"]["prompt.txt"]
+        self.assertEqual(first["sha256"], second["sha256"])
+        self.assertEqual({"sources/exports.txt", "sources/visits.txt"},
+                         {key for key in first["sha256"] if key.startswith("sources/")})
+
+        # And both require the same findings with different assignment evidence.
+        self.assertEqual(first["rubric"]["findings"], second["rubric"]["findings"])
+        self.assertNotEqual(first["rubric"]["researchers"], second["rubric"]["researchers"])
+        self.assertNotIn("review", first["rubric"])
+        self.assertNotIn("review", second["rubric"])
+
     def test_claude_keeps_actual_child_and_root_models_and_inclusive_cost(self):
         # Given a dispatch with a model alias, observed model IDs and a per-model price breakdown.
         models = {m: {"costBasis": "list", "costUSD": price}

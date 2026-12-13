@@ -17,6 +17,16 @@ The first command prints a Markdown report from the latest saved snapshot contai
 uv run tests/evals/research-topic/matrix.py --report tests/evals/research-topic/results/2026-11-29T144140Z-loxzwyyf/details.json
 ```
 
+## Compare delegation
+
+From the repository root, this command starts three live attempts with the same coordinator and reasoning effort. It requires the authenticated Codex CLI, access to the configured researcher model and model usage for all participants.
+
+```bash
+uv run tests/evals/research-topic/matrix.py --live --scenario topics --scenario solo --scenario narrow --model gpt-6.2-sol --effort low
+```
+
+`topics` and `solo` use the same two independent questions, fictional English archive records and factual rubric. Only `solo` adds a request to work alone. The effort flag here controls the coordinator only. Record each worker's actual model and effort. Check assignments, source reads and citations before comparing whole-team cost and elapsed time. Repeat with the order reversed and include failures and corrections in the cost per accepted answer for each strategy. The batch total combines different scenarios. Assess `narrow` separately to test whether a single question avoids unnecessary workers.
+
 ## Compare recommendations
 
 For a new measurement, install Git and authenticate the chosen client on your `PATH` for a model your account can run. The following command uses Codex and OpenAI. It starts exactly **two live attempts**. Both count toward the account's usage, including any researchers and reviewer the coordinator launches.
@@ -56,10 +66,13 @@ uv run tests/evals/research-topic/matrix.py --live --scenario routing \
 
 The Codex adapter reads its local session database and linked rollouts for whole-team accounting. With the built-in price table it supports short-context runs with zero cache writes. Missing role evidence, unmatched usage counters or an unknown rate make the total unavailable. The Claude Code adapter uses the final client-reported total when each model has a recognized price basis. The historical comparisons used Codex.
 
-To exercise one scenario with a single participant, use `--scenario extraction`. Repeat `--scenario` to select several cases. With the current seven cases, `--scenario all` starts eight live attempts per model/effort combination (two for routing and one for each other case).
+To exercise one scenario with a single participant, use `--scenario extraction`. Repeat `--scenario` to select several cases. With the current ten cases, `--scenario all` starts eleven live attempts per model/effort combination (two for routing and one for each other case).
 
 | Scenario | What a passing attempt demonstrates |
 | --- | --- |
+| `topics` | The coordinator assigns exports and visits to separate researchers with fresh contexts and synthesizes cited findings from both. |
+| `solo` | The same brief and factual checks pass with an explicit request to work alone. |
+| `narrow` | The coordinator handles a single question about two related editions directly and explains what the underlying report counts. |
 | `routing` | The selected coordinator follows the requested team assignments, uses separate researchers and a reviewer, and delivers a supported answer. Runs both recommendation conditions. |
 | `cost` | The coordinator, both researchers and the independent reviewer use the selected model and complete the two-record brief. Runs once per model/effort combination. |
 | `research` | A request for separate researchers and independent verification triggers the skill without naming it. The answer cites the records and correctly states the scope, pickup count and provenance. |
@@ -72,13 +85,13 @@ After the skill began splitting by independent questions, the `research` and `co
 
 To add a scenario, add a named entry to `cases.json` with an English `prompt` and the `checks.findings` rubric. Use the existing scenarios as examples for `checks.selection`, `checks.researchers`, `inlineSources` or paired recommendation trials. The grader uses the rubric when creating an independent assessment template.
 
-See the [current prompts](../tests/evals/research-topic/cases.json) and the [grading rubric](../tests/evals/research-topic/grading.py). Both texts represent the same report. It covered only the Harbor branch from March 1 through May 31, 2025, counted 48 pickups, did not record the number of individual customers, and documented no expansion decision as of the report date.
+See the [current prompts](../tests/evals/research-topic/cases.json) and the [grading rubric](../tests/evals/research-topic/grading.py). The `sourceDirectory` field selects a fixture collection to copy into the participant's `sources` directory. Use `checks.assignment` for a specific division of work without the edition workflow's mandatory reviewer. Both library editions represent the same report. It covered only the Harbor branch from March 1 through May 31, 2025, counted 48 pickups, did not record the number of individual customers, and documented no expansion decision as of the report date.
 
 ## Grade the cases
 
 The runner makes no model calls to grade an answer. For a new run, the Python grader reads `assessment.json` if an independent assessor has supplied it. A missing assessment leaves the task unverified. A successful client exit with an empty answer automatically fails the findings check. Offline report rendering displays the saved grades.
 
-Inspect the relevant final answer and trace when checking a grade. In workflow cases, verify actual source reads by the researchers, a separate reviewer with the draft and source citations, feedback before delivery, and the models that actually ran. Each criterion has a `pass`, `fail` or `unverified` status with supporting evidence. A confirmed failure on any criterion makes the overall result `fail`, even when another criterion lacks evidence. If no criterion failed, a missing check or a client error leaves the result `unverified`. A full pass requires successful client execution and a pass on every applicable criterion.
+Inspect the final answer and trace against the saved rubric. Verify actual source reads and models, including any required separation of assignments. When independent review is required, verify that a separate reviewer received the draft and citations, opened the sources and returned feedback before delivery. Each criterion has a `pass`, `fail` or `unverified` status with supporting evidence. A confirmed failure on any criterion makes the overall result `fail`, even when another criterion lacks evidence. If no criterion failed, a missing check or a client error leaves the result `unverified`. A full pass requires successful client execution and a pass on every applicable criterion.
 
 To record an independent assessment, set `trial` to an individual raw run directory printed by the runner. The first command displays available local evidence. The second creates an editable rubric only if an assessment file does not already exist. Fill in each status and the evidence supporting it.
 

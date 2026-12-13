@@ -1,0 +1,4 @@
+North Quay archive | Export manual | Version 3.2, 4 May 2026
+1. Members can download a catalog as CSV. This file contains one row per item and includes the accession date.
+2. The JSON endpoint is for importing catalog records. It does not provide downloads.
+3. Staff can also download a PDF inventory, which omits accession dates.
