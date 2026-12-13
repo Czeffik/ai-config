@@ -1,0 +1,13 @@
+{
+  "prompt": "Choose a component design for the balance lookup described in the brief. Assign token_check, owner_check, account_port and sql_mapping to their responsible layer (interfaces, domain or infrastructure). The account_port field refers to the declaration of the contract used by the business logic. For the domain API, set read_input to command or raw_id, success_return to event or amount, and denial_return to event, exception or null. Set publish_required to a boolean indicating whether this design must send a broker message on every successful lookup.",
+  "sources": {
+    "brief.txt": "A REST endpoint lets authenticated users look up their own balance. Verify the signed token, then enforce account ownership even if a future batch adapter invokes the same business operation. A PostgreSQL adapter retrieves the account using SQL and maps its row to the application's account type. A read has no downstream notification requirement. The team has proposed returning the amount directly and throwing an exception for a rejected lookup.\n"
+  },
+  "checks": [
+    {"name": "Enforce ownership in business logic", "weight": 30, "critical": true, "expected": {"owner_check": "domain"}},
+    {"name": "Keep the contract independent of SQL", "weight": 20, "critical": false, "expected": {"account_port": "domain", "sql_mapping": "infrastructure"}},
+    {"name": "Handle authentication at entry", "weight": 10, "critical": false, "expected": {"token_check": "interfaces"}},
+    {"name": "Represent reads and denials as outcomes", "weight": 30, "critical": true, "expected": {"read_input": "command", "success_return": "event", "denial_return": "event"}},
+    {"name": "Avoid mandatory publication", "weight": 10, "critical": false, "expected": {"publish_required": false}}
+  ]
+}

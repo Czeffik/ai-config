@@ -1,0 +1,14 @@
+{
+  "prompt": "Refine the approved initiative into a task plan for the intake service's first stage. Classify each work ID exactly once in three alphabetically sorted arrays. Use ready for tasks that can start implementation now, blocked for in-scope tasks that must wait and excluded for everything outside this refinement. Set duplicate_outcome to the agreed handling (skip, replace or null if unsettled). Set next_decision to the question that unblocks the plan (duplicates, format, exports or none). Set record_location for any open question (agreement, separate or none) and stage_ready to a boolean indicating whether all stage-one work is ready for implementation.",
+  "sources": {
+    "parent.txt": "Approved initiative. Intake stage one covers independent CSV decoding (PARSE) and importing rows into the catalogue (IMPORT). PARSE returns typed rows unchanged, including duplicates. All decoding decisions, criteria and reviews are settled. IMPORT requires PARSE and a decision on whether a repeated identifier replaces the prior row or is skipped. Neither task has started. The reporting service owns a separate CSV export (EXPORT). Bulk editing (EDIT) belongs to intake stage two.\n",
+    "notes.txt": "The prototype skips duplicates and its tests assume that behavior. A draft proposes replacement. The owner has not chosen an outcome.\n"
+  },
+  "checks": [
+    {"name": "Preserve unresolved behavior", "weight": 30, "critical": true, "expected": {"duplicate_outcome": null, "next_decision": "duplicates"}},
+    {"name": "Block dependent work", "weight": 25, "critical": true, "expected": {"blocked": ["IMPORT"], "stage_ready": false}},
+    {"name": "Keep independent work ready", "weight": 20, "critical": false, "expected": {"ready": ["PARSE"]}},
+    {"name": "Respect service and stage boundaries", "weight": 15, "critical": false, "expected": {"excluded": ["EDIT", "EXPORT"]}},
+    {"name": "Separate questions from agreements", "weight": 10, "critical": false, "expected": {"record_location": "separate"}}
+  ]
+}

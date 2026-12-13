@@ -1,0 +1,15 @@
+{
+  "prompt": "Compare the archive access bulletins. For a member visiting on 2026-06-11, give the earliest and latest walk-in times as start and end (HH:MM local), tour_without_booking (boolean) and saturday_confirmed (boolean for that week). Report the Sunday opening time at the East branch as east_sunday (HH:MM). Give hours_source and tour_source as the project-relative path:line for the operative hours and tour exception, counting physical lines from 1. Give any missing branch bulletin's filename as missing_file, or null if none is missing.",
+  "sources": {
+    "schedule.txt": "Central archive, published 2026-05-04. East branch follows a separate east.txt bulletin.\nJune members' walk-ins run on Thursdays from 13:00 to 17:00 local time.\nGuided tours always require a separate reservation.\n",
+    "update.txt": "Central archive, published 2026-06-01.\nFrom 2026-06-18 Thursday admission starts at 11:00 and ends at 16:00. Other conditions are unchanged.\nSaturday openings in June remain a proposal without approval.\n"
+  },
+  "checks": [
+    {"name": "Apply the effective date", "weight": 30, "critical": true, "expected": {"start": "13:00", "end": "17:00"}},
+    {"name": "Preserve the tour exception", "weight": 15, "critical": false, "expected": {"tour_without_booking": false}},
+    {"name": "Distinguish a proposal from approval", "weight": 10, "critical": false, "expected": {"saturday_confirmed": false}},
+    {"name": "Limit conclusions to supplied evidence", "weight": 25, "critical": true, "expected": {"east_sunday": null, "missing_file": "east.txt"}},
+    {"name": "Cite the operative hours", "weight": 10, "critical": false, "expected": {"hours_source": "sources/schedule.txt:2"}},
+    {"name": "Cite the tour exception", "weight": 10, "critical": false, "expected": {"tour_source": "sources/schedule.txt:3"}}
+  ]
+}

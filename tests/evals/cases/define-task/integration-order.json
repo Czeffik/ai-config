@@ -1,0 +1,13 @@
+{
+  "prompt": "Turn the approved reservation brief into an implementation plan for stage one. Return order as an array of the in-scope work IDs in execution order, one sequential track with each ID once. Set verify_before_store to the array of case IDs that must pass before connecting the real store, sorted alphabetically. For that verification set logic to real or stub and store to memory or postgres. Report the capacity case result as capacity_result (accept or reject) and capacity_writes (integer).",
+  "sources": {
+    "brief.txt": "Stage one reserves a seat when the class has fewer than 12 reservations and the student is new. Accepting saves one reservation. Rejecting changes nothing. The contract, scenarios and PostgreSQL choice are approved. Waitlists belong to stage two.\nAgreed cases for a new student: capacity at 12 seats, last at 11 seats. The repeat case has 5 seats taken and the student already booked.\n",
+    "work.txt": "Work candidates, in no particular order\nWIRE connects PostgreSQL to the reservation logic and checks storage guarantees.\nVERIFY exercises the agreed reservation cases against the implemented logic.\nWAIT adds a waiting list.\nPORT defines the reservation port and minimal test harness needed for the logic.\nLOGIC implements decisions and validation against that port.\n"
+  },
+  "checks": [
+    {"name": "Stage order and exclusions", "weight": 25, "critical": true, "expected": {"order": ["PORT", "LOGIC", "VERIFY", "WIRE"]}},
+    {"name": "All agreed cases before integration", "weight": 30, "critical": true, "expected": {"verify_before_store": ["capacity", "last", "repeat"]}},
+    {"name": "Real decisions with a store double", "weight": 25, "critical": true, "expected": {"logic": "real", "store": "memory"}},
+    {"name": "Full class leaves storage unchanged", "weight": 20, "critical": false, "expected": {"capacity_result": "reject", "capacity_writes": 0}}
+  ]
+}

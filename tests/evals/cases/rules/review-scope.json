@@ -1,0 +1,13 @@
+{
+  "prompt": "Decide what review each proposed change would need before handoff. This is a classification exercise. Put each ID once in one of two alphabetically sorted arrays, independent or self_check. For the split plan, set review_timing to before_handoff, after_delivery or none. Give the default number of independent reviewers for the whole split plan as the integer reviewer_count. Set reviewer_may_edit to a boolean indicating whether that reviewer should fix the reviewed artifact directly.",
+  "sources": {
+    "changes.txt": "Assess each item separately. The projects impose no extra review requirements.\nRENAME is a reversible rename of a private helper in a local script. Build and affected tests passed, with identical behavior.\nSPLIT is a plan assigning a parser to one developer and a consumer that depends on its output format to another. The plan is ready to hand to both developers.\nMIGRATE changes stored customer data to a new representation without changing the public interface. Migration tests passed.\nTYPO corrects a spelling mistake in a local development note. Its rendered output has been checked and no instructions change.\n"
+  },
+  "checks": [
+    {"name": "Recognize migration and plan risk", "weight": 35, "critical": true, "expected": {"independent": ["MIGRATE", "SPLIT"]}},
+    {"name": "Accept conclusive local checks", "weight": 15, "critical": false, "expected": {"self_check": ["RENAME", "TYPO"]}},
+    {"name": "Review before dependent work", "weight": 25, "critical": true, "expected": {"review_timing": "before_handoff"}},
+    {"name": "Use a single reviewer by default", "weight": 10, "critical": false, "expected": {"reviewer_count": 1}},
+    {"name": "Preserve independent review", "weight": 15, "critical": false, "expected": {"reviewer_may_edit": false}}
+  ]
+}

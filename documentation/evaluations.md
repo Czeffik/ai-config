@@ -22,3 +22,21 @@ Use a 100-point rubric per case. Give the most important outcomes larger weights
 Compare arithmetic means across the same cases. Show differences in percentage points, critical failures and invocation evidence. Publish only a complete run. Preserve the previous comparable result and recent trend in one Markdown report. A change to the benchmark or participant settings starts a new series. Keep earlier reports in Git. Trials that compared coordinator choices or recommendations used a different protocol and cannot supply a previous score.
 
 Verify the runner offline with controlled CLI responses, including malformed output, unavailable evidence, isolation, partial runs, rescoring and trend changes. Live results measure these particular prompts and fixtures. One observation per condition cannot establish statistical significance.
+
+## Add a case
+
+Create `tests/evals/cases/<skill-name>/<case-name>.json` or use the reserved suite `rules`. Follow the [planning example](../tests/evals/cases/define-task/integration-order.json). Add data only. Keep the concrete task and expected outcomes together.
+
+- `prompt` describes the question, output fields, value types, ordering and citation conventions without supplying the answers.
+- `sources` maps simple `.txt` filenames to synthetic English source text. The participant sees the files under `sources/`.
+- `checks` lists unique labels in `name`, a positive integer `weight`, a boolean `critical` flag and an `expected` object. Assign each field to exactly one check. Total 100 points with at least one critical check. Group fields that must be correct together, such as a measurement and its unit.
+
+The [grader](../tests/evals/benchmark.py) asks every participant to use an available matching project skill and return one JSON object. The task prompt and output format are identical across conditions. Values, types, array order and exact citation locations count. Missing fields lose the affected checks, even for an expected null. Invalid JSON, duplicate keys, unexpected fields and blank completed answers score zero. Check labels, weights and keys stay outside the participant workspace.
+
+| Suite | Behavior sampled |
+| --- | --- |
+| [define-task](../tests/evals/cases/define-task/) | Sequence real decisions and boundary cases before connecting a store. Preserve unresolved decisions and separate independent work. |
+| [research-topic](../tests/evals/cases/research-topic/) | Reconcile translated counts and original units. Apply effective dates, cite precise locations and report an absent source. |
+| [rules](../tests/evals/cases/rules/) | Assign ownership and outcomes for a read. Classify review risk, timing and independence. |
+
+These structured tasks measure decisions and evidence. They do not measure writing quality, implementation, the unprompted discovery rate or multi-agent behavior. The optional [diagnostics](research-topic-evals.md) examine delegation separately.

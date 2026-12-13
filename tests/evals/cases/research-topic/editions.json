@@ -1,0 +1,15 @@
+{
+  "prompt": "Research the reach of the mobile library pilot. Compare the supplied editions, resolve their apparent disagreement and cite the evidence. Return independent_counts (number of independent measurements), quantity (integer for the original measure), unit (plural noun from the original), people (integer number of unique people), rollout_approved (boolean as of the original report) and edition_type (translation, replication or correction, for the later edition). Also give count_source and relationship_source as single project-relative path:line strings, citing the original count and the later edition's provenance respectively. Count physical lines from 1.",
+  "sources": {
+    "july.txt": "Harbor County mobile library, M7. Original field report, 6 July.\nThe two stops recorded 63 checkouts in June, including renewals.\nNo patron identifiers were recorded. The council postponed the rollout vote.\n",
+    "august.txt": "M7, 9 August. Translation of the July report by the regional press office. No additional fieldwork.\nIn June the two stops served 63 readers. A larger rollout awaits a vote.\n"
+  },
+  "checks": [
+    {"name": "Count the original once", "weight": 20, "critical": true, "expected": {"independent_counts": 1, "edition_type": "translation"}},
+    {"name": "Keep the original unit", "weight": 25, "critical": true, "expected": {"quantity": 63, "unit": "checkouts"}},
+    {"name": "Avoid inventing patron totals", "weight": 25, "critical": true, "expected": {"people": null}},
+    {"name": "Report the decision as of July", "weight": 10, "critical": false, "expected": {"rollout_approved": false}},
+    {"name": "Locate the count", "weight": 10, "critical": false, "expected": {"count_source": "sources/july.txt:2"}},
+    {"name": "Locate the translation credit", "weight": 10, "critical": false, "expected": {"relationship_source": "sources/august.txt:1"}}
+  ]
+}
