@@ -24,7 +24,7 @@
     "research-topic": {
       "roles": {
         "coordinator": "coordinator",
-        "researcher": "worker",
+        "researcher": "lightweight",
         "source_reviewer": "reviewer"
       },
       "recommendations": {

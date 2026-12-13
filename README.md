@@ -61,7 +61,7 @@ To measure a coordinator, add `--live`. You need Git, an authenticated client on
 uv run tests/evals/research-topic/matrix.py --live --scenario routing --model gpt-6-luna --effort low
 ```
 
-Python runs the experiment. `--model` selects the coordinator on both attempts. Each receives the same English brief and two source records. With the checked-in OpenAI settings, the skill recommendation assigns both researchers to Terra. Removing the recommendation makes them inherit the coordinator model, Luna in this example. The reviewer is assigned Terra in both attempts. The report records the models the client actually exposes. `--effort low` requests low reasoning effort for the coordinator and, in this scenario, its children. Add `--child-effort low` to hold the children's effort constant when varying the coordinator's effort.
+Python runs the experiment. `--model` selects the coordinator on both attempts. Each receives the same English brief and two source records. With the checked-in OpenAI settings, the skill recommendation assigns both researchers to Terra. Removing the recommendation selects the configured lightweight researchers (Luna) regardless of coordinator. The reviewer is assigned Terra in both attempts. The report records the models the client actually exposes. `--effort low` requests low reasoning effort for the coordinator and, in this scenario, its children. Add `--child-effort low` to hold the children's effort constant when varying the coordinator's effort.
 
 Repeat `--model` or `--effort` to compare more settings. Each additional routing model/effort combination adds two attempts, and delegated work consumes usage. For one live attempt that checks a single participant's reading of the records, replace `routing` with `extraction`. The [evaluation guide](documentation/research-topic-evals.md#compare-recommendations) covers the other scenarios, providers and pricing.
 
@@ -69,7 +69,9 @@ Each live batch writes a new directory under `tests/evals/research-topic/results
 
 **Four of ten attempts passed on the English task.** Five omitted the required finding that the Swedish edition is a translation. The remaining attempt was unverified because the trace could not confirm that the reviewer received the draft citations. Sol 6.2 with the recommendation delivered the cheapest verified report at **$0.11566760**. Luna without the recommendation cost **$0.01805254** and missed the translation finding. The whole series used an estimated **$2.46662856** at the recorded API rates. [Five-model comparison in Markdown](tests/evals/research-topic/results/2026-11-29T160054Z-870376-93252bbj/summary.md) · [Findings, methodology and earlier multilingual runs](documentation/research-model-comparison.md)
 
-### Repeat the five-model comparison
+### Run the five-model comparison
+
+The November 2026 snapshots used researchers that inherited the coordinator model when the recommendation was absent. To reproduce that baseline and the original skill, use the historical checkout identified in the [comparison](documentation/research-model-comparison.md). New runs use the current skill and configuration.
 
 ```bash
 uv run tests/evals/research-topic/matrix.py --live --preset openai-routing
@@ -127,6 +129,8 @@ Use [research-topic](skills/research-topic/SKILL.md) to compare alternatives or 
 The [review conditions](rules/review-scope.md) apply, including explicit requests for an independent source check. The report accounts for every question, identifies evidence gaps and labels any blocked required work as partial.
 
 ### Choosing a model for a skill
+
+By default, `research-topic` keeps your session as coordinator, uses `lightweight` for bounded evidence collection and uses the shared reviewer tier when review is needed. This is a cost preference. Whether it saves money depends on the work, model rates and corrections. Change `skills.research-topic.roles.researcher` in [models.json](config/models.json) to `standard` for a different tier or `worker` to follow the shared worker default. Other skills keep their own settings. The saved OpenAI recommendation is limited to the supplied Finnish and Swedish materials and only applies under the [selection rules](config/agent-tiers.md).
 
 Skill authors should measure the cost of completing the task to its acceptance criteria. Test automatic selection, research, and review separately when the roles differ. Compare candidate models on the same materials, check which model actually ran, and include delegated work and retries. Publish the measured scope and limits with the recommendation so users can decide whether it fits their tasks.
 
