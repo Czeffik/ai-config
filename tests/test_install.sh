@@ -30,6 +30,19 @@ expect_failure() {
 assert_link() { [ -L "$1" ] && [ "$(readlink "$1")" = "$2" ]; }
 assert_absent() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
 
+# Rule links use unique, plain English headings.
+has_rule_heading() {
+    awk -v fragment="$2" '
+        /^#+ / {
+            sub(/^#+ +/, "")
+            gsub(/[^a-zA-Z0-9 -]/, "")
+            gsub(/ /, "-")
+            if (tolower($0) == fragment) found = 1
+        }
+        END { exit !found }
+    ' "$1"
+}
+
 # Extract every simple Markdown link, including multiple links on the same line.
 # These repository links use plain paths, without titles or nested parentheses.
 check_references() {
@@ -41,6 +54,9 @@ check_references() {
         [ -n "$path" ] || path=${file##*/}
         if [ ! -f "$directory/$path" ]; then
             echo "Missing reference in $file: $reference" >&2; status=1
+        elif [[ "$directory/$path" == */rules/*.md && "$reference" == *#* ]] &&
+             ! has_rule_heading "$directory/$path" "${reference#*#}"; then
+            echo "Missing rule heading in $file: $reference" >&2; status=1
         fi
     done < <(awk '{ line=$0; while (match(line, /\]\([^)]*\)/)) { print substr(line, RSTART+2, RLENGTH-3); line=substr(line, RSTART+RLENGTH) } }' "$file")
     return "$status"
@@ -64,7 +80,11 @@ assert_link "$codex_dir/AGENTS.md" "$fixture/rules/collaboration.md"
 assert_link "$user_dir/.claude/CLAUDE.md" "$fixture/rules/collaboration.md"
 assert_link "$user_dir/.ai/config/agent-tiers.md" "$fixture/config/agent-tiers.md"
 assert_link "$user_dir/.ai/config/models.json" "$fixture/config/models.json"
-for rule in "$fixture"/rules/*.md; do assert_link "$user_dir/.ai/rules/${rule##*/}" "$rule"; done
+for rule in "$fixture"/rules/*.md; do
+    assert_link "$user_dir/.ai/rules/${rule##*/}" "$rule"
+    check_references "$rule"
+done
+check_references "$fixture/config/agent-tiers.md"
 for skill in "$fixture"/skills/*/SKILL.md; do
     directory=${skill%/SKILL.md}; name=${directory##*/}
     for client in .agents .claude; do
@@ -486,5 +506,10 @@ if check_references "$reference_dir/check.md" 2>"$output"; then exit 1; fi
 printf '[rules](../../rules/testing.md#architecture-tests) and [internal](references/task-plan.md)\n' >"$reference_dir/check.md"
 # When/Then: both referenced files resolve successfully.
 check_references "$reference_dir/check.md"
+# Given: the rule exists but a section moved.
+printf '[rules](../../rules/testing.md#missing-section)\n' >"$reference_dir/check.md"
+# When/Then: the diagnostic identifies the broken heading link.
+if check_references "$reference_dir/check.md" 2>"$output"; then exit 1; fi
+grep -Fq 'testing.md#missing-section' "$output"
 
 echo 'All lifecycle and reference checks passed.'
