@@ -47,16 +47,4 @@ Expose only responsibilities present. Follow project naming. A single script can
 
 ## Architecture diagrams
 
-Use Markdown with Mermaid. My default for complete system designs is all four C4 levels and three supporting views. Update only affected views for local changes. [C4 permits selection](https://c4model.com/diagrams). An application is usually a C4 container with components. A C4 container need not be a Docker container.
-
-| View | Show |
-| --- | --- |
-| [System context](https://c4model.com/diagrams/system-context) | Purpose, users, external systems |
-| [Container](https://c4model.com/diagrams/container) | Applications, stores, responsibilities, communication |
-| [Component](https://c4model.com/diagrams/component) | Internal responsibilities, ports, adapters, dependency direction |
-| [Code](https://c4model.com/diagrams/code) | Component types, interfaces and relationships |
-| [System landscape](https://c4model.com/diagrams/system-landscape) | Wider systems and actors |
-| [Dynamic](https://c4model.com/diagrams/dynamic) | Runtime command and event flows, order, failure paths |
-| [Deployment](https://c4model.com/diagrams/deployment) | Instances mapped to infrastructure in a named environment |
-
-Follow [diagram documentation](documentation.md#architecture-documentation).
+For complete system designs or changes affecting a view, follow [C4 views and diagram checks](architecture-diagrams.md).

@@ -45,8 +45,4 @@ Assess documentation impact on every change. Apply these standards within scope,
 
 ## Architecture documentation
 
-- Use Markdown and Mermaid in the project repository. Follow [architecture rules](architecture.md) for views and decisions.
-- Identify each view and scope. Name the environment in deployment views. Align names and boundaries, distinguish external systems and label relationship meaning and direction.
-- Preserve C4 abstraction levels using suitable Mermaid forms such as flowcharts, class or sequence diagrams. Limit code views to relevant types and relationships. Add legends where needed.
-- Explain consequential choices and tradeoffs beside diagrams. Distinguish proposals from agreements. Link requirements and existing decision rationale.
-- Update affected diagrams and explanations with agreed design changes. Check new or edited diagrams in the target renderer and disclose unavailable checks.
+For system designs and diagram changes, follow [architecture diagrams](architecture-diagrams.md) for view selection, presentation and rendering checks.

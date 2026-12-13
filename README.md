@@ -13,6 +13,7 @@ ai-config/
 │   ├── requirements.md        # Business intent, evidence, and acceptance
 │   ├── architecture.md        # Shared principles, applications, components and scripts
 │   ├── system-architecture.md # Service boundaries, delivery guarantees and cloud choices
+│   ├── architecture-diagrams.md # C4 views and Mermaid rendering checks
 │   ├── clean-code.md          # Implementation clarity, state, and abstractions
 │   ├── engineering.md         # Technical mechanisms and delivery practices
 │   ├── testing.md             # Test boundaries and verification standards

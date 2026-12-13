@@ -73,7 +73,7 @@ Read [architecture](../../rules/architecture.md) at the agreed depth. Include [s
 - Relevant availability, latency, consistency, transaction, duplicate-handling, retry, recovery, and data-loss requirements. Make success and failure meanings explicit before selecting mechanisms.
 - Required technologies, deployment constraints, integrations, resource lifetimes, and operational visibility. Verify current technical facts when they determine a choice. Maintain the interface and infrastructure rationale required by the documentation rules, including actual consumers, access-control reasons, and accepted tradeoffs.
 
-For a consequential choice, explain viable options, the recommendation, and its costs. Record the agreed decision with its source requirements. Use diagrams at the planned abstraction level under the architecture rules. An initiative-level plan is not a completed low-level design; identify views or details that need service-level refinement without deferring decisions that constrain current work.
+For a consequential choice, explain viable options, the recommendation, and its costs. Record the agreed decision with its source requirements. Use [architecture diagrams](../../rules/architecture-diagrams.md) at the planned abstraction level. An initiative-level plan is not a completed low-level design; identify views or details that need service-level refinement without deferring decisions that constrain current work.
 
 **Output:** the architecture and technical decisions needed for the requested task depth, shared contracts, and explicit limits of any deferred design.
 
