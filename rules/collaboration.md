@@ -21,4 +21,5 @@ Follow global `AGENTS.md` or `CLAUDE.md` symlinks to `rules/collaboration.md`. R
 - Design or technical mechanisms → [Architecture](architecture.md) for responsibilities and dependencies, [Engineering](engineering.md) for integrations, resources and operations
 - Service contracts, data ownership, consistency, delivery guarantees, recovery or cloud choices → [System architecture](system-architecture.md)
 - Maintained documents → [Documentation](documentation.md)
+- Git repository changes → [Make atomic commits](commits.md)
 - Before implementing decisions or handing off work, and for requested reviews → check [review scope](review-scope.md). Follow [Review](review.md) when independent review applies.
