@@ -16,7 +16,8 @@ ai-config/
 │   ├── architecture-diagrams.md # C4 views and Mermaid rendering checks
 │   ├── clean-code.md          # Implementation clarity, state, and abstractions
 │   ├── engineering.md         # Technical mechanisms and delivery practices
-│   ├── testing.md             # Test boundaries and verification standards
+│   ├── testing.md             # Coverage, scenarios, architecture, domain and complete flows
+│   ├── testing-adapters.md    # Entry points and external integrations
 │   ├── review.md              # Independent assessment and corrections
 │   └── documentation.md       # Maintained purpose, design context, and operations
 ├── skills/

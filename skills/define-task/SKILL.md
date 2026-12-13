@@ -81,7 +81,7 @@ For a consequential choice, explain viable options, the recommendation, and its 
 
 ## 4. Define tasks in business-first order
 
-Read [testing](../../rules/testing.md) and the [task-plan format](references/task-plan.md).
+Read [testing](../../rules/testing.md) and its linked rules for the affected boundaries. Use the [task-plan format](references/task-plan.md).
 
 For each agreed stage, define these dependencies:
 
