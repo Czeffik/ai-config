@@ -236,7 +236,7 @@ Run checks from the checkout with built-in Bash:
 /bin/bash tests/test_install.sh
 ```
 
-The checks use temporary homes and fixture checkouts. They cover lifecycle selections, ownership and conflict protection, stale-link cleanup, failures, and relative references. When changing the package contents, run the suite from a fresh checkout of the commit to verify that Git includes the advertised files.
+The checks use temporary homes and fixture checkouts. They cover lifecycle selections, ownership and conflict protection, stale-link cleanup, failures and relative references. They also check for `Finish when` and a blocked outcome in each implemented skill's final section. Review the substance of these criteria against the intended task. When changing the package contents, run the suite from a fresh checkout of the commit to verify that Git includes the advertised files.
 
 For another local machine, copy or clone the complete repository and preview installation there. Remote/cloud sessions need their own supported delivery of the package; a local macOS installation does not configure them.
 

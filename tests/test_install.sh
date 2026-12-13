@@ -30,6 +30,22 @@ expect_failure() {
 assert_link() { [ -L "$1" ] && [ "$(readlink "$1")" = "$2" ]; }
 assert_absent() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
 
+check_skill_completion() {
+    # Check the final section of each published procedure, skipping empty placeholders.
+    awk '
+        /[^[:space:]]/ { implemented = 1 }
+        /^## / { completion = blocked = 0 }
+        /^Finish when [[:alnum:]]/ { completion = 1 }
+        /[Ii]f .*blocked[, ]/ { blocked = 1 }
+        END {
+            if (implemented && !(completion && blocked)) {
+                print "Missing completion or blocked outcome in " FILENAME
+                exit 1
+            }
+        }
+    ' "$1"
+}
+
 # Rule links use unique, plain English headings.
 has_rule_heading() {
     awk -v fragment="$2" '
@@ -87,6 +103,7 @@ done
 check_references "$fixture/config/agent-tiers.md"
 for skill in "$fixture"/skills/*/SKILL.md; do
     directory=${skill%/SKILL.md}; name=${directory##*/}
+    check_skill_completion "$skill"
     for client in .agents .claude; do
         link=$user_dir/$client/skills/$name
         if grep -q '[^[:space:]]' "$skill"; then
