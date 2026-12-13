@@ -49,7 +49,7 @@ Across projects, a reader should be able to find what starts an operation, what 
 
 ## Run evaluations
 
-Compare the same prompts with plain Codex, with shared rules, and with the rules plus one skill. Two additional scenarios measure the rules alone. [Grading and trend guide](documentation/evaluations.md)
+Open the **[latest evaluation report](tests/evals/latest.md)** to compare the same prompts with plain Codex, with shared rules, and with the rules plus one skill. Two additional scenarios measure the rules alone. [Grading and trend guide](documentation/evaluations.md)
 
 Run these offline commands from the repository root with [uv](https://docs.astral.sh/uv/getting-started/installation/). The first use may download Python 3.12. The tests use standard-library code and local participant stubs.
 
