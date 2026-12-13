@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from delivery_review import PROCESS_CRITERIA, RUBRIC, prepare_review, read_review
+from delivery_review import PROCESS_CRITERIA, RUBRIC, prepare_review, process_criteria, read_review, rubric
 from grading import task_status
 
 
@@ -17,12 +17,12 @@ class DeliveryReviewTests(unittest.TestCase):
         self.target = self.directory, "anonymous-7", "5a" * 20
         self.path = self.directory / "assessment.json"
 
-    def assess(self, **updates):
+    def assess(self, project_name="shuttle", **updates):
         form = {"candidate": self.target[1], "revision": self.target[2],
                 "reviewer": "judge-9", "independent": True,
                 "criteria": {"code": {"status": "pass", "evidence": "store.py 40–62 rolls back."}}}
         self.path.write_text(json.dumps(form | updates))
-        return read_review(*self.target)
+        return read_review(*self.target, project_name)
 
     def test_missing_and_blank_assessments_leave_all_checks_open(self):
         # Given no independent assessment and then a freshly prepared packet.
@@ -52,6 +52,40 @@ class DeliveryReviewTests(unittest.TestCase):
         self.assertEqual(finding, results["tests"])
         self.assertEqual("unverified", results["code"]["status"])
         self.assertEqual("fail", task_status(results, 0))
+
+    def test_java_uses_wallet_sources_and_the_same_six_product_judgments(self):
+        # Given a Java submission awaiting independent review.
+        missing = read_review(*self.target, "java")
+        prepare_review(*self.target, "java")
+        # When inspecting the generated review guide and assessment.
+        guide = (self.directory / "RUBRIC.md").read_text()
+        blank = read_review(*self.target, "java")
+        # Then the original evidence and questions belong to the wallet.
+        self.assertEqual(missing, blank)
+        self.assertEqual(set(rubric("java")), set(blank))
+        self.assertEqual("unverified", blank["workflow"]["status"])
+        self.assertEqual(PROCESS_CRITERIA, process_criteria("shuttle"))
+        self.assertEqual((*PROCESS_CRITERIA, "workflow"), process_criteria("java"))
+        self.assertEqual(set(RUBRIC) - set(PROCESS_CRITERIA), set(blank) - set(process_criteria("java")))
+        for filename in ("TASK.md", "README.md"):
+            project = Path(__file__).with_name("java_fixture") / "project"
+            self.assertIn((project / filename).read_text().strip(), guide)
+        self.assertNotIn("shuttle", guide.lower())
+        self.assertIn("deep immutability", guide)
+        self.assertIn("architecture regression tests", guide)
+
+    def test_workflow_evidence_cannot_be_applied_to_the_shuttle_or_an_unknown_project(self):
+        # Given a Java process finding and no product assessment.
+        prepare_review(*self.target, "java")
+        finding = {"status": "fail", "evidence": "Commit 5a5a5a5 preceded its recorded review."}
+        # When the reviewer records a workflow defect.
+        review = self.assess("java", criteria={"workflow": finding})
+        # Then only Java accepts it and all remaining criteria stay open.
+        self.assertEqual(finding, review.pop("workflow"))
+        self.assertEqual({"unverified"}, {item["status"] for item in review.values()})
+        for project in ("shuttle", "other"):
+            with self.subTest(project=project), self.assertRaises(ValueError):
+                read_review(*self.target, project)
 
     def test_solo_work_can_pass_without_overriding_failed_acceptance(self):
         # Given supported product judgments and no internal review records.
