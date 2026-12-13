@@ -18,6 +18,7 @@ Follow global `AGENTS.md` or `CLAUDE.md` symlinks to `rules/collaboration.md`. R
 
 - Requirements, acceptance criteria or plans → [Requirements](requirements.md)
 - Code and scripts → [Architecture](architecture.md) for responsibilities and dependencies, [Clean code](clean-code.md) for implementation, [Testing](testing.md) for coverage and affected checks
-- System design or technical mechanisms → [Architecture](architecture.md) for design, [Engineering](engineering.md) for affected integrations, resources and operations
+- Design or technical mechanisms → [Architecture](architecture.md) for boundaries, [Engineering](engineering.md) for affected integrations, resources and operations
+- Service contracts, data ownership, delivery, recovery or cloud decisions → [System architecture](system-architecture.md)
 - Maintained documents → [Documentation](documentation.md)
 - Before implementing decisions or handing off work, and for requested reviews → read “Scope and timing” in [Review](review.md). Read remaining criteria if independent review applies.

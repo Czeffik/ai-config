@@ -14,7 +14,7 @@ Apply to affected mechanisms within [architectural boundaries](architecture.md).
 - Configure a shared UTC clock in infrastructure. Pass time explicitly or through a domain clock contract. Keep timezone rules in the business contract and hidden wall-clock reads out of business logic.
 - Interfaces control admission and trigger concurrency. Infrastructure owns timeouts, retries, circuit breakers, bulkheads, outbound rate limits and recovery. Use only what the flow needs.
 - Base retries and recovery on agreed conditions for safe repetition. Define limits and failure behavior. Preserve command and outcome semantics.
-- Where required, infrastructure persists and dispatches the outbox. Internal libraries may implement it. Make transaction boundaries and delivery guarantees explicit and failures observable.
+- Infrastructure persists and dispatches the [transactional outbox](system-architecture.md) when required. Internal libraries may implement it. Make transaction boundaries and delivery guarantees explicit and failures observable.
 
 ## Logging and observability
 

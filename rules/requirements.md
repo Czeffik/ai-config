@@ -18,6 +18,7 @@ When defining or changing requirements, acceptance criteria or plans, enforce ev
 
 - For substantial tasks, keep the current agreement in project documentation. Make it usable without chat history. Follow project conventions, preferably in a dedicated folder. Record outcome, scope, behavior, constraints, acceptance criteria, sources, accepted risks and deferred scope.
 - Update the agreement with approved changes. Keep recorded questions and unapproved proposals in a separate file. Recording a proposal grants no approval.
+- Project approval applies locally. To change a shared standard, submit a separate unapproved proposal covering the problem, applicability, cross-project effects and gaps in current rules. Obtain explicit approval.
 
 ## Readiness for implementation
 

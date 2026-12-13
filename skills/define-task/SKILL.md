@@ -61,7 +61,7 @@ Use this table to find relevant gaps, not as a mandatory questionnaire. Walk thr
 
 ## 3. Agree on architecture and technical decisions
 
-Read [architecture](../../rules/architecture.md) and the relevant [engineering](../../rules/engineering.md) guidance. Consult [clean code](../../rules/clean-code.md) when defining internal responsibilities or state contracts.
+Read [architecture](../../rules/architecture.md) at the agreed depth. Include [system architecture](../../rules/system-architecture.md) for service boundaries, data ownership, delivery, recovery or cloud decisions and [engineering](../../rules/engineering.md) for affected mechanisms. Consult [clean code](../../rules/clean-code.md) when defining internal responsibilities or state contracts.
 
 **Inspect:** existing architecture and integrations, deployment constraints, operational evidence, and the approved behavior. Respect explicit technology choices and project requirements.
 

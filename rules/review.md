@@ -20,7 +20,7 @@ Otherwise, demonstrable self-checks suffice for low-risk, reversible local chang
 Default to one independent reviewer across applicable criteria. Add specialists only on explicit user request or explicit configuration in the selected procedure. Assign distinct responsibilities.
 
 - [Requirements](requirements.md) — Trace behavior and acceptance to authoritative sources.
-- [Architecture](architecture.md) — Trace trigger, decisions and external effects. Verify dependencies and evidence for boundaries.
+- [Architecture](architecture.md) — Trace trigger, decisions and external effects. Verify dependencies and evidence for boundaries. Check [system guarantees](system-architecture.md) when affected.
 - [Clean code](clean-code.md) — Inspect clarity, responsibilities, state and abstractions.
 - [Testing](testing.md) — Check scenarios and failures exercised through affected boundaries.
 - [Engineering](engineering.md) — Check integration resources, failures and operational data.

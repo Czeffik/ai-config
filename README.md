@@ -2,7 +2,7 @@
 
 Shared collaboration obligations, scoped standards, default preferences, and task procedures for Claude Code and Codex. The aim is predictable collaboration and architecture across projects, with enough context to understand why a capability exists and why its interfaces and infrastructure were chosen.
 
-The eight rule files are maintained. The implemented skills are `define-task` and `research-topic`. The installer skips the 15 empty skill placeholders. Previous drafts in [`archive/2026-10-22-drafts/`](archive/2026-10-22-drafts/) are historical reference, not current guidance.
+The implemented skills are `define-task` and `research-topic`. The installer skips the 15 empty skill placeholders. Previous drafts in [`archive/2026-10-22-drafts/`](archive/2026-10-22-drafts/) are historical reference, not current guidance.
 
 ## Structure
 
@@ -11,7 +11,8 @@ ai-config/
 ├── rules/
 │   ├── collaboration.md       # Always-loaded contract, work modes, reading map
 │   ├── requirements.md        # Business intent, evidence, and acceptance
-│   ├── architecture.md        # Structure, responsibilities, contracts, dependencies
+│   ├── architecture.md        # Shared principles, applications, components and scripts
+│   ├── system-architecture.md # Service boundaries, delivery guarantees and cloud choices
 │   ├── clean-code.md          # Implementation clarity, state, and abstractions
 │   ├── engineering.md         # Technical mechanisms and delivery practices
 │   ├── testing.md             # Test boundaries and verification standards
@@ -211,7 +212,7 @@ The [documentation rules](rules/documentation.md) prioritize the problem each ca
 
 ## Maintain and check
 
-Edit the shared contract for collaboration policy, a detailed rule for its domain standards, and a skill for its trigger or procedure. Agree on new modes and changes to the default before updating the contract. To promote a project pattern to a shared standard, follow the [architecture rules](rules/architecture.md#system-architecture).
+Edit the shared contract for collaboration policy, a detailed rule for its domain standards, and a skill for its trigger or procedure. Agree on new modes and changes to the default before updating the contract. To promote a project pattern to a shared standard, follow the [shared requirements](rules/requirements.md#shared-requirements).
 
 Run checks from the checkout with built-in Bash:
 

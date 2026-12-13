@@ -7,21 +7,11 @@ Apply to applications, automations, scripts and utilities. Keep project decision
 - Prefer the simplest structure with clear responsibilities that meets agreed behavior, security and guarantees. Use domain patterns when helpful.
 - Explain boundary and communication tradeoffs against actual constraints. Avoid invented scale or availability targets.
 - Scope investigation and changes to the task. Respect project agreements. Raise material conflicts with these preferences before changing direction.
+- Prefer Node.js with TypeScript for automation, scripts and CI/CD.
 
 ## System architecture
 
-- Prefer Kubernetes microservices in Java or Kotlin on the JVM. Prefer Node.js with TypeScript for automation, scripts and CI/CD.
-- Define service responsibilities, contracts and data ownership. Give each service its own database only if needed. Never use another service's database as an integration contract.
-- Design for asynchronous events. Consumers react independently to command outcomes. Keep domain contracts transport-independent, including for REST responses.
-- Before implementation agree on relevant consistency, transactions, availability, ordering, idempotency, duplicates, timeouts, retries, partial failures, recovery and when to report success or acknowledge messages. Select patterns accordingly and record decisions locally.
-- Project approval applies locally. To change a shared standard, submit a separate unapproved [proposal](requirements.md#shared-requirements) covering the problem, applicability, cross-project effects and gaps in current rules. Obtain explicit approval.
-- Use a transactional outbox when state changes and eventual event publication require durable coordination. Infrastructure owns it. Hide schema and broker from the domain. Agree on guarantees and verify recovery and duplicate handling.
-
-## AWS
-
-- Default to AWS subject to project requirements. Kubernetes remains preferred. AWS does not require serverless execution.
-- Use [AWS Well-Architected](https://docs.aws.amazon.com/wellarchitected/latest/framework/welcome.html) for relevant operational, security, reliability, performance, cost and sustainability tradeoffs. Scope assessment to the task.
-- Justify services against workload and deployment constraints. Check current capabilities, limits and pricing when they affect a decision. Examples impose no dependencies.
+Read [system architecture](system-architecture.md) for service boundaries, data ownership, cloud choices or changes to delivery or recovery guarantees, even within one service.
 
 ## Application and component architecture
 
@@ -69,4 +59,4 @@ Use Markdown with Mermaid. My default for complete system designs is all four C4
 | [Dynamic](https://c4model.com/diagrams/dynamic) | Runtime command and event flows, order, failure paths |
 | [Deployment](https://c4model.com/diagrams/deployment) | Instances mapped to infrastructure in a named environment |
 
-Follow [diagram documentation](documentation.md#architecture-documentation). Keep system and application rules together until size and independent use justify splitting.
+Follow [diagram documentation](documentation.md#architecture-documentation).
