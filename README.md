@@ -39,8 +39,8 @@ ai-config/
 ├── config/agent-tiers.md       # How clients resolve those assignments
 ├── documentation/            # Requirements and historical decisions
 ├── install.sh                 # Shared shell implementation and install entry point
-├── update.sh                  # Reconcile selected links with the checkout
-├── remove.sh                  # Remove selected links owned by this checkout
+├── update.sh                  # Reconcile links and agent copies with the checkout
+├── remove.sh                  # Remove selected entries owned by this checkout
 ├── tests/test_install.sh      # Shell installer regression tests
 ├── tests/evals/               # Evaluation tools and fixtures
 ├── AGENTS.md                  # Instructions for maintaining this repository
@@ -135,9 +135,9 @@ Keep the checkout's rules, config, and skills together. The installer points bot
 
 ## Install, update, or remove on macOS
 
-Use the built-in `/bin/bash` and macOS utilities. No Python, Node.js, Homebrew package, or other third-party dependency is needed. The shell interface serves a person managing a local checkout; filesystem symlinks keep one source of truth without a package manager, daemon, or provider integration. This extends the existing shell installer locally; it does not migrate its source architecture.
+Use the built-in `/bin/bash` and macOS utilities. No Python, Node.js, Homebrew package, or other third-party dependency is needed.
 
-The default `all` selection manages the shared package. Preview the optional [Codex agents and CLI profiles](documentation/codex.md) separately with `bash install.sh codex`. The same selector works with update and removal. Skill policies travel with the shared skill directories.
+The default `all` selection manages the shared package. Preview the optional [Codex agents and CLI profiles](documentation/codex.md) separately with `bash install.sh codex`. For an existing Codex installation, preview `bash update.sh codex` and use `bash update.sh codex --apply` to migrate agent links to managed regular files or refresh unchanged copies. Profiles stay linked. Skill policies travel with the shared skill directories.
 
 From this checkout, all three scripts accept the same selection:
 
@@ -174,11 +174,13 @@ Omitting the selection means `all`. `skill NAME` selects both clients' links for
 
 `--home PATH` selects a different user directory. `CODEX_HOME` selects Codex's instruction directory; `--codex-home PATH` overrides it. Codex's user skill directory stays under the selected home at `.agents/skills`. These options also allow isolated testing. Use the same home, Codex directory, and checkout path for later updates or removal.
 
+For the shared package, the following rules apply.
+
 - **Install** creates missing selected links, accepting already installed links and preserving conflicting paths.
 - **Update** reconciles the selection with the current checkout: creates newly available links and removes its own stale links when the corresponding rule or skill was deleted, or a skill became empty. It does not pull Git changes. It can clean a deleted item by name, without needing that source file to remain in the repository.
 - **Remove** removes only selected symlinks whose target identifies this checkout. Regular files, foreign links, source files, and unrelated user configuration are preserved. Empty directories may remain.
 
-Ownership is determined from the symlink target, including dangling links; there is no installation database. If the checkout moves, links to the old location are not automatically claimed. Conflicts are checked before mutations, and failed operations attempt to roll back this run's changes, reporting cleanup failures. A non-empty Codex `AGENTS.override.md` blocks installation of the global contract because it would hide it.
+Link ownership follows the exact symlink target, including dangling links. [Codex agent copies](documentation/codex.md#install-or-remove-the-optional-package) use the recorded source path and content checksum. After a checkout moves, the scripts leave entries from the old location alone. Conflicts are checked before mutations, and failed operations attempt to roll back this run's changes, reporting cleanup failures. A non-empty Codex `AGENTS.override.md` blocks installation of the global contract because it would hide it.
 
 Links expose source edits as soon as the files change. Review checkout updates deliberately; start new sessions to reload global instructions. Editing this repository does not run any lifecycle script or activate global configuration. The scripts leave credentials, plugins and the user’s main configuration untouched. Selecting a Codex profile sets defaults for that session.
 

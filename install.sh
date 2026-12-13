@@ -1,5 +1,5 @@
 #!/bin/bash
-# Manage links to this checkout; preview by default and never replace user files.
+# Manage shared links and Codex role copies. Preview by default.
 set -e
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then operation=install; fi
@@ -8,13 +8,26 @@ case "${operation:-}" in install|update|remove) ;; *) echo 'Invalid lifecycle op
 usage() {
     echo "Usage: bash $operation.sh [all | skill NAME | rule NAME | codex] [--apply] [--home PATH] [--codex-home PATH]"
     echo 'all selects the shared package. Select codex separately for its agents and profiles.'
-    echo 'Preview by default. Add --apply to change links. Empty directories are preserved.'
+    echo 'Preview by default. Add --apply to make changes. Empty directories are preserved.'
 }
 fail() { echo "ERROR: $*" >&2; exit 1; }
 valid_name() { case "$1" in ''|-*|*[!a-z0-9-]*) return 1 ;; esac; }
 active_file() { [ -f "$1" ] && grep -q '[^[:space:]]' "$1"; }
 owned_link() { [ -L "$2" ] && [ "$(readlink "$2")" = "$1" ]; }
 exists() { [ -e "$1" ] || [ -L "$1" ]; }
+regular_file() { [ -f "$1" ] && [ ! -L "$1" ]; }
+file_digest() {
+    local result
+    result=$(shasum -a 256 < "$1") || return 1
+    printf '%s\n' "${result%% *}"
+}
+agent_receipt() { printf '%s\n%s\n' "$1" "$2"; }
+owned_agent() {
+    local digest
+    regular_file "$2" && regular_file "$2.ai-config" || return 1
+    digest=$(file_digest "$2") || return 1
+    agent_receipt "$1" "$digest" | cmp -s - "$2.ai-config"
+}
 
 apply=false
 selection=all
@@ -50,6 +63,7 @@ library=$user_dir/.ai
 
 # Keep the selected package out of linked library or agent directories.
 if [ "$selection" = codex ]; then
+    case "$repo" in *$'\n'*) fail 'A Codex agent source path cannot contain a newline.' ;; esac
     directories=("$codex_dir/agents")
 else
     directories=("$library" "$library/rules" "$library/config")
@@ -61,10 +75,10 @@ for directory in "${directories[@]}"; do
     fi
 done
 
-sources=(); destinations=(); wanted=(); actions=()
+sources=(); destinations=(); wanted=(); actions=(); kinds=()
 seen_rules=; seen_skills=
-add_link() {
-    sources+=("$1"); destinations+=("$2"); wanted+=("$3")
+add_entry() {
+    sources+=("$1"); destinations+=("$2"); wanted+=("$3"); kinds+=("${4:-link}")
 }
 add_rule() {
     local name=$1 source available=false
@@ -72,10 +86,10 @@ add_rule() {
     seen_rules="$seen_rules $name"
     source=$repo/rules/$name.md
     if active_file "$source"; then available=true; else echo "SKIP: Missing or empty rule: $name"; fi
-    add_link "$source" "$library/rules/$name.md" "$available"
+    add_entry "$source" "$library/rules/$name.md" "$available"
     if [ "$name" = collaboration ]; then
-        add_link "$source" "$codex_dir/AGENTS.md" "$available"
-        add_link "$source" "$user_dir/.claude/CLAUDE.md" "$available"
+        add_entry "$source" "$codex_dir/AGENTS.md" "$available"
+        add_entry "$source" "$user_dir/.claude/CLAUDE.md" "$available"
     fi
 }
 add_skill() {
@@ -84,8 +98,8 @@ add_skill() {
     seen_skills="$seen_skills $name"
     source=$repo/skills/$name
     if active_file "$source/SKILL.md"; then available=true; else echo "SKIP: Missing or empty skill: $name"; fi
-    add_link "$source" "$user_dir/.agents/skills/$name" "$available"
-    add_link "$source" "$user_dir/.claude/skills/$name" "$available"
+    add_entry "$source" "$user_dir/.agents/skills/$name" "$available"
+    add_entry "$source" "$user_dir/.claude/skills/$name" "$available"
 }
 add_codex_files() {
     local folder=$repo/clients/codex/$1 target=$2 suffix=$3 path filename source
@@ -95,15 +109,16 @@ add_codex_files() {
         if [ "$operation" != remove ] && ! active_file "$path"; then
             fail "Missing or empty Codex configuration: $path"
         fi
-        add_link "$path" "$target/$filename" true
+        add_entry "$path" "$target/$filename" true "$1"
     done
-    # Include stale links after removing or renaming a file in this checkout.
+    # Include old roles and profiles when their source disappears.
     for path in "$target"/*"$suffix"; do
         filename=${path##*/}
         valid_name "${filename%"$suffix"}" || continue
         source=$folder/$filename
-        if ! exists "$source" && owned_link "$source" "$path"; then
-            add_link "$source" "$path" false
+        if exists "$source"; then continue; fi
+        if owned_link "$source" "$path" || { [ "$1" = agents ] && exists "$path.ai-config"; }; then
+            add_entry "$source" "$path" false "$1"
         fi
     done
 }
@@ -139,15 +154,47 @@ if [ "$selection" = all ] || { [ "$selection" = rule ] && [ "$selected_name" = r
     for name in agent-tiers.md models.json; do
         available=false
         active_file "$repo/config/$name" && available=true
-        add_link "$repo/config/$name" "$library/config/$name" "$available"
+        add_entry "$repo/config/$name" "$library/config/$name" "$available"
     done
 fi
 
-# Complete the preflight before creating directories or changing any link.
+plan_agent() {
+    local source=$1 destination=$2 available=$3 receipt=$2.ai-config
+    if [ "$operation" = remove ] || { [ "$operation" = update ] && ! "$available"; }; then
+        if owned_agent "$source" "$destination"; then
+            action=delete_agent; echo "REMOVE: $destination and $receipt"
+        elif owned_link "$source" "$destination" && ! exists "$receipt"; then
+            action=remove; echo "REMOVE: $destination -> $source"
+        elif exists "$destination" || exists "$receipt"; then
+            echo "KEEP: Modified or unmanaged agent: $destination"
+        fi
+    elif ! "$available"; then
+        return 0
+    elif ! exists "$destination" && ! exists "$receipt"; then
+        action=copy_agent; echo "COPY: $source -> $destination and $receipt"
+    elif owned_link "$source" "$destination" && ! exists "$receipt"; then
+        action=migrate_agent; echo "MIGRATE: $destination to a regular file with $receipt"
+    elif owned_agent "$source" "$destination"; then
+        if cmp -s "$source" "$destination"; then
+            echo "OK: $destination"
+        elif [ "$operation" = update ]; then
+            action=refresh_agent; echo "UPDATE: $destination and $receipt"
+        else
+            echo "KEEP: Run update.sh codex to refresh $destination"
+        fi
+    else
+        echo "CONFLICT: Modified or unmanaged agent or receipt: $destination, $receipt"
+        conflicts=true
+    fi
+}
+
+# Complete the preflight before creating directories or changing any files.
 conflicts=false
 for i in "${!sources[@]}"; do
     source=${sources[$i]}; destination=${destinations[$i]}; action=none
-    if [ "$operation" = remove ] || { [ "$operation" = update ] && ! "${wanted[$i]}"; }; then
+    if [ "${kinds[$i]}" = agents ]; then
+        plan_agent "$source" "$destination" "${wanted[$i]}"
+    elif [ "$operation" = remove ] || { [ "$operation" = update ] && ! "${wanted[$i]}"; }; then
         if owned_link "$source" "$destination"; then
             action=remove; echo "REMOVE: $destination -> $source"
         elif exists "$destination"; then
@@ -177,14 +224,82 @@ for i in "${!sources[@]}"; do
     fi
 done
 $conflicts && fail 'No changes made. Resolve the conflicts before applying.'
-if ! $apply; then echo 'Preview only. Run with --apply to change these links.'; exit 0; fi
+if ! $apply; then echo 'Preview only. Run with --apply to make these changes.'; exit 0; fi
+
+stage=
+new_digests=()
+prepare_agent_stage() {
+    [ ! -L "$codex_dir/agents" ] || return 1
+    if [ -z "$stage" ]; then
+        mkdir -p -- "$codex_dir/agents" || return 1
+        stage=$(mktemp -d "$codex_dir/agents/.ai-config.XXXXXXXX") || return 1
+    fi
+}
+
+apply_agent() {
+    local index=$1 source=$2 destination=$3 action=${actions[$1]}
+    local new=$stage/$1.new old=$stage/$1.old digest
+    if [ "$action" != delete_agent ]; then
+        cp "$source" "$new" && active_file "$new" || return 1
+        digest=$(file_digest "$new") || return 1
+        new_digests[$index]=$digest
+        agent_receipt "$source" "$digest" >"$new.ai-config" || return 1
+    fi
+    # Check ownership again before moving either original into the private directory.
+    case "$action" in
+        migrate_agent)
+            owned_link "$source" "$destination" && ! exists "$destination.ai-config" || return 1
+            mv "$destination" "$old" && owned_link "$source" "$old" || return 1 ;;
+        refresh_agent|delete_agent)
+            owned_agent "$source" "$destination" || return 1
+            mv "$destination" "$old" && mv "$destination.ai-config" "$old.ai-config" || return 1
+            owned_agent "$source" "$old" || return 1 ;;
+    esac
+    if [ "$action" != delete_agent ]; then
+        # Publish complete regular files without overwriting an occupied destination.
+        ! exists "$destination" && ! exists "$destination.ai-config" || return 1
+        ln -n -- "$new" "$destination" && ln -n -- "$new.ai-config" "$destination.ai-config" || return 1
+        owned_agent "$source" "$destination" || return 1
+    fi
+}
+
+restore_agent() {
+    local index=$1 source=$2 destination=$3 new=$stage/$1.new old=$stage/$1.old suffix
+    local digest=${new_digests[$1]}
+    # The current pair can be only half installed. Undo only files we published.
+    if regular_file "$destination" && [ "$destination" -ef "$new" ]; then
+        [ "$(file_digest "$destination")" = "$digest" ] || return 1
+        rm -- "$destination" || return 1
+    fi
+    if regular_file "$destination.ai-config" && [ "$destination.ai-config" -ef "$new.ai-config" ]; then
+        agent_receipt "$source" "$digest" | cmp -s - "$destination.ai-config" || return 1
+        rm -- "$destination.ai-config" || return 1
+    fi
+    for suffix in '' .ai-config; do
+        if exists "$old$suffix"; then
+            ! exists "$destination$suffix" && mv "$old$suffix" "$destination$suffix" || return 1
+        fi
+    done
+}
+
+clean_stage() {
+    if [ -n "$stage" ]; then
+        rm -rf -- "$stage" || fail "Could not clean up temporary files at $stage"
+    fi
+}
 
 changed=()
 rollback() {
-    local n index source destination
+    local n index source destination keep_stage=false
+    trap - INT TERM
     for ((n=${#changed[@]}-1; n>=0; n--)); do
         index=${changed[$n]}; source=${sources[$index]}; destination=${destinations[$index]}
-        if [ "${actions[$index]}" = create ]; then
+        if [[ ${actions[$index]} == *_agent ]]; then
+            if ! restore_agent "$index" "$source" "$destination"; then
+                keep_stage=true
+                echo "Could not restore $destination. Inspect $stage/$index.old and its receipt." >&2
+            fi
+        elif [ "${actions[$index]}" = create ]; then
             if owned_link "$source" "$destination"; then
                 rm -- "$destination" || echo "Could not roll back: $destination" >&2
             else
@@ -196,12 +311,20 @@ rollback() {
             echo "Could not restore occupied path: $destination" >&2
         fi
     done
-    echo 'Rollback attempted for changed links. Empty directories may remain.' >&2
+    if ! $keep_stage; then clean_stage; fi
+    echo 'Rollback attempted for changed entries. Empty directories may remain.' >&2
 }
 trap 'rollback; exit 1' INT TERM
 for i in "${!sources[@]}"; do
     source=${sources[$i]}; destination=${destinations[$i]}
     case "${actions[$i]}" in
+        *_agent)
+            prepare_agent_stage || { rollback; fail "Could not prepare agent directory: $codex_dir/agents"; }
+            changed+=("$i")
+            if ! apply_agent "$i" "$source" "$destination"; then
+                rollback; fail "Could not apply agent change: $destination"
+            fi
+            continue ;;
         create)
             if exists "$destination" || ! mkdir -p -- "$(dirname -- "$destination")" || ! ln -sn -- "$source" "$destination"; then
                 rollback; fail "Could not create link: $destination"
@@ -215,4 +338,5 @@ for i in "${!sources[@]}"; do
     changed+=("$i")
 done
 trap - INT TERM
+clean_stage
 echo "Completed $operation. Start new client sessions to verify discovery."

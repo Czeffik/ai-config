@@ -29,6 +29,18 @@ expect_failure() {
 }
 assert_link() { [ -L "$1" ] && [ "$(readlink "$1")" = "$2" ]; }
 assert_absent() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
+assert_agent() {
+    local installed=$codex_dir/agents/$1.toml source=$fixture/clients/codex/agents/$1.toml digest
+    [ -f "$installed" ] && [ ! -L "$installed" ] || return 1
+    [ -f "$installed.ai-config" ] && [ ! -L "$installed.ai-config" ] || return 1
+    cmp "$source" "$installed"
+    digest=$(shasum -a 256 <"$source")
+    printf '%s\n%s\n' "$source" "${digest%% *}" | cmp - "$installed.ai-config"
+}
+assert_no_agent() {
+    assert_absent "$codex_dir/agents/$1.toml"
+    assert_absent "$codex_dir/agents/$1.toml.ai-config"
+}
 
 check_skill_completion() {
     # Check the final section of each published procedure, skipping empty placeholders.
@@ -149,9 +161,9 @@ assert_absent "$codex_dir"
 run_command install codex --apply
 run_command install codex --apply
 # Then: the second operation is idempotent and only the selected files exist.
-if grep -Eq 'LINK:|REMOVE:|CONFLICT:' "$output"; then exit 1; fi
+if grep -Eq 'LINK:|COPY:|MIGRATE:|UPDATE:|REMOVE:|CONFLICT:' "$output"; then exit 1; fi
 for role in reviewer researcher implementer planner eval-runner; do
-    assert_link "$codex_dir/agents/$role.toml" "$package/agents/$role.toml"
+    assert_agent "$role"
 done
 for profile in development review research; do
     assert_link "$codex_dir/$profile.config.toml" "$package/profiles/$profile.config.toml"
@@ -160,40 +172,139 @@ assert_absent "$codex_dir/config.toml"
 assert_absent "$codex_dir/AGENTS.md"
 assert_absent "$user_dir"
 # And: each worker can reach its instructions without a shared skill installation.
-for role in implementer planner; do
-    agent_source=$(readlink "$codex_dir/agents/$role.toml")
+for role in implementer planner researcher reviewer; do
+    agent=$codex_dir/agents/$role.toml
+    grep -Fq '.toml.ai-config' "$agent"
+    IFS= read -r agent_source <"$agent.ai-config"
     case "$role" in
         implementer) skill_reference=../../../skills/implement-change/references/implement-one-assignment.md ;;
         planner) skill_reference=../../../skills/define-task/references/plan-one-service.md ;;
+        researcher) skill_reference=../../../skills/research-topic/SKILL.md ;;
+        reviewer) skill_reference=../../../rules/review.md ;;
     esac
-    grep -Fq "$skill_reference" "$agent_source"
+    grep -Fq "$skill_reference" "$agent"
     worker_skill=$(dirname -- "$agent_source")/$skill_reference
     [ -s "$worker_skill" ]
     check_references "$worker_skill"
 done
-# When: the checkout drops an agent and renames a profile.
+# When: the checkout edits one agent, drops another and renames a profile.
+cp "$package/agents/planner.toml" "$temp_dir/old-planner"
+printf '\n# Revised role\n' >>"$package/agents/planner.toml"
 rm "$package/agents/researcher.toml"
 mv "$package/profiles/review.config.toml" "$package/profiles/inspection.config.toml"
 run_command update codex
-# Then: the preview keeps both stale links.
-assert_link "$codex_dir/agents/researcher.toml" "$package/agents/researcher.toml"
+# Then: the preview keeps the installed copies, their receipts and the stale link.
+cmp "$temp_dir/old-planner" "$codex_dir/agents/planner.toml"
+[ -f "$codex_dir/agents/researcher.toml" ]
+[ -f "$codex_dir/agents/researcher.toml.ai-config" ]
 assert_link "$codex_dir/review.config.toml" "$package/profiles/review.config.toml"
 # When: the update is applied.
 run_command update codex --apply
-# Then: owned stale links disappear and new links are installed.
-assert_absent "$codex_dir/agents/researcher.toml"
+# Then: the updated copy matches its source and stale owned entries disappear.
+assert_agent planner
+assert_no_agent researcher
 assert_absent "$codex_dir/review.config.toml"
 assert_link "$codex_dir/inspection.config.toml" "$package/profiles/inspection.config.toml"
 # When: shared files are removed and Codex removal is only previewed.
 run_command remove all --apply
 run_command remove codex
 # Then: the optional package remains until explicitly removed.
-assert_link "$codex_dir/agents/reviewer.toml" "$package/agents/reviewer.toml"
+assert_agent reviewer
 run_command remove codex --apply
-assert_absent "$codex_dir/agents/reviewer.toml"
-assert_absent "$codex_dir/agents/implementer.toml"
-assert_absent "$codex_dir/agents/planner.toml"
+for role in reviewer implementer planner eval-runner; do assert_no_agent "$role"; done
 assert_absent "$codex_dir/inspection.config.toml"
+
+for command in install update; do
+    start_case "codex_migration_$command"
+    # Given: the old installer linked this checkout's role.
+    mkdir -p "$codex_dir/agents"
+    source_role=$fixture/clients/codex/agents/eval-runner.toml
+    agent=$codex_dir/agents/eval-runner.toml
+    ln -s "$source_role" "$agent"
+    # When: previewing migration.
+    run_command "$command" codex
+    # Then: the old link and source are untouched until explicitly applied.
+    assert_link "$agent" "$source_role"
+    assert_absent "$agent.ai-config"
+    run_command "$command" codex --apply
+    assert_agent eval-runner
+    cmp "$source_role" "$repo/clients/codex/agents/eval-runner.toml"
+done
+
+start_case codex_unmanaged_copy
+# Given: a user's file happens to match the package exactly.
+mkdir -p "$codex_dir/agents"
+agent=$codex_dir/agents/planner.toml
+cp "$fixture/clients/codex/agents/planner.toml" "$agent"
+# When: managing the package without a receipt.
+expect_failure install codex --apply
+expect_failure update codex --apply
+run_command remove codex --apply
+# Then: the installer neither adopts the file nor creates other roles.
+cmp "$fixture/clients/codex/agents/planner.toml" "$agent"
+assert_absent "$agent.ai-config"
+assert_no_agent eval-runner
+
+start_case codex_local_edits
+# Given: one role was edited locally and a different role changed upstream.
+run_command install codex --apply
+agent=$codex_dir/agents/reviewer.toml
+printf '\n# Personal edit\n' >>"$agent"
+cp "$agent.ai-config" "$temp_dir/original-receipt"
+printf '\n# Upstream change\n' >>"$fixture/clients/codex/agents/eval-runner.toml"
+# When: reconciliation would overwrite local edits.
+expect_failure update codex --apply
+# Then: preflight prevents a partial refresh and removal preserves the local edit.
+cmp "$repo/clients/codex/agents/eval-runner.toml" "$codex_dir/agents/eval-runner.toml"
+run_command remove codex --apply
+grep -qx '# Personal edit' "$agent"
+cmp "$temp_dir/original-receipt" "$agent.ai-config"
+assert_no_agent eval-runner
+
+start_case codex_foreign_receipt
+# Given: an installed role's ownership record was replaced with a foreign symlink.
+run_command install codex --apply
+agent=$codex_dir/agents/implementer.toml
+mv "$agent.ai-config" "$temp_dir/foreign-receipt"
+ln -s "$temp_dir/foreign-receipt" "$agent.ai-config"
+# When: updating or removing with an unsafe ownership record.
+expect_failure update codex --apply
+run_command remove codex --apply
+# Then: the files and the foreign link survive.
+assert_link "$agent.ai-config" "$temp_dir/foreign-receipt"
+[ -s "$temp_dir/foreign-receipt" ]
+cmp "$fixture/clients/codex/agents/implementer.toml" "$agent"
+
+start_case codex_incomplete_pairs
+# Given: one role is missing and a second receipt has extra content.
+run_command install codex --apply
+agent=$codex_dir/agents/eval-runner.toml
+other=$codex_dir/agents/reviewer.toml
+rm "$agent"
+printf 'Personal note\n' >>"$other.ai-config"
+# When: repairing the installation or removing installed roles.
+expect_failure install codex --apply
+expect_failure update codex --apply
+run_command remove codex --apply
+# Then: neither incomplete nor changed pairs are claimed.
+assert_absent "$agent"
+[ -s "$agent.ai-config" ]
+cmp "$fixture/clients/codex/agents/reviewer.toml" "$other"
+grep -qx 'Personal note' "$other.ai-config"
+
+start_case codex_stale_roles
+# Given: deleted sources leave behind a modified copy and an old dangling link.
+run_command install codex --apply
+agent=$codex_dir/agents/reviewer.toml
+printf '\n# Local version\n' >>"$agent"
+rm "$fixture/clients/codex/agents/reviewer.toml"
+ln -s "$fixture/clients/codex/agents/obsolete.toml" "$codex_dir/agents/obsolete.toml"
+# When: the package is updated.
+run_command update codex --apply
+# Then: only the old owned link disappears.
+assert_no_agent obsolete
+grep -qx '# Local version' "$agent"
+[ -s "$agent.ai-config" ]
 
 start_case codex_conflict
 # Given: an existing user profile and a foreign agent link.
@@ -563,6 +674,49 @@ if [ "$destination" = "${FAIL_REMOVE:-}" ]; then echo 'Simulated removal failure
 exec /bin/rm "$@"
 MOCK
 chmod +x "$mock_bin/ln" "$mock_bin/rm"
+
+start_case rollback_incomplete_agent
+# Given: a changed source needs both files in the installed pair replaced.
+run_command install codex --apply
+agent=$codex_dir/agents/eval-runner.toml
+cp "$agent.ai-config" "$temp_dir/old-runner-receipt"
+printf '\n# Revised\n' >>"$fixture/clients/codex/agents/eval-runner.toml"
+for destination in "$agent" "$agent.ai-config"; do
+    # When: publishing the role or its receipt fails.
+    PATH="$mock_bin:$PATH" FAIL_LINK="$destination" expect_failure update codex --apply
+    # Then: both original files return, even after publishing the first file.
+    grep -q 'Rollback attempted' "$output"
+    cmp "$repo/clients/codex/agents/eval-runner.toml" "$agent"
+    cmp "$temp_dir/old-runner-receipt" "$agent.ai-config"
+done
+
+start_case rollback_codex_update
+# Given: a migrated link, a refreshed copy and a new role would precede a profile link.
+run_command install codex --apply
+source_role=$fixture/clients/codex/agents/implementer.toml
+agent=$codex_dir/agents/implementer.toml
+rm "$agent" "$agent.ai-config" "$codex_dir/review.config.toml"
+ln -s "$source_role" "$agent"
+cp "$codex_dir/agents/planner.toml.ai-config" "$temp_dir/old-planner-receipt"
+printf '\n# Refresh\n' >>"$fixture/clients/codex/agents/planner.toml"
+printf 'name = "new-role"\n' >"$fixture/clients/codex/agents/new-role.toml"
+# When: the later profile link fails.
+PATH="$mock_bin:$PATH" FAIL_LINK="$codex_dir/review.config.toml" expect_failure update codex --apply
+# Then: the original link and copy return and the new pair is gone.
+assert_link "$agent" "$source_role"
+assert_absent "$agent.ai-config"
+cmp "$repo/clients/codex/agents/planner.toml" "$codex_dir/agents/planner.toml"
+cmp "$temp_dir/old-planner-receipt" "$codex_dir/agents/planner.toml.ai-config"
+assert_no_agent new-role
+
+start_case rollback_codex_remove
+# Given: all role copies and profile links are installed.
+run_command install codex --apply
+# When: deleting the final profile fails.
+PATH="$mock_bin:$PATH" FAIL_REMOVE="$codex_dir/review.config.toml" expect_failure remove codex --apply
+# Then: rollback restores the original pairs and earlier profile links.
+for role in reviewer researcher implementer planner eval-runner; do assert_agent "$role"; done
+assert_link "$codex_dir/development.config.toml" "$fixture/clients/codex/profiles/development.config.toml"
 
 start_case rollback_created_links
 # Given: architecture is already installed before the next installation attempt.

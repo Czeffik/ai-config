@@ -1,6 +1,6 @@
 # Codex agents, profiles and skill discovery
 
-The optional Codex package supplies reusable roles for delegation and CLI profiles for common working environments. Keep this checkout available because the installed files are symlinks. The [shared installation](../README.md#install-update-or-remove-on-macos) and its `all` selector manage the collaboration contract, rules, model settings and skills separately.
+The optional Codex package supplies reusable roles for delegation and CLI profiles for common working environments. Keep this checkout available for role instructions and linked profiles. The [shared installation](../README.md#install-update-or-remove-on-macos) and its `all` selector manage the collaboration contract, rules, model settings and skills separately.
 
 ## Install or remove the optional package
 
@@ -16,10 +16,14 @@ Add `--apply` to the chosen command after inspecting the paths. The destination 
 
 | Source | Destination under the Codex home |
 | --- | --- |
-| [Role definitions](../clients/codex/agents/) | `agents/<name>.toml` |
-| [CLI profiles](../clients/codex/profiles/) | `<name>.config.toml` |
+| [Role definitions](../clients/codex/agents/) | Regular file `agents/<name>.toml` and receipt `agents/<name>.toml.ai-config` |
+| [CLI profiles](../clients/codex/profiles/) | Symlink `<name>.config.toml` |
 
-The installer leaves `config.toml`, credentials and Claude settings alone. A conflicting file or foreign link blocks installation and update before any writes. Keep personal files in place and resolve conflicts deliberately. The installer refuses to traverse a symlinked `agents` directory. Update cleans up owned links to deleted files. Removal only unlinks files belonging to this checkout.
+Codex CLI 0.177.4 can list a role and then [reject its symlinked file when starting it](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/core/src/agent/role_tests.rs#L102-L122). To migrate from an earlier installation, review `bash update.sh codex` and then run `bash update.sh codex --apply`. Both install and update convert links pointing exactly to this checkout. Only update refreshes existing copies after source edits.
+
+The receipt records the absolute source TOML path on line one and the SHA-256 digest of the installed bytes on line two. Agents use that path to find related instructions even when installed separately. Update and removal check both files. They preserve edited copies, incomplete pairs, personal files and foreign links. An occupied destination without valid ownership blocks installation and update before any writes. Back up local edits and reconcile them with the source before moving a conflicting pair aside and reinstalling.
+
+Update removes unchanged copies and their receipts when the source disappears. Removal also cleans up owned legacy links. A failed operation attempts to restore the originals. If rollback cannot restore an agent, inspect the reported backup location before retrying. The scripts refuse a symlinked `agents` directory and leave `config.toml`, credentials and Claude settings alone.
 
 ## Choose a profile
 
@@ -59,6 +63,8 @@ Ask the coordinator for a role by name. [Custom agents](https://learn.chatgpt.co
 - `eval-runner` inspects [evaluations](evaluations.md) offline in the requested ai-config checkout. Only an explicit user request for a live measurement authorizes paid participant sessions. Publishing a report needs write access to the checkout.
 
 For an offline discovery check on Codex CLI 0.177.1, run `codex --profile development debug prompt-input | grep -oE '(eval-runner|implementer|planner|researcher|reviewer):'`. Expect all five role names with a model that supports delegation. This checks discovery only. A fresh offline home may lack the selected model's capabilities until the client has a current model catalog.
+
+To check actual delegation in a new session, ask `Use eval-runner to report the attempt count from uv run tests/evals/evaluate.py matrix --plan. Do not start a live measurement.` Verify that a separate agent starts and returns the count. Delegation uses model capacity even though the preview starts no evaluation participants.
 
 ## Skill policies
 

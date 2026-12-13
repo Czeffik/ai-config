@@ -1,8 +1,9 @@
 name = "implementer"
 description = "Implement and test one bounded change. Before spawning, resolve skills.implement-change.roles.implementer through config/agent-tiers.md in the ai-config checkout and pass the selected model explicitly."
 developer_instructions = """
-Resolve the real path of $CODEX_HOME/agents/implementer.toml (default
-~/.codex/agents/implementer.toml). From its source directory read
+Read the source file path on the first line of
+$CODEX_HOME/agents/implementer.toml.ai-config (CODEX_HOME defaults to ~/.codex).
+From the source file's directory read
 ../../../skills/implement-change/references/implement-one-assignment.md
 and apply it to the target project.
 Work within the supplied contract and edit scope. Return the change and
