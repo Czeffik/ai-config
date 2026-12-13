@@ -68,6 +68,8 @@ The first command displays the latest report. The second validates the case cata
 
 For an explicit investigation of model assignment, source reads, review or team cost, see [research diagnostics](documentation/research-topic-evals.md). Keep generated diagnostics local. The old experiments and their original measurement metadata remain in Git at `d20d216`.
 
+Preview [model and effort comparisons](documentation/evaluations.md#compare-decision-settings) offline with `uv run tests/evals/evaluate.py matrix --plan`. The matrix covers every decision suite and reports quality, elapsed time, tokens and estimated cost separately for each setting. Its local reports leave the published baseline untouched.
+
 ## What loads when
 
 Only [collaboration](rules/collaboration.md) loads globally. Its [reading map](rules/collaboration.md#rules-for-the-task) applies with or without a skill. Follow every matching condition, including those in the selected rules. Reuse sections across phases. Navigation links alone require no extra reads.

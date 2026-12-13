@@ -70,6 +70,23 @@ Collection checks the saved prompt, project fingerprint, answer and trace before
 
 The [Markdown renderer](../tests/evals/trends.py) preserves recent scores in a final HTML comment. Keep the comment when editing. Each point includes a batch ID, timestamp, Git revision and protocol fingerprint. The comparison uses the latest earlier point with the same fingerprint. This covers prompts, data, rubrics, protocol version, model, effort, client and participant controls. Changing a skill or a rule is the intended comparison. Bump the protocol version when the meaning of a grade or execution condition changes.
 
+## Compare decision settings
+
+Run from the checkout with the same prerequisites as the shared comparison. These previews require no login and make no model calls.
+
+```bash
+uv run tests/evals/evaluate.py matrix --plan
+uv run tests/evals/evaluate.py matrix --plan --suite define-task --tier lightweight --tier standard --effort low --effort medium
+```
+
+By default the matrix uses all OpenAI tiers in [model settings](../config/models.json), from lightweight to frontier, at low, medium and high effort. Repeat either selector to limit the grid. Use `--suite rules` for rule scenarios. Each case tests a combination of applicable instructions. The report includes individual results, critical misses and observed skill reads.
+
+Only on explicit request, replace `--plan` with `--live` after inspecting the session count. Collection requires the original cases and client settings. Set `batch` to the private directory printed by the run, then use `uv run tests/evals/evaluate.py matrix --collect "$batch"` for offline replay. The live comparison writes `summary.md` there and checks that every cell used matching inputs. Collection prints the report without replacing it. An incomplete grid cannot establish a winner.
+
+Cost uses [standard short-context API rates](https://developers.openai.com/api/docs/pricing) or the [rates file format](research-topic-evals.md#other-providers-and-scenarios) with `--rates-file FILE`, including during replay. The price basis and applied rates appear in the report. Missing cache counts, cache writes, more than 100,000 input tokens per attempt or missing prices leave costs unknown. USD per pass includes failed answers. Estimates may differ from account charges.
+
+Compare only settings with complete pricing and evidence. The report highlights the highest mean among settings that pass every case, breaking ties on cost. Check observed reads before attributing a result to a skill. Repeat promising settings on representative work before considering a scoped recommendation under the [selection guide](../config/agent-tiers.md). No measurement changes the shared defaults.
+
 ## Add a case
 
 Create `tests/evals/cases/<skill-name>/<case-name>.json` or use the reserved suite `rules`. Follow the [planning example](../tests/evals/cases/define-task/integration-order.json). Add data only. Keep the concrete task and expected outcomes together.

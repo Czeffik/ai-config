@@ -78,12 +78,15 @@ def measured_revision():
     return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
 
 
-def measure(cases, model, effort, suite):
+def measure(cases, model, effort, suite, *, root=None):
     revision = "local preview" if suite else measured_revision()
     auth = login()
     client = subprocess.check_output(["codex", "--version"], text=True, timeout=15).strip()
-    root = Path(tempfile.mkdtemp(prefix="ai-config-eval-")).resolve()
-    print(f"Raw runs: {root}", flush=True)
+    if root is None:
+        root = Path(tempfile.mkdtemp(prefix="ai-config-eval-")).resolve()
+        print(f"Raw runs: {root}", flush=True)
+    else:
+        root.mkdir(mode=0o700)
     jobs = list(trials(cases))
     batch = {"id": uuid4().hex, "utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
              "revision": revision, "client": client, "model": model, "effort": effort,
@@ -103,6 +106,10 @@ def measure(cases, model, effort, suite):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["matrix"]:
+        from decision_matrix import main as compare_settings
+        return compare_settings(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--plan", action="store_true", help="Validate the catalog and show the trial count offline")
