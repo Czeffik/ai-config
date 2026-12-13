@@ -157,7 +157,7 @@ assert_absent "$codex_dir/AGENTS.md"
 assert_absent "$user_dir"
 # And: the implementer can reach its instructions without a shared skill installation.
 agent_source=$(readlink "$codex_dir/agents/implementer.toml")
-skill_reference=../../../skills/implement-change/SKILL.md
+skill_reference=../../../skills/implement-change/references/implement-one-assignment.md
 grep -Fq "$skill_reference" "$agent_source"
 worker_skill=$(dirname -- "$agent_source")/$skill_reference
 [ -s "$worker_skill" ]

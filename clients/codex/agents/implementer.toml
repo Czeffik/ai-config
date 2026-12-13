@@ -3,8 +3,8 @@ description = "Implement and test one bounded change. Before spawning, resolve s
 developer_instructions = """
 Resolve the real path of $CODEX_HOME/agents/implementer.toml (default
 ~/.codex/agents/implementer.toml). From its source directory read
-../../../skills/implement-change/SKILL.md and follow only the section
-“Implement one assignment” in the target project.
+../../../skills/implement-change/references/implement-one-assignment.md
+and apply it to the target project.
 Work within the supplied contract and edit scope. Return the change and
 verification evidence to the coordinator. Leave integration across assignments,
 staging and commits to the coordinator. Do not delegate further.

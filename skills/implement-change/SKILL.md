@@ -5,7 +5,7 @@ description: Implement an agreed task or stage from a define-task plan or equiva
 
 # Implement an agreed change
 
-The coordinator owns execution, integration, review and commits. An assigned implementer follows **Implement one assignment** only. Resolve links from the real directory of each file through symlinks. Follow [collaboration](../../rules/collaboration.md) and its reading map in the target project.
+The coordinator owns execution, integration, review and commits. Resolve links from the real directory of each file through symlinks. Follow [collaboration](../../rules/collaboration.md) and its reading map in the target project.
 
 ## Validate and prepare execution
 
@@ -19,19 +19,11 @@ Before execution resolve `skills.implement-change.roles` through the [selection 
 
 ## Dispatch ready assignments
 
-Give each small change to a fresh `implementer`. If the client has no named role, pass **Implement one assignment** to a fresh worker on the selected model. Include the goal, source links, allowed paths and exclusions, completed prerequisites, contracts, scenarios, test commands and expected evidence. Resolve design decisions before dispatch. If an assignment stalls, inspect the failure and narrow or correct the brief before retrying.
+Give each small change to a fresh `implementer`. Point the worker to [one assignment](references/implement-one-assignment.md) and supply only the goal, relevant sources, allowed paths, exclusions, completed prerequisites, contracts, scenarios, commands and expected evidence. With no named role, use a fresh worker on the selected model. For solo execution, follow the same implementation steps yourself and retain coordinator duties. If work stalls, check the failure and correct the brief before retrying.
 
 Parallelize only independent work with isolated edits and checks. Serialize shared files, wiring and commits. Release a dependent task only after verifying its prerequisites in the integrated result.
 
 Implement business decisions and validation in runnable increments. Schedule production adapters separately. **Before connecting any real integration, even a reused one, verify all agreed business scenarios, input classes and boundaries for the current stage with real domain logic and doubles.** This applies even to a request for a single integration card. If evidence is missing, verify within scope or block that integration. For purely technical changes use the affected technical checks directly.
-
-## Implement one assignment
-
-- Read the brief, project instructions and applicable sections from [collaboration](../../rules/collaboration.md). Inspect the target code and existing edits. Stay within the assigned paths and contract. Return conflicts, missing decisions or broader changes to the coordinator. Do not delegate, stage or commit.
-- Add or update tests at the [affected levels](../../rules/testing.md). Where useful, write a failing scenario against the agreed interface first and confirm why it fails. Implement the smallest complete behavior. In a domain assignment, declare the minimal ports and use doubles in tests. Leave production port implementations to adapter assignments.
-- Run focused tests during development, then affected regression and architecture checks. Never weaken a scenario to make it pass.
-- Review the diff for [clarity](../../rules/clean-code.md). Make business intent, effect order and failures visible in names and short, cohesive operations. Refactor before adding explanatory comments. Reserve comments for non-obvious constraints and required test labels. Update affected [documentation](../../rules/documentation.md) with the business reason and consequences.
-- Rerun affected checks after edits. Return the changed paths, behavior, test results with commands, outstanding risks and any blockers. Supply the actual diff or its location for review.
 
 ## Review, verify and commit
 
