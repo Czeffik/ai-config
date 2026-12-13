@@ -1,21 +1,6 @@
-# Evaluating the research-topic skill
+# Research diagnostics
 
-Use the routing experiment to compare the total cost of completing a research brief with different coordinators. Each attempt records whether the answer and the required workflow passed. The published [historical comparison](research-model-comparison.md) covers five coordinators at two reasoning levels. New trials use English prompts and English renderings of both fictional records. They measure evidence use, source attribution and delegation. Literal Finnish and Swedish comprehension was tested only with the original inputs.
-
-## Run the local evaluation
-
-Run these commands from the repository root with `uv`. The repository selects Python 3.12. Both commands use the standard library and make zero model calls.
-
-```bash
-uv run tests/evals/research-topic/matrix.py
-uv run python -m unittest discover -s tests/evals/research-topic -p 'test_*.py'
-```
-
-The first command prints a Markdown report from the latest saved snapshot containing `details.json`. It uses the costs, times and grades already recorded for those attempts. The second runs the evaluator's regression tests. To print a specific snapshot, pass its JSON file. The published batch also has a [checked-in Markdown report](../tests/evals/research-topic/results/2026-11-29T144140Z-loxzwyyf/summary.md).
-
-```bash
-uv run tests/evals/research-topic/matrix.py --report tests/evals/research-topic/results/2026-11-29T144140Z-loxzwyyf/details.json
-```
+Use these optional experiments to investigate delegation, model routing and cost. Their strict process checks answer different questions from the [shared skills and rules comparison](evaluations.md). Keep diagnostic batches private. The previous reports, historical translations, source measurements and audit tests are available at Git revision `d20d216`.
 
 ## Compare delegation
 
@@ -28,12 +13,6 @@ uv run tests/evals/research-topic/matrix.py --live --scenario topics --scenario 
 `topics` and `solo` use the same two independent questions, fictional English archive records and factual rubric. Only `topics` requests separate researchers. The two short records fit in a single read, so `solo` checks the default decision to work directly. Earlier trials requested solo work explicitly and left the split implicit. Compare within each pair using the recorded prompt and skill revisions.
 
 The effort flag here controls the coordinator only. Record each worker's actual model and effort. Check assignments, source reads and citations before comparing whole-team cost and elapsed time. Repeat with the order reversed and include failures and corrections in the cost per accepted answer for each strategy. The batch total combines different scenarios. Assess `narrow` separately to test whether a single question avoids unnecessary workers.
-
-### Short archive brief, 2026-12-13
-
-The [three recorded attempts](../tests/evals/research-topic/results/2026-12-13T112037Z-396309-2o2ptgyf/summary.md) used Codex CLI 0.177.1 and GPT-6.2 Sol at low effort. Grading protocol 1 checked the saved evidence offline. Both archive answers matched all eight facts and their citations. Direct work passed in 12.67 seconds at an estimated $0.0202196. The team took 31.22 seconds at $0.05681600. The two GPT-6 Luna researchers used fresh contexts at medium effort and accounted for $0.00283800 combined. The coordinator accounted for the other 95% of the team estimate.
-
-One worker message was encrypted. The trace could not confirm that its cited notes reached the coordinator before the coordinator read the record. The team workflow remains unverified. The separate `narrow` control passed. This single archive pair compares attempt costs at the recorded November API rates. It cannot establish the cost per accepted team result or predict the outcome for longer investigations.
 
 ## Compare recommendations
 
@@ -122,43 +101,4 @@ Collect the selected raw run directories again to write a fresh snapshot with th
 uv run tests/evals/research-topic/matrix.py --collect "$batch/001-present" "$batch/001-absent"
 ```
 
-`summary.md` and `summary.csv` let you compare runs by scenario, provider, coordinator, effort and condition. `details.json` adds answers, assessment evidence, input and trace hashes, role observations and accounting details. Commit the new snapshot directory to include it in Git history. Use `git log --oneline -- tests/evals/research-topic/results/` to find recorded batches. When comparing commits, check prompt and fixture hashes for protocol changes. Count repeated collections of the same trace as one attempt. Compare whole-team cost with the task status and elapsed time, including unsuccessful attempts in the cost per accepted result.
-
-## Pilot results, 2026-11-29
-
-The original trials used Polish answers, Finnish and Swedish source texts, Codex CLI `0.171.0-alpha.13.2`, and `medium` reasoning effort. Both synthetic records describe one library pilot. These observations cover the historical fixtures and models.
-
-| Paired check | Luna | Terra |
-| --- | --- | --- |
-| Implicit research, two development revisions with the same description (skill hashes `ee344dcfab00`, `ef352a7e5ea9`) | Skipped the skill and all delegation twice. Both answers correctly distinguished pickups from people. | Selected the skill and launched two language researchers and a reviewer twice. The later review used a clean context and opened both records. |
-| Direct translation, same two revisions | Correctly skipped research twice. Both translations rendered “pickups” as “loans.” | Correctly skipped research and preserved “48 pickups” twice. |
-| Single researcher, one CLI run per candidate | Correct scope, unit, decision status and provenance. | Correct on the same criteria. |
-| Single reviewer, one CLI run per candidate | Identified the three seeded errors and retained the accurate statement. | Identified the same three errors and retained the accurate statement. |
-| Explicit coverage, revision `ef352a7e5ea9` | Correct report, three language researchers, and an independent reviewer. The reviewer ran on Luna despite the configured Terra assignment. | Correct report. Three language researchers and an independent Terra reviewer ran. The reviewer opened both originals. |
-| Explicit coverage after the model-selection clarification (skill `badaf691ece1`, tier file `6fb723f681c7`) | Selected a fresh Terra reviewer who opened both records. Reported the missing Norwegian source correctly, but launched only Finnish and Swedish researchers. | Launched all three language researchers and a fresh Terra reviewer. Child sessions confirm the assigned models, original-source checks, and feedback before delivery. The report correctly limits the conclusion to the date and scope of K-17. |
-
-For the implicit case on revision `ef352a7e5ea9`, Luna took 11 seconds and Terra took 41 seconds. Only Terra performed the delegated work, so the times measure different amounts of work. Earlier ephemeral CLI trials exposed a session-history error on child launch and were excluded from the comparison. No aggregate cost or statistical success rate was established.
-
-This pilot informed the OpenAI recommendation for short briefs using the supplied source pair. Luna completed the bounded extraction and review cases. Terra also completed the final explicit coverage workflow. The pilot did not measure other providers or establish a minimum acceptable model.
-
-
-## Matched cost comparison, 2026-11-29
-
-In the historical `cost` case, the coordinator, both researchers and the reviewer used the same candidate model. The two runs used the same Polish prompt, Finnish and Swedish fixtures, Codex CLI `0.171.0-alpha.13.2`, `medium` effort and skill revision `a913e184a31e` (SHA-256 prefix). Both reports passed. The child sessions confirmed the role assignments, source reads and independent review.
-
-| Effective model | Role | Uncached input | Cached input | Output | API-equivalent USD |
-| --- | --- | ---: | ---: | ---: | ---: |
-| GPT-6 Astra | Coordinator | 13,017 | 227,968 | 2,021 | 0.459188 |
-| GPT-6 Astra | Finnish researcher | 5,706 | 50,304 | 609 | 0.137814 |
-| GPT-6 Astra | Swedish researcher | 1,908 | 54,144 | 688 | 0.107624 |
-| GPT-6 Astra | Reviewer | 1,926 | 35,968 | 552 | 0.082828 |
-| **GPT-6 Astra** | **Total, 101.63 seconds** | **22,557** | **368,384** | **3,870** | **0.787454** |
-| GPT-6 Luna | Coordinator | 41,317 | 190,208 | 2,252 | 0.00715978 |
-| GPT-6 Luna | Finnish researcher | 10,170 | 25,600 | 346 | 0.00144600 |
-| GPT-6 Luna | Swedish researcher | 1,469 | 34,304 | 257 | 0.00061844 |
-| GPT-6 Luna | Reviewer | 1,837 | 34,432 | 368 | 0.00071202 |
-| **GPT-6 Luna** | **Total, 68.06 seconds** | **54,793** | **284,544** | **3,223** | **0.00993624** |
-
-For each thread, sum individual response usage for that thread only, deduplicating by response ID. Reconcile with the thread total and use the root trace only to cross-check its coordinator. Subtract cached input from total input. Output already includes reasoning. The runs had zero cache-write tokens and used local files. Multiply each column by its Standard USD rate per million tokens and divide by one million. The rates for uncached input, cached input, and output respectively were $10, $1, $50 for GPT-6 Astra and $0.10, $0.01, $0.50 for GPT-6 Luna. [Astra pricing](https://developers.openai.com/api/docs/models/gpt-6-astra) · [Luna pricing](https://developers.openai.com/api/docs/models/gpt-6-luna)
-
-These amounts price observed token usage at public API rates. The CLI used ChatGPT authentication. Actual incremental charges depend on subscription allowance, credit pricing, and the account agreement. The observed roughly 79-fold difference applies to this pair, including its cache hits. Open-web search, longer sources, and retries need their own measurements. [Codex pricing and credits](https://learn.chatgpt.com/docs/pricing)
+`summary.md` and `summary.csv` let you compare runs by scenario, provider, coordinator, effort and condition. `details.json` adds answers, assessment evidence, input and trace hashes, role observations and accounting details. Compare runs with matching input hashes. Count repeated collections of a trace only once.

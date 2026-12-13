@@ -24,3 +24,6 @@ hs_err_pid*
 replay_pid*
 .idea
 __pycache__/
+
+# Private diagnostic batches
+/tests/evals/research-topic/results/

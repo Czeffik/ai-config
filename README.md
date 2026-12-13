@@ -36,7 +36,7 @@ ai-config/
 ├── update.sh                  # Reconcile selected links with the checkout
 ├── remove.sh                  # Remove selected links owned by this checkout
 ├── tests/test_install.sh      # Shell installer regression tests
-├── tests/evals/research-topic/ # Python runner, scenarios, fixtures and published results
+├── tests/evals/research-topic/ # Research diagnostics and fixtures
 ├── AGENTS.md                  # Instructions for maintaining this repository
 ├── CLAUDE.md                  # Claude entry point for this repository
 └── README.md
@@ -50,71 +50,9 @@ Across projects, a reader should be able to find what starts an operation, what 
 
 The [evaluation design](documentation/evaluations.md) defines how to compare skills and shared rules. The research experiments below measure role assignments, evidence and costs.
 
-Run these commands from the repository root with `uv`. It reads [.python-version](.python-version), uses Python 3.12 and downloads a compatible interpreter on first use if needed. The evaluator uses only the standard library. Once Python is available, displaying a saved report and running the regression tests both work offline and consume zero model tokens. Install `uv` once on each machine. On macOS with Homebrew, use `brew install uv`. [Astral installation instructions](https://docs.astral.sh/uv/getting-started/installation/)
+Run the offline regression tests from the repository root with `uv run python -m unittest discover -s tests/evals/research-topic`. [uv](https://docs.astral.sh/uv/getting-started/installation/) uses Python 3.12 from [.python-version](.python-version). The tests use the standard library and local client stubs. The first run may download Python.
 
-```bash
-uv run tests/evals/research-topic/matrix.py
-uv run python -m unittest discover -s tests/evals/research-topic
-```
-
-To measure a coordinator, add `--live`. You need Git, an authenticated client on your PATH (Codex CLI for the example below) and access to the models assigned to the coordinator and its team. This command requests **two live attempts**.
-
-```bash
-uv run tests/evals/research-topic/matrix.py --live --scenario routing --model gpt-6-luna --effort low
-```
-
-Python runs the experiment. `--model` selects the coordinator on both attempts. Each receives the same English brief and two source records. With the checked-in OpenAI settings, the skill recommendation assigns both researchers to Terra. Removing the recommendation selects the configured lightweight researchers (Luna) regardless of coordinator. The reviewer is assigned Terra in both attempts. The report records the models the client actually exposes. `--effort low` requests low reasoning effort for the coordinator and, in this scenario, its children. Add `--child-effort low` to hold the children's effort constant when varying the coordinator's effort.
-
-Repeat `--model` or `--effort` to compare more settings. Each additional routing model/effort combination adds two attempts, and delegated work consumes usage. For one live attempt that checks a single participant's reading of the records, replace `routing` with `extraction`. Use [topics and solo](documentation/research-topic-evals.md#compare-delegation) to compare the cost and quality of splitting the same brief across fresh researchers or handling it alone.
-
-Each live batch writes a new directory under `tests/evals/research-topic/results/` with `summary.md`, `summary.csv` and `details.json`. The Markdown report shows the task verdict, elapsed time and whole-team cost when known. Python checks facts, citations, roles and review evidence without calling a judge model. Only unresolved criteria need further evidence. [Grading instructions](documentation/research-topic-evals.md#grade-the-cases)
-
-**Four of ten attempts passed on the English task.** Five omitted the required finding that the Swedish edition is a translation. The remaining attempt was unverified because the trace could not confirm that the reviewer received the draft citations. Sol 6.2 with the recommendation delivered the cheapest verified report at **$0.11566760**. Luna without the recommendation cost **$0.01805254** and missed the translation finding. The whole series used an estimated **$2.46662856** at the recorded API rates. [Five-model comparison in Markdown](tests/evals/research-topic/results/2026-11-29T160054Z-870376-93252bbj/summary.md) · [Findings, methodology and earlier multilingual runs](documentation/research-model-comparison.md)
-
-### Run the five-model comparison
-
-The November 2026 snapshots used researchers that inherited the coordinator model when the recommendation was absent. To reproduce that baseline and the original skill, use the historical checkout identified in the [comparison](documentation/research-model-comparison.md). New runs use the current skill and configuration.
-
-```bash
-uv run tests/evals/research-topic/matrix.py --live --preset openai-routing
-```
-
-1. The preset assigns the OpenAI `routing` task to five coordinators in order, starting with GPT-6.2 Astra, then GPT-6.2 Sol, GPT-6 Astra, GPT-6.1 Terra and GPT-6 Luna. Every coordinator runs once with and once without the recommendation, at `medium` reasoning effort. The runner alternates the order of the two conditions between adjacent pairs. [Saved experiment](tests/evals/research-topic/presets.json)
-2. Each attempt starts the participant CLI in a fresh Git project with the English prompt, two records, skill and role configuration. The chosen session coordinates the task. It must assign a researcher to each edition, send a draft and citations to an independent reviewer, and deliver a supported answer. The two conditions vary only the recommendation in that project's model configuration.
-3. Python saves the answer, elapsed time and evidence of execution. For Codex it reconciles usage from the coordinator and child sessions, then prices each model's uncached input, cached input and output separately. For Claude it records a team total when the client supplies a recognized price basis. An unavailable price stays unknown.
-4. The runner writes a new snapshot and prints the location of both the Markdown report and the raw runs. The report separates successful client execution from task acceptance. For unresolved checks an assessor can add evidence to each raw run's `assessment.json` and run `--collect` on the batch without repeating the experiment. Commit the snapshot directory to track it in Git.
-
-The paired table in `summary.md` shows the cost, time and verdicts side by side for each coordinator and effort. Percentage change uses the cost without the recommendation as its denominator. The batch cost per accepted task includes spending on failed and unverified attempts. An author choosing a skill's default team can use those figures to compare the cost of reaching the same acceptance criteria. To audit the published amounts offline, run `uv run python -m unittest discover -s tests/evals/research-topic -p test_recorded_costs.py`. This recomputes per-role Codex costs from recorded token counts and rates and checks the totals against the CSV exports.
-
-### Evaluation command parameters
-
-The entry point is `uv run tests/evals/research-topic/matrix.py`. Choose at most one of `--report`, `--collect` and `--live`. With no arguments it prints the latest archived Markdown report to standard output.
-
-| Argument | Mode and effect |
-| --- | --- |
-| `-h`, `--help` | Print usage, accepted scenarios and presets, then exit. |
-| `--report DETAILS_JSON` | Offline. Render one saved `details.json` to standard output with its recorded grades, times and prices. |
-| `--collect RAW_RUN [RAW_RUN ...]` | Offline. Read one or more individual raw run directories, their assessment files if present, and available local accounting evidence. Write a fresh snapshot. Pass both conditions to keep a pair together. |
-| `--live` | Start participant sessions. Requires a preset or at least one explicit coordinator model. Each session and any children consume usage. |
-| `--results-dir DIR` | Directory containing snapshots. Defaults to `tests/evals/research-topic/results/`. A live run or collection writes a new directory here. With no mode flag the runner reads the latest snapshot here. |
-| `--preset NAME` | Live. Load the provider, scenario, coordinator list and default effort from a saved experiment. Mutually exclusive with `--provider`, `--scenario` and `--model`. |
-| `--scenario NAME` | Live. Repeat to select multiple scenarios. Defaults to `routing`. `all` selects all ten scenarios and runs eleven attempts per model/effort combination because `routing` is paired. [Scenario definitions and criteria](documentation/research-topic-evals.md#other-providers-and-scenarios) |
-| `--model ID` | Live. Exact starting model ID. Repeat once per coordinator to compare. For `routing` the starting model remains the coordinator throughout. |
-| `--effort LEVEL` | Live. Repeat to test multiple coordinator reasoning levels. Defaults to `medium` for this preset and for explicit model selection. Explicit values replace the preset's default. Use a level supported by the client/model, or `default` to omit the client setting. |
-| `--child-effort LEVEL` | Live. Fix the child effort independently for `cost` and `routing`. Otherwise their prompts request the coordinator effort. `default` asks the children to use the provider default. |
-| `--provider ID` | Live. Provider key for the participant client and role configuration. Defaults to `openai`. A paired run needs the provider's tier mappings and scoped recommendation. |
-| `--client codex` or `--client claude` | Live. Select the authenticated CLI. Defaults to `claude` for `anthropic` and `codex` for other providers. The Claude adapter requires provider `anthropic`. |
-| `--models-config FILE` | Live. Copy this role and tier configuration into the participant fixture. Defaults to [config/models.json](config/models.json). |
-| `--rates-file FILE` | Live or collect. Supply the provider-specific price basis and USD per million tokens used for Codex accounting. Include every model actually used. Collection can reprice saved runs on the machine holding the session data. [Rate file format](documentation/research-topic-evals.md#other-providers-and-scenarios) |
-| `--jobs N` | Live. Run 1 to 5 scenario/model/effort combinations concurrently, default 1. The two attempts of each pair still run sequentially. Summed attempt seconds may exceed wall-clock time. |
-
-Three lower-level commands support inspecting a single attempt. Run them with `uv run tests/evals/research-topic/<script>`, replacing `<script>` with the filename below. All three accept `-h` or `--help`.
-
-| Script and arguments | Use |
-| --- | --- |
-| `run.py CASE --model ID` | Run one live attempt. `CASE` is a single scenario name. `--provider`, `--client` and `--models-config` select the same inputs as the matrix. Omitting `--effort` leaves the coordinator setting unset. In `cost` and `routing`, child effort defaults to the requested coordinator effort or `medium`. Override with `--child-effort`. For paired cases supply exactly one `--recommendation present` or `--recommendation absent`. `--run-dir PATH` creates a new raw evidence directory, defaulting to a temporary directory. |
-| `grading.py RAW_RUN [RAW_RUN ...]` | Print the current grade as JSON. `--template` prints an editable assessment for exactly one run. `--evidence` prints local observations for the assessor. Choose at most one of these flags. [Grading example](documentation/research-topic-evals.md#grade-the-cases) |
-| `account_usage.py RAW_RUN [RAW_RUN ...]` | Print per-role Codex usage and estimated cost as CSV. `--database PATH` overrides the session database, which defaults to `state_5.sqlite` in `CODEX_HOME` or `~/.codex`. |
+For an explicit investigation of model assignment, source reads, review or team cost, see [research diagnostics](documentation/research-topic-evals.md). Keep generated diagnostics local. The old experiments and their original measurement metadata remain in Git at `d20d216`.
 
 ## What loads when
 
