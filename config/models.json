@@ -8,8 +8,8 @@
   "review_specialists": {},
   "providers": {
     "openai": {
-      "frontier": "gpt-6-astra",
-      "advanced": "gpt-6.1-sol",
+      "frontier": "gpt-6.3-astra",
+      "advanced": "gpt-6.2-sol",
       "standard": "gpt-6.1-terra",
       "lightweight": "gpt-6-luna"
     },
