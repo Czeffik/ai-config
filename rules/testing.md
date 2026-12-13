@@ -3,7 +3,7 @@
 For new or changed code, verify [requirements](requirements.md) through affected [architectural boundaries](architecture.md). Use relevant test levels. Cover all agreed business rules, scenarios, relevant input classes and boundaries. This means 100% business-case coverage. Exhaustive inputs are unnecessary. Code coverage cannot substitute. Respect project tool choices. Report missing or unavailable required checks as limitations.
 
 - Entry points or external integrations → [Adapter integration tests](testing-adapters.md)
-- Complete business flows or deployed checks → [Component, end-to-end and acceptance tests](testing-flows.md)
+- Complete business flows or deployed checks → [Component, end-to-end, acceptance and smoke tests](testing-flows.md)
 
 ## Scenario structure
 
