@@ -2,7 +2,7 @@
 
 ## What we need to know
 
-Does a user get a better result with the shared rules? Does adding a particular skill improve it further? Compare the same task under each condition. Keep the model, reasoning effort, supplied evidence, prompt, output contract and grading criteria fixed. A change to the instructions being evaluated is the intended experimental variable.
+Does a user get a better result with the shared rules? Does adding a particular skill improve it further? Compare the same task under each condition. Keep the model, reasoning effort, supplied evidence, task text, output contract and grading criteria fixed. A change to the instructions being evaluated is the intended experimental variable.
 
 The project requires a single manual evaluation command and deterministic grading for each implemented skill. Use the same machinery for focused rule scenarios. The first complete run establishes a baseline. Live model calls require an explicit request each time. Installation, hooks and regression tests must never launch a paid evaluation.
 
@@ -10,7 +10,7 @@ The project requires a single manual evaluation command and deterministic gradin
 
 - **Plain** uses a fresh project without the shared instructions or skills.
 - **Rules** adds the collaboration entry point, rule library and shared role configuration.
-- **Rules + skill** adds exactly the skill under test. Normal discovery is part of the treatment. Record observed use separately. A good answer without an observed skill read is still a good answer.
+- **Rules + skill** adds exactly the skill under test. For a manually invoked skill only this condition prefixes the task with `$skill-name`. Other skills use normal discovery. Record observed use separately. A good answer without an observed skill read is still a good answer.
 - **Rule scenarios** stop after the first two conditions. They exercise selected obligations, so their results cannot establish compliance with every rule.
 
 Use temporary homes and isolated projects for local Codex. The evaluator supplies no personal prompts, skills, hooks or model configuration. Keep authentication, private session data and raw evidence outside the checkout. The client, model defaults and any mandatory platform policies remain part of the environment.
@@ -74,4 +74,4 @@ Create `tests/evals/cases/<skill-name>/<case-name>.json` or use the reserved sui
 - `sources` maps simple `.txt` filenames to synthetic English source text. The participant sees the files under `sources/`.
 - `checks` lists unique labels in `name`, a positive integer `weight`, a boolean `critical` flag and an `expected` object. Assign each field to exactly one check. Total 100 points with at least one critical check. Group fields that must be correct together, such as a measurement and its unit.
 
-The [grader](../tests/evals/benchmark.py) asks every participant to use an available matching project skill and return one JSON object. The task prompt and output format are identical across conditions. Values, types, array order and exact citation locations count. Missing fields lose the affected checks, even for an expected null. Invalid JSON, duplicate keys, unexpected fields and blank completed answers score zero. Check labels, weights and keys stay outside the participant workspace.
+The [grader](../tests/evals/benchmark.py) asks every participant to use an available matching project skill and return one JSON object. Only the invocation prefix can differ across conditions. Values, types, array order and exact citation locations count. Missing fields lose the affected checks, even for an expected null. Invalid JSON, duplicate keys, unexpected fields and blank completed answers score zero. Check labels, weights and keys stay outside the participant workspace.

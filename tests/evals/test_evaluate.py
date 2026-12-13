@@ -91,6 +91,21 @@ class EvaluationCLI(unittest.TestCase):
         self.assertFalse((self.fixture.bin / "version-check").exists())
         self.assertEqual([], self.fixture.calls())
 
+    def test_explicit_invocation_only_names_the_skill_in_the_treatment(self):
+        # Given an explicit-only policy in a temporary checkout.
+        policy = self.fixture.repo / "skills/define-task/agents/openai.yaml"
+        policy.write_text("policy:\n  allow_implicit_invocation: false\n")
+        # When running this suite against the local stub.
+        result = self.fixture.invoke("--live", "--suite", "define-task")
+        self.assertEqual(0, result.returncode, result.stderr)
+        # Then neither control receives the invocation, even during offline regrading.
+        calls = self.fixture.calls()
+        self.assertTrue(calls)
+        for call in calls:
+            self.assertEqual(bool(call["skills"]), call["prompt"].startswith("$define-task\n\n"))
+        raw = next(s[10:] for s in result.stdout.splitlines() if s.startswith("Raw runs: "))
+        self.assertEqual(0, self.fixture.invoke("--collect", raw).returncode)
+
     def test_complete_comparison_isolates_each_condition_and_regrades_without_the_client(self):
         # Given a participant that completes every attempt with an empty JSON object.
         # When explicitly requesting a complete measurement.
@@ -113,7 +128,12 @@ class EvaluationCLI(unittest.TestCase):
                 case = json.loads(path.read_text())
                 suite = path.parent.name
                 matched = [c for c in calls if case["prompt"] in c["prompt"]]
-                self.assertEqual(1, len({c["prompt"] for c in matched}))
+                control = next(c["prompt"] for c in matched if not c["skills"])
+                policy = REPO / "skills" / suite / "agents/openai.yaml"
+                explicit = policy.is_file() and "allow_implicit_invocation: false" in policy.read_text()
+                for call in matched:
+                    prefix = f"${suite}\n\n" if explicit and call["skills"] else ""
+                    self.assertEqual(prefix + control, call["prompt"])
                 self.assertTrue(all(c["sources"] == case["sources"] for c in matched))
                 plain = ["sources"]
                 rules = sorted(plain + ["AGENTS.md", "rules", "config"])

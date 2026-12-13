@@ -20,6 +20,15 @@ SETTINGS = ("agents.enabled=false", "skills.bundled.enabled=false", "features.me
 TIMEOUT = 180
 
 
+def participant_prompt(case, condition):
+    """Keep the task identical. Name an explicit-only skill only in its own condition."""
+    if condition == "skill":
+        policy = REPO / "skills" / case.suite / "agents/openai.yaml"
+        if policy.is_file() and "  allow_implicit_invocation: false" in policy.read_text().splitlines():
+            return f"${case.suite}\n\n" + case.prompt
+    return case.prompt
+
+
 def prepare(directory, case, condition):
     if condition not in case.conditions:
         raise ValueError(f"Unknown condition {condition}")
@@ -29,7 +38,7 @@ def prepare(directory, case, condition):
     subprocess.run(["git", "init", "--quiet", str(project)], check=True)
     for name, text in case.sources.items():
         (sources / name).write_text(text)
-    (directory / "prompt.txt").write_text(case.prompt)
+    (directory / "prompt.txt").write_text(participant_prompt(case, condition))
     if condition != "plain":
         for folder in ("rules", "config"):
             shutil.copytree(REPO / folder, project / folder)
@@ -104,6 +113,11 @@ def session_observations(home, skill, trace):
                         seen[key] = data[key]
             if not body or record.get("type") != "response_item":
                 continue
+            if data.get("type") == "message" and data.get("role") == "user":
+                content = data.get("content", [])
+                if isinstance(content, list) and any(isinstance(c, dict) and body in (c.get("text") or "")
+                                                     for c in content):
+                    seen["loaded"] = True
             if data.get("type") in ("custom_tool_call_output", "function_call_output"):
                 output = data.get("output")
                 if isinstance(output, str) and body in output:
@@ -122,7 +136,7 @@ def invoke(directory, case, condition, model, effort, auth):
     with isolated_home(auth) as env, trace.open("w") as out, log.open("w") as err:
         started = time.monotonic()
         try:
-            result = subprocess.run(command, cwd=directory / "project", env=env, input=case.prompt,
+            result = subprocess.run(command, cwd=directory / "project", env=env, input=(directory / "prompt.txt").read_text(),
                                     text=True, stdout=out, stderr=err, timeout=TIMEOUT)
             exit_code = result.returncode
         except subprocess.TimeoutExpired:
@@ -146,7 +160,7 @@ def submission(directory, record, case, model, effort):
     trace = directory / "trace.jsonl"
     answer = directory / "answer.txt"
     if (fixture_sha256(directory) != record["input_sha256"]
-            or (directory / "prompt.txt").read_text() != case.prompt
+            or (directory / "prompt.txt").read_text() != participant_prompt(case, record["condition"])
             or file_digest(trace) != record["trace_sha256"]
             or (file_digest(answer) if answer.is_file() else None) != record["answer_sha256"]):
         raise ValueError(f"Inputs, trace or answer changed in {directory}")
