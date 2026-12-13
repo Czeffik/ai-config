@@ -9,20 +9,20 @@ The implemented skills are `define-task` and `research-topic`. The installer ski
 ```text
 ai-config/
 ├── rules/
-│   ├── collaboration.md       # Always-loaded contract, work modes, reading map
-│   ├── requirements.md        # Business intent, evidence, and acceptance
-│   ├── architecture.md        # Shared principles, applications, components and scripts
-│   ├── system-architecture.md # Service boundaries, delivery guarantees and cloud choices
+│   ├── collaboration.md         # Always-loaded contract, work modes, reading map
+│   ├── requirements.md          # Business intent, evidence, and acceptance
+│   ├── architecture.md          # Shared principles, applications, components and scripts
+│   ├── system-architecture.md   # Service boundaries, delivery guarantees and cloud choices
 │   ├── architecture-diagrams.md # C4 views and Mermaid rendering checks
-│   ├── clean-code.md          # Implementation clarity, state, and abstractions
-│   ├── engineering.md         # Technical mechanisms and delivery practices
-│   ├── testing.md             # Coverage, scenario structure, architecture and domain tests
-│   ├── testing-adapters.md    # Entry points and external integrations
-│   ├── testing-flows.md       # Component, end-to-end and acceptance tests
-│   ├── review-scope.md        # When independent review is needed
-│   ├── review.md              # Independent assessment and corrections
-│   ├── documentation.md       # Maintained purpose, design context, and operations
-│   └── decision-records.md    # ADR examples and historical decisions
+│   ├── clean-code.md            # Implementation clarity, state, and abstractions
+│   ├── engineering.md           # Technical mechanisms and delivery practices
+│   ├── testing.md               # Coverage, scenario structure, architecture and domain tests
+│   ├── testing-adapters.md      # Entry points and external integrations
+│   ├── testing-flows.md         # Component, end-to-end and acceptance tests
+│   ├── review-scope.md          # When independent review is needed
+│   ├── review.md                # Independent assessment and corrections
+│   ├── documentation.md         # Maintained purpose, design context, and operations
+│   └── decision-records.md      # ADR examples and historical decisions
 ├── skills/
 │   ├── define-task/SKILL.md
 │   ├── research-topic/SKILL.md
@@ -112,7 +112,9 @@ Three lower-level commands support inspecting a single attempt. Run them with `u
 
 ## What loads when
 
-Only [collaboration](rules/collaboration.md) is installed as an always-loaded global contract. It is the single source for work modes, shared obligations, and the conditional reading map. This map applies to ordinary requests even when skill selection fails. It defines which core sections must be read and which sections depend on the affected responsibilities; navigation links do not recursively load the library.
+Only [collaboration](rules/collaboration.md) loads globally. Its [reading map](rules/collaboration.md#rules-for-the-task) applies with or without a skill. Follow every matching condition, including those in the selected rules. Reuse sections across phases. Navigation links alone require no extra reads.
+
+For example, a local change to an existing validation rule can use the application, clean code and domain testing sections. Changing how a service acknowledges a message also calls for [system guarantees](rules/system-architecture.md#delivery-and-recovery) and [adapter checks](rules/testing-adapters.md), even if only one service changes. [Diagram guidance](rules/architecture-diagrams.md) applies when the design needs a new or updated view.
 
 The default is `direct`. A clear request authorizes work within its scope. Use `mode: guided` to work through a solution together and agree on the approach before implementation. [Working modes](rules/collaboration.md#working-mode)
 

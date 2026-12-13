@@ -14,11 +14,11 @@
 
 ## Rules for the task
 
-Follow global `AGENTS.md` or `CLAUDE.md` symlinks to `rules/collaboration.md`. Resolve links from each file's real directory. With or without skills, read applicable sections once across phases. Follow links only as needed. Report missing required sources before dependent work.
+Follow global `AGENTS.md` or `CLAUDE.md` symlinks to `rules/collaboration.md`. Resolve links from each file's real directory. With or without skills, read only applicable sections and reuse them across phases. Follow all matching instructions, including conditional reads. Other links are references. Report missing required sources before dependent work.
 
 - Requirements, acceptance criteria or plans → [Requirements](requirements.md)
-- Code and scripts → [Architecture](architecture.md) for responsibilities and dependencies, [Clean code](clean-code.md) for implementation, [Testing](testing.md) for coverage and affected checks
-- Design or technical mechanisms → [Architecture](architecture.md) for boundaries, [Engineering](engineering.md) for affected integrations, resources and operations
-- Service contracts, data ownership, delivery, recovery or cloud decisions → [System architecture](system-architecture.md)
+- Code (including scripts) → [Architecture](architecture.md) for boundaries, [Clean code](clean-code.md) for implementation, [Testing](testing.md) for affected checks
+- Design or technical mechanisms → [Architecture](architecture.md) for responsibilities and dependencies, [Engineering](engineering.md) for integrations, resources and operations
+- Service contracts, data ownership, consistency, delivery guarantees, recovery or cloud choices → [System architecture](system-architecture.md)
 - Maintained documents → [Documentation](documentation.md)
 - Before implementing decisions or handing off work, and for requested reviews → check [review scope](review-scope.md). Follow [Review](review.md) when independent review applies.
