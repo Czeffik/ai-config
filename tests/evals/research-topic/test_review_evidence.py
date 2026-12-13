@@ -52,6 +52,10 @@ class ReviewEvidenceTest(unittest.TestCase):
         self.assertEqual(["fi.txt", "sv.txt"], listing["source_listing"])
         self.assertNotIn("sources", listing)
         self.assertIsNone(source_observation("cat sources/fi.txt", "Same.", records))
+        self.assertIsNone(source_observation("echo Original.", "Original.", records))
+        self.assertIsNone(source_observation("printf '%s' Original.", "Original.", records))
+        self.assertIsNone(source_observation("cat answer.txt", "Original.", records))
+        self.assertIsNone(source_observation("cat sources/sv.txt", "Original.", records))
         # When both unique passages are returned, then each source is identified.
         reads = source_observation("cat sources/*", "Original.\nTranslation.", records)
         self.assertEqual(["fi.txt", "sv.txt"], reads["sources"])
