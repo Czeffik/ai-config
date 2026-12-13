@@ -10,8 +10,8 @@ Apply [shared testing rules](testing.md) and [test setup](testing-setup.md) to e
 
 ## Interfaces: integration tests
 
-- Exercise real triggers (HTTP, GraphQL, gRPC, MCP, messages, CLI, scheduler) with realistic inputs. Check filtering, security, validation and responses. Keep business validation in the domain. Verify its integration here.
-- Mock or stub the downstream domain service or infrastructure as appropriate. Verify command, invocation count and outcome mapping. Check invalid or unauthorized inputs cause no prohibited work.
+- Exercise real triggers (HTTP, GraphQL, gRPC, MCP, messages, CLI, scheduler) with realistic inputs. Check decoding, filtering and security. Verify decoding failures and denied invocations cause no prohibited work.
+- Mock or stub the domain service or, for technical tasks, infrastructure. Verify command mapping, invocation counts and responses. For a permitted invocation with decodable but invalid business data, verify the command reaches the domain and its rejection maps to the external contract.
 - Derive counts from agreed delivery and duplicate semantics. Never assume exactly-once delivery.
 
 **Examples of real entry paths**

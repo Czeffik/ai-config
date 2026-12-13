@@ -24,7 +24,7 @@ Expose only responsibilities present. Follow project naming. A single script can
 - Own commands, outcomes, business rules, validation and contracts for required data and effects. Exclude application frameworks, framework annotations, transport types, ORM models and integration SDKs. Allow the standard library and justified integration-independent calculation libraries.
 - Define minimal ports in domain vocabulary, including functional interfaces where appropriate. Stay independent of provider responses, databases and protocols. Model technical concepts when explicitly required by a technical use case.
 - Use services calling domain ports or functions taking collected data. Keep calculations and transitions pure where practical. No fourth layer is required.
-- Reuse business validation on every entry path. Check state-dependent rules with current state. Reject invalid input as soon as information permits, before prohibited effects.
+- Run all command validation and business logic in the domain. Apply the same rules to every entry path. Check state-dependent rules against current state. Reject invalid input as soon as information permits, before prohibited effects.
 - Keep authorization based on business facts, such as ownership or order state, in the domain. Enforce it on every entry path.
 - Keep domain objects immutable under [transition rules](clean-code.md#state-and-side-effects). Keep logging and telemetry outside.
 
@@ -41,9 +41,9 @@ Expose only responsibilities present. Follow project naming. A single script can
 
 ### Interfaces
 
-- Receive scheduler, CLI, REST, GraphQL, gRPC, MCP and message triggers through suitable frameworks and protocol libraries. Map inputs to commands.
-- Control admission and concurrency. Check format, authentication and invocation permissions. Reuse domain validation.
-- Call domain services and map outcomes to external contracts. Technical tasks or experiments may call infrastructure directly. Keep decisions in script or domain logic and enforce business rules on every path.
+- Use transport libraries or frameworks for decoding, authentication, invocation permissions, admission and concurrency across scheduler, CLI, REST, GraphQL, gRPC, MCP and message triggers.
+- For business operations, map decoded input to a command, invoke the domain and map its outcome to the external contract. Keep validation and business logic out of handlers, request models and binding annotations.
+- Only technical tasks or experiments without business decisions may call infrastructure directly.
 
 ## Architecture diagrams
 
