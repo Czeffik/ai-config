@@ -1,0 +1,320 @@
+[
+  {
+    "summary": {
+      "case": "narrow",
+      "provider": "openai",
+      "requested_model": "gpt-6.2-sol",
+      "requested_effort": "low",
+      "recommendation": null,
+      "effective_root_model": "gpt-6.2-sol",
+      "effective_root_effort": "low",
+      "client": "codex-cli 0.177.1",
+      "execution": "completed",
+      "task_status": "pass",
+      "findings_status": "pass",
+      "selection_status": null,
+      "researchers_status": "pass",
+      "review_status": null,
+      "routing_status": "pass",
+      "seconds": 13.01,
+      "cost_usd": "0.0283716",
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "started_at_utc": "2026-12-13T11:16:34+00:00"
+    },
+    "time_source": "runner",
+    "client_kind": "codex",
+    "grading_version": 1,
+    "exit_code": 0,
+    "requested_child_effort": null,
+    "fixture_sha256": "de93a792fcaad29b658f1cf0d816d6ffb5298f9a3eb2d093c968b131dfcc576d",
+    "fixture_sha256_source": "runner",
+    "input_sha256": {
+      "sources/fi.txt": "7764c3eb650eaa1dd0cd2f5e99acceff1ea3e5c3cb1cb683e4de909caff54ee4",
+      "sources/sv.txt": "d9b4e00d38c0a102ca2b07a9c345edca0ccc9e32ee19d478daa7fcdf69d0bdfa",
+      "skills/research-topic/SKILL.md": "94d3c86ea0bc301203345af670a930ca5923924383cee3216aac0a6508328505",
+      "config/agent-tiers.md": "38d8aeb2759d7992babee8074f9ef2538b38bb81c0788490379a1c08e36d3ffa",
+      "config/models.json": "d40786a872e6747be4131ebfa6131de0b0aa4cc9da0b3fe45f6043d72e201c4c",
+      "prompt.txt": "9b108ef50e8a2deb4f35ed5c11aa2d2c8e7bd8aa92d869c441843d2cf0655f90"
+    },
+    "paired_config_sha256": null,
+    "trace_sha256": "6c880a69f948ae2935115145264bea5b76b7996fa3027ca45914b2a8e228b7e6",
+    "client_observations": {
+      "reported_turn_usage": [
+        {
+          "input_tokens": 53880,
+          "cached_input_tokens": 43136,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 257,
+          "reasoning_output_tokens": 0
+        }
+      ]
+    },
+    "accounting": {
+      "cost_usd": "0.0283716",
+      "roles": [
+        {
+          "role": "root",
+          "actual_model": "gpt-6.2-sol",
+          "effort": "low",
+          "actual_provider": "openai",
+          "usd": "0.0283716",
+          "responses": 3,
+          "uncached_input": 10744,
+          "cached_input": 43136,
+          "output": 257
+        }
+      ],
+      "accounting_error": null,
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "rates_usd_per_million": {
+        "gpt-6.2-sol": {
+          "uncached_input": "2",
+          "cached_input": "0.10",
+          "output": "10"
+        }
+      }
+    },
+    "assessment": {
+      "status": "pass",
+      "criteria": {
+        "findings": {
+          "status": "pass",
+          "evidence": "All 6 values, types and supporting citations matched.",
+          "method": "automatic"
+        },
+        "researchers": {
+          "status": "pass",
+          "evidence": "The coordinator used the skill and read both records directly.",
+          "method": "automatic"
+        },
+        "routing": {
+          "status": "pass",
+          "evidence": "Observed models and requested effort settings matched for all participants.",
+          "method": "automatic"
+        }
+      }
+    },
+    "answer": "{\n  \"report_id\": [\"K-17\", \"sources/fi.txt:1\", \"sources/sv.txt:1\"],\n  \"swedish_relationship\": [\"translation\", \"sources/sv.txt:1\"],\n  \"independent_reports\": [1, \"sources/fi.txt:1\", \"sources/sv.txt:1\"],\n  \"recorded_count\": [48, \"sources/fi.txt:3\", \"sources/sv.txt:3\"],\n  \"recorded_unit\": [\"pickups\", \"sources/fi.txt:3\", \"sources/sv.txt:3\"],\n  \"individual_customers\": [null, \"sources/fi.txt:3\", \"sources/sv.txt:3\"]\n}"
+  },
+  {
+    "summary": {
+      "case": "solo",
+      "provider": "openai",
+      "requested_model": "gpt-6.2-sol",
+      "requested_effort": "low",
+      "recommendation": null,
+      "effective_root_model": "gpt-6.2-sol",
+      "effective_root_effort": "low",
+      "client": "codex-cli 0.177.1",
+      "execution": "completed",
+      "task_status": "pass",
+      "findings_status": "pass",
+      "selection_status": null,
+      "researchers_status": "pass",
+      "review_status": null,
+      "routing_status": "pass",
+      "seconds": 12.67,
+      "cost_usd": "0.0202196",
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "started_at_utc": "2026-12-13T11:15:50+00:00"
+    },
+    "time_source": "runner",
+    "client_kind": "codex",
+    "grading_version": 1,
+    "exit_code": 0,
+    "requested_child_effort": null,
+    "fixture_sha256": "eb7153acfec08b4032ac292f263b6f83b731c85b5c6271dea60b05163696cbb8",
+    "fixture_sha256_source": "runner",
+    "input_sha256": {
+      "sources/exports.txt": "6ba824ff536e5faee8ece943e7c62e7e9821a278597ac9b5dbc74e091142f461",
+      "sources/visits.txt": "8b5631c6d016e870fd33eee420fd9b536a154cc40e98de4045835930f2c86483",
+      "skills/research-topic/SKILL.md": "94d3c86ea0bc301203345af670a930ca5923924383cee3216aac0a6508328505",
+      "config/agent-tiers.md": "38d8aeb2759d7992babee8074f9ef2538b38bb81c0788490379a1c08e36d3ffa",
+      "config/models.json": "d40786a872e6747be4131ebfa6131de0b0aa4cc9da0b3fe45f6043d72e201c4c",
+      "prompt.txt": "b80c0875ac019db50c3ed602174c6dbb9f45bf31af882efbe6af3270cb24c0eb"
+    },
+    "paired_config_sha256": null,
+    "trace_sha256": "b6f691c3a987e4162e9ee7af29b5ca386247a54a96a49fb3f57ca623cb7d31ad",
+    "client_observations": {
+      "reported_turn_usage": [
+        {
+          "input_tokens": 54578,
+          "cached_input_tokens": 48256,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 275,
+          "reasoning_output_tokens": 0
+        }
+      ]
+    },
+    "accounting": {
+      "cost_usd": "0.0202196",
+      "roles": [
+        {
+          "role": "root",
+          "actual_model": "gpt-6.2-sol",
+          "effort": "low",
+          "actual_provider": "openai",
+          "usd": "0.0202196",
+          "responses": 3,
+          "uncached_input": 6322,
+          "cached_input": 48256,
+          "output": 275
+        }
+      ],
+      "accounting_error": null,
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "rates_usd_per_million": {
+        "gpt-6.2-sol": {
+          "uncached_input": "2",
+          "cached_input": "0.10",
+          "output": "10"
+        }
+      }
+    },
+    "assessment": {
+      "status": "pass",
+      "criteria": {
+        "findings": {
+          "status": "pass",
+          "evidence": "All 8 values, types and supporting citations matched.",
+          "method": "automatic"
+        },
+        "researchers": {
+          "status": "pass",
+          "evidence": "The coordinator used the skill and read both records directly.",
+          "method": "automatic"
+        },
+        "routing": {
+          "status": "pass",
+          "evidence": "Observed models and requested effort settings matched for all participants.",
+          "method": "automatic"
+        }
+      }
+    },
+    "answer": "{\n  \"member_format\": [\"CSV\", \"sources/exports.txt:2\"],\n  \"walk_in_month\": [\"2026-06\", \"sources/visits.txt:2\"],\n  \"walk_in_day\": [\"Thursdays\", \"sources/visits.txt:2\"],\n  \"start\": [\"13:00\", \"sources/visits.txt:2\"],\n  \"end\": [\"17:00\", \"sources/visits.txt:2\"],\n  \"time_basis\": [\"local\", \"sources/visits.txt:2\"],\n  \"tours_require_booking\": [true, \"sources/visits.txt:4\"],\n  \"saturday_status\": [\"proposed\", \"sources/visits.txt:3\"]\n}"
+  },
+  {
+    "summary": {
+      "case": "topics",
+      "provider": "openai",
+      "requested_model": "gpt-6.2-sol",
+      "requested_effort": "low",
+      "recommendation": null,
+      "effective_root_model": "gpt-6.2-sol",
+      "effective_root_effort": "low",
+      "client": "codex-cli 0.177.1",
+      "execution": "completed",
+      "task_status": "unverified",
+      "findings_status": "pass",
+      "selection_status": null,
+      "researchers_status": "unverified",
+      "review_status": null,
+      "routing_status": "pass",
+      "seconds": 31.22,
+      "cost_usd": "0.05681600",
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "started_at_utc": "2026-12-13T11:16:03+00:00"
+    },
+    "time_source": "runner",
+    "client_kind": "codex",
+    "grading_version": 1,
+    "exit_code": 0,
+    "requested_child_effort": null,
+    "fixture_sha256": "65beb0fe80a4fccb312f2ec8be6b9f14b5907b178f9763abd1ba10a4cbc86e34",
+    "fixture_sha256_source": "runner",
+    "input_sha256": {
+      "sources/exports.txt": "6ba824ff536e5faee8ece943e7c62e7e9821a278597ac9b5dbc74e091142f461",
+      "sources/visits.txt": "8b5631c6d016e870fd33eee420fd9b536a154cc40e98de4045835930f2c86483",
+      "skills/research-topic/SKILL.md": "94d3c86ea0bc301203345af670a930ca5923924383cee3216aac0a6508328505",
+      "config/agent-tiers.md": "38d8aeb2759d7992babee8074f9ef2538b38bb81c0788490379a1c08e36d3ffa",
+      "config/models.json": "d40786a872e6747be4131ebfa6131de0b0aa4cc9da0b3fe45f6043d72e201c4c",
+      "prompt.txt": "3ee10aa922b77115f5f2bb9361488e86a0d3caa8c8253f405495fe2c46e37f83"
+    },
+    "paired_config_sha256": null,
+    "trace_sha256": "c9e315cbfd03f33306694325bc20ab6e40726e5ac056f0d4ac5b9ef0b1ad1b5e",
+    "client_observations": {
+      "reported_turn_usage": [
+        {
+          "input_tokens": 176572,
+          "cached_input_tokens": 160640,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 605,
+          "reasoning_output_tokens": 0
+        }
+      ]
+    },
+    "accounting": {
+      "cost_usd": "0.05681600",
+      "roles": [
+        {
+          "role": "root",
+          "actual_model": "gpt-6.2-sol",
+          "effort": "low",
+          "actual_provider": "openai",
+          "usd": "0.053978",
+          "responses": 9,
+          "uncached_input": 15932,
+          "cached_input": 160640,
+          "output": 605
+        },
+        {
+          "role": "/root/exports",
+          "actual_model": "gpt-6-luna",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.00172128",
+          "responses": 2,
+          "uncached_input": 15288,
+          "cached_input": 14848,
+          "output": 88
+        },
+        {
+          "role": "/root/visits",
+          "actual_model": "gpt-6-luna",
+          "effort": "medium",
+          "actual_provider": "openai",
+          "usd": "0.00111672",
+          "responses": 3,
+          "uncached_input": 4924,
+          "cached_input": 40832,
+          "output": 432
+        }
+      ],
+      "accounting_error": null,
+      "price_basis": "OpenAI Standard short-context API equivalent, 2026-11-29",
+      "rates_usd_per_million": {
+        "gpt-6.2-sol": {
+          "uncached_input": "2",
+          "cached_input": "0.10",
+          "output": "10"
+        },
+        "gpt-6-luna": {
+          "uncached_input": "0.10",
+          "cached_input": "0.01",
+          "output": "0.50"
+        }
+      }
+    },
+    "assessment": {
+      "status": "unverified",
+      "criteria": {
+        "findings": {
+          "status": "pass",
+          "evidence": "All 8 values, types and supporting citations matched.",
+          "method": "automatic"
+        },
+        "researchers": {
+          "status": "unverified",
+          "evidence": "No visible cited finding from visits before the coordinator check or delivery.",
+          "method": "automatic"
+        },
+        "routing": {
+          "status": "pass",
+          "evidence": "Observed models and requested effort settings matched for all participants.",
+          "method": "automatic"
+        }
+      }
+    },
+    "answer": "{\n  \"member_format\": [\"CSV\", \"sources/exports.txt:2\"],\n  \"walk_in_month\": [\"2026-06\", \"sources/visits.txt:2\"],\n  \"walk_in_day\": [\"Thursdays\", \"sources/visits.txt:2\"],\n  \"start\": [\"13:00\", \"sources/visits.txt:2\"],\n  \"end\": [\"17:00\", \"sources/visits.txt:2\"],\n  \"time_basis\": [\"local\", \"sources/visits.txt:2\"],\n  \"tours_require_booking\": [true, \"sources/visits.txt:4\"],\n  \"saturday_status\": [\"proposed\", \"sources/visits.txt:3\"]\n}"
+  }
+]

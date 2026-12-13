@@ -1,0 +1,4 @@
+case,provider,requested_model,requested_effort,recommendation,effective_root_model,effective_root_effort,client,execution,task_status,findings_status,selection_status,researchers_status,review_status,routing_status,seconds,cost_usd,price_basis,started_at_utc
+narrow,openai,gpt-6.2-sol,low,,gpt-6.2-sol,low,codex-cli 0.177.1,completed,pass,pass,,pass,,pass,13.01,0.0283716,"OpenAI Standard short-context API equivalent, 2026-11-29",2026-12-13T11:16:34+00:00
+solo,openai,gpt-6.2-sol,low,,gpt-6.2-sol,low,codex-cli 0.177.1,completed,pass,pass,,pass,,pass,12.67,0.0202196,"OpenAI Standard short-context API equivalent, 2026-11-29",2026-12-13T11:15:50+00:00
+topics,openai,gpt-6.2-sol,low,,gpt-6.2-sol,low,codex-cli 0.177.1,completed,unverified,pass,,unverified,,pass,31.22,0.05681600,"OpenAI Standard short-context API equivalent, 2026-11-29",2026-12-13T11:16:03+00:00

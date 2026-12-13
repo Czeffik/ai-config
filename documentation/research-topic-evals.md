@@ -29,6 +29,12 @@ uv run tests/evals/research-topic/matrix.py --live --scenario topics --scenario 
 
 The effort flag here controls the coordinator only. Record each worker's actual model and effort. Check assignments, source reads and citations before comparing whole-team cost and elapsed time. Repeat with the order reversed and include failures and corrections in the cost per accepted answer for each strategy. The batch total combines different scenarios. Assess `narrow` separately to test whether a single question avoids unnecessary workers.
 
+### Short archive brief, 2026-12-13
+
+The [three recorded attempts](../tests/evals/research-topic/results/2026-12-13T112037Z-396309-2o2ptgyf/summary.md) used Codex CLI 0.177.1 and GPT-6.2 Sol at low effort. Grading protocol 1 checked the saved evidence offline. Both archive answers matched all eight facts and their citations. Direct work passed in 12.67 seconds at an estimated $0.0202196. The team took 31.22 seconds at $0.05681600. The two GPT-6 Luna researchers used fresh contexts at medium effort and accounted for $0.00283800 combined. The coordinator accounted for the other 95% of the team estimate.
+
+One worker message was encrypted. The trace could not confirm that its cited notes reached the coordinator before the coordinator read the record. The team workflow remains unverified. The separate `narrow` control passed. This single archive pair compares attempt costs at the recorded November API rates. It cannot establish the cost per accepted team result or predict the outcome for longer investigations.
+
 ## Compare recommendations
 
 For a new measurement, install Git and authenticate the chosen client on your `PATH` for a model your account can run. The following command uses Codex and OpenAI. It starts exactly **two live attempts**. Both count toward the account's usage, including any researchers and reviewer the coordinator launches.
