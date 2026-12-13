@@ -1,65 +1,54 @@
 # Testing
 
-Scope: verification of created or changed code and its agreed architecture. Apply the standards for the boundaries affected by the task; this is not a demand to run every test level for every change. Preferred libraries and tool examples can follow project choices. Missing or unavailable required checks remain disclosed limitations, not successful results.
-
-Verify the agreed [requirements](requirements.md) through the boundaries defined by [architecture](architecture.md). Cover all agreed business rules, scenarios, relevant input classes, and boundaries. This is 100% business-case coverage, not a claim to enumerate every possible input or a substitute code-coverage percentage.
+For new or changed code, verify [requirements](requirements.md) through affected [architectural boundaries](architecture.md). Use relevant test levels. Cover all agreed business rules, scenarios, relevant input classes and boundaries. This means 100% business-case coverage. Exhaustive inputs are unnecessary. Code coverage cannot substitute. Respect project tool choices. Report missing or unavailable required checks as limitations.
 
 ## Scenario structure
 
-- Write behavioral tests as concrete business or technical scenarios using Given/When/Then structure inspired by [Spock's blocks](https://spockframework.org/spock/docs/2.4/spock_primer.html#_blocks). Use native block keywords when supported; otherwise mark the phases with comments in the language's comment syntax.
-- **Given** prepares the scenario: input objects, fixtures, state, and any mocks or stubs allowed at that test level. **When** performs the business or technical action. **Then** verifies its outcome and relevant interactions, such as requests sent to a stub server and expected invocation counts.
-- **And** extends the preceding phase. Use it to separate meaningful groups, such as setup for two external APIs or separate assertions about the result and external effects. Repeated `and` sections retain the phase they extend; they do not start a new action phase.
-- Allow sequences such as `given -> and -> when -> then -> and -> and -> when -> then -> when -> then` when they describe one coherent scenario with several actions and observed outcomes. Keep unrelated scenarios separate rather than hiding several independent tests in one sequence.
-- Describe the behavior in test names and phase labels. Keep setup, actions, and assertions distinguishable; phase markers alone do not make a test a meaningful scenario. These conventions do not authorize mocks forbidden by the test-level rules below or replace declarative architecture checks with artificial business scenarios.
-
-For example, an interface integration test in a language without native blocks can use comments such as `// given: the domain service returns an accepted outcome`, `// when: the client sends the request`, `// then: the response represents that outcome`, and `// and: the expected command was forwarded once`. A second `when`/`then` pair may describe the next action in the same scenario when the requirements call for it. Respect the test framework's execution semantics when configuring and verifying interactions.
+- Name concrete business or technical behavior in tests and phase labels. Use [Spock-style blocks](https://spockframework.org/spock/docs/2.4/spock_primer.html#_blocks) for behavioral tests. Use native keywords where supported, otherwise language comments. Keep declarative architecture checks declarative.
+- **Given** sets inputs, fixtures, state and doubles allowed at that level. **When** performs the action. **Then** checks outcomes and relevant interactions, including requests and invocation counts. Follow framework execution semantics.
+- **And** groups related steps within the preceding phase, even when repeated. Repeat When/Then for successive actions in one coherent scenario. Separate unrelated scenarios.
+- Example interface test labels include `// given: domain accepts`, `// when: client sends request`, `// then: response conveys acceptance`, `// and: command forwarded once`.
 
 ## Architecture tests
 
-- Check the dependency boundaries that the program actually has. For a single-file script, inspect the calls between the entry point, decision logic, and external operations. Exercise decisions with supplied inputs, then verify observable effects through the script's entry point where the change affects them.
-- Where packages or modules define boundaries, enforce their allowed dependencies automatically in local verification and CI. Prefer [ArchUnit](https://www.archunit.org/userguide/html/000_Index.html) for Java and Kotlin/JVM and equivalent dependency checks for other languages.
-- Check the placement of entry and integration adapters in the agreed layout and reject cycles between responsibilities. Keep domain code independent of adapters, frameworks, ORM models, transport types, and integration SDKs. Allow the standard library, agreed integration-independent libraries, and direct entry-point access to infrastructure for technical operations permitted by the [architecture rules](architecture.md).
+- In single-file scripts, inspect calls between entry, decisions and external operations. Test decisions with supplied inputs. Verify affected observable effects through the entry point.
+- For package or module boundaries, automate dependency checks locally and in CI. Prefer [ArchUnit](https://www.archunit.org/userguide/html/000_Index.html) on Java or Kotlin/JVM and equivalents elsewhere.
+- Check adapter placement and reject dependency cycles. Keep domain code independent of adapters, frameworks, ORM models, transport types and integration SDKs. Allow the standard library and agreed integration-independent libraries that meet [domain rules](architecture.md#domain). Allow [direct infrastructure calls](architecture.md#interfaces) for permitted technical work.
 
 ## Domain: unit tests
 
-- Test domain logic with unit tests, without starting an application framework or connecting to external integrations. Unit-test frameworks are allowed. Use small in-memory implementations of domain ports to supply explicit data and reproduce required behavior.
-- Cover successful outcomes, reads, business rejection, validation boundaries, authorization rules, and state transitions. Verify the one-command/one-outcome contract, including rejection events.
-- Exercise invalid input and prohibited transitions as well as valid paths. Verify rejection before prohibited effects. Early validation limits downstream cases but does not justify omitting distinct rules or combinations that affect behavior.
+- Unit-test logic without application frameworks or external integrations. Unit-test frameworks are fine. Supply explicit data and required behavior through small in-memory domain port implementations.
+- Cover successes, reads, rejections, validation boundaries, authorization and valid or prohibited transitions. Check one outcome per business command, including rejection events.
+- Verify invalid inputs fail before prohibited effects. Early validation may reduce downstream cases. Retain every distinct rule and combination affecting behavior.
 
 ## Infrastructure: integration tests
 
-- Exercise real adapter code and protocol clients against the closest practical representation of the dependency: actual servers in containers, protocol-level stub servers, or service emulators. Examples include Testcontainers, WireMock, Kafka, and LocalStack.
-- Do not mock integration clients or adapter internals in these tests. A stub server responding through the actual protocol is allowed; a mocked client bypassing that protocol does not verify the integration.
-- Cover request/response mapping, persistence, caching, resilience, recovery, and outbox behavior where implemented. Include relevant failure paths, not only connectivity or successful responses.
-- Do not add unit tests by default. A narrowly justified exception, such as a complex mapper benefiting from precise isolated cases, is allowed; it does not replace verification at the integration boundary.
-
-For example, start the application's database engine in a Docker container through Testcontainers, apply the actual schema or migrations, and call the real persistence adapter. Verify stored data and mapping through a real connection. For a REST client, exercise the real client against a protocol-level stub server such as WireMock and verify requests, response mapping, and relevant failure handling.
+- Exercise real adapters and protocol clients against the closest practical containerized server, protocol stub or emulator. Never mock clients or adapter internals.
+- Cover relevant failures and implemented mappings, persistence, caching, resilience, recovery and outbox behavior.
+- For example, run the actual database engine via Testcontainers, apply schema or migrations and verify stored data and mapping through a real connection. For REST, use a protocol stub like WireMock to check requests, response mapping and failure handling.
+- Add unit tests only for narrowly justified cases such as complex mapping. Retain integration coverage.
 
 ## Interfaces: integration tests
 
-- Exercise the real entry mechanism using suitable clients: HTTP/GraphQL/gRPC requests, MCP tool calls, broker clients publishing messages, CLI invocation, or scheduler triggers. Use realistic transport payloads and verify filtering, security, validation, and response behavior.
-- Mock or stub the invoked domain service or infrastructure boundary as appropriate. Verify the forwarded command, invocation count, and mapping of outcome events; invalid or unauthorized input must not trigger prohibited work.
-- Keep business validation in the domain and reuse it. Interface tests check its integration into the entry path; domain tests establish the business rule itself.
-- Do not add unit tests by default. Allow only narrowly justified exceptions of the same kind as for infrastructure.
+- Exercise real triggers (HTTP, GraphQL, gRPC, MCP, messages, CLI, scheduler) with realistic inputs. Check filtering, security, validation and responses. Keep business validation in the domain. Verify its integration here.
+- Mock or stub the downstream domain service or infrastructure as appropriate. Verify command, invocation count and outcome mapping. Check invalid or unauthorized inputs cause no prohibited work. Add unit tests only for narrowly justified cases alongside integration tests.
+- Await readiness and observable processing with bounded timeouts. Avoid fixed sleeps. Derive counts from agreed delivery and duplicate semantics. Never assume exactly-once delivery.
 
-Examples of exercising the actual entry adapter:
+**Examples of real entry paths**
 
-- REST: start the application's HTTP entry point and use [REST Assured](https://rest-assured.io/) on the JVM, or an equivalent HTTP client, to send a request over HTTP. Verify the command forwarded to the mocked domain service and the response mapped from its event; do not invoke the controller method directly.
-- Kafka: start a real broker through [Testcontainers](https://java.testcontainers.org/modules/kafka/), create the topic, and connect the application's actual consumer. Publish a realistically serialized message with a Kafka producer and verify the forwarded domain command and expected invocation count.
-- SNS/SQS: start [LocalStack through Testcontainers](https://java.testcontainers.org/modules/localstack/), create the required queue and, for an SNS-to-SQS flow, the topic, subscription, and queue policy. Connect the application's actual consumer and publish using the SNS or SQS client for the path being tested. Verify the expected envelope handling, command mapping, and invocation count. LocalStack emulates AWS; deployed tests cover relevant differences.
-- MCP: use an MCP client to invoke an exposed tool through the configured transport, then verify command mapping and the tool result. Apply the same separation between the real entry adapter and the mocked domain service.
-
-Wait for asynchronous readiness and observable processing with a bounded timeout instead of fixed sleeps. Expected invocation counts must reflect the scenario's agreed delivery and duplicate-handling semantics, not an assumed exactly-once transport guarantee.
+- **REST** — Send HTTP requests to the running entry point using [REST Assured](https://rest-assured.io/) on the JVM or equivalent. Avoid direct controller calls.
+- **Kafka** — Run a real broker via [Testcontainers](https://java.testcontainers.org/modules/kafka/), create the topic, connect the actual consumer and publish realistically serialized messages with a producer.
+- **SNS/SQS** — Use [LocalStack via Testcontainers](https://java.testcontainers.org/modules/localstack/) with a queue. Add topic, subscription and queue policy for SNS-to-SQS. Connect the real consumer, publish through the relevant client and check envelope handling. Verify cloud differences in deployment.
+- **MCP** — Invoke the tool through its configured transport with an MCP client. Check the mapped command and tool result.
 
 ## Component: complete business flows
 
-- Run the actual interfaces, domain, and infrastructure together. Exercise public inputs and verify observable outputs, including outcome events, responses, and relevant external effects. Keep these tests practically black-box; do not mock the domain or assert internal class interactions.
-- Maintain a relatively small set of representative business flows, including critical rejection or failure outcomes. These are the primary regression protection for observable behavior during refactoring; lower-level tests retain detailed case coverage.
-- Reuse data builders, domain fixtures, transport request/message builders, external-service stubs, and result-verification helpers developed for lower-level tests. Create these helpers for reuse when introducing them.
-- Avoid duplicating existing fixtures or stub definitions. A component scenario may add data or behavior it actually needs and retain its own observable assertions; do not force unrelated tests into one oversized fixture.
+- Run actual interfaces, domain and infrastructure together. Exercise public inputs and observe responses, events and external effects without domain mocks or internal interaction assertions.
+- Keep a small representative set including critical rejections or failures. Use it as primary regression protection during refactoring. Keep detailed cases at lower levels.
+- Design reusable data and transport builders, domain fixtures, service stubs and verification helpers from the start. Reuse them without duplication or oversized shared fixtures. Add scenario-specific data and behavior as needed. Retain observable assertions.
 
 ## Deployed environments: end-to-end and acceptance tests
 
-- Verify integration differences that local containers, stubs, or emulators cannot establish against real deployed services. Use a small number of targeted happy paths for end-to-end or acceptance verification; report properties these paths do not establish.
-- Make component scenarios reusable against different environments through configuration of endpoints, clients, credentials, and test setup. Keep business steps and assertions shared instead of rewriting the scenario for an environment.
-- Keep local failure and edge-case tests even when a scenario also runs against a deployed environment. Passing an emulator test does not prove cloud-specific behavior, and a deployed happy path does not prove every recovery guarantee.
+- Run a few targeted happy paths on real services for differences local containers, stubs and emulators cannot establish. Report unverified properties.
+- Reuse component steps and assertions. Configure endpoints, clients, credentials and setup per environment.
+- Retain local failure and edge cases. Emulators cannot prove cloud behavior. Deployed happy paths cannot establish all recovery guarantees.
