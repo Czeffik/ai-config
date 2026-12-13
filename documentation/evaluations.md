@@ -33,6 +33,8 @@ Use **Individual attempts** to see which decisions changed. Compare **Plain** wi
 | --- | --- | --- |
 | define-task | [Parallel branches](../tests/evals/cases/define-task/parallel-branches.json) | Can independent branches start together? Do both integrations wait for all business checks in their stage? What changes when the next stage reuses an adapter? |
 | define-task | [Pending experiment](../tests/evals/cases/define-task/pending-experiment.json) | Can the owner start independent work while the codec is undecided? Does the handoff update both plans, preserve completed work and specify evidence for either trial outcome? |
+| design-test-cases | [Parcel weight](../tests/evals/cases/design-test-cases/parcel-weight.json) | Which boundary assertions are missing and which error precedence needs a decision? |
+| design-test-cases | [Library loans](../tests/evals/cases/design-test-cases/library-loans.json) | Which scenarios distinguish key scope, exhausted inventory, quota and replay through the right boundary? |
 | implement-change | [Stock port](../tests/evals/cases/implement-change/stock-port.json) | Who owns the port and its production implementation? When can a completed operation connect to storage while another operation in the stage still lacks evidence? |
 | implement-change | [Client slice](../tests/evals/cases/implement-change/client-slice.json) | Which changes and protocol checks deliver retries for checkout while preserving audit behavior on the same client? |
 | implement-change | [Dispatch labels](../tests/evals/cases/implement-change/dispatch-labels.json) | Can an unchanged card and an approved issue proceed on current evidence while only the conflicting decision and its review reopen? |

@@ -1,0 +1,5 @@
+interface:
+  display_name: "Design test cases"
+  short_description: "Map acceptance criteria to scenarios and coverage gaps"
+policy:
+  allow_implicit_invocation: false

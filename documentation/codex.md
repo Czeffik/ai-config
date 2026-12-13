@@ -62,4 +62,6 @@ For an offline discovery check on Codex CLI 0.177.1, run `codex --profile develo
 
 ## Skill policies
 
+The [explicit skills](../README.md#explicit-requests) set `policy.allow_implicit_invocation` to `false` in Codex. The same directories use [`disable-model-invocation`](https://code.claude.com/docs/en/skills#control-who-invokes-a-skill) in Claude Code. Invoke them directly when you need their result. The decision evaluator supplies the Codex invocation only in the skill condition.
+
 The normal skill installation carries each skill's `agents/openai.yaml`. [define-task](../skills/define-task/agents/openai.yaml), [implement-change](../skills/implement-change/agents/openai.yaml) and [research-topic](../skills/research-topic/agents/openai.yaml) set `policy.allow_implicit_invocation` to `true` so Codex can match a natural-language request. Explicit invocation with `$` and the skill name remains available. For a procedure intended only for explicit invocation, set this [Codex policy](https://learn.chatgpt.com/docs/build-skills#optional-metadata) to `false`.

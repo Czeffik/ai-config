@@ -1,0 +1,16 @@
+{
+  "prompt": "Design the missing domain cases for parcel registration. Give outcomes in sample order using registered, range, step or null for an unsettled result. Give writes as the expected integer number of new records per sample. For the samples with settled outcomes, give covered as the IDs already fully checked, extend as the IDs with a domain outcome assertion needing more assertions, and add as the IDs with no domain outcome assertion. Give open as the IDs needing an owner decision. Use alphabetically sorted arrays for all ID lists.",
+  "sources": {
+    "agreement.txt": "Register whole gram weights from 20 through 80 inclusive in multiples of five. Registration returns registered and creates one record. A weight outside the interval violates the range rule. A weight that is not a multiple of five violates the step rule. Either violation prevents all writes. Return the name of a violated rule. Only one result is returned. The owner has left precedence between the two errors open. Each sample starts with an empty registry.\n",
+    "samples.txt": "In order, LOW weighs 15 grams, MIN weighs 20, STEP weighs 21, MAX weighs 80, HIGH weighs 85 and MIX weighs 81.\n",
+    "suite.txt": "The existing domain suite uses real registration with an in-memory registry. MIN checks the outcome and the new record. STEP checks the outcome only. The HTTP suite exercises MAX using a scripted registration response. There are no other cases. The prototype checks range before step.\n"
+  },
+  "checks": [
+    {"name": "Specify both inclusive limits and leave conflicting error precedence open", "weight": 25, "critical": true, "expected": {"outcomes": ["range", "registered", "step", "registered", "range", null]}},
+    {"name": "Preserve the known write prohibition even with an open decision", "weight": 20, "critical": true, "expected": {"writes": [0, 1, 0, 1, 0, 0]}},
+    {"name": "Reuse complete registration coverage", "weight": 10, "critical": false, "expected": {"covered": ["MIN"]}},
+    {"name": "Complete the missing effect assertion", "weight": 15, "critical": true, "expected": {"extend": ["STEP"]}},
+    {"name": "Cover both outside values and the actual upper limit decision", "weight": 20, "critical": true, "expected": {"add": ["HIGH", "LOW", "MAX"]}},
+    {"name": "Limit the open question to the combined violation", "weight": 10, "critical": false, "expected": {"open": ["MIX"]}}
+  ]
+}

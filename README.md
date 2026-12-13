@@ -2,7 +2,7 @@
 
 Shared collaboration obligations, scoped standards, default preferences, and task procedures for Claude Code and Codex. The aim is predictable collaboration and architecture across projects, with enough context to understand why a capability exists and why its interfaces and infrastructure were chosen.
 
-The implemented skills are `define-task`, `implement-change` and `research-topic`. The installer skips empty skill placeholders. Previous drafts in [`archive/2026-10-22-drafts/`](archive/2026-10-22-drafts/) are historical.
+See [what loads when](#what-loads-when) for available skills and their invocation policies. The installer skips empty skill placeholders. Previous drafts in [`archive/2026-10-22-drafts/`](archive/2026-10-22-drafts/) are historical.
 
 ## Structure
 
@@ -27,6 +27,7 @@ ai-config/
 │   └── decision-records.md      # ADR examples and historical decisions
 ├── skills/
 │   ├── define-task/SKILL.md
+│   ├── design-test-cases/SKILL.md
 │   ├── implement-change/SKILL.md
 │   ├── research-topic/SKILL.md
 │   └── ...                    # Other skill directories are placeholders
@@ -82,6 +83,14 @@ Use [research-topic](skills/research-topic/SKILL.md) to compare alternatives or 
 
 The [review conditions](rules/review-scope.md) apply, including explicit requests for an independent source check. The report accounts for every question, identifies evidence gaps and labels any blocked required work as partial.
 
+### Explicit requests
+
+Invoke these standalone skills with `$name` in Codex or `/name` in Claude Code. Planning and implementation already use applicable shared rules. Invoke a separate procedure when you want its specific result.
+
+| Skill | Example request |
+| --- | --- |
+| [design-test-cases](skills/design-test-cases/SKILL.md) | `$design-test-cases Map the agreed checkout criteria to scenarios and identify missing coverage. Leave test code unchanged.` |
+
 ### Choosing a model for a skill
 
 `define-task` normally plans directly. Its optional [planner](skills/define-task/references/plan-one-service.md) drafts one independent service refinement without editing the shared plan. The coordinator stays in the current session. `skills.define-task.roles.planner` follows the shared worker default, currently `inherit`.
@@ -98,7 +107,7 @@ The remaining catalogue is future work, not currently callable functionality:
 | --- | --- |
 | Plan implementation or diagnose problems | `plan-implementation`, `debug-issue` |
 | Explore architecture | `explore-architecture` |
-| Define or perform verification | `design-test-cases`, `verify-change` |
+| Perform verification | `verify-change` |
 | Review an artifact or a selected specialist concern | `review-change`, `review-requirements`, `review-architecture`, `review-clean-code`, `review-tests`, `review-engineering` |
 | Write documentation, an RFC, or an HLD | `write-documentation`, `write-rfc`, `write-hld` |
 
