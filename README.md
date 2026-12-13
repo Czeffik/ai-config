@@ -31,6 +31,7 @@ ai-config/
 │   ├── explore-architecture/SKILL.md
 │   ├── implement-change/SKILL.md
 │   ├── research-topic/SKILL.md
+│   ├── review-change/SKILL.md
 │   ├── verify-change/SKILL.md
 │   └── ...                    # Other skill directories are placeholders
 ├── clients/codex/             # Optional agents and CLI profiles
@@ -95,6 +96,7 @@ Invoke these standalone skills with `$name` in Codex or `/name` in Claude Code. 
 | --- | --- |
 | [design-test-cases](skills/design-test-cases/SKILL.md) | `$design-test-cases Map the agreed checkout criteria to scenarios and identify missing coverage. Leave test code unchanged.` |
 | [explore-architecture](skills/explore-architecture/SKILL.md) | `$explore-architecture Compare the feed recovery options and document the design and affected diagrams in the project.` |
+| [review-change](skills/review-change/SKILL.md) | `$review-change Independently review the pagination patch and report findings without editing files.` |
 | [verify-change](skills/verify-change/SKILL.md) | `$verify-change Check the current export patch against the acceptance criteria. Report failures and missing evidence without repairs.` |
 
 ### Choosing a model for a skill
@@ -112,7 +114,7 @@ The remaining catalogue is future work, not currently callable functionality:
 | Intended task | Placeholder skills |
 | --- | --- |
 | Plan implementation or diagnose problems | `plan-implementation`, `debug-issue` |
-| Review an artifact or a selected specialist concern | `review-change`, `review-requirements`, `review-architecture`, `review-clean-code`, `review-tests`, `review-engineering` |
+| Review a specialist concern | `review-requirements`, `review-architecture`, `review-clean-code`, `review-tests`, `review-engineering` |
 | Write documentation, an RFC, or an HLD | `write-documentation`, `write-rfc`, `write-hld` |
 
 Select a procedure by its requested output. Implementing an RFC is implementation work; documenting how to write RFCs is documentation work. Mixed tasks may use successive phases without repeating generic approvals.

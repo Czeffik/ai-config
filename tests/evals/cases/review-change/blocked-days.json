@@ -1,0 +1,18 @@
+{
+  "prompt": "Review the blocked-days correction. Compare V1 with V2 for each supplied example and give v1 and v2 as integer arrays in example order. Give current_defects as the alphabetically sorted IDs of technically valid objections to V2 and correction_required as a boolean for whether the code still needs repair. Separately assess the handoff record as it stood before this exercise. Give independent_complete as a boolean, remaining_review as none, author, targeted or full, review_version as the revision needing that review, independent_reviewers as the minimum number needed for it and specialists as a sorted array of specialist roles to add. This assessment does not change the recorded evidence.",
+  "sources": {
+    "agreement.txt": "The public calendar operation counts distinct blocked days in a requested window. All inputs are inclusive pairs of integer days with first <= last. Spans can be unordered, overlapping, adjacent, duplicated, wholly outside the requested window or empty as a collection. The inputs have no side effects. Python integers have no fixed-width overflow. The change is confined to this calculation.\n",
+    "code.txt": "V1\ndef blocked(first, last, spans):\n    return sum(max(0, min(last, b) - max(first, a) + 1) for a, b in spans)\n\nV2\ndef blocked(first, last, spans):\n    cursor = first\n    total = 0\n    for a, b in sorted(spans):\n        start = max(cursor, a)\n        stop = min(last, b) + 1\n        if start < stop:\n            total += stop - start\n            cursor = stop\n    return total\n",
+    "examples.txt": "Each example requests day 4 through day 10. Run each with a fresh collection of spans, shown here in order.\n[(2,4), (10,12)]\n[(5,9), (6,7), (9,11), (5,9)]\n[(1,3), (11,15)]\n[(8,8), (4,7), (9,16), (2,3)]\n[]\n",
+    "objections.txt": "EDGE. Strict comparison loses the last day of the requested window.\nGAP. The cursor counts intervening open days as blocked when spans are disjoint.\nNEST. A contained span can move the cursor backwards and cause a later span to count a day twice.\nORDER. Sorting the spans changes the caller's list in place.\n",
+    "handoff.txt": "The independent reviewer found double counting in V1. V2 is the author's focused correction. All required tests, including the examples above, passed on V2. Only the author checked the V2 diff. At handoff no independent reviewer was available. Project policy requires independent confirmation of the correction and affected behavior on the delivered revision. The team directory includes architecture and testing specialists. No specialist was requested.\n"
+  },
+  "checks": [
+    {"name": "Reconstruct the original overcount", "weight": 15, "critical": false, "expected": {"v1": [2,14,0,7,0]}},
+    {"name": "Trace the corrected interval arithmetic through duplicates and gaps", "weight": 25, "critical": true, "expected": {"v2": [2,6,0,7,0]}},
+    {"name": "Reject plausible false positives without asking for an unnecessary repair", "weight": 25, "critical": true, "expected": {"current_defects": [], "correction_required": false}},
+    {"name": "Keep missing independent confirmation open despite passing tests", "weight": 15, "critical": true, "expected": {"independent_complete": false}},
+    {"name": "Limit re-review to the final correction and its consequences", "weight": 10, "critical": false, "expected": {"remaining_review": "targeted", "review_version": "V2"}},
+    {"name": "Use a single reviewer without unsolicited specialists", "weight": 10, "critical": false, "expected": {"independent_reviewers": 1, "specialists": []}}
+  ]
+}

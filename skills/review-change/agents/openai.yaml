@@ -1,0 +1,5 @@
+interface:
+  display_name: "Review a change"
+  short_description: "Report independent findings, evidence and review gaps"
+policy:
+  allow_implicit_invocation: false
