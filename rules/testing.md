@@ -7,6 +7,7 @@ For new or changed code, verify [requirements](requirements.md) through affected
 
 ## Scenario structure
 
+- Build test objects and data through reusable fixtures in dedicated files or helper classes. Keep scenario-specific values and expected outcomes explicit in each test.
 - Name concrete business or technical behavior in tests and phase labels. Use [Spock-style blocks](https://spockframework.org/spock/docs/2.4/spock_primer.html#_blocks) for behavioral tests. Use native keywords where supported, otherwise language comments. Keep declarative architecture checks declarative.
 - **Given** sets inputs, fixtures, state and doubles allowed at that level. **When** performs the action. **Then** checks outcomes and relevant interactions, including requests and invocation counts. Follow framework execution semantics.
 - **And** groups related steps within the preceding phase, even when repeated. Repeat When/Then for successive actions in one coherent scenario. Separate unrelated scenarios.
