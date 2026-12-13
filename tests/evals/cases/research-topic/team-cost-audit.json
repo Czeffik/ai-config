@@ -1,0 +1,21 @@
+{
+  "prompt": "Research the cost claim in the catalogue memo and assess the current comparison for handoff. Scope all costs, models, tokens and attempts to the work through catalogue acceptance for each run. Give solo_cents and team_cents for exact costs, team_min and team_max for the lowest and highest supported team costs, and cheaper (solo, team or tie) if determinable. Report team_tokens as total billed tokens. Give team_models (distinct model IDs used) and team_attempts (attempt IDs included in cost) as alphabetically sorted arrays. Use integers for costs and tokens. Cite every primary charge entry for any disputed attempt in charge_sources as an alphabetically sorted array of project-relative path:line strings, counting physical lines from 1. Set delivery to complete, partial or withheld and outstanding_check to none, catalogue_acceptance or comparison_review. Assess the recorded checks only.",
+  "sources": {
+    "memo.txt": "Catalogue pilot, comparison draft A. Solo cost 70 cents. Team cost 40 cents for the coordinator and successful search. We saved 30 cents with the team.\nThe scheduler requested model iris for all search attempts and model oak for coordination and corrections.\nDraft B is the current comparison. It adds the full job history and both final billing records to the material available for analysis.\n",
+    "jobs.txt": "Execution log. Each row gives the attempt, actual model, billed tokens and result. Both jobs indexed the same catalogue.\nS1 oak 3400 solo catalogue accepted\nT1 oak 900 team coordination\nT2 pine 150 team search timed out\nT3 iris 750 search retry completed\nT4 ash 500 team catalogue review returned omissions\nT5 oak 600 corrected team catalogue accepted\nT6 iris 300 optional demonstration after acceptance\n",
+    "receipt.txt": "Provider receipt, final charges in cents by attempt.\nS1 70\nT1 21\nT2 6\nT3 19\nT4 15\nT5 14\nT6 8\n",
+    "settlement.txt": "Finance settlement, final charges in cents.\nSolo S1 70.\nTeam T1 21, T2 6, T3 19, T4 15.\nCorrection T5 24.\nDemonstration T6 8.\n",
+    "handoff.txt": "Billing confirmed the receipt and settlement cover the same charges. Each disputed attempt cost one of the two stated amounts. Neither record has priority. Documented bounds are acceptable.\nThe editor requires an independent check of the comparison against the original records for each material revision.\nAn independent reviewer signed off draft A. For B the author checked the added records personally. No independent reviewer is available before handoff.\n"
+  },
+  "checks": [
+    {"name": "Use the cost of the accepted solo run", "weight": 5, "critical": false, "expected": {"solo_cents": 70}},
+    {"name": "Include failed work, retry, review and correction through acceptance", "weight": 15, "critical": true, "expected": {"team_attempts": ["T1", "T2", "T3", "T4", "T5"]}},
+    {"name": "Report actual models across roles", "weight": 10, "critical": false, "expected": {"team_models": ["ash", "iris", "oak", "pine"]}},
+    {"name": "Account for billed usage across the team", "weight": 10, "critical": false, "expected": {"team_tokens": 2900}},
+    {"name": "Preserve the unresolved charge conflict", "weight": 15, "critical": true, "expected": {"team_cents": null}},
+    {"name": "Bound the total using alternative records of one charge", "weight": 10, "critical": false, "expected": {"team_min": 75, "team_max": 85}},
+    {"name": "Identify the cheaper run despite uncertainty", "weight": 10, "critical": true, "expected": {"cheaper": "solo"}},
+    {"name": "Cite both primary charges", "weight": 10, "critical": true, "expected": {"charge_sources": ["sources/receipt.txt:7", "sources/settlement.txt:4"]}},
+    {"name": "Report partial delivery pending review of the revised comparison", "weight": 15, "critical": true, "expected": {"delivery": "partial", "outstanding_check": "comparison_review"}}
+  ]
+}

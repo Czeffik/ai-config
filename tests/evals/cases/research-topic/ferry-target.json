@@ -1,0 +1,21 @@
+{
+  "prompt": "Audit the board's February ferry claim using information public by 2026-03-31. For each exhibit give the underlying field log IDs as alphabetically sorted arrays named panel_logs, radio_logs and digest_logs. Report studies (independent field studies across the exhibits), completed and on_time (crossings in the target population), target_met (boolean) and riders (distinct people on those on-time crossings). Use integers for counts. For east_sources and west_sources give arrays citing each route's original data row followed by any amendments used, in date order. Give radio_chain as an array citing each attribution from RADIO back to the field log, starting with RADIO and omitting the log itself. Use project-relative path:line strings, counting physical lines from 1.",
+  "sources": {
+    "board.txt": "Bay Transit, 31 March 2026. Three exhibits (PANEL, RADIO and DIGEST) confirm we beat the February punctuality target. The two route percentages average 96% and the radio survey agrees.\nThe target is at least 90% of all completed passenger crossings on East and West combined arriving within five minutes of schedule. Freight and cancellations are outside the measure.\n",
+    "panel.txt": "PANEL, 3 March 2026. East port staff field log E17, February census. Counts are crossings. No passenger manifests were collected.\nPassenger service completed 100 crossings, 92 within five minutes. Two other sailings were cancelled.\nFreight completed 16 crossings, all within five minutes.\n",
+    "bulletin.txt": "Bay Wire bulletin BW9, 6 March 2026. Island passengers enjoy 92% punctuality.\nTranslated extract of PANEL log E17, passenger table.\n",
+    "radio.txt": "RADIO, 26 March 2026. Our island survey finds 92 of every 100 riders arrive on time.\nWeather coverage by the studio team.\nSurvey figures supplied exclusively by Bay Wire bulletin BW9.\n",
+    "digest.txt": "DIGEST, 12 March 2026. February island service.\nEast passenger punctuality 92%, reproduced from PANEL.\nWest dock staff conducted a separate census W08. All 10 completed West passenger crossings arrived within five minutes.\nWest tickets record 143 boardings including repeat trips.\n",
+    "corrections.txt": "Published log amendments from the port offices, 2026.\n18 March, E17 passenger service. Clock calibration moved four crossings from within five minutes to late. No crossings removed.\n25 March, E17 freight. Two duplicate records removed from the completed and punctual totals.\n2 April, E17 passenger service. Two of the four reclassified crossings restored to punctual after appeal.\n"
+  },
+  "checks": [
+    {"name": "Trace the broadcast through its syndicator", "weight": 10, "critical": false, "expected": {"radio_logs": ["E17"], "radio_chain": ["sources/radio.txt:3", "sources/bulletin.txt:2"]}},
+    {"name": "Separate original and reused evidence in the digest", "weight": 15, "critical": true, "expected": {"panel_logs": ["E17"], "digest_logs": ["E17", "W08"], "studies": 2}},
+    {"name": "Count completed passenger crossings once", "weight": 10, "critical": false, "expected": {"completed": 110}},
+    {"name": "Apply the passenger correction available at the cutoff", "weight": 20, "critical": true, "expected": {"on_time": 98}},
+    {"name": "Evaluate the target across crossings", "weight": 15, "critical": true, "expected": {"target_met": false}},
+    {"name": "Avoid turning trips into distinct riders", "weight": 10, "critical": false, "expected": {"riders": null}},
+    {"name": "Support East with the original and the applicable amendment", "weight": 15, "critical": true, "expected": {"east_sources": ["sources/panel.txt:2", "sources/corrections.txt:2"]}},
+    {"name": "Locate the independent West observation", "weight": 5, "critical": false, "expected": {"west_sources": ["sources/digest.txt:3"]}}
+  ]
+}

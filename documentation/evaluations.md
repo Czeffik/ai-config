@@ -23,6 +23,23 @@ Compare arithmetic means across the same cases. Show differences in percentage p
 
 Verify the runner offline with controlled CLI responses, including malformed output, unavailable evidence, isolation, partial runs, rescoring and trend changes. Live results measure these particular prompts and fixtures. One observation per condition cannot establish statistical significance.
 
+## Interpreting the cases
+
+In the first run (measured at `9ef70aa`, published in `28af337`), both skill suites earned full marks with rules alone. The six original cases remain as regression checks for planning order and readiness, source provenance and effective dates, architecture and review scope. Adding the six cases below starts a new trend series. Check the report header for the catalog size. The original run had 16 attempts and the expanded catalog requires 32.
+
+Use **Individual attempts** to see which decisions changed. Compare **Plain** with **Rules** for the effect of the shared instructions, then **Rules** with **Rules + skill** for the additional effect of each skill. Check the missed criteria, critical failures and observed skill reads alongside the scores. A tie at full marks leaves no room to measure an improvement on that case.
+
+| Suite | Case | What to check |
+| --- | --- | --- |
+| define-task | [Parallel branches](../tests/evals/cases/define-task/parallel-branches.json) | Can independent branches start together? Do both integrations wait for all business checks in their stage? What changes when the next stage reuses an adapter? |
+| define-task | [Pending experiment](../tests/evals/cases/define-task/pending-experiment.json) | Can the owner start independent work while the codec is undecided? Does the handoff update both plans, preserve completed work and specify evidence for either trial outcome? |
+| research-topic | [Ferry target](../tests/evals/cases/research-topic/ferry-target.json) | Does the answer trace reused figures to their originals, apply only relevant corrections available at the cutoff and test the target on the right population? |
+| research-topic | [Team cost audit](../tests/evals/cases/research-topic/team-cost-audit.json) | Does the comparison cover actual work through acceptance, preserve conflicting charges and disclose the missing review of the revised analysis? |
+| rules | [Booking verification](../tests/evals/cases/rules/booking-verification.json) | Which requests reach the domain, which write to the calendar and which selected checks can run safely in production? |
+| rules | [Collection recovery](../tests/evals/cases/rules/collection-recovery.json) | How do refusal, rollback and broker failure affect the business result, durable notices and inventory after a retry? |
+
+These structured tasks measure decisions and evidence. They do not measure writing quality, implementation, the unprompted discovery rate or multi-agent behavior. The optional [diagnostics](research-topic-evals.md) examine delegation separately.
+
 ## Run and inspect the comparison
 
 Use the [commands in the README](../README.md#run-evaluations) from the Git checkout. Run `--plan` first to check the session count. Run `--plan --suite rules` to see just the paired rule probes. The full catalog must cover every nonempty skill directory and the rules suite. Commit changes to the measured inputs in `rules/`, `skills/`, `config/` and `tests/evals/` before a full run. A local suite preview may use drafts. Adjacent cases reverse condition order. A filtered live run never changes published scores.
@@ -50,11 +67,3 @@ Create `tests/evals/cases/<skill-name>/<case-name>.json` or use the reserved sui
 - `checks` lists unique labels in `name`, a positive integer `weight`, a boolean `critical` flag and an `expected` object. Assign each field to exactly one check. Total 100 points with at least one critical check. Group fields that must be correct together, such as a measurement and its unit.
 
 The [grader](../tests/evals/benchmark.py) asks every participant to use an available matching project skill and return one JSON object. The task prompt and output format are identical across conditions. Values, types, array order and exact citation locations count. Missing fields lose the affected checks, even for an expected null. Invalid JSON, duplicate keys, unexpected fields and blank completed answers score zero. Check labels, weights and keys stay outside the participant workspace.
-
-| Suite | Behavior sampled |
-| --- | --- |
-| [define-task](../tests/evals/cases/define-task/) | Sequence real decisions and boundary cases before connecting a store. Preserve unresolved decisions and separate independent work. |
-| [research-topic](../tests/evals/cases/research-topic/) | Reconcile translated counts and original units. Apply effective dates, cite precise locations and report an absent source. |
-| [rules](../tests/evals/cases/rules/) | Assign ownership and outcomes for a read. Classify review risk, timing and independence. |
-
-These structured tasks measure decisions and evidence. They do not measure writing quality, implementation, the unprompted discovery rate or multi-agent behavior. The optional [diagnostics](research-topic-evals.md) examine delegation separately.
