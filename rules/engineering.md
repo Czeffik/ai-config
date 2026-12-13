@@ -1,24 +1,24 @@
 # Engineering
 
-Scope: technical implementation and the mechanisms affected by a change, within the boundaries defined by [architecture](architecture.md). Ownership, contracts, dependency safety, and data-handling requirements are standards. Explicit defaults, optional considerations such as caching, and example tools do not mandate additional mechanisms. Use [clean-code rules](clean-code.md) for implementation clarity and [testing rules](testing.md) for verification.
+Apply to affected mechanisms within [architectural boundaries](architecture.md). Enforce ownership, contracts, dependency safety and data handling. Defaults, optional mechanisms and example tools remain choices. See [implementation](clean-code.md) and [verification](testing.md).
 
 ## Clients, resources, and dependencies
 
-- Use maintained, widely adopted, well-regarded libraries suited to the protocol or integration instead of building generic clients without a concrete need. Check current evidence rather than assuming popularity proves quality.
-- Select library versions with no known CVEs affecting that version, including resolved transitive dependencies. Verify against current public vulnerability data and record the check's scope and date. Do not silently waive a known CVE based on severity or presumed non-reachability; raise a conflict when no compliant version is available. A clean check is not a guarantee against undiscovered vulnerabilities.
-- Configure frameworks, clients, connection pools, and dependency wiring in infrastructure or interfaces according to their responsibilities. Reuse expensive clients and services when their concurrency contract allows it. A singleton means one instance within its defined application/process lifetime, not one across a distributed deployment.
-- Consider loading stable data once and using caches instead of repeating work on every method call. Define ownership, expiration, invalidation, and concurrency behavior; honor the agreed business tolerance for stale data.
+- Choose maintained, widely used, reputable libraries suited to the integration. Verify current quality beyond popularity. Build generic clients only for a concrete need.
+- Check selected versions, including resolved transitive dependencies, against current public vulnerability data. Choose versions with no known CVEs affecting them. Record scope and date. Never silently waive a CVE for severity or assumed unreachability. Raise conflicts if no version qualifies. Checks cannot exclude undiscovered flaws.
+- Configure frameworks, clients, pools and wiring in the responsible infrastructure or interface adapter. Reuse costly clients and services when concurrency permits. Scope singletons to one application or process lifetime within a distributed deployment.
+- Consider loading stable data once or caching repeated work. Define ownership, expiry, invalidation and concurrency. Respect agreed staleness limits.
 
 ## Time, resilience, and load
 
-- Configure a shared UTC clock in infrastructure. Supply time through an explicit input or domain-compatible clock contract; avoid hidden wall-clock reads in business logic. Business timezone rules still belong to the business contract.
-- Infrastructure owns timeouts, retry policies, circuit breakers, bulkheads, outbound rate limits, and recovery mechanisms. Interfaces own admission and trigger concurrency. Apply mechanisms where required by the flow, without enabling every pattern by default.
-- Derive retry and recovery behavior from the agreed safety of repeating an operation. Define limits and failure behavior; technical policies must not change the meaning of a command or its outcome.
-- Implement outbox persistence and dispatch in infrastructure when required by the architecture. Reusable internal libraries may encapsulate the mechanism, while preserving explicit transaction boundaries, delivery guarantees, and observable failure behavior.
+- Configure a shared UTC clock in infrastructure. Pass time explicitly or through a domain clock contract. Keep timezone rules in the business contract and hidden wall-clock reads out of business logic.
+- Interfaces control admission and trigger concurrency. Infrastructure owns timeouts, retries, circuit breakers, bulkheads, outbound rate limits and recovery. Use only what the flow needs.
+- Base retries and recovery on agreed conditions for safe repetition. Define limits and failure behavior. Preserve command and outcome semantics.
+- Where required, infrastructure persists and dispatches the outbox. Internal libraries may implement it. Make transaction boundaries and delivery guarantees explicit and failures observable.
 
 ## Logging and observability
 
-- Configure logs, traces, metrics, and telemetry integrations in infrastructure and interfaces. The domain has no technical logging or telemetry dependency; adapters may observe its outcome events.
-- Make a flow traceable from entry through external interactions to its outcome. Log correlation identifiers, operation, result, duration, and explicitly allowed metadata at the relevant boundaries.
-- Do not log complete requests or responses by default. Log payload fields only through an explicit allowlist with suitable masking or redaction; exclude secrets, confidential data, and sensitive personal information. Apply the same rules to incoming and outgoing data and telemetry attributes.
-- Select observability tools to fit the project. Examples such as OpenTelemetry, Datadog, Splunk, Jaeger, Kibana, Grafana, Prometheus, and Loki describe possible integrations, not a requirement to use them all.
+- Configure logs, traces, metrics and telemetry in adapters. They may observe domain events. Keep technical logging and telemetry dependencies outside the domain.
+- Trace entry, external calls and outcomes. At relevant boundaries log correlation IDs, operation, result, duration and explicitly allowed metadata.
+- For inbound and outbound traffic and telemetry attributes, omit full requests and responses by default. Allowlist and suitably mask or redact payload fields. Exclude secrets, confidential data and sensitive personal information.
+- Choose tools to fit the project. OpenTelemetry, Datadog, Splunk, Jaeger, Kibana, Grafana, Prometheus and Loki are examples.
