@@ -201,6 +201,82 @@ class ShuttleComparison(unittest.TestCase):
         self.assertIn("Incomplete batch", collect(self.batch))
         self.assertFalse((self.batch / "summary.md").exists())
 
+    def test_interrupted_first_attempt_is_registered_and_collects_without_grading(self):
+        # Given the client is interrupted before it returns usage or a submission.
+        self.enterContext(patch.object(delivery, "run_client", side_effect=KeyboardInterrupt))
+        # When delivery is interrupted, the pre-registered attempt remains inspectable offline.
+        with self.assertRaises(KeyboardInterrupt):
+            self.compare("--variant", "A")
+        batch = json.loads((self.batch / "delivery.json").read_text())
+        self.assertEqual("interrupted", batch["runs"][0]["state"])
+        self.assertEqual("KeyboardInterrupt", batch["runs"][0]["interruption"])
+        report = collect(self.batch)
+        self.assertIn("Incomplete batch", report)
+        self.assertIn("interrupted at delivery", report)
+        self.assertIn("total cost is unknown", report)
+        self.assertIn("## Incomplete attempts", report)
+
+    def test_timeout_preserves_partial_trace_and_unknown_cost(self):
+        # Given a timeout after opening the client logs.
+        self.enterContext(patch.object(delivery, "run_client", side_effect=subprocess.TimeoutExpired("codex", 1)))
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.compare("--variant", "A")
+        receipt = json.loads((self.batch / "delivery.json").read_text())["runs"][0]
+        self.assertEqual("interrupted", receipt["state"])
+        run = self.batch / "runs" / receipt["candidate"]
+        self.assertIn("trace.jsonl", receipt["evidence"])
+        self.assertTrue((run / "run.json").is_file())
+        self.assertIsNone(receipt["cost_usd"])
+        self.assertIn("unknown", collect(self.batch).lower())
+
+    def test_timeout_keeps_scoped_child_usage_before_the_isolated_home_is_removed(self):
+        from test_delivery_team import Session, TEAM
+
+        # Given real linked session rows and rollout records inside a disposable home.
+        def participant(command, project, env, request, out, err):
+            home = Path(env["CODEX_HOME"])
+            self.saved_home = home
+            session = Session(home)
+            session.add("implementer", TEAM["implementer"])
+            session.event("implementer", {"type": "message", "content": "private text"})
+            session.db.rename(home / "state_5.sqlite")
+            out.write('{"type":"thread.started","thread_id":"root"}\n')
+            raise subprocess.TimeoutExpired("codex", 1)
+
+        # When the coordinator stops before the final trace event.
+        self.enterContext(patch.object(delivery, "run_client", side_effect=participant))
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.compare("--variant", "C")
+        # Then the temporary home is gone and scoped counters survive without raw messages.
+        self.assertFalse(self.saved_home.exists())
+        path, = self.batch.glob("runs/*/partial-usage.json")
+        partial = json.loads(path.read_text())
+        self.assertIsNone(partial["cost_usd"])
+        self.assertEqual("/root/implementer", partial["roles"][1]["role"])
+        self.assertEqual(30, partial["roles"][1]["observed_tokens"]["input_tokens"])
+        self.assertNotIn("private text", path.read_text())
+
+    def test_collection_handles_preparation_crash_before_starter_is_recorded(self):
+        self.enterContext(patch.object(delivery, "prepare", side_effect=KeyboardInterrupt))
+        with self.assertRaises(KeyboardInterrupt):
+            self.compare("--variant", "A")
+        report = collect(self.batch)
+        self.assertIn("preparation incomplete", report)
+        self.assertIn("interrupted at preparing", report)
+
+    def test_interruption_after_launch_preserves_reconciled_usage_without_comparison(self):
+        # Given the grader stops after the participant has finished.
+        self.grader.side_effect = KeyboardInterrupt
+        # When collecting the interrupted batch offline.
+        with self.assertRaises(KeyboardInterrupt):
+            self.compare()
+        report = collect(self.batch)
+        # Then the recorded cost survives without a product or savings claim.
+        self.assertIn("interrupted at grading", report)
+        self.assertIn("Recorded team cost is 1 USD", report)
+        self.assertNotIn("estimated cost vs A", report)
+        self.assertEqual(1, len(self.commands))
+
     def test_confirmed_failures_and_missing_evidence_survive_positive_assessment(self):
         # Given positive judgments but one failed trusted probe.
         checks = {"hidden": {"status": "fail"}, "public": {"status": "pass"}, "submitted": {"status": "reported"}}

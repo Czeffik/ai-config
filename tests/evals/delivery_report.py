@@ -85,13 +85,25 @@ def collect(root):
     receipts = batch["runs"]
     if not receipts or len(receipts) > len(grid) or len({r["candidate"] for r in receipts}) != len(receipts):
         raise ValueError("Missing or repeated candidate")
-    results = [read_candidate(root, receipt, batch, *grid[i]) for i, receipt in enumerate(receipts)]
-    complete = len(results) == len(grid)
+    results = []
+    interrupted = False
+    for i, receipt in enumerate(receipts):
+        state = receipt.get("state", "complete")
+        if state == "complete":
+            results.append(read_candidate(root, receipt, batch, *grid[i]))
+        elif state in ("started", "interrupted"):
+            interrupted = True
+            if i != len(receipts) - 1:
+                raise ValueError("An incomplete attempt must be the last recorded attempt")
+        else:
+            raise ValueError("Unknown delivery attempt state")
+    complete = len(receipts) == len(grid) and not interrupted
     prices = parse_answer((root / "rates.json").read_text())["openai"]
     title = "Java wallet" if java else "Shuttle"
     lines = [f"# {title} implementation comparison", "",
              f"{batch['utc']} · {batch['client']} · harness {batch['revision']}", "",
-             f"Starter `{batch['starter']}` · hidden checks `{batch['acceptance']}` · image `{batch['image']}`", "",
+             f"Starter `{batch.get('starter', 'unknown (preparation incomplete)')}` · hidden checks "
+             f"`{batch['acceptance']}` · image `{batch['image']}`", "",
              "A runs solo. B adds rules. C and D add implement-change and a team. "
              "Seconds cover implementation and internal review. Token and estimated USD totals cover linked "
              "sessions, including retries. External assessment and grading are separate. A dash means unavailable.",
@@ -136,6 +148,16 @@ def collect(root):
     lines += ["", "## Comparability", "",
               "Cost differences below require accepted submissions, complete pricing and a full batch. "
               "One result per team and effort cannot establish equivalent quality or justify a new default.", ""]
+    if interrupted:
+        receipt = receipts[-1]
+        variant, effort = grid[len(receipts) - 1]
+        evidence = ", ".join(receipt.get("evidence", [])) or "available files"
+        cost = receipt.get("cost_usd")
+        usage = "The total cost is unknown." if cost is None else f"Recorded team cost is {cost} USD."
+        lines += ["## Incomplete attempts", "",
+                  f"- {variant} {effort} · {receipt['state']} at {receipt['stage']} "
+                  f"({receipt.get('interruption', 'no completion receipt')}). {usage} "
+                  f"Inspect `runs/{receipt['candidate']}` ({evidence}).", ""]
     for r in results:
         label = f"{r['variant']} {r['effort']}"
         for gap in [*r["gaps"], r["accounting_error"]]:

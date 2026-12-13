@@ -20,7 +20,7 @@ from delivery_checks import preflight, run_checks
 from delivery_project import FIXTURE, freeze, prepare, tree_hash, write_json
 from delivery_report import collect
 from delivery_review import prepare_review
-from delivery_team import observe
+from delivery_team import interrupted_team, observe
 from evaluate import measured_revision
 from fact_checks import parse_answer
 from participant import isolated_home, login
@@ -34,6 +34,12 @@ def variants(models):
     workers = {**solo, "implementer": models["lightweight"]}
     return {"A": solo, "B": solo, "C": dict(workers, reviewer=models["standard"]),
             "D": dict(workers, reviewer=models["advanced"])}
+
+
+def checkpoint(root, batch):
+    temporary = root / ".delivery.json.tmp"
+    write_json(temporary, batch)
+    os.replace(temporary, root / "delivery.json")
 
 
 def run_client(command, project, env, request, out, err):
@@ -63,11 +69,20 @@ def launch(directory, team, effort, auth, rates):
                "-c", 'web_search="disabled"', "-c", "sandbox_workspace_write.network_access=false", "-"]
     write_json(directory / "run.json", {"provider": "openai", "team": team, "effort": effort})
     with isolated_home(auth) as env:
-        with (directory / "trace.jsonl").open("w") as out, (directory / "stderr.log").open("w") as err:
-            start = time.monotonic()
-            code = run_client(command, project, env, (directory / "prompt.txt").read_text(), out, err)
+        start = time.monotonic()
+        home = Path(env["CODEX_HOME"])
+        try:
+            with (directory / "trace.jsonl").open("w") as out, (directory / "stderr.log").open("w") as err:
+                code = run_client(command, project, env, (directory / "prompt.txt").read_text(), out, err)
             seconds = round(time.monotonic() - start, 2)
-        usage = observe(directory, Path(env["CODEX_HOME"]), team, effort, rates)
+            usage = observe(directory, home, team, effort, rates)
+            write_json(directory / "usage.json", usage)
+        except BaseException:
+            write_json(directory / "partial-usage.json", {
+                "seconds": round(time.monotonic() - start, 2), "cost_usd": None,
+                "roles": interrupted_team(directory, home),
+            })
+            raise
     return {"exit_code": code, "seconds": seconds, **usage}
 
 
@@ -75,6 +90,29 @@ def attempt(root, batch, variant, effort, auth):
     candidate = uuid4().hex
     directory = root / "runs" / candidate
     packet = root / "reviews" / candidate
+    receipt = {"candidate": candidate, "state": "started", "stage": "preparing",
+               "seconds": None, "tokens": None, "cost_usd": None}
+    batch["runs"].append(receipt)
+    checkpoint(root, batch)
+    try:
+        usage, checks = evaluate_candidate(root, batch, receipt, directory, packet, variant, effort, auth)
+    except BaseException as error:
+        # Keep the last durable checkpoint useful even when the first client never completes.
+        receipt.update(state="interrupted", interruption=type(error).__name__,
+                       evidence=[name for name in ("prompt.txt", "trace.jsonl", "run.json", "stderr.log",
+                                                   "status.txt", "ignored.txt", "answer.txt", "partial-usage.json",
+                                                   "usage.json")
+                                 if (directory / name).is_file()])
+        checkpoint(root, batch)
+        raise
+    receipt.update(state="complete", sha256=file_digest(directory / "result.json"))
+    checkpoint(root, batch)
+    if usage["exit_code"] or usage["routing"] != "pass" or any(c["status"] == "error" for c in checks.values()):
+        raise ValueError(f"Client, routing or grader issue. Inspect {directory} before any further calls.")
+
+
+def evaluate_candidate(root, batch, receipt, directory, packet, variant, effort, auth):
+    candidate = receipt["candidate"]
     team = batch["teams"][variant]
     project = batch["project"]
     starter = java_delivery.STARTER if project == "java" else FIXTURE / "project"
@@ -82,7 +120,11 @@ def attempt(root, batch, variant, effort, auth):
     if inputs["starter"] != batch.setdefault("starter", inputs["starter"]):
         raise ValueError("The starter changed between attempts")
     fingerprint = file_digest(directory / "prompt.txt")
+    receipt["stage"] = "delivery"
+    checkpoint(root, batch)
     usage = launch(directory, team, effort, auth, root / "rates.json")
+    receipt.update(seconds=usage["seconds"], tokens=usage["tokens"], cost_usd=usage["cost_usd"], stage="grading")
+    checkpoint(root, batch)
     if file_digest(directory / "prompt.txt") != fingerprint:
         raise ValueError("The participant prompt changed")
     if measured_revision() != batch["revision"]:
@@ -107,10 +149,7 @@ def attempt(root, batch, variant, effort, auth):
     evidence.extend(check["log"] for check in checks.values())
     result["hashes"] = {name: file_digest(directory / name) for name in evidence}
     write_json(directory / "result.json", result)
-    batch["runs"].append({"candidate": candidate, "sha256": file_digest(directory / "result.json")})
-    write_json(root / "delivery.json", batch)
-    if usage["exit_code"] or usage["routing"] != "pass" or any(c["status"] == "error" for c in checks.values()):
-        raise ValueError(f"Client, routing or grader issue. Inspect {directory} before any further calls.")
+    return usage, checks
 
 
 def measure(teams, efforts, prices, image, project):
@@ -131,7 +170,7 @@ def measure(teams, efforts, prices, image, project):
              "acceptance": acceptance, "prices": file_digest(root / "rates.json"), "runs": []}
     if project == "java":
         batch["archunit"] = {"checks": tree_hash(java_delivery.STANDARDS), "jars": java_delivery.JARS}
-    write_json(root / "delivery.json", batch)
+    checkpoint(root, batch)
     for effort in efforts:
         for variant in teams:
             print(f"{variant} · {effort}", flush=True)

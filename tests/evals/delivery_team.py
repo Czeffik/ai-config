@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import sqlite3
 
-from account_usage import TOKEN_TYPES, read_team, summarize
+from account_usage import TOKEN_TYPES, count_responses, read_team, summarize
 from review_evidence import summarize_thread
 
 
@@ -110,6 +110,36 @@ def _records(directory, threads, root, effort):
                 events.append(event)
         observations.append({"role": role or "root", "events": events})
     return observations, launches, loaded, failures
+
+
+def interrupted_team(directory: Path, home: Path) -> list:
+    """Keep only linked identities and reconciled counters, never claim complete usage."""
+    home = home.resolve()
+    database = home / "state_5.sqlite"
+    invalid = (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError)
+    try:
+        with (directory / "trace.jsonl").open() as trace:
+            start = json.loads(trace.readline())
+        root = start["thread_id"]
+        if start["type"] != "thread.started" or not root or not database.resolve().is_relative_to(home):
+            return []
+        threads = read_team(database, root)
+    except invalid:
+        return []
+    roles = {thread.role for thread in threads}
+    actors = []
+    for thread in threads:
+        actor = thread.identity()
+        actors.append(actor)
+        try:
+            path = Path(thread.rollout).resolve()
+            if not path.is_relative_to(home) or path.suffix != ".jsonl":
+                continue
+            count, usage = count_responses(path, thread.thread_id, root, thread.model, set(), roles)
+            actor.update(responses=count, observed_tokens=dict(usage))
+        except invalid:
+            continue
+    return actors
 
 
 def observe(directory: Path, home: Path, team: dict, effort: str, rates_file: Path | None) -> dict:
