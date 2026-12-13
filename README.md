@@ -21,7 +21,8 @@ ai-config/
 │   ├── testing-flows.md       # Component, end-to-end and acceptance tests
 │   ├── review-scope.md        # When independent review is needed
 │   ├── review.md              # Independent assessment and corrections
-│   └── documentation.md       # Maintained purpose, design context, and operations
+│   ├── documentation.md       # Maintained purpose, design context, and operations
+│   └── decision-records.md    # ADR examples and historical decisions
 ├── skills/
 │   ├── define-task/SKILL.md
 │   ├── research-topic/SKILL.md
@@ -212,7 +213,7 @@ Use one independent reviewer for consequential changes, including public contrac
 
 Edit [models.json](config/models.json) to choose shared defaults, add a provider, or assign a tier to a skill role. The [selection guide](config/agent-tiers.md) explains configured, recommended, and ask modes. Clients use their own launch controls and report unavailable model selections.
 
-The [documentation rules](rules/documentation.md) prioritize the problem each capability solves, its current purpose, actual consumers and interface/security rationale, and infrastructure choices and tradeoffs. Keep these explanations current in their primary documents. ADRs are proposed selectively for lasting decisions whose rationale needs a separate record; routine edits do not require an ADR or a replacement diary. Preserve historical decisions and distinguish them from current policy.
+The [documentation rules](rules/documentation.md) prioritize the problem each capability solves, its current purpose, actual consumers and interface/security rationale, and infrastructure choices and tradeoffs. Keep these explanations current in their primary documents. [ADRs](rules/decision-records.md) are proposed selectively for lasting decisions whose rationale needs a separate record. Routine edits do not require an ADR or a replacement diary. Preserve historical decisions and distinguish them from current policy.
 
 ## Maintain and check
 

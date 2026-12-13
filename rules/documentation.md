@@ -25,17 +25,9 @@ Assess documentation impact on every change. Apply these standards within scope,
 ## Maintenance and decision records
 
 - Correct invalid information. Document new capabilities, configuration, contracts and procedures. Leave unaffected text alone. Remove obsolete instructions or mark them historical.
-- Propose an ADR when a lasting architectural or technical choice has important rationale and consequences unclear from code or existing documentation. Separate ADRs are optional unless required by task or project. Reuse suitable records. Describe problem, approach, reasons and consequences. Link requirements.
+- Propose an ADR when a lasting architectural or technical choice has important rationale and consequences unclear from code or existing documentation. Separate ADRs are optional unless required by task or project.
 - Routine fixes, renames and agreed patterns can use the PR or change description. No per-task diary is required. Keep capability and design context current independently of ADRs.
-- Preserve historical decisions, approvals and verification. Mark superseded records with a brief note and current link.
-- RFCs and HLDs are separate deliverables when needed. Apply clarity and accuracy rules without imposing ADR structure.
-
-| Change | Update | When to propose an ADR |
-| --- | --- | --- |
-| Timeout | Configuration or contract | Lasting failure or latency policy with unclear consequences |
-| Event delivery | Guarantees and recovery | Consistency, duplication or delivery tradeoffs need explanation |
-| Database | Design, operations and affected capabilities or contracts | Durable storage choice and consequences remain unexplained |
-| File move within one responsibility | Paths and links | Move alone needs only a change description |
+- For borderline cases or work on decision records, RFCs or HLDs, read [decision records](decision-records.md).
 
 ## Operational documentation
 
