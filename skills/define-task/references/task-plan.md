@@ -1,8 +1,8 @@
 # Task-plan format
 
-Match project conventions. A small answer may fit in chat; keep a substantial agreement self-contained and private outside Git unless the user or target project requires a tracked document. Use links and concise bullets for small tasks. Keep each fact in one primary location.
+Match project conventions and follow [shared requirements](../../../rules/requirements.md#shared-requirements) for agreement content and storage. A small answer may fit in chat. Use links and concise bullets for small tasks. Keep each fact in one primary location.
 
-For a multi-card plan, give humans a map of the work, make each card directly addressable, and keep shared integration notes available on demand. A one-card job can use one document. Keep the structure private by default; choose locations for the current project rather than assuming a fixed runtime path. Assign a worker its card, not a copy of the parent plan. Each conditional link must name the question its target answers.
+For a multi-card plan, give humans a map of the work, make each card directly addressable, and keep shared integration notes available on demand. A one-card job can use one document. Choose locations for the current project rather than assuming a fixed runtime path. Assign a worker its card, not a copy of the parent plan. Each conditional link must name the question its target answers.
 
 ## Plan overview
 
