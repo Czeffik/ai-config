@@ -1,0 +1,49 @@
+# Install, update and remove ai-config
+
+Clone or copy the complete checkout to a stable location on your Mac. Run the lifecycle commands from its root using the built-in Bash and macOS utilities. The scripts need no package manager or additional runtime. The optional [delivery workflow](delivery.md) has its own prerequisites.
+
+## Preview and apply
+
+All operations preview by default. Inspect the paths and any conflicts, then rerun the chosen command with `--apply`.
+
+| Operation | Preview | Effect when applied |
+| --- | --- | --- |
+| Install | `/bin/bash install.sh all` | Adds missing entries and accepts existing entries owned by this checkout. |
+| Update | `/bin/bash update.sh all` | Reconciles entries with the current checkout, adding available sources and removing stale entries it owns. Get any desired Git updates separately. |
+| Remove | `/bin/bash remove.sh all` | Removes selected entries owned by this checkout. Empty destination directories may remain. |
+
+For example, `/bin/bash install.sh all --apply` installs the shared package. All three commands accept these selectors.
+
+| Selector | What it manages |
+| --- | --- |
+| `all` (default) | Shared rules, both global collaboration entry points, model settings and implemented skills. |
+| `rule NAME` | One rule. Use the filename without `.md`, for example `rule collaboration`. |
+| `skill NAME` | Both clients' entries for one skill, for example `skill define-task`. |
+| `codex` | Optional [Codex agents and CLI profiles](codex.md#install-or-remove-the-optional-package). |
+
+Use `--home PATH` to choose another user directory. The Codex instruction and configuration directory defaults to `.codex` under that home. `CODEX_HOME` selects a different directory and `--codex-home PATH` takes precedence. Codex user skills still go under the selected user home's `.agents/skills`. Reuse the same home, Codex directory and checkout path for updates and removal.
+
+## Shared destinations
+
+| Default destination | Checkout source |
+| --- | --- |
+| `~/.ai/rules/NAME.md` | Individual files under [rules](../rules/). |
+| `~/.codex/AGENTS.md` and `~/.claude/CLAUDE.md` | [Collaboration rules](../rules/collaboration.md), selected by `all` or `rule collaboration`. |
+| `~/.agents/skills/NAME` and `~/.claude/skills/NAME` | Directory links to implemented [skills](contributing.md#skills). |
+| `~/.ai/config/models.json` and `~/.ai/config/agent-tiers.md` | [Model settings](../config/models.json) and [selection guide](../config/agent-tiers.md), selected by `all` or `rule review`. |
+
+Links expose source edits immediately. Review checkout updates and start a fresh session to reload global instructions. A standalone rule or skill can resolve references from its real source directory, so keep rules, skills and config together. The lifecycle scripts preserve credentials, plugins and the clients' main configuration.
+
+## Verify discovery
+
+Start a fresh session in your target project. In Claude Code, inspect `/memory` or `/context` and the skill menu. In Codex, open the skill picker, for example `/skills` in the CLI. For a real task, check the instructions actually read, expected artifacts and applicable review and test evidence. See [skills and invocation](contributing.md#skills).
+
+A remote or cloud session needs its own supported way to load the package. For another Mac, copy or clone the full checkout and preview there.
+
+## Troubleshooting
+
+- **Linked library directory.** The shared package uses a normal `~/.ai` directory so each rule can be managed independently. If a legacy `~/.ai` symlink blocks the operation, inspect where it points, preserve the target contents, then move the old link aside and preview again. The same check applies to `~/.ai/rules` and `~/.ai/config`.
+- **Codex instructions are hidden.** A non-empty `AGENTS.override.md` in the Codex home blocks installation of the global collaboration entry point. Inspect and reconcile the existing override before retrying.
+- **Missing rule or skill.** Check the checkout and the selector name. Install reports an unknown item when the selected source is absent. If the item was previously installed from this checkout, preview `update.sh` or `remove.sh` with that selector to clean up its stale links.
+- **Checkout moved or destination conflicts.** Shared link ownership follows the exact source path, even for dangling links. A checkout at a new path leaves entries owned by the old location alone. Inspect the destination and preserve personal files and foreign links. When possible, remove the old entries from the original checkout before installing from the new location. For Codex role copies, use the [receipt and recovery guidance](codex.md#install-or-remove-the-optional-package).
+- **An apply fails.** The scripts check for conflicts before writing and attempt to roll back the current operation on failure. Inspect any reported cleanup failures and preview again before retrying.

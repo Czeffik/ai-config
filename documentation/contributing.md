@@ -1,0 +1,48 @@
+# Contribute to ai-config
+
+Start with the [repository instructions](../AGENTS.md). Use English for project content. Keep company and project agreements in their own repositories, and keep credentials, session history and generated memory outside this checkout.
+
+## Where a change belongs
+
+| Change | Primary home |
+| --- | --- |
+| Collaboration obligations and working modes | [Collaboration rules](../rules/collaboration.md). Agree on new modes or changes to the default before editing. |
+| Standards for a specific kind of work | [Rules](../rules/). Follow the [shared requirements process](../rules/requirements.md#shared-requirements) when proposing a project pattern as a shared standard. |
+| Task selection and procedures | [Skills](#skills). |
+| Model defaults and delegated roles | [Model settings](../config/models.json) and the [selection guide](../config/agent-tiers.md). |
+| Client-specific settings and packaging | [Clients](../clients/README.md) and [installation](installation.md). |
+
+Keep explanations of purpose, consumers, design rationale and operational tradeoffs with the affected capability. Use a decision record when a lasting decision needs a separate explanation. Preserve historical decisions and label proposals as such. See the [documentation rules](../rules/documentation.md), [decision records](../rules/decision-records.md) and the [December 2026 improvements proposal](../ai-config-improvements-plan.md).
+
+## Skills
+
+Choose the skill for the result you want. Use `$name` in Codex or `/name` in Claude Code, followed by the brief. For example, run `$implement-change Implement the retry card in documentation/checkout/plan.md.` in the target project after the card is agreed. Announce the skill when using it.
+
+| Skill | Result | Invocation |
+| --- | --- | --- |
+| [define-task](../skills/define-task/SKILL.md) | An agreed plan for an initiative or selected services. See the [requirements](define-task-requirements.md) and [task-plan format](../skills/define-task/references/task-plan.md). | Explicit or automatic |
+| [deliver-task](../skills/deliver-task/SKILL.md) | A change carried from brief through approvals, implementation, review and a verified walkthrough. See the [delivery guide](delivery.md). | Explicit |
+| [design-test-cases](../skills/design-test-cases/SKILL.md) | Test scenarios mapped to acceptance criteria, with coverage gaps. | Explicit |
+| [explore-architecture](../skills/explore-architecture/SKILL.md) | A documented design with options, decisions and relevant diagrams. | Explicit |
+| [implement-change](../skills/implement-change/SKILL.md) | A verified implementation of an agreed card, stage or equivalent brief. See the [Codex launch example](codex.md#implement-a-planned-change). | Explicit or automatic |
+| [research-topic](../skills/research-topic/SKILL.md) | A cited answer that accounts for each question and identifies evidence gaps. | Explicit or automatic |
+| [review-change](../skills/review-change/SKILL.md) | Independent findings, evidence and gaps for a change or correction. | Explicit |
+| [verify-change](../skills/verify-change/SKILL.md) | Evidence, failures and gaps for each requested outcome of an existing change. | Explicit |
+
+See [planned skills](planned-skills.md) for ideas under consideration.
+
+Keep each skill's trigger and outcome in the `SKILL.md` frontmatter, and its task-specific decisions in the body. Put conditional details in linked references. Set both clients' invocation policies consistently and use shared model settings for delegated roles. Close with observable `Finish when` criteria and the information to report when blocked. Resolve relative references from the real source directory so they work through installed links.
+
+## How instructions load
+
+The global entry points lead to [collaboration](../rules/collaboration.md). Its [reading map](../rules/collaboration.md#rules-for-the-task) guides which detailed standards to read for each task, with or without a skill. Load the relevant sections and reuse them across phases so the session keeps the constraints it needs without loading the entire library.
+
+Codex discovers its global `AGENTS.md` and skill metadata separately. Claude Code uses `CLAUDE.md`, with `@AGENTS.md` importing this repository's project instructions. Markdown links point to material agents can read as needed. Clients discover skill metadata before loading the body of a selected skill, and automatic selection depends on the model. See [Codex instructions](https://learn.chatgpt.com/docs/agent-configuration/agents-md), [Codex skills](https://learn.chatgpt.com/docs/build-skills), [Claude memory](https://code.claude.com/docs/en/memory) and [Claude skills](https://code.claude.com/docs/en/skills).
+
+Instructions guide agent behavior. Use project tests, CI and runtime permissions for enforceable checks and boundaries.
+
+## Check a change
+
+- For lifecycle behavior, package contents or skill entry points, run `/bin/bash tests/test_install.sh` from the checkout root. The suite uses temporary homes and fixtures to check selection, ownership, failure recovery, relative references and each skill's completion and blocked criteria. After changing package contents, also run it from a fresh checkout of the commit to check the advertised files are tracked.
+- For workflow, rule or model comparisons, use the [evaluation guide](evaluations.md) and its offline checks first. Compare teams on identical inputs and evaluate automatic selection, research and review separately when roles differ. Record observed model assignments, scope, limitations, retries and delegated work with any recommendation.
+- Check [review scope](../rules/review-scope.md) before implementation or handoff. Obtain [independent review](../rules/review.md) when required and follow the [atomic commit rules](../rules/commits.md).

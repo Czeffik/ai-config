@@ -4,7 +4,7 @@ This repository contains shared collaboration obligations, scoped standards, def
 
 - Read `rules/collaboration.md` before working here. Its global installation is separate from this repository's instructions.
 - Use English throughout the repository, including prompts, test fixtures, code comments, and published results. Label translations of historical evidence and preserve the original measurement metadata.
-- For the shared evaluation commands, grading procedure, and Markdown reports, see [the README](README.md#run-evaluations).
+- For the shared evaluation commands, grading procedure, and Markdown reports, see [the evaluation guide](documentation/evaluations.md#run-evaluations).
 - Keep shared standards and preferences in `rules/` and task procedures in `skills/`. Keep project and company requirements in their own repositories.
 - Keep the global collaboration rules short. Load detailed rules only for the current task.
 - Skills share the repository's rules. Resolve their relative references against the real skill directory, following symlinks.

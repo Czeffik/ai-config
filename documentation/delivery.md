@@ -8,7 +8,7 @@ See the [CLI guide](ai-runner.md) for terminal startup, decision commands and tr
 
 Use a Git project with an initial commit, a client that supports fresh agents, Bash, and a running local Docker engine with the trusted `python:3.12-slim` image. Inspect it with `docker image inspect python:3.12-slim`. If missing, obtain it deliberately with `docker pull python:3.12-slim` before starting. The state commands refuse to pull images. Git, Docker and project-specific checks need appropriate permissions. Missing permissions or unavailable required models block dependent steps.
 
-After the [shared installation](../README.md#install-update-or-remove-on-macos), start a new session in the project. Example request for Codex (use `/deliver-task` in Claude Code):
+After the [shared installation](installation.md), start a new session in the project. Example request for Codex (use `/deliver-task` in Claude Code):
 
 > $deliver-task PROJ-123. Here is the ticket text. Allow a clerk to refund a payment in parts. Preserve the existing audit history. Discuss validation, duplicate requests and recovery with me.
 
@@ -41,15 +41,4 @@ The CLI checks transition order and Git identities. Review, approval, check resu
 
 ## Evaluate the workflow
 
-Run from the ai-config root with the [evaluation prerequisites](../README.md#run-evaluations). The test harness itself uses Python 3.12. Agent sessions using the installed skill need Python only inside Docker.
-
-```bash
-uv run tests/evals/evaluate.py workflow
-uv run tests/evals/evaluate.py workflow --docker
-```
-
-The first command exercises Git and SQLite locally with a stand-in for the Docker command. The second uses the local image and a disposable test volume across successive containers. Both use scripted actors in temporary repositories. Expect successful checks and a zero exit status. These checks cover state transitions and recovery. They cannot establish that a real agent asked useful questions, that a human actually approved a plan or that a reviewer found the right defect.
-
-For a separate **live rehearsal**, first agree the task, model usage and budget. Use a disposable project and the same base commit for each configuration. Give the coordinator an ambiguous ticket and withhold the policy for a boundary input. Check that the question comes before code. Decline the first proposal, require the revised plan to be reviewed, approve its exact version, and interrupt once after a local commit. Resume in a fresh session. Ask for one correction at human review. Check the new tests and review against the corrected version before accepting.
-
-Keep the run ID, configuration revision, effective models, elapsed time, interruptions, user time, independent assessment and final decision together in a private report. Inspect both Git history and the event history. Treat any bypassed approval, missing review, unrelated change, duplicate effect or failed acceptance scenario as a failure. Mark missing evidence unverified. Report the cost of all attempts where available. Do not mix these observations with decision scores or automatically promote model defaults.
+Run the scripted checks or plan a separate live rehearsal using the [evaluation guide](evaluations.md#evaluate-the-delivery-workflow). The installed skill runs Python inside Docker.

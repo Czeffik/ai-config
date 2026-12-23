@@ -4,7 +4,7 @@ Use the [Java 21 starter](../tests/evals/java_fixture/project/README.md) to meas
 
 ## Preview and qualify the grader
 
-Run from the repository root with the [shared evaluation tools](../README.md#run-evaluations). The preview needs no Docker, credentials or JARs.
+Run from the repository root with the [shared evaluation tools](evaluations.md#run-evaluations). The preview needs no Docker, credentials or JARs.
 
 ```sh
 uv run tests/evals/evaluate.py delivery --project java --variant C --effort medium --plan

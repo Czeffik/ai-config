@@ -6,6 +6,20 @@ Does a user get a better result with the shared rules? Does adding a particular 
 
 The project requires a single manual evaluation command and deterministic grading for each implemented skill. Use the same machinery for focused rule scenarios. The first complete run establishes a baseline. Live model calls require an explicit request each time. Installation, hooks and regression tests must never launch a paid evaluation.
 
+## Run evaluations
+
+Run these offline commands from the Git checkout with [uv](https://docs.astral.sh/uv/getting-started/installation/) and Python 3.12. If Python 3.12 is missing, uv may download it. The tests use the standard library and local participant stubs.
+
+```bash
+uv run tests/evals/evaluate.py
+uv run tests/evals/evaluate.py --plan
+uv run python -m unittest discover -s tests/evals
+```
+
+The first command displays the [latest evaluation report](../tests/evals/latest.md). The second validates the catalog and lists its 30 cases and 84 attempts. The third runs the evaluation regression tests. Use `--plan --suite rules` for the paired rule probes or `--plan --suite deliver-task` for six delivery decision attempts.
+
+Preview the [model and effort matrix](#compare-decision-settings), [Shuttle booking project](#shuttle-booking-project) or [Java wallet](java-evaluations.md#preview-and-qualify-the-grader) for team and setting comparisons. Use the [scripted delivery workflow](#evaluate-the-delivery-workflow) for transition and recovery checks and [research diagnostics](research-topic-evals.md) for experiments on delegation and cost.
+
 ## Measurement design
 
 - **Plain** uses a fresh project without the shared instructions or skills.
@@ -66,11 +80,13 @@ Use **Individual attempts** to see which decisions changed. Compare **Plain** wi
 
 All three conditions scored 100 on the first four implementation cases at `49ef13c` (published in `b38e3ca`). Workshop credits combines two passing branches whose merged code can produce a different journal with the same write count. Inspect the missed checks separately. The timing of the independent search integration measures adherence to the skill's stage order. That check alone cannot fail the case. A gain confined to that check gives no evidence of better defect detection or repair.
 
-Run the [workflow E2E checks](delivery.md#evaluate-the-workflow) separately for execution and persistence. These structured tasks measure decisions and evidence. They do not measure writing quality, implementation, the unprompted discovery rate or multi-agent behavior. The optional [diagnostics](research-topic-evals.md) examine delegation separately.
+Run the [workflow checks](#evaluate-the-delivery-workflow) separately for execution and persistence. These structured tasks measure decisions and evidence. They do not measure writing quality, implementation, the unprompted discovery rate or multi-agent behavior. The optional [diagnostics](research-topic-evals.md) examine delegation separately.
 
 ## Run and inspect the comparison
 
-Use the [commands in the README](../README.md#run-evaluations) from the Git checkout. Run `--plan` first to check the session count. Run `--plan --suite rules` to see just the paired rule probes. The full catalog must cover every nonempty skill directory and the rules suite. Commit changes to the measured inputs in `rules/`, `skills/`, `config/` and `tests/evals/` before a full run. A local suite preview may use drafts. Adjacent cases reverse condition order. A filtered live run never changes published scores.
+The full catalog covers every implemented skill and the rules suite. Adjacent cases reverse condition order. Before a paid measurement, run `--plan` to check the session count and commit changes to the measured inputs in `rules/`, `skills/`, `config/` and `tests/evals/`.
+
+On an explicit request for a new paid measurement, use `uv run tests/evals/evaluate.py --live` for a complete run. A successful run replaces the published report and retains up to six trend points. Review it before committing. A selection such as `--live --suite define-task` can use draft instructions and prints results without updating the published report.
 
 The [runner](../tests/evals/evaluate.py) uses the OpenAI `standard` model and effort in [models.json](../config/models.json), currently GPT-6.1 Terra at medium effort. With `--plan` or `--live`, `--effort low|medium|high` takes precedence. An explicit `--model MODEL_ID` without `--effort` uses low effort, as does a tier without an effort setting. The decision matrix uses its own effort grid.
 
@@ -184,6 +200,21 @@ The public and hidden tests use trusted originals. Submitted counts exclude the 
 Each delivery attempt is registered in `delivery.json` before project preparation and updated with its current stage. If a timeout or `KeyboardInterrupt` ends delivery before grading completes, the receipt identifies the candidate and available files under `runs/<candidate>/`. Use `--collect` on the saved batch to inspect the first incomplete attempt offline. It is reported as incomplete with unknown results; usage cost is explicitly unknown when reconciliation did not finish. For a handled interruption during execution, inspect `partial-usage.json` for available linked identities and counters. They may be incomplete. An abrupt parent process kill can leave only the last checkpoint. Confirm the previous processes have stopped before inspecting temporary files. Do not retry an uncertain attempt as part of the same comparison because it may duplicate paid work.
 
 The [accounting code](../tests/evals/account_usage.py) reconciles linked threads before deleting the isolated home. Worker corrections in those threads count toward time, tokens and API-equivalent USD. Use `--rates-file FILE` for a different price card. Missing prices or unreconciled responses cannot establish savings. External assessment, Docker time, unlinked client overhead and separate attempts fall outside a candidate's reported cost. Retain all attempts, including failed ones, when calculating cost per accepted result across repeated runs. Before selecting defaults, agree on acceptable quality and savings, repeat on representative tasks and review the evidence independently.
+
+## Evaluate the delivery workflow
+
+Run from the checkout root with the [evaluation prerequisites](#run-evaluations). For the container check, follow the [delivery prerequisites](delivery.md#start-a-session) to verify the local Docker image.
+
+```bash
+uv run tests/evals/evaluate.py workflow
+uv run tests/evals/evaluate.py workflow --docker
+```
+
+The first command exercises Git and SQLite locally with a stand-in for the Docker command. The second uses the local image and a disposable test volume across successive containers. Both use scripted actors in temporary repositories. Expect successful checks and a zero exit status. These checks cover state transitions and recovery. They cannot establish that a real agent asked useful questions, that a human actually approved a plan or that a reviewer found the right defect.
+
+For a separate **live rehearsal**, first agree the task, model usage and budget. Use a disposable project and the same base commit for each configuration. Give the coordinator an ambiguous ticket and withhold the policy for a boundary input. Check that the question comes before code. Decline the first proposal, require the revised plan to be reviewed, approve its exact version, and interrupt once after a local commit. Resume in a fresh session. Ask for one correction at human review. Check the new tests and review against the corrected version before accepting.
+
+Keep the run ID, configuration revision, effective models, elapsed time, interruptions, user time, independent assessment and final decision together in a private report. Inspect both Git history and the event history. Treat any bypassed approval, missing review, unrelated change, duplicate effect or failed acceptance scenario as a failure. Mark missing evidence unverified. Report the cost of all attempts where available. Do not mix these observations with decision scores or automatically promote model defaults.
 
 ## Add a case
 
