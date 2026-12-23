@@ -1,5 +1,6 @@
 """Validate observed Git snapshots and persist one atomic delivery event per command."""
 
+import hashlib
 import json
 import os
 import re
@@ -100,7 +101,7 @@ def transition(run, action, args, ctx):
         require(clean, "Start with a clean index.")
         return dict(id=ctx["id"], root=ctx["root"], state="PLANNING", base=head, head=head,
                     tree=tree, brief=args[0], plan_blob="-", workers=[], implemented=False,
-                    config_revision=ctx.get("config_revision", "unknown"))
+                    config_revision=ctx.get("config_revision", "unknown"), snapshot_version=1, plan_revision=0)
 
     require(run is not None, "Unknown run. Check list and AI_DELIVERY_VOLUME.")
     require(ctx["root"] == run["root"], "Run belongs to a different worktree.")
@@ -175,6 +176,70 @@ def transition(run, action, args, ctx):
 def saved_run(db, ident):
     row = db.execute("SELECT payload FROM runs WHERE id=?", (ident,)).fetchone()
     return json.loads(row[0]) if row else None
+
+
+def snapshot_reference(ident, revision, head, plan):
+    """Bind a reference to the complete canonical snapshot, including its owner."""
+    content = json.dumps([ident, revision, head, plan], sort_keys=True,
+                         separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def save_snapshot(db, ident, root, head, plan):
+    """Save a validated planning snapshot and its event in one transaction."""
+    db.execute("SAVEPOINT save_snapshot")
+    try:
+        run = saved_run(db, ident)
+        require(run is not None, "Unknown run")
+        require(run.get("snapshot_version") == 1 and type(run.get("plan_revision")) is int,
+                "Unsupported run record")
+        require(run["root"] == root, "Run belongs to a different worktree")
+        require(run["state"] == "PLANNING" and run["head"] == head, "Not at planning HEAD")
+        validate_plan(plan, run["root"], run["base"])
+        revision = run["plan_revision"] + 1
+        ref = snapshot_reference(ident, revision, head, plan)
+        content = json.dumps(plan, sort_keys=True, separators=(",", ":"),
+                             ensure_ascii=False, allow_nan=False)
+        db.execute("CREATE TABLE IF NOT EXISTS plan_snapshots "
+                   "(id TEXT NOT NULL, revision INTEGER NOT NULL, head TEXT NOT NULL, "
+                   "ref TEXT NOT NULL, content TEXT NOT NULL, PRIMARY KEY (id, revision))")
+        db.execute("INSERT INTO plan_snapshots VALUES (?,?,?,?,?)", (ident, revision, head, ref, content))
+        updated = dict(run, plan_revision=revision)
+        event = dict(action="save-plan", ref=ref, revision=revision, head=head,
+                     utc=datetime.now(timezone.utc).isoformat())
+        db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(updated), ident))
+        db.execute("INSERT INTO events VALUES (?,?)", (ident, json.dumps(event)))
+        db.execute("RELEASE SAVEPOINT save_snapshot")
+        return ref
+    except Exception:
+        db.execute("ROLLBACK TO SAVEPOINT save_snapshot")
+        db.execute("RELEASE SAVEPOINT save_snapshot")
+        raise
+
+
+def load_snapshot(db, ident, ref):
+    """Load only a verified snapshot owned by the requested run."""
+    run = saved_run(db, ident)
+    require(run is not None, "Unknown run")
+    require(run.get("snapshot_version") == 1 and type(run.get("plan_revision")) is int,
+            "Unsupported run record")
+    try:
+        row = db.execute("SELECT revision, head, content FROM plan_snapshots WHERE id=? AND ref=?",
+                         (ident, ref)).fetchone()
+    except sqlite3.OperationalError as error:
+        if "no such table: plan_snapshots" not in str(error):
+            raise
+        row = None
+    require(row is not None, "Snapshot missing or invalid")
+    revision, head, content = row
+    try:
+        plan = json.loads(content)
+        require(type(revision) is int and 0 < revision <= run["plan_revision"], "Snapshot missing or invalid")
+        require(snapshot_reference(ident, revision, head, plan) == ref, "Snapshot missing or invalid")
+        validate_plan(plan, run["root"], run["base"])
+    except (ValueError, TypeError, UnicodeError, Rejected):
+        raise Rejected("Snapshot missing or invalid") from None
+    return plan
 
 
 def history(db, ident):

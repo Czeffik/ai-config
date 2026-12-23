@@ -2,6 +2,7 @@ import importlib.util
 import io
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -22,6 +23,71 @@ def context(**changes):
 
 
 class PipelineStateTests(unittest.TestCase):
+    def test_snapshots_survive_reopening_and_fail_closed(self):
+        # Given two registered runs and a valid plan in a private database.
+        plan = dict(repository="root-a", base="h0", goal="Deliver", constraints=[],
+                    acceptance=["Works"], tasks=[dict(id="T1", outcome="Done",
+                    allowed_paths=["src"], depends_on=[],
+                    checks=[dict(command="test", expected="pass")])])
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "state.sqlite"
+            with sqlite3.connect(path) as db:
+                state.execute(db, "init", ["first"], context())
+                db.commit()
+                state.execute(db, "init", ["second"], context(id="R2"))
+                db.commit()
+                ref1 = state.save_snapshot(db, "R1", "root-a", "h0", plan)
+                ref2 = state.save_snapshot(db, "R1", "root-a", "h0", plan)
+                other = state.save_snapshot(db, "R2", "root-a", "h0", plan)
+                self.assertNotEqual(ref1, ref2)
+                self.assertNotEqual(ref1, other)
+            # When the database is reopened, both versions remain accessible only to their run.
+            with sqlite3.connect(path) as db:
+                self.assertEqual(plan, state.load_snapshot(db, "R1", ref1))
+                self.assertEqual(plan, state.load_snapshot(db, "R1", ref2))
+                self.assertEqual(plan, state.load_snapshot(db, "R2", other))
+                for ident, ref in (("R2", ref1), ("R1", other), ("R1", "absent")):
+                    with self.subTest(ident=ident, ref=ref), self.assertRaises(state.Rejected):
+                        state.load_snapshot(db, ident, ref)
+                before = state.history(db, "R1")
+                with self.assertRaises(state.Rejected):
+                    state.save_snapshot(db, "R1", "root-a", "h0", dict(plan, goal=""))
+                self.assertEqual(before, state.history(db, "R1"))
+                self.assertEqual(2, state.saved_run(db, "R1")["plan_revision"])
+                db.execute("UPDATE plan_snapshots SET content=? WHERE id=? AND ref=?",
+                           (json.dumps(dict(plan, goal="tampered")), "R1", ref1))
+                with self.assertRaises(state.Rejected):
+                    state.load_snapshot(db, "R1", ref1)
+                db.execute("DELETE FROM plan_snapshots WHERE id=? AND ref=?", ("R1", ref2))
+                with self.assertRaises(state.Rejected):
+                    state.load_snapshot(db, "R1", ref2)
+
+    def test_snapshot_rejects_old_record_and_rolls_back_failed_event(self):
+        # Given an old record and a current record with a failing event insert.
+        plan = dict(repository="root-a", base="h0", goal="Deliver", constraints=[],
+                    acceptance=["Works"], tasks=[dict(id="T1", outcome="Done",
+                    allowed_paths=["src"], depends_on=[],
+                    checks=[dict(command="test", expected="pass")])])
+        with sqlite3.connect(":memory:") as db:
+            state.execute(db, "init", ["brief"], context())
+            db.commit()
+            original = state.saved_run(db, "R1")
+            old = dict(original)
+            del old["snapshot_version"]
+            db.execute("UPDATE runs SET payload=? WHERE id='R1'", (json.dumps(old),))
+            with self.assertRaisesRegex(state.Rejected, "Unsupported"):
+                state.save_snapshot(db, "R1", "root-a", "h0", plan)
+            self.assertEqual(old, state.saved_run(db, "R1"))
+            db.execute("UPDATE runs SET payload=? WHERE id='R1'", (json.dumps(original),))
+            db.execute("CREATE TRIGGER reject_event BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'rejected'); END")
+            before = state.history(db, "R1")
+            with self.assertRaises(sqlite3.IntegrityError):
+                state.save_snapshot(db, "R1", "root-a", "h0", plan)
+            self.assertEqual(original, state.saved_run(db, "R1"))
+            self.assertEqual(before, state.history(db, "R1"))
+            with self.assertRaises(state.Rejected):
+                state.load_snapshot(db, "R1", state.snapshot_reference("R1", 1, "h0", plan))
+
     def test_pure_flow_enforces_plan_review_and_approval_tree(self):
         # Given a new delivery and an unstaged plan.
         run = state.transition(None, "init", ["brief"], context())
