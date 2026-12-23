@@ -191,7 +191,11 @@ def transition(run, action, args, ctx, *, saved_plan=False):
                 "Expected one direct child with exactly the approved or reviewed tree.")
         result.update(state="IMPLEMENTING", head=head, workers=[], implemented=state == "REVIEWED")
     elif action in {"eligible", "worker"}:
-        require(state in {"IMPLEMENTING", "FIXING"}, "Record the approved plan or finish review first.")
+        require(state in {"IMPLEMENTING", "FIXING"},
+                "Finish reviewing and recording the implementation first." if saved_plan
+                else "Record the approved plan or finish review first.")
+        require(not saved_plan or state == "FIXING" or not run["implemented"],
+                "Implementation already recorded. Verify it or explicitly request a fix.")
         require(all(w["name"] != args[0] for w in run["workers"]), "Worker already assigned.")
         if action == "worker":
             result["workers"] = [*run["workers"], dict(name=args[0], path=args[1])]
@@ -393,7 +397,8 @@ def execute(db, action, args, ctx, plan_input=None):
         plan = load_snapshot(db, ident, ref)
         return dict(kind="resume", id=ident, root=run["root"], base=run["base"],
                     head=run["head"], state=run["state"], ref=ref,
-                    task=plan["tasks"][0]["id"], workers=run["workers"])
+                    task=plan["tasks"][0]["id"], workers=run["workers"],
+                    implemented=run["implemented"])
     if action in {"status", "compare"}:
         require(run is not None, "Unknown run. Check list and AI_DELIVERY_VOLUME.")
         events = history(db, ident)
@@ -408,6 +413,10 @@ def execute(db, action, args, ctx, plan_input=None):
             result["plan_snapshots"] = [dict(ref=ref, revision=revision, head=head, plan=json.loads(content)) for ref, revision, head, content in rows]
         return result
 
+    if action in {"plan-review", "approve", "eligible", "worker"}:
+        ref = run.get("active_plan_ref")
+        require(ref, "No active saved plan")
+        load_snapshot(db, ident, ref)
     updated = transition_saved_plan(run, action, args, ctx)
     if action == "eligible":
         return updated["head"]
@@ -432,6 +441,8 @@ def display(result, as_json):
             print(f"Worktree  {result['root']}\nBase      {result['base']}\nHEAD      {result['head']}\nPlan      {result['ref']}")
             for worker in result["workers"]:
                 print(f"Worker    {worker['name']}  {worker['path']}")
+            if result["implemented"] and result["state"] == "IMPLEMENTING":
+                print("Next      Verify the recorded implementation.")
     elif "comparison" in result:
         if as_json:
             print(json.dumps(result))
@@ -458,6 +469,8 @@ def display(result, as_json):
                 next_step = "Integrate assigned work, stage it and check the exact tree."
             elif not result["implemented"]:
                 next_step = f"Assign the first worker with ai-runner assign {result['id']} NAME."
+            else:
+                next_step = "Verify the recorded implementation."
         if as_json:
             print(json.dumps(dict(result, next=next_step)))
             return
@@ -470,7 +483,8 @@ def display(result, as_json):
                 print(result[field])
         print(f"Next      {next_step}")
         if result["state"] != "ACCEPTED":
-            print(f"Chat      $deliver-task Resume {result['id']}")
+            command = "$implement-change" if result["state"] in {"IMPLEMENTING", "FIXING"} else "$deliver-task Resume"
+            print(f"Chat      {command} {result['id']}")
 
 
 def main(argv):

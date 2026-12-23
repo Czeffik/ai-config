@@ -23,6 +23,66 @@ def context(**changes):
 
 
 class PipelineStateTests(unittest.TestCase):
+    def test_recorded_implementation_requires_verification_or_explicit_fix(self):
+        # Given an approved one-card plan and a reviewed direct-child implementation.
+        plan = dict(repository="root-a", base="h0", goal="Deliver", constraints=[],
+                    acceptance=["Works"], tasks=[dict(id="T1", outcome="Done", allowed_paths=["src"],
+                    depends_on=[], checks=[dict(command="test", expected="pass")])])
+        with sqlite3.connect(":memory:") as db:
+            def execute(action, args, ctx, data=None):
+                result = state.execute(db, action, args, ctx, data)
+                db.commit()
+                return result
+
+            execute("init", ["brief"], context())
+            ref = execute("save-plan", [], context(), json.dumps(plan))
+            execute("plan-review", [ref, "reviewer", "reviewed"], context())
+            execute("approve", [ref, "approved"], context())
+            execute("worker", ["worker", "path"], context())
+            staged = context(staged_tree="t1")
+            execute("check", ["t1", "passed"], staged)
+            execute("review", ["t1", "reviewer", "reviewed"], staged)
+            committed = context(head="h1", parents="h0", head_tree="t1", staged_tree="t1")
+            execute("record", [], committed)
+            # When resuming, the committed work is visible and cannot be assigned twice.
+            resumed = execute("resume", [], committed)
+            self.assertTrue(resumed["implemented"])
+            for action, args in (("eligible", ["another"]), ("worker", ["another", "path"])):
+                with self.subTest(action=action), self.assertRaisesRegex(state.Rejected, "already recorded"):
+                    state.execute(db, action, args, committed)
+                db.rollback()
+            # An explicit correction permits a new assignment; verification remains available otherwise.
+            self.assertEqual("VERIFIED", execute("verify", ["h1", "verified"], committed)["state"])
+            execute("fix", ["correction"], committed)
+            self.assertEqual("FIXING", execute("worker", ["another", "path"], committed)["state"])
+
+    def test_missing_or_changed_snapshot_blocks_review_approval_and_dispatch(self):
+        # Given a saved plan at each gate, corrupt or remove its active content.
+        plan = dict(repository="root-a", base="h0", goal="Deliver", constraints=[],
+                    acceptance=["Works"], tasks=[dict(id="T1", outcome="Done", allowed_paths=["src"],
+                    depends_on=[], checks=[dict(command="test", expected="pass")])])
+        for action in ("plan-review", "approve", "eligible", "worker"):
+            for damage in ("delete", "change"):
+                with self.subTest(action=action, damage=damage), sqlite3.connect(":memory:") as db:
+                    state.execute(db, "init", ["brief"], context()); db.commit()
+                    ref = state.execute(db, "save-plan", [], context(), json.dumps(plan)); db.commit()
+                    if action != "plan-review":
+                        state.execute(db, "plan-review", [ref, "reviewer", "reviewed"], context()); db.commit()
+                    if action in {"eligible", "worker"}:
+                        state.execute(db, "approve", [ref, "approved"], context()); db.commit()
+                    if damage == "delete":
+                        db.execute("DELETE FROM plan_snapshots WHERE ref=?", (ref,))
+                    else:
+                        db.execute("UPDATE plan_snapshots SET content=? WHERE ref=?", (json.dumps(dict(plan, goal="changed")), ref))
+                    db.commit()
+                    before = list(db.iterdump())
+                    args = {"plan-review": [ref, "reviewer", "reviewed"], "approve": [ref, "approved"],
+                            "eligible": ["worker"], "worker": ["worker", "path"]}[action]
+                    with self.assertRaisesRegex(state.Rejected, "Snapshot missing or invalid"):
+                        state.execute(db, action, args, context())
+                    db.rollback()
+                    self.assertEqual(before, list(db.iterdump()))
+
     def test_legacy_runs_remain_readable_but_never_advance_or_change(self):
         # Given records created before saved-plan routing, including an approved plan.
         for phase in ("PLANNING", "IMPLEMENTING", "CHECKED", "REVIEWED"):
