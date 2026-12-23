@@ -1,6 +1,6 @@
 # Define-task requirements
 
-Status: approved for implementation on 2026-11-01 in the skill-design conversation. These requirements record the user's choices and the approved implementation scope.
+Status: approved for implementation on 2026-11-01 in the skill-design conversation. These requirements record the user's choices; later decisions are identified below. See the [define-task skill](../skills/define-task/SKILL.md) for operating details.
 
 ## Purpose and scope
 
@@ -37,13 +37,9 @@ Each task needs an observable goal, authoritative requirements, scope, dependenc
 
 For a substantial task, keep a self-contained agreement with source revisions and linked refinements outside Git by default, with one primary home per fact and separate open questions and proposals. A small answer may fit in chat. Use a tracked document when the user or target project requires one; the delivery runner currently requires a staged plan. Another agent must be able to use a task and its references without the original conversation. Distinguish approval and definition readiness from execution progress and completed verification. This storage requirement reflects the later shared rule; the original approval provenance above remains historical.
 
-## Implementation and acceptance
+## Original implementation verification
 
-- Implement the existing `skills/define-task/SKILL.md` placeholder and a focused supporting task-plan format. Use the shared rule files directly rather than depending on unfinished skills or copying their policies.
-- Record this agreement and a minimal implementation decision; update the README to describe the first implemented skill accurately.
-- Keep repository artifacts in English. The current user conversation is in Polish.
-- Review specification alignment independently before skill implementation. Validate structure and references, forward-test a multi-service initiative and a concrete single-service change, and independently assess concrete guidance and task usability. Resolve material findings and disclose verification limits.
-- Do not modify installation behavior, activate global configuration, implement other placeholder skills, or change shared rules as part of this task.
+The original approval called for independent specification review before implementation, structural and reference validation, forward tests of a multi-service initiative and a concrete single-service change, and independent assessment of guidance and task usability. Material findings were to be resolved and verification limits disclosed. These are historical verification intentions, not evidence that checks were completed.
 
 ## Sources
 
