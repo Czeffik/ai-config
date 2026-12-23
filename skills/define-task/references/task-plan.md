@@ -2,6 +2,8 @@
 
 Match project conventions. A small answer may fit in chat; keep a substantial agreement self-contained and private outside Git unless the user or target project requires a tracked document. Use links and concise bullets for small tasks. Keep each fact in one primary location.
 
+For a multi-card plan, give humans a map of the work, make each card directly addressable, and keep shared integration notes available on demand. A one-card job can use one document. Keep the structure private by default; choose locations for the current project rather than assuming a fixed runtime path. Assign a worker its card, not a copy of the parent plan. Each conditional link must name the question its target answers.
+
 ## Plan overview
 
 - Record the agreed purpose, current need, scope, acceptance criteria and constraints, with links to authoritative sources and their revisions. Link architecture, contracts and decision rationale. Keep proposals and unresolved questions in a separate file when present.
@@ -16,7 +18,7 @@ Give each card a descriptive action title and one independently checkable change
 | Field | What the next agent needs |
 | --- | --- |
 | Goal and scope | Repository and base revision, observable result, contribution to the stage, files or areas to edit, exclusions and links to relevant agreed decisions and behavior. |
-| Prerequisites | Required predecessor results, shared contract owners and links to inputs, outcomes, failures and effects. |
+| Prerequisites | The exact required predecessor results and where to find their evidence, shared contract owners and links to inputs, outcomes, failures and effects. |
 | Acceptance | Checkable success, rejection, boundary and failure cases, with examples where useful. Include relevant state changes, outcome events and permitted or forbidden effects. |
 | Verification | Real behavior under test, dependency doubles or integration environment, scenarios, check command and expected evidence. Assign [architecture checks](../../../rules/testing.md#architecture-tests) to tasks changing boundaries. Name each dependency checked and how to run automated checks locally and in CI. Flag commands still to be defined. |
 | Completion | Documentation changes, required reviews and timing, corrections and evidence to hand off. For experiments, specify what would settle the question even if the outcome is unfavorable. |
@@ -26,4 +28,4 @@ Give each card a descriptive action title and one independently checkable change
 
 Can each task pass its own acceptance checks using only its declared prerequisites? Neither parallel consumer should require the other. Move scenarios requiring several parallel results to a joining task or milestone with those results as prerequisites.
 
-Can the next agent tell what to do, what to preserve and how to prove completion from the card and its links? Fill any gaps. Record approval and completed work only with evidence. Future tests and reviews remain planned.
+Give a reader the consumer card alone. Can they identify what to change and how to verify it without traversing the parent, reading siblings, prior chat or a full log? Does a shared-contract ambiguity lead directly to one named section that answers it? Fill any gaps and check relative links. Record approval and completed work only with evidence. Future tests and reviews remain planned.
