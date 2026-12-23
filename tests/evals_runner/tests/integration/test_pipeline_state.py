@@ -62,6 +62,64 @@ class PipelineStateTests(unittest.TestCase):
                 with self.assertRaises(state.Rejected):
                     state.load_snapshot(db, "R1", ref2)
 
+    def test_card_projection_excludes_siblings_and_history(self):
+        # Given a synthetic two-card snapshot, independent of one-card admission.
+        first = dict(id="A", outcome="Refunds", allowed_paths=["refunds"], depends_on=[],
+                     checks=[dict(command="test refunds", expected="pass")])
+        second = dict(id="B", outcome="History", allowed_paths=["history"], depends_on=["A"],
+                      checks=[dict(command="test history", expected="pass")],
+                      decisions=["Use records"], predecessor_evidence=["A/evidence"],
+                      interfaces=["refund API"])
+        plan = dict(repository="root-a", base="h0", goal="Deliver", constraints=[],
+                    acceptance=["Works"], tasks=[first, second])
+        with sqlite3.connect(":memory:") as db:
+            state.execute(db, "init", ["brief"], context())
+            db.commit()
+            old = state.save_snapshot(db, "R1", "root-a", "h0", dict(plan, tasks=[first]))
+            first["outcome"] = "UNRELATED_SENTINEL"
+            ref = state.snapshot_reference("R1", 2, "h0", plan)
+            db.execute("INSERT INTO plan_snapshots VALUES (?,?,?,?,?)",
+                       ("R1", 2, "h0", ref, json.dumps(plan)))
+            run = state.saved_run(db, "R1")
+            db.execute("UPDATE runs SET payload=? WHERE id=?",
+                       (json.dumps(dict(run, plan_revision=2, head="h1", active_plan_ref=ref)), "R1"))
+            db.execute("INSERT INTO events VALUES (?,?)", ("R1", json.dumps({"sentinel": "HISTORY_SENTINEL"})))
+
+            # When the dependent card is requested, then only its scoped data is returned.
+            result = state.read_card(db, "R1", ref, "B")
+            self.assertEqual(dict(id="B", outcome="History", repository="root-a", head="h1", base="h0",
+                                  allowed_paths=["history"], checks=second["checks"],
+                                  decisions=["Use records"], predecessor_evidence=["A/evidence"],
+                                  interfaces=["refund API"]), result)
+            self.assertNotIn("UNRELATED_SENTINEL", json.dumps(result))
+            self.assertNotIn("HISTORY_SENTINEL", json.dumps(result))
+            self.assertEqual(plan, state.load_snapshot(db, "R1", ref, one_card=False))
+            for invalid_ref, card_id in ((ref, "missing"), (old, "A"), ("missing", "B")):
+                with self.subTest(ref=invalid_ref, card=card_id), self.assertRaises(state.Rejected):
+                    state.read_card(db, "R1", invalid_ref, card_id)
+
+    def test_replan_invalidates_card_reference_but_retains_snapshot(self):
+        # Given a saved plan that is currently available for a card read.
+        card = dict(id="A", outcome="Refunds", allowed_paths=["refunds"], depends_on=[],
+                    checks=[dict(command="test refunds", expected="pass")])
+        plan = dict(repository="root-a", base="h0", goal="Deliver", constraints=[],
+                    acceptance=["Works"], tasks=[card])
+        with sqlite3.connect(":memory:") as db:
+            state.execute(db, "init", ["brief"], context())
+            db.commit()
+            ref = state.save_snapshot(db, "R1", "root-a", "h0", plan)
+            self.assertEqual("A", state.read_card(db, "R1", ref, "A")["id"])
+
+            # When replanning, the old reference can no longer assign a card.
+            state.execute(db, "replan", ["change scope"], context())
+            with self.assertRaisesRegex(state.Rejected, "Stale snapshot reference"):
+                state.read_card(db, "R1", ref, "A")
+            # The historical snapshot remains available and a new save reactivates reads.
+            self.assertEqual(plan, state.load_snapshot(db, "R1", ref))
+            new_ref = state.save_snapshot(db, "R1", "root-a", "h0", plan)
+            self.assertNotEqual(ref, new_ref)
+            self.assertEqual("A", state.read_card(db, "R1", new_ref, "A")["id"])
+
     def test_snapshot_rejects_old_record_and_rolls_back_failed_event(self):
         # Given an old record and a current record with a failing event insert.
         plan = dict(repository="root-a", base="h0", goal="Deliver", constraints=[],

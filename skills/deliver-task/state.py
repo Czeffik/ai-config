@@ -52,7 +52,7 @@ def validate(action, args):
         require(value.strip(), f"{label} must not be blank")
 
 
-def validate_plan(plan, repository, base):
+def validate_plan(plan, repository, base, *, one_card=True):
     """Validate a one-card plan against its registered repository and base."""
     def text(value, field):
         require(isinstance(value, str) and bool(value.strip()), f"{field} must be nonblank text")
@@ -73,16 +73,32 @@ def validate_plan(plan, repository, base):
         text(constraint, "constraints")
     texts(plan.get("acceptance"), "acceptance")
     tasks = plan.get("tasks")
-    require(isinstance(tasks, list) and len(tasks) == 1, "Exactly one task is required")
-    card = tasks[0]
+    require(isinstance(tasks, list) and bool(tasks), "At least one task is required")
+    require(not one_card or len(tasks) == 1, "Exactly one task is required")
+    for card in tasks:
+        validate_card(card, one_card=one_card)
+
+
+def validate_card(card, *, one_card):
+    def text(value, field):
+        require(isinstance(value, str) and bool(value.strip()), f"{field} must be nonblank text")
+
+    def texts(value, field):
+        require(isinstance(value, list) and bool(value), f"{field} must be a nonempty list")
+        for item in value:
+            text(item, field)
+
     require(isinstance(card, dict), "Task must be an object")
     ident = card.get("id")
     require(isinstance(ident, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", ident),
             "Invalid task ID")
     text(card.get("outcome"), "outcome")
     texts(card.get("allowed_paths"), "allowed_paths")
-    require(card.get("depends_on") == [] and isinstance(card.get("depends_on"), list),
-            "The task must have no predecessors")
+    dependencies = card.get("depends_on")
+    require(isinstance(dependencies, list), "depends_on must be a list")
+    require(not one_card or not dependencies, "The task must have no predecessors")
+    for dependency in dependencies:
+        text(dependency, "depends_on")
     checks = card.get("checks")
     require(isinstance(checks, list) and bool(checks), "checks must be a nonempty list")
     for check in checks:
@@ -101,7 +117,8 @@ def transition(run, action, args, ctx):
         require(clean, "Start with a clean index.")
         return dict(id=ctx["id"], root=ctx["root"], state="PLANNING", base=head, head=head,
                     tree=tree, brief=args[0], plan_blob="-", workers=[], implemented=False,
-                    config_revision=ctx.get("config_revision", "unknown"), snapshot_version=1, plan_revision=0)
+                    config_revision=ctx.get("config_revision", "unknown"), snapshot_version=1, plan_revision=0,
+                    active_plan_ref=None)
 
     require(run is not None, "Unknown run. Check list and AI_DELIVERY_VOLUME.")
     require(ctx["root"] == run["root"], "Run belongs to a different worktree.")
@@ -123,7 +140,7 @@ def transition(run, action, args, ctx):
         result.update(state="PLANNING", question=None)
     elif action == "replan":
         result.update(state="PLANNING", plan_blob="-", workers=[], implemented=False,
-                      question=None, walkthrough=None)
+                      question=None, walkthrough=None, active_plan_ref=None)
     elif action == "plan-review":
         require(state == "PLANNING", "Resolve open decisions or replan first.")
         require(ctx["path_ok"] == "yes" and not clean and tree == args[0] and plan != "-",
@@ -204,7 +221,7 @@ def save_snapshot(db, ident, root, head, plan):
                    "(id TEXT NOT NULL, revision INTEGER NOT NULL, head TEXT NOT NULL, "
                    "ref TEXT NOT NULL, content TEXT NOT NULL, PRIMARY KEY (id, revision))")
         db.execute("INSERT INTO plan_snapshots VALUES (?,?,?,?,?)", (ident, revision, head, ref, content))
-        updated = dict(run, plan_revision=revision)
+        updated = dict(run, plan_revision=revision, active_plan_ref=ref)
         event = dict(action="save-plan", ref=ref, revision=revision, head=head,
                      utc=datetime.now(timezone.utc).isoformat())
         db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(updated), ident))
@@ -217,7 +234,7 @@ def save_snapshot(db, ident, root, head, plan):
         raise
 
 
-def load_snapshot(db, ident, ref):
+def load_snapshot(db, ident, ref, *, one_card=True):
     """Load only a verified snapshot owned by the requested run."""
     run = saved_run(db, ident)
     require(run is not None, "Unknown run")
@@ -236,11 +253,26 @@ def load_snapshot(db, ident, ref):
         plan = json.loads(content)
         require(type(revision) is int and 0 < revision <= run["plan_revision"], "Snapshot missing or invalid")
         require(snapshot_reference(ident, revision, head, plan) == ref, "Snapshot missing or invalid")
-        validate_plan(plan, run["root"], run["base"])
+        validate_plan(plan, run["root"], run["base"], one_card=one_card)
     except (ValueError, TypeError, UnicodeError, Rejected):
         raise Rejected("Snapshot missing or invalid") from None
     return plan
 
+
+
+def read_card(db, ident, ref, card_id):
+    """Return the selected card from the current verified snapshot only."""
+    plan = load_snapshot(db, ident, ref, one_card=False)
+    run = saved_run(db, ident)
+    require(run.get("active_plan_ref") == ref, "Stale snapshot reference")
+    matches = [card for card in plan["tasks"] if card["id"] == card_id]
+    require(len(matches) == 1, "Unknown or ambiguous task ID")
+    card = matches[0]
+    return dict(id=card["id"], outcome=card["outcome"], repository=plan["repository"],
+                head=run["head"], base=plan["base"], allowed_paths=card["allowed_paths"],
+                checks=card["checks"], decisions=card.get("decisions", []),
+                predecessor_evidence=card.get("predecessor_evidence", []),
+                interfaces=card.get("interfaces", []))
 
 def history(db, ident):
     events = db.execute("SELECT payload FROM events WHERE id=? ORDER BY rowid", (ident,))
