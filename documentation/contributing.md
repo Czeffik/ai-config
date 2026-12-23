@@ -12,7 +12,9 @@ Start with the [repository instructions](../AGENTS.md). Use English for project 
 | Model defaults and delegated roles | [Model settings](../config/models.json) and the [selection guide](../config/agent-tiers.md). |
 | Client-specific settings and packaging | [Clients](../clients/README.md) and [installation](installation.md). |
 
-Keep explanations of purpose, consumers, design rationale and operational tradeoffs with the affected capability. Use a decision record when a lasting decision needs a separate explanation. Preserve historical decisions and label proposals as such. See the [documentation rules](../rules/documentation.md), [decision records](../rules/decision-records.md) and the [December 2026 improvements proposal](../ai-config-improvements-plan.md).
+Keep explanations of purpose, consumers, design rationale and operational tradeoffs with the affected capability. Use a decision record when a lasting decision needs a separate explanation. Preserve historical decisions and label proposals as such. Keep working plans, task cards, proposals and run history outside version control unless the user or target project requires a tracked document. See the [documentation rules](../rules/documentation.md), [decision records](../rules/decision-records.md) and [shared requirements](../rules/requirements.md#shared-requirements).
+
+The improvement objective is to reduce cost and elapsed time per accepted change and human effort while preserving quality. Proposed targets are not measured results. For historical measurements and their limitations, see the [evaluation evidence](evaluations.md#historical-measurements).
 
 The root installer entry points share [CLI orchestration](../install/interfaces.sh). Keep selection, ownership and action decisions on supplied facts in the [domain](../install/domain.sh). Keep discovery, checksums, staging, mutations and rollback in the [filesystem adapter](../install/infrastructure.sh).
 
