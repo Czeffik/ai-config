@@ -23,6 +23,21 @@ def context(**changes):
 
 
 class PipelineStateTests(unittest.TestCase):
+    def test_chat_prompt_only_points_to_supported_resume_phases(self):
+        # Given representative workflow states, display only actionable chat commands.
+        run = state.transition_saved_plan(None, "init", ["brief"], context())
+        for phase in ("PLANNING", "WAITING_FOR_DECISION", "WAITING_FOR_APPROVAL", "IMPLEMENTING", "FIXING", "CHECKED", "REVIEWED", "VERIFIED", "READY_FOR_HUMAN_REVIEW", "ACCEPTED"):
+            with self.subTest(phase=phase):
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    state.display(dict(run, state=phase), False)
+                expected = ("$deliver-task Resume R1" if phase in {"PLANNING", "WAITING_FOR_DECISION", "WAITING_FOR_APPROVAL"}
+                            else "$implement-change R1" if phase in {"IMPLEMENTING", "FIXING"} else None)
+                if expected:
+                    self.assertIn(expected, output.getvalue())
+                else:
+                    self.assertNotIn("Chat ", output.getvalue())
+
     def test_recorded_implementation_requires_verification_or_explicit_fix(self):
         # Given an approved one-card plan and a reviewed direct-child implementation.
         plan = dict(repository="root-a", base="h0", goal="Deliver", constraints=[],

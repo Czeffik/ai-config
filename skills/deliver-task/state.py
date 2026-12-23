@@ -482,7 +482,7 @@ def display(result, as_json):
             if result.get(field):
                 print(result[field])
         print(f"Next      {next_step}")
-        if result["state"] != "ACCEPTED":
+        if result["state"] in {"PLANNING", "WAITING_FOR_DECISION", "WAITING_FOR_APPROVAL", "IMPLEMENTING", "FIXING"}:
             command = "$implement-change" if result["state"] in {"IMPLEMENTING", "FIXING"} else "$deliver-task Resume"
             print(f"Chat      {command} {result['id']}")
 
