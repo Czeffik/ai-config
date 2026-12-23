@@ -94,6 +94,8 @@ STANDARD_PRICES = {
     "openai": {
         "basis": "OpenAI Standard short-context API equivalent, 2026-11-29 (GPT-6.3 Astra 2026-12-13)",
         "rates": {model: dict(zip(TOKEN_TYPES, values)) for model, values in RATES.items()},
+        "as_of": "2026-12-13",
+        "effective_dates": {model: "2026-12-13" if model == "gpt-6.3-astra" else "2026-11-29" for model in RATES},
     }
 }
 

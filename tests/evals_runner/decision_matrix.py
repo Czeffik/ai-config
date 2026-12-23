@@ -10,22 +10,22 @@ import sys
 import tempfile
 
 import evaluate
+from artifacts import SUITE, file_digest
+from decision_publication import EFFORTS, TIERS, observations, pricing_identity, validate_setting
+from measurements import REVISION
 import matrix_checkpoint as checkpoint
 from matrix_run import attempt_cost, measure, trace_cost
 from account_usage import STANDARD_PRICES, TOKEN_TYPES, cost_usd
-from artifacts import file_digest
 from benchmark import nonempty
 from fact_checks import parse_answer
 from model_settings import configured_grid, require_distinct_efforts
 from trends import CONDITIONS, row
 
 
-TIERS = ("lightweight", "standard", "advanced", "frontier")
-EFFORTS = ("low", "medium", "high")
 MODES = {"quick": (TIERS[:2], ("low",)), "screening": (TIERS, ("low",)), "full": (TIERS, EFFORTS)}
 
 
-def price_card(prices, models):
+def price_card(prices, models, prior_basis=None):
     card = prices.get("openai")
     if not isinstance(card, dict) or not nonempty(card.get("basis")) or not isinstance(card.get("rates"), dict):
         raise ValueError("Supply the OpenAI price basis and rates per million tokens")
@@ -38,7 +38,12 @@ def price_card(prices, models):
                 cost_usd(dict.fromkeys(TOKEN_TYPES, 0), rates[model])
             except (InvalidOperation, KeyError, TypeError, ValueError) as error:
                 raise ValueError(f"Invalid rates for {model}") from error
-    return {"basis": card["basis"], "rates": rates}
+    dates = card.get("effective_dates", {})
+    if not isinstance(dates, dict):
+        raise ValueError("Invalid price effective-date inventory")
+    metadata = {key: card[key] for key in ("as_of", "effective_dates") if key in card}
+    return {"basis": card["basis"], "rates": rates,
+            "publication_basis": prior_basis or pricing_identity(card), **metadata}
 
 
 def plan(args):
@@ -56,16 +61,19 @@ def plan(args):
                 or not all(map(nonempty, mapped.values()))):
             raise ValueError("Invalid recorded client efforts")
         require_distinct_efforts(mapped)
-        if args.collect and len(saved.get("batch_sha256", [])) != len(models) * len(efforts):
+        if (args.collect and (not args.publish or "batch_sha256" in saved)
+                and len(saved.get("batch_sha256", [])) != len(models) * len(efforts)):
             raise ValueError("Incomplete decision matrix")
     else:
         tiers, efforts = MODES[args.mode] if args.mode else (args.tier or TIERS, args.effort or EFFORTS)
         models, mapped = configured_grid(tiers, efforts)
         saved = {"version": 2, "provider": "openai", "suite": args.suite, "case": args.case, "models": models,
+                 "publication": args.publish,
                  "mode": args.mode or ("custom" if args.tier or args.effort else "full"),
                  "efforts": list(mapped), "effort_map": mapped, "prices": STANDARD_PRICES["openai"]}
     prices = parse_answer(args.rates_file.read_text()) if args.rates_file else {"openai": saved["prices"]}
-    saved["prices"] = price_card(prices, models.values())
+    prior_basis = None if args.rates_file else saved["prices"].get("publication_basis")
+    saved["prices"] = price_card(prices, models.values(), prior_basis)
     return saved
 
 
@@ -210,6 +218,8 @@ def arguments(argv):
     mode.add_argument("--live", action="store_true", help="Spend model usage on the selected attempts")
     mode.add_argument("--collect", metavar="BATCH", type=Path, help="Regrade the saved matrix offline")
     parser.add_argument("--mode", choices=MODES, help="Choose a predefined grid. Default: full")
+    parser.add_argument("--publish", action="store_true", help="Publish validated evidence from a live or saved run")
+    parser.add_argument("--publish-dir", type=Path, help="Override the report directory for publication")
     parser.add_argument("--jobs", type=int, help="Maximum concurrent cases within a setting. Default: 1")
     parser.add_argument("--resume", metavar="BATCH", type=Path, help="Inspect with --plan or continue with --live")
     parser.add_argument("--retry-incomplete", action="store_true",
@@ -220,6 +230,10 @@ def arguments(argv):
     parser.add_argument("--effort", choices=EFFORTS, action="append", help="Repeat to select efforts. Defaults to all")
     parser.add_argument("--rates-file", type=Path, help="Use an OpenAI USD price card, including for offline repricing")
     args = parser.parse_args(argv)
+    if args.publish and (args.plan or args.collect and args.rates_file):
+        parser.error("--publish requires --live or --collect at the saved prices")
+    if args.publish_dir and not args.publish:
+        parser.error("--publish-dir requires --publish")
     if args.collect and (args.resume or args.jobs is not None):
         parser.error("Collection cannot resume or schedule calls")
     if args.jobs is not None and args.jobs < 1:
@@ -238,11 +252,59 @@ def arguments(argv):
     return args
 
 
+def publication_context(selection):
+    context = selection.get("context", {})
+    if selection["version"] != 2 or not REVISION.fullmatch(context.get("revision", "")):
+        raise ValueError("Publication requires a matrix checkpoint from committed measured inputs")
+    return context
+
+
+def publish_saved(root, selection, cases, directory):
+    """Revalidate all cells before allowing any public snapshot change."""
+    from report_store import publish
+
+    context = publication_context(selection)
+    revision = evaluate.measured_revision()
+    checkpoint.check_revision(context["revision"], revision)
+    checkpoint.validate_context(root, selection, cases, revision, None)
+    collection = []
+    effort_map = checkpoint.effort_map(selection)
+    receipts = selection.get("batch_sha256")
+    if checkpoint.last_numbered_directory(root) > len(selection["models"]) * len(selection["efforts"]):
+        raise ValueError("Unexpected cells outside the recorded grid")
+    for cell, ((tier, model), effort) in enumerate(checkpoint.settings(selection), 1):
+        path = root / f"{cell:03d}"
+        receipt = path / "batch.json"
+        if not receipt.is_file():
+            if receipts is not None or cell <= selection.get("started_cells", 0) or path.exists():
+                raise ValueError(f"Missing checkpoint in {path}")
+            continue
+        batch = checkpoint.load(receipt)
+        checkpoint.verify_archives(path, batch)
+        checkpoint.verify_started_slots(path, batch, len(context["inputs"]))
+        header = checkpoint.cell_header(selection, cases, model, effort)
+        if any(batch[key] != value for key, value in header.items()):
+            raise ValueError(f"Settings or protocol changed in {path}")
+        if receipts is not None and file_digest(receipt) != receipts[cell - 1]:
+            raise ValueError(f"Saved measurement changed in {path}")
+        portable = next(level for level, mapped in effort_map.items() if mapped == effort)
+        evidence = observations(path, cases, batch, prices=selection["prices"], tier=tier,
+                                portable_effort=portable, expected_inputs=context["inputs"], retryable=True)
+        if receipts is not None and (len(evidence) != len(context["inputs"]) or not all(o.verified for o in evidence)):
+            raise ValueError(f"Incomplete evidence in finalized batch {path}")
+        collection.extend(evidence)
+    if collection:
+        publish(collection, directory)
+        print(f"Published observations: {len(collection)} · {directory / 'latest.json'}")
+
+
 def run(args, root):
     selection = plan(args)
     suite = selection["suite"]
     resume_revision = None
     if args.resume:
+        if args.publish:
+            publication_context(selection)
         resume_revision = checkpoint.resume_revision(root, selection)
         models, mapped = configured_grid(selection["models"], selection["efforts"])
         if (models, mapped) != (selection["models"], checkpoint.effort_map(selection)):
@@ -255,6 +317,12 @@ def run(args, root):
         cases = [case for case in cases if case.name == selection["case"]]
         if len(cases) != 1:
             raise ValueError(f"Unknown case in {suite}: {selection['case']}")
+    if args.publish:
+        for (_, model), effort in checkpoint.settings(selection):
+            validate_setting(model, effort)
+    if args.collect and args.publish:
+        publish_saved(root, selection, cases, args.publish_dir or SUITE)
+        return
     if not args.collect:
         models, efforts = selection["models"], selection["efforts"]
         count = len(list(evaluate.trials(cases))) * len(models) * len(efforts)
@@ -270,7 +338,13 @@ def run(args, root):
             print(f"{tier} · {model} · {', '.join(labels)}{note}")
         if args.live or args.resume:
             print(f"Raw runs: {root}", flush=True)
-            measure(root, selection, cases, args, resume_revision)
+            try:
+                measure(root, selection, cases, args, resume_revision)
+            except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError, KeyboardInterrupt):
+                if args.publish and (root / "matrix.json").is_file():
+                    saved = checkpoint.load(root / "matrix.json")
+                    publish_saved(root, saved, cases, args.publish_dir or SUITE)
+                raise
         if args.plan:
             return
     first, groups, receipts = compare(root, selection, cases)
@@ -280,6 +354,8 @@ def run(args, root):
         checkpoint.save(root / "matrix.json", selection)
         checkpoint.atomic_write(root / "summary.md", markdown)
         print(f"Report: {root / 'summary.md'}")
+        if args.publish:
+            publish_saved(root, selection, cases, args.publish_dir or SUITE)
     else:
         print(markdown, end="")
 
@@ -292,10 +368,13 @@ def main(argv=None):
             root = root.resolve() if root else Path(tempfile.mkdtemp(prefix="decision-matrix-")).resolve()
             with checkpoint.writer(root):
                 run(args, root)
+        elif args.publish:
+            with checkpoint.writer(root):
+                run(args, root)
         else:
             run(args, root)
         return 0
-    except (OSError, KeyError, TypeError, ValueError, InvalidOperation, subprocess.SubprocessError) as error:
+    except (OSError, KeyError, TypeError, ValueError, InvalidOperation, subprocess.SubprocessError, KeyboardInterrupt) as error:
         print(f"Decision matrix stopped: {error}", file=sys.stderr)
         return 2
 

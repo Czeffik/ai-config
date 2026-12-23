@@ -28,7 +28,7 @@ def settings(selection):
 
 
 def utc_now():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
 def atomic_write(path, text):
@@ -103,8 +103,8 @@ def check_revision(original, current):
         raise ValueError(f"{reason} since this matrix started. {recovery({'revision': original})}")
 
 
-def revision(suite):
-    return "local preview" if suite else evaluate.measured_revision()
+def revision(suite, publication=False):
+    return "local preview" if suite and not publication else evaluate.measured_revision()
 
 
 def check_preview(context):
@@ -121,10 +121,10 @@ def resume_context(root, selection):
 def resume_revision(root, selection):
     context = resume_context(root, selection)
     try:
-        current = revision(selection["suite"])
+        current = revision(selection["suite"], selection.get("publication", False))
     except ValueError as error:
         raise ValueError(f"{error}\n{recovery(context)}") from error
-    if selection["suite"]:
+    if selection["suite"] and not selection.get("publication"):
         if selection["version"] == 1:
             raise ValueError(f"Legacy previews lack a snapshot of measured inputs. {recovery(context)}")
         check_preview(context)
@@ -134,9 +134,9 @@ def resume_revision(root, selection):
 
 
 def check_active_inputs(selection, expected_revision):
-    if selection["suite"]:
+    if selection["suite"] and not selection.get("publication"):
         check_preview(selection["context"])
-    elif revision(selection["suite"]) != expected_revision:
+    elif evaluate.measured_revision() != expected_revision:
         raise ValueError(f"Revision changed during the comparison. {recovery(selection['context'])}")
 
 
@@ -162,7 +162,7 @@ def validate_context(root, selection, cases, revision, new_client):
     if new_client is not None:
         selection["context"] = {"revision": revision, "client": new_client, "inputs": inputs,
                                 "started": utc_now(), "catalog": catalog}
-        if selection["suite"]:
+        if selection["suite"] and not selection.get("publication"):
             source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
             selection["context"].update(source_revision=source, measured_sha256=preview_inputs())
     elif selection["version"] == 1:
@@ -178,6 +178,104 @@ def validate_context(root, selection, cases, revision, new_client):
 
 def last_numbered_directory(path):
     return max((int(p.name) for p in path.glob("[0-9][0-9][0-9]") if p.is_dir()), default=0)
+
+
+def _archive_receipt(directory):
+    receipt = directory / "interrupted.json"
+    return file_digest(receipt) if receipt.is_file() else None
+
+
+def _archive_slot(name):
+    match = re.fullmatch(r"interrupted-([0-9]{3})-[a-f0-9]{32}", name)
+    if not match:
+        raise ValueError("Invalid retry archive identifier")
+    return match[1]
+
+
+def verify_archives(path, batch, *, allow_pending=False):
+    """Match the exact set of archived attempts to the cell's checked inventory."""
+    expected = dict(batch.get("archives", {}))
+    for name in expected:
+        _archive_slot(name)
+    pending = batch.get("pending_archive")
+    if pending and not allow_pending:
+        raise ValueError(f"Unfinished retry archive in {path}. Resume the matrix before publication.")
+    if pending:
+        name, digest = pending["name"], pending["receipt"]
+        if _archive_slot(name) != pending["slot"] or name in expected:
+            raise ValueError(f"Invalid pending retry archive in {path}")
+        if (path / name).is_dir():
+            expected[name] = digest
+        else:
+            source = path / pending["slot"]
+            if not source.is_dir() or _archive_receipt(source) != digest:
+                raise ValueError(f"Missing pending retry archive in {path}")
+    actual = {}
+    for directory in path.glob("interrupted-*"):
+        if not directory.is_dir() or directory.is_symlink():
+            raise ValueError(f"Invalid retry archive in {path}")
+        actual[directory.name] = _archive_receipt(directory)
+    if actual != expected:
+        raise ValueError(f"Retry archive inventory changed in {path}")
+
+
+def verify_started_slots(path, batch, count, *, legacy=False):
+    """Distinguish a reservation from a call permitted to launch."""
+    started = batch.get("active_slots", {})
+    reserved = batch.get("reserved_slots", {})
+    valid_slots = {f"{index:03d}" for index in range(1, count + 1)}
+    records = batch["records"]
+    for slots in (started, reserved):
+        if (not isinstance(slots, dict) or not slots.keys() <= valid_slots
+                or any(not re.fullmatch(r"[a-f0-9]{32}", value) for value in slots.values())):
+            raise ValueError(f"Invalid active attempt inventory in {path}")
+    if started.keys() & reserved.keys():
+        raise ValueError(f"Overlapping attempt reservations and launches in {path}")
+    for slot in started:
+        directory = path / slot
+        if not directory.is_dir():
+            raise ValueError(f"Missing evidence directory for started attempt in {directory}. Restore it before continuing.")
+    for slot in reserved:
+        directory = path / slot
+        index = int(slot) - 1
+        if (index < len(records) and records[index] is not None
+                or directory.exists() and (not directory.is_dir() or directory.is_symlink() or any(directory.iterdir()))):
+            raise ValueError(f"Unexpected evidence for reserved attempt in {directory}")
+    if legacy:
+        return
+    pending = batch.get("pending_archive", {})
+    for directory in path.glob("[0-9][0-9][0-9]"):
+        slot = directory.name
+        index = int(slot) - 1
+        if (slot not in valid_slots or not directory.is_dir() or directory.is_symlink()
+                or slot not in started and slot not in reserved and pending.get("slot") != slot
+                and (index >= len(records) or records[index] is None)):
+            raise ValueError(f"Unbound attempt directory in {directory}")
+
+
+def grant_attempt(path, batch, slot):
+    """Reserve a slot before creating its directory or permitting dispatch."""
+    if slot in batch.get("active_slots", {}):
+        raise ValueError(f"Started attempt must be recovered before retrying {path / slot}")
+    reservations = batch.setdefault("reserved_slots", {})
+    if slot not in reservations:
+        reservations[slot] = uuid4().hex
+        save(path / "batch.json", batch)
+    return reservations[slot]
+
+
+def activate_attempt(path, batch, slot):
+    # A durable launch marker always follows directory creation.
+    (path / slot).mkdir(mode=0o700, exist_ok=True)
+    reservations = batch["reserved_slots"].copy()
+    attempt = reservations.pop(slot)
+    batch.update(reserved_slots=reservations, active_slots={**batch.get("active_slots", {}), slot: attempt})
+    save(path / "batch.json", batch)
+
+
+def retain_receipt(batch, index, record):
+    batch["records"][index - 1] = record
+    batch["active_slots"].pop(f"{index:03d}", None)
 
 
 def check_legacy_prefix(path, records, last_cell):
@@ -213,16 +311,18 @@ def inspect(root, selection, cases, revision, new_client=None):
             raise ValueError(f"Missing checkpoint in {path}")
         else:
             batch = {**header, "records": []}
+        verify_archives(path, batch, allow_pending=True)
         records = batch["records"]
         if not isinstance(records, list) or len(records) > len(trials):
             raise ValueError(f"Invalid record count in {path}")
+        verify_started_slots(path, batch, len(trials), legacy=legacy)
         records.extend([None] * (len(trials) - len(records)))
         if legacy:
             check_legacy_prefix(path, records, last_cell)
         for index, record in enumerate(records, 1):
             directory = path / f"{index:03d}"
             if record is None:
-                if not directory.exists():
+                if f"{index:03d}" in batch.get("reserved_slots", {}) or not directory.exists():
                     continue
             elif verify_record(directory, record, trials[index - 1], inputs[index - 1], batch):
                 continue
@@ -262,15 +362,33 @@ def begin_cell(root, selection, cell, batch):
     return path
 
 
+def _finish_archive(path, batch):
+    pending = batch["pending_archive"]
+    target = path / pending["name"]
+    if not target.is_dir():
+        (path / pending["slot"]).rename(target)
+    batch.setdefault("archives", {})[pending["name"]] = pending["receipt"]
+    del batch["pending_archive"]
+    save(path / "batch.json", batch)
+
+
 def archive(root, batches, uncertain):
     """Keep ambiguous evidence before an explicitly requested replacement call."""
+    for cell, batch in enumerate(batches, 1):
+        if batch.get("pending_archive"):
+            _finish_archive(root / f"{cell:03d}", batch)
     for cell, index in uncertain:
         path = root / f"{cell:03d}"
         directory = path / f"{index:03d}"
+        if not directory.exists():
+            continue  # An earlier archive was just completed.
         batch = batches[cell - 1]
         record = batch["records"][index - 1]
         if record is not None:
             save(directory / "interrupted.json", record)
-            batch["records"][index - 1] = None
-            save(path / "batch.json", batch)
-        directory.rename(path / f"interrupted-{index:03d}-{uuid4().hex}")
+        batch["records"][index - 1] = None
+        attempt = batch.get("active_slots", {}).pop(directory.name, None) or uuid4().hex
+        batch["pending_archive"] = {"name": f"interrupted-{index:03d}-{attempt}",
+                                    "slot": directory.name, "receipt": _archive_receipt(directory)}
+        save(path / "batch.json", batch)
+        _finish_archive(path, batch)

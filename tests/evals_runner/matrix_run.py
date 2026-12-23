@@ -72,41 +72,60 @@ def pending_cases(trials, records):
     return deque(groups.values())
 
 
+def _capture_attempt(results, index, attempt, directory, case, condition, model, effort, auth):
+    record = {**invoke(directory, case, condition, model, effort, auth), "attempt_id": attempt}
+    results[index] = record
+    return record
+
+
 def schedule(path, batch, trials, inputs, jobs, auth, progress):
     """Grant one call per active case. Stop granting work on error and drain started calls."""
     waiting = pending_cases(trials, batch["records"])
     active = {}
+    captured = {}
     failure = None
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        while active or (waiting and not failure):
-            while waiting and len(active) < jobs and not failure:
-                group = waiting.popleft()
-                index = group.popleft()
-                case, condition = trials[index - 1]
-                directory = path / f"{index:03d}"
-                print(f"{path.name}/{index:03d} {case.suite}/{case.name} · {condition}", flush=True)
-                future = pool.submit(invoke, directory, case, condition, batch["model"], batch["effort"], auth)
-                active[future] = (index, group, directory)
-            try:
+        try:
+            while active or (waiting and not failure):
+                while waiting and len(active) < jobs and not failure:
+                    group = waiting.popleft()
+                    index = group.popleft()
+                    case, condition = trials[index - 1]
+                    directory = path / f"{index:03d}"
+                    print(f"{path.name}/{index:03d} {case.suite}/{case.name} · {condition}", flush=True)
+                    attempt = checkpoint.grant_attempt(path, batch, directory.name)
+                    checkpoint.activate_attempt(path, batch, directory.name)
+                    future = pool.submit(_capture_attempt, captured, index, attempt, directory, case, condition,
+                                         batch["model"], batch["effort"], auth)
+                    active[future] = (index, group, directory)
                 finished, _ = wait(active, return_when=FIRST_COMPLETED)
-            except KeyboardInterrupt:
-                failure = ValueError("Interrupted. Inspect --plan --resume before continuing.")
-                continue
-            for future in finished:
-                index, group, directory = active.pop(future)
+                for future in finished:
+                    index, group, directory = active.pop(future)
+                    try:
+                        record = future.result()
+                        checkpoint.retain_receipt(batch, index, record)
+                        checkpoint.save(path / "batch.json", batch)
+                        if not checkpoint.verify_record(directory, record, trials[index - 1], inputs[index - 1], batch):
+                            raise ValueError(f"Client failure or unverified response in {directory}")
+                        progress.add(directory, batch["model"], record)
+                        if group:
+                            waiting.appendleft(group)
+                    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as error:
+                        progress.errors += 1
+                        failure = failure or error
+                    progress.show()
+        except KeyboardInterrupt:
+            failure = ValueError("Interrupted. Inspect --plan --resume before continuing.")
+            # Keep draining even when the signal arrived between submit and tracking the future.
+            while True:
                 try:
-                    record = future.result()
-                    batch["records"][index - 1] = record
+                    pool.shutdown(wait=True)
+                    for index, record in captured.items():
+                        checkpoint.retain_receipt(batch, index, record)
                     checkpoint.save(path / "batch.json", batch)
-                    if not checkpoint.verify_record(directory, record, trials[index - 1], inputs[index - 1], batch):
-                        raise ValueError(f"Client failure or unverified response in {directory}")
-                    progress.add(directory, batch["model"], record)
-                    if group:
-                        waiting.appendleft(group)
-                except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as error:
-                    progress.errors += 1
-                    failure = failure or error
-                progress.show()
+                    break
+                except KeyboardInterrupt:
+                    continue
     if failure:
         raise failure
 
@@ -131,7 +150,7 @@ def resume_progress(root, batches, uncertain, progress):
 
 def measure(root, selection, cases, args, resume_revision):
     """Preflight the whole matrix, then continue only verified-compatible work."""
-    revision = resume_revision or checkpoint.revision(selection["suite"])
+    revision = resume_revision or checkpoint.revision(selection["suite"], selection.get("publication", False))
     batches, uncertain = checkpoint.inspect(root, selection, cases, revision,
                                             None if args.resume else client_version())
     context = selection["context"]
