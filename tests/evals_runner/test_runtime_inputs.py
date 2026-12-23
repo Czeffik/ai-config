@@ -75,8 +75,9 @@ class RuntimeInputs(unittest.TestCase):
             team = {"coordinator": "root", "implementer": "worker", "reviewer": "standard"}
             digest = delivery_project.prepare(run, "C", team, "high")["tree"]
         else:
-            args = SimpleNamespace(case="cost", child_effort=None, models_config=None, client=fixture)
-            _, evidence = fixtures.save_participant_inputs(args, run)
+            args = SimpleNamespace(case="cost", client=fixture)
+            config_text = (self.checkout / "config/models.json").read_text()
+            _, evidence = fixtures.save_participant_inputs(args, run, config_text, child_effort="default")
             digest = evidence["fixture_sha256"]
         return run / "project", digest
 

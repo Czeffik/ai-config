@@ -11,16 +11,19 @@ import time
 
 from clients import client_command, read_client_result
 from fact_checks import answer_key
-from fixtures import CASES, file_digest, fixture_sha256, prepare_project, routing_config, save_participant_inputs
+from fixtures import (
+    CASES, DEFAULT_CONFIG, file_digest, fixture_sha256, prepare_settings, save_participant_inputs, trial_settings,
+)
 from grading import rubric
+from model_settings import selection
 from review_evidence import evidence
 
 
 def invoke_client(args, run, prompt, metadata):
     work = run / "project"
+    command = client_command(args, run, metadata["client_effort"])
     metadata["client"] = subprocess.check_output(
         [args.client, "--version"], cwd=work, text=True, stderr=subprocess.DEVNULL).strip()
-    command = client_command(args, run)
     with (run / "trace.jsonl").open("w") as trace, (run / "stderr.log").open("w") as log:
         result = subprocess.run(command, cwd=work, input=prompt, text=True, stdout=trace, stderr=log)
     metadata["exit_code"] = result.returncode
@@ -44,18 +47,20 @@ def save_grading_inputs(run, metadata):
 
 def run_case(args, run):
     metadata = {
-        "case": args.case, "provider": args.provider, "client_kind": args.client, "client": None,
-        "requested_model": args.model, "requested_effort": args.effort,
-        "requested_child_effort": args.child_effort, "rubric": rubric(args.case),
-        "recommendation": args.recommendation, "reported_turn_usage": [],
+        **trial_settings(args, args.case, args.model, args.effort, args.recommendation),
+        "client": None, "rubric": rubric(args.case), "reported_turn_usage": [],
         "started_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     started = time.monotonic()
     try:
-        prompt, fingerprints = save_participant_inputs(args, run)
+        config_text = (args.models_config or DEFAULT_CONFIG).read_text()
+        config, metadata["client_effort"] = prepare_settings(metadata, json.loads(config_text))
+        if args.recommendation:
+            config_text = json.dumps(config, indent=2) + "\n"
+        prompt, fingerprints = save_participant_inputs(args, run, config_text, metadata["requested_child_effort"])
         metadata.update(fingerprints)
         invoke_client(args, run, prompt, metadata)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.CalledProcessError) as error:
         metadata["exit_code"] = metadata.get("exit_code") or 1
         metadata["error"] = str(error)
 
@@ -77,8 +82,10 @@ def parse_args():
     parser.add_argument("--client", choices=("codex", "claude"),
                         help="Defaults to claude for anthropic and codex for other providers")
     parser.add_argument("--model", required=True, help="Exact candidate model ID")
-    parser.add_argument("--effort", help="Starting-model reasoning effort (default leaves the client setting unset)")
-    parser.add_argument("--child-effort", help="Override child effort for prompts with {child_effort} (default: root effort or medium)")
+    parser.add_argument("--effort", choices=selection.EFFORTS,
+                        help="Starting-model reasoning effort (default leaves the client setting unset)")
+    parser.add_argument("--child-effort", choices=selection.EFFORTS,
+                        help="Override child effort for prompts with {child_effort} (default: root effort or medium)")
     parser.add_argument("--models-config", type=Path, help="Copy this model configuration into the fixture")
     parser.add_argument("--recommendation", choices=("present", "absent"),
                         help="Vary the isolated skill configuration for the routing case")
@@ -86,9 +93,7 @@ def parse_args():
     args = parser.parse_args()
     if bool(CASES[args.case].get("paired")) != bool(args.recommendation):
         parser.error("Select --recommendation exactly when running a paired scenario")
-    if "{child_effort}" in CASES[args.case]["prompt"]:
-        args.child_effort = args.child_effort or args.effort or "medium"
-    elif args.child_effort:
+    if args.child_effort is not None and "{child_effort}" not in CASES[args.case]["prompt"]:
         parser.error("--child-effort requires a scenario that specifies child effort")
     args.client = args.client or ("claude" if args.provider == "anthropic" else "codex")
     if args.client == "claude" and args.provider != "anthropic":

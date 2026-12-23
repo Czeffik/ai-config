@@ -18,8 +18,13 @@ from fact_checks import parse_answer
 from participant import prepare, submission
 
 
+def effort_map(selection):
+    return selection.get("effort_map", {effort: effort for effort in selection["efforts"]})
+
+
 def settings(selection):
-    return product(selection["models"].items(), selection["efforts"])
+    mapped = effort_map(selection)
+    return product(selection["models"].items(), (mapped[effort] for effort in selection["efforts"]))
 
 
 def utc_now():

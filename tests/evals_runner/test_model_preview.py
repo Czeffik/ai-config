@@ -84,7 +84,9 @@ class ModelPreviewTest(unittest.TestCase):
         for role in ("planner", "implementer", "reviewer"):
             with self.subTest(role=role):
                 self.assertEqual(("gpt-6.2-sol", "high"), (roles[role]["model"], roles[role]["effort"]))
-                self.assertEqual("providers.openai.advanced.effort", roles[role]["effort_source"])
+                group = "reviewer" if role == "reviewer" else "worker"
+                self.assertEqual(f"defaults.{group}.tier", roles[role]["tier_source"])
+                self.assertEqual(f"defaults.{group}.effort", roles[role]["effort_source"])
 
     def test_anthropic_runtime_models_and_configured_overrides(self):
         # Given a provider with session and inherit assignments.
@@ -100,7 +102,12 @@ class ModelPreviewTest(unittest.TestCase):
         self.assertEqual("provider_overrides.anthropic.roles.deliver-task.implementer",
                          roles["implementer"]["tier_source"])
         self.assertEqual("claude-sonnet-5-5", roles["reviewer"]["model"])
-        self.assertEqual("provider_overrides.anthropic.defaults.reviewer", roles["reviewer"]["tier_source"])
+        self.assertEqual("provider_overrides.anthropic.defaults.reviewer.tier", roles["reviewer"]["tier_source"])
+        for role, group in (("planner", "worker"), ("implementer", "worker"), ("reviewer", "reviewer")):
+            with self.subTest(role=role):
+                self.assertEqual(("default", None), (roles[role]["portable_effort"], roles[role]["effort"]))
+                self.assertEqual(f"provider_overrides.anthropic.defaults.{group}.effort",
+                                 roles[role]["effort_source"])
 
     def test_effort_override_preserves_the_configured_model(self):
         # Given an effort-only provider override in the previewed checkout.

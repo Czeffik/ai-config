@@ -175,6 +175,30 @@ print(json.dumps({"type": "result", "subtype": "error" if failed else "success",
             self.assertIn("--models-config", result.stderr)
             self.assertEqual([settings], list(root.iterdir()))
 
+    def test_matrix_checks_later_grid_choices_before_any_launch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            client = root / "codex"
+            client.write_text("#!/bin/sh\ntouch \"$TMPDIR/client-started\"\n")
+            client.chmod(0o700)
+            config = json.loads((REPO / "config/models.json").read_text())
+            settings = root / "settings.json"
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"], TMPDIR=temp)
+            command = [sys.executable, str(RUNNER / "matrix.py"), "--live", "--scenario", "extraction",
+                       "--model", "reader", "--models-config", str(settings),
+                       "--effort", "low", "--effort", "high", "--results-dir", temp]
+            for mappings, error in (
+                ({"low": "low"}, "Unsupported effort 'high'"),
+                ({"low": "low", "high": "low"}, "Efforts 'low' and 'high' both map to 'low'"),
+            ):
+                with self.subTest(mappings=mappings):
+                    config["efforts"]["openai"]["codex"] = mappings
+                    settings.write_text(json.dumps(config))
+                    result = subprocess.run(command, capture_output=True, text=True, env=env)
+                    self.assertEqual(2, result.returncode, result.stderr)
+                    self.assertIn(error, result.stderr)
+                    self.assertEqual({settings, client}, set(root.iterdir()))
+
 
 if __name__ == "__main__":
     unittest.main()

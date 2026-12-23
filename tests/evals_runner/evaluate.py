@@ -15,6 +15,7 @@ from uuid import uuid4
 from benchmark import build_case, grade, PASS_MARK
 from fact_checks import parse_answer
 from artifacts import CASES_DIR, MEASURED_PATHS, REPO, RUNNER, SUITE
+from model_settings import load_config, selection, tier_settings
 from participant import SETTINGS, invoke, login, submission
 from trends import publish, render
 
@@ -48,15 +49,19 @@ def digest(value):
     return sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def protocol(cases, model, effort, client):
-    return digest({"version": 1, "cases": [asdict(c) for c in cases], "controls": SETTINGS,
-                   "threshold": PASS_MARK, "model": model, "effort": effort, "client": client})
+def protocol(cases, model, effort, client, observed_effort=None):
+    settings = {"version": 1, "cases": [asdict(c) for c in cases], "controls": SETTINGS,
+                "threshold": PASS_MARK, "model": model, "effort": effort, "client": client}
+    if observed_effort is not None:
+        settings["observed_effort"] = observed_effort
+    return digest(settings)
 
 
 def collect(root, cases):
     data = parse_answer((root / "batch.json").read_text())
     model, effort = data["model"], data["effort"]
-    if protocol(cases, model, effort, data["client"]) != data["protocol"]:
+    observed_effort = data.get("observed_effort")
+    if protocol(cases, model, effort, data["client"], observed_effort) != data["protocol"]:
         raise ValueError("Regrade with the original benchmark and participant settings")
     records = data.pop("records")
     if len(records) != len(list(trials(cases))):
@@ -66,7 +71,7 @@ def collect(root, cases):
         if (case.suite, case.name, condition) != (record["suite"], record["case"], record["condition"]):
             raise ValueError("Inconsistent attempt order or conditions")
         directory = root / f"{index:03d}"
-        state, answer, tokens, loaded = submission(directory, record, case, model, effort)
+        state, answer, tokens, loaded = submission(directory, record, case, model, effort or observed_effort)
         attempts.append({**record, "tokens": tokens, "loaded": loaded, **grade(case, answer, state)})
     return {**data, "attempts": attempts}
 
@@ -96,11 +101,16 @@ def measure(cases, model, effort, suite, *, root=None):
         print(f"{index}/{len(jobs)} {case.suite}/{case.name} · {condition}", flush=True)
         record = invoke(root / f"{index:03d}", case, condition, model, effort, auth)
         batch["records"].append(record)
+        if effort is None and index == 1:
+            observed = record["observed"].get("effort")
+            batch["observed_effort"] = observed
+            batch["protocol"] = protocol(cases, model, effort, client, observed)
         (root / "batch.json").write_text(json.dumps(batch, indent=2) + "\n")
         if record["exit_code"]:
             raise ValueError(f"Client failed. See {root}/{index:03d}/stderr.log. Stopped before further calls.")
-        if submission(root / f"{index:03d}", record, case, model, effort)[0] != "completed":
-            raise ValueError(f"Unverified client response or model in attempt {index}. See {root}/batch.json.")
+        expected = effort or batch.get("observed_effort")
+        if submission(root / f"{index:03d}", record, case, model, expected)[0] != "completed":
+            raise ValueError(f"Unverified client response, model or effort in attempt {index}. See {root}/batch.json.")
     if not suite and measured_revision() != revision:
         raise ValueError("The measured revision changed during the comparison")
     return collect(root, cases)
@@ -129,7 +139,7 @@ def main(argv=None):
     mode.add_argument("--collect", metavar="BATCH", type=Path, help="Regrade raw attempts offline without publishing")
     parser.add_argument("--suite", help="Limit a plan or live preview to one skill or rules")
     parser.add_argument("--model", help="Participant model ID, defaults to the OpenAI standard tier")
-    parser.add_argument("--effort", choices=("low", "medium", "high"),
+    parser.add_argument("--effort", choices=selection.EFFORTS,
                         help="Defaults to the standard tier's effort, or low if unset or using --model")
     args = parser.parse_args(argv)
     if not (args.live or args.plan) and (args.suite or args.model or args.effort):
@@ -148,10 +158,13 @@ def main(argv=None):
     if args.collect:
         batch = collect(args.collect, cases)
     else:
-        standard = parse_answer((REPO / "config/models.json").read_text())["providers"]["openai"]["standard"]
-        model = args.model or (standard["model"] if isinstance(standard, dict) else standard)
-        effort = args.effort or (standard.get("effort") if not args.model and isinstance(standard, dict) else None) or "low"
-        print(f"{len(list(trials(cases)))} attempts · {model} · {effort} effort", flush=True)
+        config = load_config()
+        standard = tier_settings(config, "standard", args.effort or ("low" if args.model else None))
+        if standard.portable_effort is None:
+            standard = tier_settings(config, "standard", "low")
+        model, effort = args.model or standard.model, standard.effort
+        label = f"{effort} effort" if effort is not None else "client default effort"
+        print(f"{len(list(trials(cases)))} attempts · {model} · {label}", flush=True)
         if args.plan:
             for case in cases:
                 print(f"{case.suite}/{case.name} · {', '.join(case.conditions)} · {len(case.checks)} checks")

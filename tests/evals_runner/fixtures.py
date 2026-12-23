@@ -1,22 +1,23 @@
 """Prepare isolated research fixtures and identify their exact inputs."""
 
+from copy import deepcopy
 import json
 from pathlib import Path
-import shutil
 import subprocess
 
 from artifacts import REPO, copy_fixture, file_digest, fixture_sha256
 from fact_checks import DIAGNOSTICS, response_instructions
+from research_roles import child_assignments, coordinator_assignment
 from runtime_inputs import copy_shared_inputs, copy_skill_inputs
 
 
 CASES = json.loads((DIAGNOSTICS / "cases.json").read_text())
+DEFAULT_CONFIG = REPO / "config/models.json"
 SOURCE_FILES = {"sources": ("fi.txt", "sv.txt"), "topic-sources": ("exports.txt", "visits.txt")}
 
 
 def routing_config(config, provider, recommendation):
-    if provider not in config["providers"]:
-        raise ValueError(f"No tier mapping for provider {provider!r} in the model configuration")
+    config = deepcopy(config)
     config["defaults"]["selection"] = "recommended"
     recommendations = config["skills"]["research-topic"].get("recommendations", {})
     if recommendation == "present":
@@ -27,30 +28,33 @@ def routing_config(config, provider, recommendation):
         if (not isinstance(assignment, dict) or not isinstance(assignment.get("scope"), str)
                 or not assignment["scope"].strip()):
             raise ValueError(f"Missing recommendation scope for {provider!r}")
-        for role in ("researcher", "source_reviewer"):
-            tier = assignment.get(role)
-            if role == "researcher" and role not in assignment:
-                tier = assignment.get("language_researcher")
-            if tier in ("inherit", "session"):
-                continue
-            model = config["providers"][provider].get(tier)
-            if isinstance(model, dict):
-                model = model.get("model")
-            if not isinstance(model, str) or not model.strip():
-                raise ValueError(f"No model for recommended {role} tier {tier!r} on {provider!r}")
+        if not ({"researcher", "language_researcher"} & assignment.keys()) or "source_reviewer" not in assignment:
+            raise ValueError(f"Specify a researcher and source reviewer in the recommendation for {provider!r}")
     else:
         recommendations.pop(provider, None)
+    return config
 
 
-def install_project_skills(args, work):
+def trial_settings(args, case, model, effort, recommendation):
+    child_effort = None
+    if "{child_effort}" in CASES[case]["prompt"]:
+        child_effort = args.child_effort or effort or "medium"
+    return {"case": case, "provider": args.provider, "client_kind": args.client,
+            "requested_model": model, "requested_effort": effort, "requested_child_effort": child_effort,
+            "recommendation": recommendation}
+
+
+def prepare_settings(meta, config):
+    coordinator = coordinator_assignment(meta, config)
+    if meta["recommendation"]:
+        config = routing_config(config, meta["provider"], meta["recommendation"])
+    child_assignments(meta, config, coordinator.model)
+    return config, coordinator.effort
+
+
+def install_project_skills(args, work, config_text):
     copy_shared_inputs(REPO, work)
-    settings = work / "config/models.json"
-    if args.models_config:
-        shutil.copyfile(args.models_config, settings)
-    if CASES[args.case].get("paired"):
-        config = json.loads(settings.read_text())
-        routing_config(config, args.provider, args.recommendation)
-        settings.write_text(json.dumps(config, indent=2) + "\n")
+    (work / "config/models.json").write_text(config_text)
 
     catalog = work / (".claude" if args.client == "claude" else ".agents") / "skills"
     catalog.mkdir(parents=True)
@@ -60,15 +64,15 @@ def install_project_skills(args, work):
             (catalog / name).symlink_to(Path("../../skills") / name)
 
 
-def prepare_project(args, work):
+def prepare_project(args, work, config_text, child_effort):
     work.mkdir()
     subprocess.run(["git", "init", "--quiet", str(work)], check=True)
     case = CASES[args.case]
     source_directory = case.get("sourceDirectory", "sources")
     copy_fixture(DIAGNOSTICS / source_directory, work / "sources", SOURCE_FILES[source_directory])
     prompt = case["prompt"]
-    if args.child_effort:
-        effort = "provider-default" if args.child_effort == "default" else args.child_effort
+    if child_effort:
+        effort = "provider-default" if child_effort == "default" else child_effort
         prompt = prompt.replace("{child_effort}", effort)
     if instructions := response_instructions(args.case):
         prompt += "\n\n" + instructions
@@ -81,7 +85,7 @@ def prepare_project(args, work):
         if not case.get("paired"):
             return prompt
 
-    install_project_skills(args, work)
+    install_project_skills(args, work, config_text)
     if args.case in ("narrow", "topics", "solo", "research", "coverage"):
         prompt += "\n\nKeep the coordinator model and effort selected at launch."
     if args.client == "claude":
@@ -92,9 +96,9 @@ def prepare_project(args, work):
     return prompt
 
 
-def save_participant_inputs(args, run):
+def save_participant_inputs(args, run, config_text, child_effort):
     work = run / "project"
-    prompt = prepare_project(args, work)
+    prompt = prepare_project(args, work, config_text, child_effort)
     prompt_file = run / "prompt.txt"
     prompt_file.write_text(prompt)
     files = sorted((work / "sources").glob("*.txt"))

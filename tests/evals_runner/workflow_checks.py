@@ -2,11 +2,11 @@
 
 import re
 
+from research_roles import REVIEW_CASES, child_assignments
+
 
 EDITIONS = {"fi.txt", "sv.txt"}
 TOPICS = {"exports.txt", "visits.txt"}
-REVIEW_CASES = {"routing", "cost", "research", "coverage"}
-EDITION_SCOPE = "Short research briefs using supplied Finnish and Swedish materials"
 
 
 def score(status, evidence):
@@ -33,49 +33,27 @@ def reviewer(name, launch):
                          task.get("description", "") + " " + task.get("assignment_excerpt", ""), re.I))
 
 
-def worker_settings(meta, config, review, coordinator):
-    effort = meta.get("requested_child_effort")
-    if meta["case"] == "cost":
-        return coordinator, effort
-    settings = config.get("skills", {}).get("research-topic", {})
-    defaults = config.get("defaults", {})
-    provider = meta.get("provider")
-    mode = meta.get("recommendation") if meta["case"] == "routing" else defaults.get("selection")
-    if mode == "recommended":
-        roles = settings.get("recommendations", {}).get(provider, {})
-        if meta["case"] not in {"research", "coverage"} or roles.get("scope") != EDITION_SCOPE:
-            return None, effort
-    elif mode == "present":
-        roles = settings.get("recommendations", {}).get(provider, {})
-    elif mode in ("absent", "configured"):
-        overrides = config.get("provider_overrides", {}).get(provider, {})
-        defaults = defaults | overrides.get("defaults", {})
-        roles = settings.get("roles", {}) | overrides.get("roles", {}).get("research-topic", {})
-    else:
-        return None, effort
-    tier = roles.get("source_reviewer") if review else roles.get("researcher", roles.get("language_researcher"))
-    if not isinstance(tier, str):
-        return None, effort
-    tier = defaults.get(tier, tier)
-    if tier in ("session", "inherit"):
-        return coordinator, effort
-    mapping = config.get("providers", {}).get(provider, {}).get(tier)
-    if isinstance(mapping, dict):
-        return mapping.get("model"), effort or mapping.get("effort")
-    return mapping, effort
-
-
 def assignments(meta, config, root, workers, spawns, reviewers):
     mismatch = "unverified" if meta.get("client_kind") == "claude" else "fail"
+    expected_children = {}
+    if workers and reviewers is not None:
+        try:
+            expected_children = child_assignments(meta, config, root.get("model"))
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            yield score("unverified", f"Could not resolve expected child assignments. {error}")
     for name, actor in [("root", root), *workers.items()]:
+        omit_effort = False
         if actor.get("provider") and meta.get("provider") and actor["provider"] != meta["provider"]:
             yield score("fail", f"{name} used provider {actor['provider']} instead of {meta['provider']}.")
         if name == "root":
-            model, effort = meta.get("requested_model"), meta.get("requested_effort")
-        elif reviewers is None:
-            model, effort = None, meta.get("requested_child_effort")
+            model = meta.get("requested_model")
+            effort = meta.get("client_effort", meta.get("requested_effort"))
         else:
-            model, effort = worker_settings(meta, config, name in reviewers, root.get("model"))
+            role = "source_reviewer" if reviewers and name in reviewers else "researcher"
+            expected = expected_children.get(role)
+            model = expected.model if expected else None
+            effort = expected.effort if expected else None
+            omit_effort = expected is not None and expected.portable_effort == "default"
         actual = actor.get("model")
         if not isinstance(model, str) or not model or not actual:
             yield score("unverified", f"Missing expected or effective model for {name}.")
@@ -88,9 +66,12 @@ def assignments(meta, config, root, workers, spawns, reviewers):
             elif actual and launch["model"] != actual:
                 yield score(mismatch, f"{name} launched with {launch['model']} but used {actual}.")
             requested = launch.get("reasoning_effort")
-            if requested and effort and requested != effort:
+            if requested and omit_effort:
+                yield score("fail", f"{name} requested {requested} effort instead of using the client default.")
+            elif requested and effort and requested != effort:
                 yield score("fail", f"{name} requested {requested} effort instead of {effort}.")
-            effort = effort or requested
+            if not omit_effort:
+                effort = effort or requested
         if effort and effort != "default":
             if not actor.get("effort"):
                 yield score("unverified", f"No effective effort recorded for {name}.")

@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from decision_matrix import attempt_cost, candidates, summarize
+from matrix_checkpoint import load, save
 from test_evaluate import ATTEMPTS, CASES, Fixture
 
 
@@ -88,6 +89,75 @@ class MatrixCLI(unittest.TestCase):
         self.assertEqual(0, report.returncode, report.stderr)
         self.assertIn("Single case · rules / architecture", report.stdout)
         self.assertNotIn("review-scope", report.stdout)
+
+    def test_mapped_grid_is_validated_before_the_client_and_replayed_from_saved_efforts(self):
+        # Given a mapping with a renamed client effort and an unsupported portable effort.
+        path = self.fixture.repo / "config/models.json"
+        config = json.loads(path.read_text())
+        config["efforts"]["openai"]["codex"] = {"low": "fixture-low"}
+        path.write_text(json.dumps(config))
+        options = ("--suite", "rules", "--case", "architecture", "--tier", "standard")
+        unsupported = self.fixture.invoke("--live", *options, "--effort", "high")
+        self.assertIn("Unsupported effort 'high'", unsupported.stderr)
+        self.assertFalse((self.fixture.bin / "version-check").exists())
+        self.assertEqual([], self.fixture.calls())
+
+        # When running one supported cell, then the child gets the mapped value.
+        run = self.fixture.invoke("--live", *options, "--effort", "low")
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertIn("low (fixture-low)", run.stdout)
+        calls = self.fixture.calls()
+        self.assertEqual(2, len(calls))
+        self.assertTrue(all('model_reasoning_effort="fixture-low"' in call["args"] for call in calls))
+        root = self.fixture.batch(run)
+        manifest = json.loads((root / "matrix.json").read_text())
+        self.assertEqual({"low": "fixture-low"}, manifest["effort_map"])
+        # And replay uses recorded settings after the current mapping changes.
+        config["efforts"]["openai"]["codex"] = {}
+        path.write_text(json.dumps(config))
+        (self.fixture.bin / "codex").unlink()
+        replay = self.fixture.invoke("--collect", root)
+        self.assertEqual(0, replay.returncode, replay.stderr)
+        self.assertEqual((root / "summary.md").read_text(), replay.stdout)
+        self.assertIn("| fixture-low | 0 | fail |", replay.stdout)
+
+    def test_effort_aliases_are_allowed_individually_and_rejected_in_selected_or_saved_grids(self):
+        # Given two portable levels mapped to one client setting.
+        path = self.fixture.repo / "config/models.json"
+        config = json.loads(path.read_text())
+        config["efforts"]["openai"]["codex"] = {"medium": "shared", "high": "shared"}
+        config["providers"]["openai"]["advanced"] = config["providers"]["openai"]["standard"]
+        path.write_text(json.dumps(config))
+        scope = ("--suite", "rules", "--case", "architecture", "--tier", "standard")
+        duplicate = self.fixture.invoke("--live", *scope, "--effort", "medium", "--effort", "high")
+        self.assertIn("distinct Codex efforts", duplicate.stderr)
+        self.assertFalse((self.fixture.bin / "version-check").exists())
+        self.assertEqual([], self.fixture.calls())
+
+        # When selecting one effort, shared tiers can be measured and replayed.
+        run = self.fixture.invoke("--live", *scope, "--tier", "advanced", "--effort", "high")
+        self.assertEqual(0, run.returncode, run.stderr)
+        root = self.fixture.batch(run)
+        replay = self.fixture.invoke("--collect", root)
+        self.assertEqual(0, replay.returncode, replay.stderr)
+        self.assertIn("Groups with repeated model and effort settings", replay.stdout)
+        self.assertIn("No qualifying comparison.", replay.stdout)
+        self.assertEqual(4, len(self.fixture.calls()))
+        # And a saved grid advertising duplicate effective settings fails before replay or resume.
+        manifest = root / "matrix.json"
+        data = load(manifest)
+        data["efforts"] = ["medium", "high"]
+        data["effort_map"] = {"medium": "shared", "high": "shared"}
+        data["batch_sha256"] *= 2
+        save(manifest, data)
+        (self.fixture.bin / "version-check").unlink()
+        for options in (("--collect", root), ("--plan", "--resume", root), ("--live", "--resume", root)):
+            with self.subTest(options=options):
+                rejected = self.fixture.invoke(*options)
+                self.assertEqual(2, rejected.returncode, rejected.stderr)
+                self.assertIn("distinct Codex efforts", rejected.stderr)
+        self.assertFalse((self.fixture.bin / "version-check").exists())
+        self.assertEqual(4, len(self.fixture.calls()))
 
     def test_complete_run_preserves_published_scores_and_reprices_verified_traces_offline(self):
         # Given a single-agent CLI reporting a known cache split but no supplied model prices.
@@ -189,11 +259,21 @@ class MatrixResults(unittest.TestCase):
 
     def test_candidates_require_comparable_priced_settings_and_all_cases_passing(self):
         # Given a tie on acceptance and mean score, and a cheaper failed alternative.
-        first = {"score": 96, "passed": 3, "count": 3, "usd": 3}
-        second = {**first, "usd": 2}
-        failed = {**first, "usd": 1, "passed": 2, "score": 99}
+        first = {"model": "same", "effort": "low", "score": 96, "passed": 3, "count": 3, "usd": 3}
+        second = {**first, "effort": "medium", "usd": 2}
+        failed = {**first, "model": "other", "usd": 1, "passed": 2, "score": 99}
         # When comparing all settings, a single option or a missing price.
         # Then the lower-cost tie wins only in the complete comparison.
         self.assertEqual([second], candidates([first, second, failed]))
         self.assertEqual([], candidates([first]))
         self.assertEqual([], candidates([first, {**second, "usd": None}]))
+
+    def test_candidates_require_distinct_effective_settings_even_when_tier_names_differ(self):
+        # Given two tiers using the same model and effort with different scores.
+        first = {"tier": "standard", "model": "shared", "effort": "low",
+                 "score": 82, "passed": 3, "count": 3, "usd": 3}
+        alias = {**first, "tier": "advanced", "score": 96, "usd": 2}
+        other = {**first, "tier": "frontier", "model": "other"}
+        # When comparing those observations, the repeated effective setting cannot yield a recommendation.
+        self.assertEqual([], candidates([first, alias]))
+        self.assertEqual([], candidates([first, alias, other]))

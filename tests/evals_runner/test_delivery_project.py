@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from delivery_project import STARTER, freeze, git, prepare, tree_hash
+from model_settings import selection
 
 
 class DeliveryProject(unittest.TestCase):
@@ -36,8 +37,11 @@ class DeliveryProject(unittest.TestCase):
             self.assertEqual(variant in "CD", (project / ".agents/skills/implement-change/SKILL.md").is_file())
             if variant in "CD":
                 config = json.loads((project / "config/models.json").read_text())
-                self.assertEqual(team["reviewer"], config["defaults"]["reviewer"])
-                self.assertEqual("high", config["providers"]["openai"]["lightweight"]["effort"])
+                result = selection.resolve_team(selection.TeamSelection(
+                    config, "openai", skill="implement-change", client="codex"))
+                self.assertEqual(team, {member.role: member.model for member in result.selected})
+                self.assertEqual({"high"}, {member.portable_effort for member in result.selected})
+                self.assertEqual({"high"}, {member.effort for member in result.selected})
                 self.assertIn("$implement-change", (path / "prompt.txt").read_text())
         self.assertEqual(1, len(starters))
 

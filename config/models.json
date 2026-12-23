@@ -2,17 +2,14 @@
   "defaults": {
     "selection": "configured",
     "coordinator": "frontier",
-    "worker": "advanced",
-    "reviewer": "advanced"
+    "worker": { "tier": "advanced", "effort": "high" },
+    "reviewer": { "tier": "advanced", "effort": "high" }
   },
   "review_specialists": {},
   "providers": {
     "openai": {
       "frontier": "gpt-6.3-astra",
-      "advanced": {
-        "model": "gpt-6.2-sol",
-        "effort": "high"
-      },
+      "advanced": "gpt-6.2-sol",
       "standard": {
         "model": "gpt-6.1-terra",
         "effort": "medium"
@@ -38,8 +35,8 @@
     "anthropic": {
       "defaults": {
         "coordinator": "session",
-        "worker": "inherit",
-        "reviewer": "standard"
+        "worker": { "tier": "inherit", "effort": "default" },
+        "reviewer": { "tier": "standard", "effort": "default" }
       },
       "roles": {
         "deliver-task": { "implementer": "lightweight" },
@@ -79,9 +76,9 @@
       "recommendations": {
         "openai": {
           "scope": "Short research briefs using supplied Finnish and Swedish materials",
-          "coordinator": "standard",
-          "researcher": "standard",
-          "source_reviewer": "standard"
+          "coordinator": { "tier": "standard", "effort": "medium" },
+          "researcher": { "tier": "standard", "effort": "medium" },
+          "source_reviewer": { "tier": "standard", "effort": "medium" }
         }
       }
     }

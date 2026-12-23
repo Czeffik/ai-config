@@ -19,6 +19,7 @@ import json
 from pathlib import Path
 import sys
 
+(Path(__file__).parent / "client-started").touch()
 if sys.argv[1:] == ["--version"]:
     print("fixture 1.0")
     sys.exit()
@@ -112,7 +113,8 @@ class ClientProtocols(unittest.TestCase):
     def test_codex_dispatches_named_provider_and_removes_only_its_recommendation(self):
         # Given a second Responses provider with its own routing recommendation.
         provider = "fixture"
-        self.config["providers"][provider] = {"standard": "test-worker"}
+        self.config["providers"][provider] = {"advanced": "test-worker", "standard": "test-worker"}
+        self.config["efforts"][provider] = {"codex": {"high": "fixture-high"}}
         recommendations = self.config["skills"]["research-topic"]["recommendations"]
         recommendations[provider] = dict(recommendations["openai"])
         settings = self.temp / "settings.json"
@@ -128,12 +130,13 @@ class ClientProtocols(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         request = json.loads((self.run_dir / "received.json").read_text())
         self.assertIn('model_provider="fixture"', request["args"])
-        self.assertIn('model_reasoning_effort="high"', request["args"])
+        self.assertIn('model_reasoning_effort="fixture-high"', request["args"])
         self.assertIn("high reasoning effort.", request["prompt"])
         self.assertIn("configuration is fixture.", request["prompt"])
         observed = json.loads((self.run_dir / "run.json").read_text())
         self.assertEqual(observed["reported_turn_usage"], [usage])
         self.assertEqual(observed["requested_child_effort"], "high")
+        self.assertEqual(observed["client_effort"], "fixture-high")
 
         # And changing the copied fixture leaves the source settings and other provider intact.
         copied = json.loads((self.run_dir / "project/config/models.json").read_text())
@@ -243,6 +246,10 @@ class ClientProtocols(unittest.TestCase):
         # Given a custom role map and recommendation from the language-only skill.
         skill = self.config["skills"]["research-topic"]
         recommendation = skill["recommendations"]["openai"]
+        self.config.pop("efforts", None)
+        self.config["defaults"].update(worker="advanced", reviewer="advanced")
+        self.config["providers"]["openai"]["advanced"] = {"model": "legacy-worker", "effort": "high"}
+        recommendation.update(researcher="standard", source_reviewer="standard")
         for mapping in (skill["roles"], recommendation):
             mapping["language_researcher"] = mapping.pop("researcher")
         settings = self.temp / "legacy.json"
@@ -264,6 +271,36 @@ class ClientProtocols(unittest.TestCase):
         self.assertNotEqual(0, result.returncode)
         self.assertIn("missing-tier", result.stderr)
         self.assertFalse((self.run_dir / "received.json").exists())
+
+    def test_claude_maps_portable_effort_and_omits_an_explicit_default(self):
+        self.config["efforts"]["anthropic"]["claude"] = {"low": "fixture-low"}
+        settings = self.temp / "settings.json"
+        settings.write_text(json.dumps(self.config))
+        command = ["extraction", "--provider", "anthropic", "--model", "reader", "--models-config", str(settings)]
+        events = [{"type": "result", "subtype": "success", "result": "fixture response"}]
+        for requested, expected in (("low", "fixture-low"), ("default", None)):
+            with self.subTest(effort=requested):
+                self.run_dir = self.temp / requested
+                self.args = ["--run-dir", str(self.run_dir), "--effort", requested]
+                result = self.invoke(command, events)
+                self.assertEqual(0, result.returncode, result.stderr)
+                request = json.loads((self.run_dir / "received.json").read_text())["args"]
+                if expected is None:
+                    self.assertNotIn("--effort", request)
+                else:
+                    self.assertEqual(expected, request[request.index("--effort") + 1])
+                observed = json.loads((self.run_dir / "run.json").read_text())
+                self.assertEqual(requested, observed["requested_effort"])
+                self.assertEqual(expected, observed["client_effort"])
+
+    def test_unmapped_child_effort_stops_before_starting_the_client(self):
+        self.config["efforts"]["openai"]["codex"] = {"high": "high"}
+        settings = self.temp / "settings.json"
+        settings.write_text(json.dumps(self.config))
+        result = self.invoke(["cost", "--model", "test", "--models-config", str(settings), "--child-effort", "low"], [])
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("Unsupported effort 'low'", result.stderr)
+        self.assertFalse((self.temp / "client-started").exists())
 
     def test_missing_recommendation_rejects_present_arm_before_launch(self):
         # Given settings without an Anthropic recommendation for these sources.

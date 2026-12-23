@@ -172,7 +172,8 @@ def submission(directory, record, case, model, effort):
     observed = record["observed"]
     if (not events or not all(isinstance(e, dict) for e in events)
             or events[0].get("type") != "thread.started" or events[-1].get("type") != "turn.completed"
-            or not answer.is_file() or observed.get("model") != model or observed.get("effort") != effort
+            or not answer.is_file() or observed.get("model") != model or not observed.get("effort")
+            or (effort is not None and observed["effort"] != effort)
             or not observed.get("thread_id") or observed["thread_id"] != events[0].get("thread_id")):
         return "unverified", None, None, None
     usage = events[-1].get("usage") or {}

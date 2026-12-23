@@ -17,7 +17,7 @@ Inspect project instructions, supplied material, approved plans, relevant code a
 - **Selected services** — Cover flows, component responsibilities, ports, data and effect contracts, adapters and verification. Specify types or interfaces only where coordination depends on them.
 - **Refinement** — Start from the parent task and approved sources. Expand only the selected scope at the required depth. Preserve external dependencies, exclusions and unaffected decisions.
 
-Work directly by default. For independent service refinements, optionally delegate a [bounded planning assignment](references/plan-one-service.md) to a fresh `planner`. Only then resolve `skills.define-task.roles` through the [selection guide](../../config/agent-tiers.md) and [model settings](../../config/models.json). Send the parent card, relevant sources, fixed contracts, exclusions and open questions. Reconcile proposals and dependencies centrally. The coordinator owns decisions with the user, edits to the shared plan and review.
+Work directly by default. For independent service refinements, optionally delegate a [bounded planning assignment](references/plan-one-service.md) to a fresh `planner`. For standalone planning with delegation, resolve `skills.define-task.roles` through the [selection guide](../../config/agent-tiers.md) and [model settings](../../config/models.json). Within `deliver-task`, use the delivery team's resolved planner assignment. Pass the selected model and mapped effort. Send the parent card, relevant sources, fixed contracts, exclusions and open questions. Reconcile proposals and dependencies centrally. The coordinator owns decisions with the user, edits to the shared plan and review.
 
 ## Resolve decisions that affect the plan
 

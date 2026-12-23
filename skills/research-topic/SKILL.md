@@ -13,7 +13,7 @@ Establish the question, allowed sources, dates, geography and output. Clarify ma
 
 - Honor explicit coverage, team and review requests. Otherwise check the scope first. For a narrow question or sources small enough for one short read, skip worker setup and go straight to evidence, even across topics.
 - For larger briefs, give each independent investigation a fresh researcher. Split by topic, product, jurisdiction or language where evidence separates. Parallelize within capacity. Resolve prerequisites before dependent searches.
-- Follow symlinks on `SKILL.md` itself and resolve references from the source file's directory. Resolve needed roles (`coordinator`, `researcher`, `source_reviewer`) via the [selection guide](../../config/agent-tiers.md) and [role settings](../../config/models.json). Confirm actual models where exposed.
+- Follow symlinks on `SKILL.md` itself and resolve references from the source file's directory. Resolve needed roles (`coordinator`, `researcher`, `source_reviewer`) via the [selection guide](../../config/agent-tiers.md) and [role settings](../../config/models.json). Pass the selected model and mapped effort for each launch and confirm both where exposed.
 - Start each worker with a clean context. Send only its question, constraints, permitted sources and evidence format. Restrict it to relevant files or sections when known. Prohibit further delegation. If isolated workers are unavailable, disclose this and work directly unless delegation is required.
 
 ## Collect and reconcile evidence

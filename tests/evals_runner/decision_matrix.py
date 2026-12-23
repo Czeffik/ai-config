@@ -13,27 +13,16 @@ import evaluate
 import matrix_checkpoint as checkpoint
 from matrix_run import attempt_cost, measure, trace_cost
 from account_usage import STANDARD_PRICES, TOKEN_TYPES, cost_usd
-from artifacts import REPO, file_digest
+from artifacts import file_digest
 from benchmark import nonempty
 from fact_checks import parse_answer
+from model_settings import configured_grid, require_distinct_efforts
 from trends import CONDITIONS, row
 
 
 TIERS = ("lightweight", "standard", "advanced", "frontier")
 EFFORTS = ("low", "medium", "high")
 MODES = {"quick": (TIERS[:2], ("low",)), "screening": (TIERS, ("low",)), "full": (TIERS, EFFORTS)}
-
-
-def configured_models(tiers):
-    mapped = parse_answer((REPO / "config/models.json").read_text())["providers"]["openai"]
-    models = {}
-    for tier in dict.fromkeys(tiers):
-        setting = mapped.get(tier)
-        model = setting.get("model") if isinstance(setting, dict) else setting
-        if not nonempty(model):
-            raise ValueError(f"No OpenAI model configured for {tier}")
-        models[tier] = model
-    return models
 
 
 def price_card(prices, models):
@@ -62,14 +51,19 @@ def plan(args):
                 or not all(map(nonempty, models.values())) or not isinstance(efforts, list)
                 or not efforts or len(efforts) != len(set(efforts)) or not set(efforts) <= set(EFFORTS)):
             raise ValueError("Invalid recorded tiers or efforts")
+        mapped = checkpoint.effort_map(saved)
+        if (not isinstance(mapped, dict) or set(mapped) != set(efforts)
+                or not all(map(nonempty, mapped.values()))):
+            raise ValueError("Invalid recorded client efforts")
+        require_distinct_efforts(mapped)
         if args.collect and len(saved.get("batch_sha256", [])) != len(models) * len(efforts):
             raise ValueError("Incomplete decision matrix")
     else:
         tiers, efforts = MODES[args.mode] if args.mode else (args.tier or TIERS, args.effort or EFFORTS)
-        models = configured_models(tiers)
+        models, mapped = configured_grid(tiers, efforts)
         saved = {"version": 2, "provider": "openai", "suite": args.suite, "case": args.case, "models": models,
                  "mode": args.mode or ("custom" if args.tier or args.effort else "full"),
-                 "efforts": list(dict.fromkeys(efforts)), "prices": STANDARD_PRICES["openai"]}
+                 "efforts": list(mapped), "effort_map": mapped, "prices": STANDARD_PRICES["openai"]}
     prices = parse_answer(args.rates_file.read_text()) if args.rates_file else {"openai": saved["prices"]}
     saved["prices"] = price_card(prices, models.values())
     return saved
@@ -125,9 +119,13 @@ def compare(root, selection, cases):
     return first, groups, receipts
 
 
+def has_repeated_settings(results):
+    return len({(r["model"], r["effort"]) for r in results}) != len(results)
+
+
 def candidates(results):
     """Only highlight fully accepted options within a completely priced comparison."""
-    if len(results) < 2 or any(r["usd"] is None for r in results):
+    if len(results) < 2 or has_repeated_settings(results) or any(r["usd"] is None for r in results):
         return []
     accepted = [r for r in results if r["passed"] == r["count"]]
     if not accepted:
@@ -177,6 +175,8 @@ def report(first, groups, selection):
               "Among settings passing every case, these have the highest mean score, with ties broken by "
               "lower total cost. Comparisons need at least two settings and prices for every setting. "
               "This single observation per case covers only these decision tasks. Defaults remain unchanged.", ""]
+    if any(has_repeated_settings(results) for results in groups.values()):
+        lines += ["Groups with repeated model and effort settings are ineligible for a candidate.", ""]
     if options:
         lines += [row("Suite", "Condition", "Tier", "Model", "Effort"), row(*["---"] * 5), *options]
     else:
@@ -244,9 +244,10 @@ def run(args, root):
     resume_revision = None
     if args.resume:
         resume_revision = checkpoint.resume_revision(root, selection)
-        if configured_models(selection["models"]) != selection["models"]:
+        models, mapped = configured_grid(selection["models"], selection["efforts"])
+        if (models, mapped) != (selection["models"], checkpoint.effort_map(selection)):
             help_text = checkpoint.recovery(checkpoint.resume_context(root, selection))
-            raise ValueError(f"Configured tier models differ from the saved selection. {help_text}")
+            raise ValueError(f"Configured tier models or efforts differ from the saved selection. {help_text}")
     cases = [case for case in evaluate.catalog() if suite is None or case.suite == suite]
     if not cases:
         raise ValueError(f"Unknown suite: {suite}")
@@ -262,9 +263,11 @@ def run(args, root):
         if selection.get("case"):
             print(f"Case · {selection['case']}")
         print(f"OpenAI · {selection['prices']['basis']}")
+        mapped = checkpoint.effort_map(selection)
+        labels = [effort if mapped[effort] == effort else f"{effort} ({mapped[effort]})" for effort in efforts]
         for tier, model in models.items():
             note = "" if model in selection["prices"]["rates"] else " · unpriced"
-            print(f"{tier} · {model} · {', '.join(efforts)}{note}")
+            print(f"{tier} · {model} · {', '.join(labels)}{note}")
         if args.live or args.resume:
             print(f"Raw runs: {root}", flush=True)
             measure(root, selection, cases, args, resume_revision)

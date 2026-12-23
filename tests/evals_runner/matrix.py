@@ -10,14 +10,14 @@ import subprocess
 import sys
 import tempfile
 
-from artifacts import REPO, RUNNER, SUITE
+from artifacts import RUNNER, SUITE
 from fact_checks import DIAGNOSTICS
-from fixtures import CASES, routing_config
+from fixtures import CASES, DEFAULT_CONFIG, prepare_settings, trial_settings
+from model_settings import selection
 from report import markdown_report
 from snapshots import archive, file_digest, input_fingerprints, normalized_answer, snapshot_order, trial_details
 
 
-DEFAULT_CONFIG = REPO / "config" / "models.json"
 PRESETS = json.loads((DIAGNOSTICS / "presets.json").read_text())
 
 
@@ -56,12 +56,18 @@ def run_pair(args, raw, item):
 def run_matrix(args):
     scenarios = list(CASES) if "all" in args.scenario else list(dict.fromkeys(args.scenario))
     config = json.loads(args.models_config.read_text())
-    if any(CASES[case].get("paired") for case in scenarios):
-        routing_config(config, args.provider, "present")
-    if args.child_effort and not any("{child_effort}" in CASES[case]["prompt"] for case in scenarios):
+    if args.child_effort is not None and not any("{child_effort}" in CASES[case]["prompt"] for case in scenarios):
         raise ValueError("--child-effort requires a scenario that specifies child effort")
 
     pairs = list(product(scenarios, dict.fromkeys(args.model), dict.fromkeys(args.effort or ["medium"])))
+    effort_labels = {}
+    for i, (case, model, effort) in enumerate(pairs):
+        for condition in conditions_for(case, i):
+            _, client_effort = prepare_settings(trial_settings(args, case, model, effort, condition), config)
+            first = effort_labels.setdefault(client_effort, effort)
+            if first != effort:
+                raise ValueError(f"Efforts {first!r} and {effort!r} both map to {client_effort!r} "
+                                 f"for provider {args.provider!r} and client {args.client!r}. Choose one.")
     attempts = sum(len(conditions_for(case, i)) for i, (case, _, _) in enumerate(pairs))
     print(f"Starting {attempts} live attempts with the participant CLI.", flush=True)
     raw = Path(tempfile.mkdtemp(prefix="research-matrix-"))
@@ -110,8 +116,10 @@ def parse_args(argv=None):
     parser.add_argument("--scenario", choices=[*CASES, "all"], action="append",
                         help="Live scenario (repeatable, default: routing); all selects every case")
     parser.add_argument("--model", action="append", help="Live starting model ID (repeatable, required without --preset)")
-    parser.add_argument("--effort", action="append", help="Starting-model reasoning effort (repeatable, normally medium; use default to omit the client setting)")
-    parser.add_argument("--child-effort", help="Fix child reasoning effort in scenarios with {child_effort}; use default for provider defaults")
+    parser.add_argument("--effort", choices=selection.EFFORTS, action="append",
+                        help="Starting-model reasoning effort (repeatable, normally medium; use default to omit the client setting)")
+    parser.add_argument("--child-effort", choices=selection.EFFORTS,
+                        help="Fix child reasoning effort in scenarios with {child_effort}; use default for provider defaults")
     args = parser.parse_args(argv)
     if not args.live and any((args.model, args.effort, args.child_effort, args.jobs, args.provider,
                               args.client, args.models_config, args.scenario, args.preset)):
@@ -124,6 +132,7 @@ def parse_args(argv=None):
         if not args.model:
             parser.error("--live requires --preset or at least one --model")
         args.provider = args.provider or "openai"
+        args.client = args.client or ("claude" if args.provider == "anthropic" else "codex")
         if args.client == "claude" and args.provider != "anthropic":
             parser.error("Use --provider anthropic for the Claude Code adapter")
         args.jobs = args.jobs or 1
@@ -149,7 +158,7 @@ def main():
             path = snapshots[-1]
         print(markdown_report(json.loads(path.read_text())), end="")
         return 0
-    except (KeyError, OSError, ValueError) as exc:
+    except (KeyError, OSError, TypeError, ValueError, AttributeError) as exc:
         print(f"matrix: {exc}", file=sys.stderr)
         return 2
 

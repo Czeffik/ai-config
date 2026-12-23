@@ -44,7 +44,8 @@ def main(args):
         sessions = Path(os.environ["CODEX_HOME"]) / "sessions"
         sessions.mkdir()
         model = "other" if (directory / "fallback").exists() else args[args.index("--model") + 1]
-        effort = next(json.loads(arg.split("=", 1)[1]) for arg in args if arg.startswith("model_reasoning_effort="))
+        effort = next((json.loads(arg.split("=", 1)[1]) for arg in args
+                       if arg.startswith("model_reasoning_effort=")), "fixture-client-default")
         record = {"type": "turn_context", "payload": {"model": model, "effort": effort}}
         (sessions / f"rollout-{thread}.jsonl").write_text(json.dumps(record) + "\n")
     Path(args[args.index("-o") + 1]).write_text("{}")

@@ -15,6 +15,12 @@ FIXTURE = PROJECTS_DIR / "shuttle"
 STARTER = FIXTURE / "project"
 SUPPORT = ("AGENTS.md", "rules", "config", "skills", ".agents")
 SKILL = "implement-change"
+TEAM_TIERS = {
+    "A": {"coordinator": "frontier"},
+    "B": {"coordinator": "frontier"},
+    "C": {"coordinator": "frontier", "implementer": "lightweight", "reviewer": "standard"},
+    "D": {"coordinator": "frontier", "implementer": "lightweight", "reviewer": "advanced"},
+}
 
 
 def git(project, *args):
@@ -62,12 +68,14 @@ def install_instructions(project, variant, team, effort):
     path = project / "config/models.json"
     config = parse_answer(path.read_text())
     config["defaults"]["selection"] = "configured"
-    config["defaults"]["reviewer"] = "standard" if variant == "C" else "advanced"
-    roles = {"coordinator": "frontier", "implementer": "lightweight", "reviewer": "reviewer"}
+    tiers = TEAM_TIERS[variant]
+    roles = {role: {"tier": tier, "effort": effort} for role, tier in tiers.items()}
+    config["defaults"]["reviewer"] = roles["reviewer"]
     config["skills"][SKILL] = {"roles": roles}
+    overrides = config.get("provider_overrides", {}).get("openai", {}).get("roles", {})
+    overrides.pop(SKILL, None)
     for role, model in team.items():
-        tier = config["defaults"]["reviewer"] if role == "reviewer" else roles[role]
-        config["providers"]["openai"][tier] = {"model": model, "effort": effort}
+        config["providers"]["openai"][tiers[role]] = model
     write_json(path, config)
 
 
@@ -91,7 +99,8 @@ def prompt(team, effort):
     )
 
 
-def prepare(directory, variant, team, effort, starter_path=STARTER, *, starter_files=SHUTTLE_FILES):
+def prepare(directory, variant, team, effort, starter_path=STARTER, *,
+            starter_files=SHUTTLE_FILES, client_effort=None):
     project = copy_fixture(starter_path, directory / "project", starter_files)
     starter = tree_hash(project)
     install_instructions(project, variant, team, effort)
@@ -100,7 +109,7 @@ def prepare(directory, variant, team, effort, starter_path=STARTER, *, starter_f
     git(project, "config", "user.name", "Delivery participant")
     git(project, "add", "--all")
     git(project, "commit", "-qm", "Prepare release project and evaluation instructions")
-    (directory / "prompt.txt").write_text(prompt(team, effort))
+    (directory / "prompt.txt").write_text(prompt(team, client_effort or effort))
     return {"starter": starter, "base": git(project, "rev-parse", "HEAD").decode().strip(),
             "tree": git(project, "rev-parse", "HEAD^{tree}").decode().strip()}
 

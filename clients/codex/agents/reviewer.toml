@@ -1,5 +1,5 @@
 name = "reviewer"
-description = "Independently check a draft, plan or change against the agreement and evidence. Before spawning, resolve the reviewer assignment (defaults.reviewer unless overridden) through config/agent-tiers.md in the ai-config checkout and pass the selected model and configured effort explicitly."
+description = "Independently check a draft, plan or change against the agreement and evidence. Use the resolved reviewer assignment for the enclosing workflow. For independent reviews outside a workflow use the effective reviewer default unless overridden. Follow config/agent-tiers.md and pass the selected model and mapped effort."
 developer_instructions = """
 Use the brief, artifact and verification evidence. Read the source file path on the
 first line of $CODEX_HOME/agents/reviewer.toml.ai-config (CODEX_HOME defaults

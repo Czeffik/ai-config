@@ -88,7 +88,7 @@ The full catalog covers every implemented skill and the rules suite. Adjacent ca
 
 On an explicit request for a new paid measurement, use `uv run tests/evals_runner/evaluate.py --live` for a complete run. A successful run replaces the published report and retains up to six trend points. Review it before committing. A selection such as `--live --suite define-task` can use draft instructions and prints results without updating the published report.
 
-The [runner](../tests/evals_runner/evaluate.py) uses the OpenAI `standard` model and effort in [models.json](../config/models.json), currently GPT-6.1 Terra at medium effort. With `--plan` or `--live`, `--effort low|medium|high` takes precedence. An explicit `--model MODEL_ID` without `--effort` uses low effort, as does a tier without an effort setting. The decision matrix uses its own effort grid.
+The [runner](../tests/evals_runner/evaluate.py) uses the OpenAI `standard` model and effort in [models.json](../config/models.json), currently GPT-6.1 Terra at medium effort. With `--plan` or `--live`, use `--effort low|medium|high` to override the tier or `--effort default` to omit the effort setting. An explicit `--model MODEL_ID` without `--effort` uses low effort, as does a tier without an effort setting. Decision, matrix and delivery previews validate the selected tiers and map portable effort to Codex through the [shared selection rules](../config/agent-tiers.md) before client setup. The matrix and delivery use their own benchmark settings.
 
 Each attempt is a new single-agent Codex CLI session. Use a file-backed CLI login and a model available to the account. The participant gets a temporary `HOME` and `CODEX_HOME` with a temporary link to the CLI login. The evaluator never reads or archives credential contents. No global installation is needed.
 
@@ -100,7 +100,7 @@ The runner prints the private temporary batch directory. Set `batch` to that pri
 uv run tests/evals_runner/evaluate.py --collect "$batch"
 ```
 
-Collection checks the saved prompt, project fingerprint, answer and trace before grading. It never updates the trend. Keep raw batches outside Git and private. They contain sources, session output and diagnostic logs. The report shows CLI-reported token counts, including cached input, without converting them to currency. Before starting the next attempt the runner verifies the observed model and reasoning effort against the request using the isolated CLI session. Missing settings, conflicting settings and client errors stop further calls and preserve the last report. Inspect the indicated local log before deliberately starting a new live run.
+Collection checks the saved prompt, project fingerprint, answer and trace before grading. It never updates the trend. Keep raw batches outside Git and private. They contain sources, session output and diagnostic logs. The report shows CLI-reported token counts, including cached input, without converting them to currency. Before starting the next attempt the runner verifies the observed model and reasoning effort against the request using the isolated CLI session. For a client default request, the runner verifies a consistent observed effort across all attempts and includes it in the protocol. Missing settings, conflicting settings and client errors stop further calls and preserve the last report. Inspect the indicated local log before deliberately starting a new live run.
 
 The [Markdown renderer](../tests/evals_runner/trends.py) preserves recent scores in a final HTML comment. Keep the comment when editing. Each point includes a batch ID, timestamp, Git revision and protocol fingerprint. The comparison uses the latest earlier point with the same fingerprint. This covers prompts, data, rubrics, protocol version, model, effort, client and participant controls. Changing a skill or a rule is the intended comparison. Bump the protocol version when the meaning of a grade or execution condition changes.
 
@@ -124,7 +124,7 @@ Use a smaller grid for routine checks and reserve the full grid for comparing al
 | `screening` | All four | Low | 336 |
 | `full` (default) | All four | Low, medium and high | 1,008 |
 
-For a custom grid, omit `--mode` and repeat `--tier` or `--effort`. Either approach accepts `--suite` and optionally `--case NAME`. The last preview selects four attempts. Each rule case tests a combination of applicable instructions. The report includes individual results, critical misses and observed skill reads.
+For a custom grid, omit `--mode` and repeat `--tier` or `--effort`. Selected effort levels must map to distinct Codex efforts. The report retains observations for shared tiers and withholds candidates when a comparison contains repeated model and effort settings. Either approach accepts `--suite` and optionally `--case NAME`. The last preview selects four attempts. Each rule case tests a combination of applicable instructions. The report includes individual results, critical misses and observed skill reads.
 
 `--jobs N` permits up to N concurrent cases within one setting (default 1). Each case keeps its condition order. One case can use only one slot. The coordinator records results in planned order regardless of completion order. More slots can reduce elapsed time but consume subscription capacity faster. They do not reduce the planned call count. Each result updates the verified count, remaining attempts, technical errors, elapsed time, estimated time remaining at this session's throughput, priced subtotal and unpriced count. The summary distinguishes wall time including pauses from summed participant seconds.
 
@@ -143,7 +143,7 @@ evaluator=tests/evals_runner/evaluate.py
 uv run "$evaluator" matrix --plan --resume "$batch" --jobs 4
 ```
 
-The preview validates the recorded grid, case protocol, prepared inputs, stored evidence and observed settings. A live resume also checks the installed client version before spending usage. Full-catalog runs require committed inputs. Keep the saved scope and prices when resuming. You may adjust `--jobs`.
+The preview validates the recorded grid, case protocol, prepared inputs, stored evidence and observed settings. Collection uses the recorded Codex effort identifiers. A live resume also checks the installed client version before spending usage. Full-catalog runs require committed inputs. Keep the saved scope and prices when resuming. You may adjust `--jobs`.
 
 If the current runner rejects an incompatible snapshot, use a separate worktree at the original commit. Find the commit in the saved batch.
 
@@ -201,7 +201,7 @@ The [delivery runner](../tests/evals_runner/delivery.py) uses a fresh Git reposi
 
 With the current [OpenAI mapping](../config/models.json), these tiers select Astra, Luna, Terra and Sol respectively. C and D use the same execution procedure and vary the reviewer. A comparison of A and C measures the combined effect of the rules, skill and team. It cannot isolate the skill. Solo variants must disclose any unmet internal review. The later assessment evaluates the product and cannot retroactively establish an internal review.
 
-Run these commands from the repository root. Planning only needs the shared evaluation prerequisites. The second preview requests all three effort levels for every participating role. The default effort for this experiment is medium.
+Run these commands from the repository root. Planning only needs the shared evaluation prerequisites. The second preview requests all three effort levels for every participating role. The default effort for this experiment is medium. C and D set the benchmark tier and portable effort explicitly for each role in the disposable configuration. The coordinator and delegated agents use the corresponding Codex effort.
 
 ```bash
 uv run tests/evals_runner/evaluate.py delivery --plan

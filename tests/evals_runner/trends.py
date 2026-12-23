@@ -114,8 +114,12 @@ def render(batch, previous=""):
     """Preview incomplete batches without adding scores to the history."""
     attempts = batch["attempts"]
     averages = suite_means(attempts)
+    effort = batch["effort"]
+    if effort is None:
+        observed = batch.get("observed_effort")
+        effort = f"client default (observed {observed})" if observed is not None else "client default"
     lines = ["# Skill and rule evaluation", "",
-             f"{batch['utc']} · {batch['client']} · {batch['model']} · {batch['effort']} effort · "
+             f"{batch['utc']} · {batch['client']} · {batch['model']} · {effort} effort · "
              f"{len(attempts)} attempts", ""]
     if averages is None:
         lines += ["**Incomplete batch.** Suite scores and trends are unavailable.", "", *attempts_table(attempts)]

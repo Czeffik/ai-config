@@ -10,7 +10,7 @@ Act as the session coordinator. Follow [collaboration](../../rules/collaboration
 
 For execution, follow symlinks on `SKILL.md` itself, then take the directory of the resolved file. Set `runner` to the absolute path of `../../ai-runner` from that directory. Use `"$runner" --help` for syntax. Read [the delivery guide](../../documentation/delivery.md) for prerequisites and recovery. Keep the checkout available. Follow client instructions for attaching each new worktree to the session. Never push, open a merge request or merge.
 
-Resolve `skills.deliver-task.roles` through the [selection guide](../../config/agent-tiers.md) and [model settings](../../config/models.json). Pass selected models explicitly, check observed assignments and agree on unavailable choices before substitutions. The coordinator owns integration and commits. Use a fresh independent read-only reviewer for the plan and every integrated change, even for low-risk work. Follow [review](../../rules/review.md). Never count author inspection as independent review.
+Resolve `skills.deliver-task.roles` through the [selection guide](../../config/agent-tiers.md) and [model settings](../../config/models.json). Use the resolved delivery assignments for the coordinator and for all nested planning, implementation and review. Pass the selected model and mapped effort for each launch, check observed assignments and agree on unavailable choices before substitutions. The coordinator owns integration and commits. Use a fresh independent read-only reviewer for the plan and every integrated change, even for low-risk work. Follow [review](../../rules/review.md). Never count author inspection as independent review.
 
 ## Start or resume
 

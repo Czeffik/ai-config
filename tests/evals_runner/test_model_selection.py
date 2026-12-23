@@ -29,13 +29,17 @@ class ModelSelectionTest(unittest.TestCase):
         # When selecting a configured delivery team and the single-agent baseline tier.
         team = by_role(resolve_team(TeamSelection(config, "openai", "deliver-task")).selected)
         baseline = resolve_tier(TierSelection(config, "openai", "standard"))
-        # Then Astra keeps client effort, workers and reviewers receive Sol high, and Terra stays medium.
+        advanced = resolve_tier(TierSelection(config, "openai", "advanced"))
+        # Then Astra keeps client effort, Sol high applies to the team roles, and Terra stays medium.
         self.assertEqual((team["coordinator"].model, team["coordinator"].effort), ("gpt-6.3-astra", None))
         for role in ("planner", "implementer", "reviewer"):
             self.assertEqual((team[role].model, team[role].effort), ("gpt-6.2-sol", "high"))
         self.assertEqual((baseline.model, baseline.effort), ("gpt-6.1-terra", "medium"))
         self.assertEqual(team["coordinator"].effort_source, "client default")
-        self.assertEqual(team["implementer"].effort_source, "providers.openai.advanced.effort")
+        self.assertEqual(team["planner"].effort_source, "defaults.worker.effort")
+        self.assertEqual(team["implementer"].effort_source, "defaults.worker.effort")
+        self.assertEqual(team["reviewer"].effort_source, "defaults.reviewer.effort")
+        self.assertEqual((advanced.model, advanced.effort), ("gpt-6.2-sol", None))
 
     def test_shipped_anthropic_session_inherit_and_role_overrides(self):
         # Given the shipped Anthropic configuration and an available session model.
@@ -50,6 +54,12 @@ class ModelSelectionTest(unittest.TestCase):
         self.assertEqual(team["implementer"].model, "claude-haiku-5-5")
         self.assertEqual(team["reviewer"].model, "claude-sonnet-5-5")
         self.assertEqual(implementation["coordinator"].model, "claude-opus-5-5")
+        for role, group in (("planner", "worker"), ("implementer", "worker"), ("reviewer", "reviewer")):
+            with self.subTest(role=role):
+                self.assertIsNone(team[role].effort)
+                self.assertEqual(team[role].portable_effort, "default")
+                self.assertEqual(team[role].effort_source,
+                                 f"provider_overrides.anthropic.defaults.{group}.effort")
         # When no session facts are supplied, then both runtime-dependent values remain unresolved.
         offline = by_role(resolve_team(replace(command, session_model=None)).selected)
         self.assertIsNone(offline["coordinator"].model)
@@ -176,20 +186,27 @@ class ModelSelectionTest(unittest.TestCase):
         team = by_role(result.selected)
         # Then one uses its settings and the other falls back to the reviewer defaults.
         self.assertEqual((team["architecture"].model, team["architecture"].effort), ("gpt-6.1-terra", "low"))
-        self.assertEqual(team["testing"].tier_source, "defaults.reviewer")
+        self.assertEqual((team["testing"].model, team["testing"].effort), ("gpt-6.2-sol", "high"))
+        self.assertEqual(team["testing"].tier_source, "defaults.reviewer.tier")
+        self.assertEqual(team["testing"].effort_source, "defaults.reviewer.effort")
 
     def test_delivery_roles_stay_authoritative_for_nested_work(self):
-        # Given divergent standalone and delivery settings for the same role.
+        # Given divergent standalone and delivery settings for planning, implementation and review.
         config = settings()
-        config["skills"]["implement-change"]["roles"]["implementer"] = {"tier": "lightweight", "effort": "low"}
-        config["skills"]["deliver-task"]["roles"]["implementer"] = {"tier": "standard", "effort": "medium"}
-        command = TeamSelection(config, "openai", "implement-change", roles=("implementer",))
-        # When selecting standalone and nested assignments.
-        standalone, = resolve_team(command).selected
-        nested, = resolve_team(replace(command, authority_skill="deliver-task")).selected
-        # Then model and effort both follow the authoritative role map.
-        self.assertEqual((standalone.model, standalone.effort), ("gpt-6-luna", "low"))
-        self.assertEqual((nested.model, nested.effort), ("gpt-6.1-terra", "medium"))
+        config["provider_overrides"]["openai"] = {"roles": {"deliver-task": {"reviewer": {"effort": "high"}}}}
+        for skill, role in (("define-task", "planner"), ("implement-change", "implementer"),
+                            ("implement-change", "reviewer")):
+            with self.subTest(role=role):
+                config["skills"][skill]["roles"][role] = {"tier": "lightweight", "effort": "low"}
+                config["skills"]["deliver-task"]["roles"][role] = {"tier": "standard", "effort": "medium"}
+                command = TeamSelection(config, "openai", skill, roles=(role,))
+                # When selecting standalone and nested assignments.
+                standalone, = resolve_team(command).selected
+                nested, = resolve_team(replace(command, authority_skill="deliver-task")).selected
+                # Then both fields follow the authoritative role map with its provider override.
+                self.assertEqual((standalone.model, standalone.effort), ("gpt-6-luna", "low"))
+                self.assertEqual(nested.model, "gpt-6.1-terra")
+                self.assertEqual(nested.effort, "high" if role == "reviewer" else "medium")
 
     def test_inherit_uses_the_effective_coordinator_model_without_copying_effort(self):
         # Given a worker inheriting from a coordinator explicitly changed by the user.
@@ -219,7 +236,11 @@ class ModelSelectionTest(unittest.TestCase):
         result = resolve_team(replace(command, scope_matches=True))
         # Then the saved Terra medium recommendation applies to each role.
         self.assertEqual(result.status, "recommended")
-        self.assertEqual({(member.model, member.effort) for member in result.selected}, {("gpt-6.1-terra", "medium")})
+        for member in result.selected:
+            with self.subTest(role=member.role):
+                self.assertEqual((member.model, member.effort), ("gpt-6.1-terra", "medium"))
+                self.assertEqual(member.effort_source,
+                                 f"skills.research-topic.recommendations.openai.{member.role}.effort")
         self.assertEqual(result.recommendation_scope, config["skills"]["research-topic"]["recommendations"]["openai"]["scope"])
 
     def test_ask_offers_both_teams_without_selecting_one_and_honors_user_effort(self):
@@ -262,10 +283,10 @@ class ModelSelectionTest(unittest.TestCase):
         self.assertEqual(resolve_team(command), SelectionRejected("Unknown tier 'unknown' for provider 'lab'"))
 
     def test_requested_effort_is_validated_against_provider_and_client(self):
-        # Given explicit support only for a provider/client pair and the portable low effort.
+        # Given a legacy tier with medium effort and a provider/client pair supporting only low.
         config = settings()
         config["efforts"] = {"openai": {"other": {"low": "light"}}}
-        command = TierSelection(config, "openai", "advanced", effort="low")
+        command = TierSelection(config, "openai", "standard", effort="low")
         # When checking three ways to select the tier.
         mapped = resolve_tier(replace(command, client="other"))
         # Then mapped effort, omitted effort, unknown effort, and unsupported effort are distinct outcomes.

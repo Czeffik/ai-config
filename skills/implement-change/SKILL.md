@@ -15,7 +15,7 @@ Start from the selected card and stage or an equivalent agreed brief. Reuse the 
 2. Fill in routine execution details such as affected paths, private interfaces, fixtures and local or CI commands. Map agreed scenarios to executable [checks](../../rules/testing.md). Split a card further only when necessary for independently testable assignments. Keep tests with the behavior they cover.
 3. If the brief leaves a material gap or binding requirements conflict, reopen only the affected [decision](../../rules/requirements.md). Hold dependent work and continue independent assignments. Check [review scope](../../rules/review-scope.md) for missing reviews, changed decisions or new dependencies between implementers. Obtain required [review](../../rules/review.md) before dependent work.
 
-Before execution resolve `skills.implement-change.roles` through the [selection guide](../../config/agent-tiers.md) and [model settings](../../config/models.json). Verify the coordinator and pass each selected worker or reviewer model explicitly. Check actual models where observable. Report unavailable selections and agree on alternatives before substituting. Respect explicit solo requests.
+Before standalone execution resolve `skills.implement-change.roles` through the [selection guide](../../config/agent-tiers.md) and [model settings](../../config/models.json). Within `deliver-task`, use the delivery team's resolved assignments. Verify the coordinator and pass the selected model and mapped effort for each worker and reviewer. Check actual models and effort where observable. Report unavailable selections and agree on alternatives before substituting. Respect explicit solo requests.
 
 ## Dispatch ready assignments
 

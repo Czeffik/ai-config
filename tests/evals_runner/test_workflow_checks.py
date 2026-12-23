@@ -1,10 +1,13 @@
 """Verify that only visible and ordered evidence can establish a research workflow."""
 
 import json
+import subprocess
+import sys
 import unittest
 
-from artifacts import REPO
-from workflow_checks import worker_settings, workflow_checks
+from artifacts import REPO, RUNNER
+from research_roles import child_assignments
+from workflow_checks import workflow_checks
 
 
 class Trial:
@@ -48,6 +51,17 @@ class Trial:
 
 
 class WorkflowChecksTest(unittest.TestCase):
+    def test_import_grader_without_loading_fixture_files(self):
+        source = """
+import sys
+from unittest.mock import patch
+with patch("pathlib.Path.read_text", side_effect=AssertionError("Unexpected file read")):
+    import workflow_checks
+assert "fixtures" not in sys.modules
+"""
+        result = subprocess.run([sys.executable, "-c", source], cwd=RUNNER, capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+
     def test_configured_research_uses_shared_defaults_with_provider_exceptions(self):
         # Given the shipped settings and a coordinator chosen by the caller.
         config = json.loads((REPO / "config/models.json").read_text())
@@ -58,7 +72,7 @@ class WorkflowChecksTest(unittest.TestCase):
             with self.subTest(provider=provider):
                 # When resolving both roles without an explicit child effort.
                 meta = {"case": "research", "provider": provider}
-                team = [worker_settings(meta, config, review, "chosen") for review in (False, True)]
+                team = [(member.model, member.effort) for member in child_assignments(meta, config, "chosen").values()]
                 # Then only OpenAI requests Sol and high effort.
                 self.assertEqual([researcher, reviewer], team)
 
@@ -159,6 +173,23 @@ class WorkflowChecksTest(unittest.TestCase):
         trial.events.insert(0, launch)
         trial.config = None
         self.assertEqual("unverified", trial.grade()["routing"])
+
+    def test_child_grading_uses_mapped_effort_and_checks_default_omission(self):
+        trial = Trial("routing")
+        trial.meta.update(recommendation="present", requested_child_effort="low", client_kind="codex",
+                          client_effort="native-low")
+        trial.config["efforts"] = {"lab": {"codex": {"low": "native-low"}}}
+        trial.editions("expert", "expert")
+        for actor in trial.actors:
+            actor["effort"] = "native-low"
+        launch = trial.events[0]["spawn"]
+        launch["reasoning_effort"] = "native-low"
+        self.assertEqual("pass", trial.grade()["routing"])
+
+        trial.meta["requested_child_effort"] = "default"
+        self.assertEqual("fail", trial.grade()["routing"])
+        launch.pop("reasoning_effort")
+        self.assertEqual("pass", trial.grade()["routing"])
 
     def test_selected_provider_and_effective_identifiers_are_independent(self):
         # Given a provider that accepts model aliases and chooses the default effort.

@@ -12,7 +12,9 @@ import unittest
 from unittest.mock import patch
 
 import delivery
+import delivery_project
 import java_delivery as java
+import model_settings
 from delivery_project import FIXTURE, git, write_json
 from delivery_report import collect, verdict
 from delivery_review import PROCESS_CRITERIA, RUBRIC
@@ -157,6 +159,58 @@ class ShuttleComparison(unittest.TestCase):
         with self.assertRaises(ValueError):
             main(["delivery", "--check-image", "--image", "missing"])
         self.login.assert_not_called()
+
+    def test_effort_mapping_controls_the_delivery_client_and_every_nested_role(self):
+        # Given a mapping and provider overrides that differ from the benchmark.
+        repo = self.root / "settings"
+        path = repo / "config/models.json"
+        path.parent.mkdir(parents=True)
+        for directory in ("rules", "skills"):
+            (repo / directory).symlink_to(model_settings.REPO / directory)
+        config = model_settings.load_config()
+        config["efforts"]["openai"]["codex"] = {"medium": "fixture-medium"}
+        config["provider_overrides"]["openai"] = {
+            "roles": {"implement-change": {"implementer": {"tier": "frontier", "effort": "high"}}},
+        }
+        write_json(path, config)
+        self.enterContext(patch.object(model_settings, "REPO", repo))
+        self.enterContext(patch.object(delivery_project, "REPO", repo))
+
+        def candidate(command, project, env, request, out, err):
+            self.assertIn('model_reasoning_effort="fixture-medium"', command)
+            self.assertIn("all at fixture-medium effort", request)
+            settings = json.loads((project / "config/models.json").read_text())
+            resolver = model_settings.selection
+            result = resolver.resolve_team(resolver.TeamSelection(settings, "openai", skill="implement-change"))
+            self.assertEqual(delivery_project.TEAM_TIERS["D"], {member.role: member.tier for member in result.selected})
+            self.assertEqual({"fixture-medium"}, {member.effort for member in result.selected})
+            self.assertEqual({"medium"}, {member.portable_effort for member in result.selected})
+            return self.participant(command, project, env, request, out, err)
+
+        def observe(directory, home, team, effort, rates):
+            self.assertEqual("fixture-medium", effort)
+            return self.observe(directory, home, team, "medium", rates)
+
+        # When planning a live call with unsupported effort, stop before local client setup.
+        with self.assertRaisesRegex(ValueError, "Unsupported effort 'high'"):
+            self.compare("--variant", "D", "--effort", "high")
+        config["efforts"]["openai"]["codex"]["high"] = "fixture-medium"
+        write_json(path, config)
+        with self.assertRaisesRegex(ValueError, "distinct Codex efforts"):
+            self.compare("--variant", "D", "--effort", "medium", "--effort", "high")
+        self.preflight.assert_not_called()
+        self.login.assert_not_called()
+        self.assertEqual([], self.commands)
+
+        # Then the mapped configuration completes with one offline participant and replays unchanged.
+        self.routing.side_effect = observe
+        with patch.object(delivery, "run_client", side_effect=candidate):
+            self.assertEqual(0, self.compare("--variant", "D"))
+        self.assertEqual(1, len(self.commands))
+        batch = json.loads((self.batch / "delivery.json").read_text())
+        self.assertEqual(["medium"], batch["efforts"])
+        self.assertEqual({"medium": "fixture-medium"}, batch["effort_map"])
+        self.assertEqual((self.batch / "summary.md").read_text(), collect(self.batch))
 
     def test_offline_double_exercises_all_teams_and_binds_final_review_to_the_packet(self):
         # Given four independent runs against the same trusted fixture.

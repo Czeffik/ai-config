@@ -2,6 +2,7 @@
 
 import argparse
 from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path
 import signal
@@ -15,25 +16,19 @@ from uuid import uuid4
 import java_delivery
 from account_usage import STANDARD_PRICES
 from artifacts import SHUTTLE_FILES, copy_fixture, file_digest, fixture_file
-from decision_matrix import EFFORTS, TIERS, configured_models, price_card
+from decision_matrix import EFFORTS, price_card
 from delivery_checks import preflight, run_checks
-from delivery_project import FIXTURE, fixture_hash, freeze, prepare, tree_hash, write_json
+from delivery_project import FIXTURE, TEAM_TIERS, fixture_hash, freeze, prepare, tree_hash, write_json
 from delivery_report import collect
 from delivery_review import prepare_review
 from delivery_team import interrupted_team, observe
 from evaluate import measured_revision
 from fact_checks import parse_answer
+from model_settings import configured_grid
 from participant import isolated_home, login
 
 
 TIMEOUT = 1800
-
-
-def variants(models):
-    solo = {"coordinator": models["frontier"]}
-    workers = {**solo, "implementer": models["lightweight"]}
-    return {"A": solo, "B": solo, "C": dict(workers, reviewer=models["standard"]),
-            "D": dict(workers, reviewer=models["advanced"])}
 
 
 def checkpoint(root, batch):
@@ -58,12 +53,12 @@ def run_client(command, project, env, request, out, err):
         return process.returncode
 
 
-def launch(directory, team, effort, auth, rates):
+def launch(directory, team, effort, client_effort, auth, rates):
     project = directory / "project"
     # --approve-for-me selects workspace-write. The CLI rejects combining it with --sandbox.
     command = ["codex", "exec", "--ignore-user-config", "--approve-for-me", "--json",
                "--model", team["coordinator"], "--cd", str(project), "-o", str(directory / "answer.txt"),
-               "-c", 'model_provider="openai"', "-c", f'model_reasoning_effort="{effort}"',
+               "-c", 'model_provider="openai"', "-c", f"model_reasoning_effort={json.dumps(client_effort)}",
                "-c", "agents.enabled=" + ("true" if "implementer" in team else "false"),
                "-c", "skills.bundled.enabled=false", "-c", "features.memories=false",
                "-c", 'web_search="disabled"', "-c", "sandbox_workspace_write.network_access=false", "-"]
@@ -75,7 +70,7 @@ def launch(directory, team, effort, auth, rates):
             with (directory / "trace.jsonl").open("w") as out, (directory / "stderr.log").open("w") as err:
                 code = run_client(command, project, env, (directory / "prompt.txt").read_text(), out, err)
             seconds = round(time.monotonic() - start, 2)
-            usage = observe(directory, home, team, effort, rates)
+            usage = observe(directory, home, team, client_effort, rates)
             write_json(directory / "usage.json", usage)
         except BaseException:
             write_json(directory / "partial-usage.json", {
@@ -117,13 +112,15 @@ def evaluate_candidate(root, batch, receipt, directory, packet, variant, effort,
     project = batch["project"]
     starter = java_delivery.STARTER if project == "java" else FIXTURE / "project"
     files = java_delivery.STARTER_FILES if project == "java" else SHUTTLE_FILES
-    inputs = prepare(directory, variant, team, effort, starter, starter_files=files)
+    client_effort = batch["effort_map"][effort]
+    inputs = prepare(directory, variant, team, effort, starter, starter_files=files,
+                     client_effort=client_effort)
     if inputs["starter"] != batch.setdefault("starter", inputs["starter"]):
         raise ValueError("The starter changed between attempts")
     fingerprint = file_digest(directory / "prompt.txt")
     receipt["stage"] = "delivery"
     checkpoint(root, batch)
-    usage = launch(directory, team, effort, auth, root / "rates.json")
+    usage = launch(directory, team, effort, client_effort, auth, root / "rates.json")
     receipt.update(seconds=usage["seconds"], tokens=usage["tokens"], cost_usd=usage["cost_usd"], stage="grading")
     checkpoint(root, batch)
     if file_digest(directory / "prompt.txt") != fingerprint:
@@ -153,7 +150,7 @@ def evaluate_candidate(root, batch, receipt, directory, packet, variant, effort,
     return usage, checks
 
 
-def measure(teams, efforts, prices, image, project):
+def measure(teams, effort_map, prices, image, project):
     revision = measured_revision()
     if project == "java":
         pinned = java_delivery.preflight(image)
@@ -167,13 +164,14 @@ def measure(teams, efforts, prices, image, project):
     print(f"Raw runs: {root}", flush=True)
     write_json(root / "rates.json", {"openai": prices})
     batch = {"version": 2, "project": project, "utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-             "revision": revision, "image": pinned, "client": client, "teams": teams, "efforts": efforts,
+             "revision": revision, "image": pinned, "client": client, "teams": teams, "efforts": list(effort_map),
+             "effort_map": effort_map,
              "acceptance": acceptance, "prices": file_digest(root / "rates.json"), "runs": []}
     if project == "java":
         batch["archunit"] = {"checks": fixture_hash(java_delivery.STANDARDS, java_delivery.STANDARD_FILES),
                             "jars": java_delivery.JARS}
     checkpoint(root, batch)
-    for effort in efforts:
+    for effort in effort_map:
         for variant in teams:
             print(f"{variant} · {effort}", flush=True)
             attempt(root, batch, variant, effort, auth)
@@ -226,18 +224,20 @@ def main(argv=None):
         print(collect(args.collect), end="")
         return 0
     project = args.project or "shuttle"
-    teams = variants(configured_models(TIERS))
-    if args.variant:
-        teams = {args.variant: teams[args.variant]}
-    efforts = list(dict.fromkeys(args.effort or ["medium"]))
+    variants = {args.variant: TEAM_TIERS[args.variant]} if args.variant else TEAM_TIERS
+    tiers = [tier for roles in variants.values() for tier in roles.values()]
+    models, effort_map = configured_grid(tiers, args.effort or ["medium"])
+    teams = {variant: {role: models[tier] for role, tier in roles.items()} for variant, roles in variants.items()}
     card = parse_answer(args.rates_file.read_text()) if args.rates_file else STANDARD_PRICES
     prices = price_card(card, {model for team in teams.values() for model in team.values()})
     runtime = "JDK 21+ with ArchUnit checks" if project == "java" else "Python 3.12"
     print(f"Project · {project} · {runtime}")
-    count = len(teams) * len(efforts)
+    count = len(teams) * len(effort_map)
     noun = "session" if count == 1 else "sessions"
     extra = " plus delegated work" if any("implementer" in team for team in teams.values()) else ""
-    print(f"{count} coordinator {noun}{extra} · {', '.join(efforts)}")
+    effort_labels = [effort if mapped == effort else f"{effort} ({mapped})"
+                     for effort, mapped in effort_map.items()]
+    print(f"{count} coordinator {noun}{extra} · {', '.join(effort_labels)}")
     for variant, team in teams.items():
         labels = ["solo", "rules", "rules + skill", "rules + skill"]
         roles = ", ".join(f"{role} {model}" for role, model in team.items())
@@ -248,7 +248,7 @@ def main(argv=None):
         return 0
     if not args.image:
         parser.error("--live requires --image with a trusted local runtime")
-    root = measure(teams, efforts, prices, args.image, project)
+    root = measure(teams, effort_map, prices, args.image, project)
     (root / "summary.md").write_text(collect(root))
     print(f"Report awaiting independent review: {root / 'summary.md'}")
     return 0

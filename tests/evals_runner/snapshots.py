@@ -120,6 +120,7 @@ def trial_details(directory, rates_file):
         "summary": summary, "time_source": time_source, "client_kind": meta.get("client_kind", "codex"),
         "grading_version": meta.get("grading", {}).get("version"),
         "exit_code": meta["exit_code"], "requested_child_effort": meta.get("requested_child_effort"),
+        **({"client_effort": meta["client_effort"]} if "client_effort" in meta else {}),
         **input_fingerprints(directory, meta), "trace_sha256": file_digest(trace) if trace.is_file() else None,
         "client_observations": {key: meta[key] for key in ("observed_agents", "observed_root_models",
                                                            "reported_turn_usage", "error") if key in meta},

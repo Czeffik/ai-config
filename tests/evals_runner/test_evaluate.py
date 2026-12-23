@@ -99,6 +99,51 @@ class EvaluationCLI(unittest.TestCase):
                 self.assertIn(f"{model} · {effort} effort", preview.stdout)
         self.assertEqual([], self.fixture.calls())
 
+    def test_mapped_and_default_effort_reach_the_cli_and_preserve_the_observed_grade(self):
+        # Given separate portable and client identifiers for the configured benchmark.
+        path = self.fixture.repo / "config/models.json"
+        config = json.loads(path.read_text())
+        config["efforts"]["openai"]["codex"]["medium"] = "fixture-medium"
+        del config["efforts"]["openai"]["codex"]["high"]
+        path.write_text(json.dumps(config))
+        unsupported = self.fixture.invoke("--live", "--suite", "rules", "--effort", "high")
+        self.assertIn("Unsupported effort 'high'", unsupported.stderr)
+        self.assertFalse((self.fixture.bin / "version-check").exists())
+        self.assertEqual([], self.fixture.calls())
+
+        # When running with the baseline and with the client default.
+        for args, sent, observed in (
+                ((), 'model_reasoning_effort="fixture-medium"', "fixture-medium"),
+                (("--effort", "default"), None, "fixture-client-default")):
+            with self.subTest(args=args):
+                run = self.fixture.invoke("--live", "--suite", "rules", *args)
+                self.assertEqual(0, run.returncode, run.stderr)
+                raw = Path(next(s.removeprefix("Raw runs: ") for s in run.stdout.splitlines()
+                                if s.startswith("Raw runs: ")))
+                batch = json.loads((raw / "batch.json").read_text())
+                self.assertEqual(None if sent is None else observed, batch["effort"])
+                self.assertEqual({observed}, {r["observed"]["effort"] for r in batch["records"]})
+                for call in self.fixture.calls():
+                    self.assertEqual([] if sent is None else [sent],
+                                     [arg for arg in call["args"] if arg.startswith("model_reasoning_effort=")])
+                for receipt in (self.fixture.bin / "calls").iterdir():
+                    receipt.unlink()
+                replay = self.fixture.invoke("--collect", raw)
+                self.assertEqual(0, replay.returncode, replay.stderr)
+                self.assertIn("| 0 | fail |", replay.stdout)
+                if sent is None:
+                    self.assertIn(f"client default (observed {observed}) effort", replay.stdout)
+                    self.assertEqual(observed, batch["observed_effort"])
+                    batch["records"][-1]["observed"]["effort"] = "different"
+                    (raw / "batch.json").write_text(json.dumps(batch))
+                    altered = self.fixture.invoke("--collect", raw)
+                    self.assertEqual(2, altered.returncode, altered.stderr)
+                    self.assertIn("| unverified |", altered.stdout)
+                    batch["observed_effort"] = "different"
+                    (raw / "batch.json").write_text(json.dumps(batch))
+                    altered = self.fixture.invoke("--collect", raw)
+                    self.assertIn("original benchmark and participant settings", altered.stderr)
+
     def test_new_skill_without_cases_stops_before_spending_usage(self):
         # Given a new implementation without an evaluation suite.
         skill = self.fixture.repo / "skills/untested"

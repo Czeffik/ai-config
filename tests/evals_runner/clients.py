@@ -4,8 +4,7 @@ from decimal import Decimal
 import json
 
 
-def client_command(args, run):
-    effort = args.effort if args.effort != "default" else None
+def client_command(args, run, effort):
     if args.client == "claude":
         return claude_command(args.model, effort)
     return codex_command(run, args.provider, args.model, effort)
