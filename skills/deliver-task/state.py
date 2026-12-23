@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sqlite3
 import sys
 from collections import Counter
@@ -48,6 +49,45 @@ def validate(action, args):
     require(len(args) == len(fields), f"Expected {action} ID {ARGUMENTS[action]}".strip())
     for label, value in zip(fields, args):
         require(value.strip(), f"{label} must not be blank")
+
+
+def validate_plan(plan, repository, base):
+    """Validate a one-card plan against its registered repository and base."""
+    def text(value, field):
+        require(isinstance(value, str) and bool(value.strip()), f"{field} must be nonblank text")
+
+    def texts(value, field):
+        require(isinstance(value, list) and bool(value), f"{field} must be a nonempty list")
+        for item in value:
+            text(item, field)
+
+    require(isinstance(plan, dict), "Plan must be an object")
+    for field in ("repository", "base", "goal"):
+        text(plan.get(field), field)
+    require(plan["repository"] == repository, "Wrong repository")
+    require(plan["base"] == base, "Wrong base")
+    constraints = plan.get("constraints")
+    require(isinstance(constraints, list), "constraints must be a list")
+    for constraint in constraints:
+        text(constraint, "constraints")
+    texts(plan.get("acceptance"), "acceptance")
+    tasks = plan.get("tasks")
+    require(isinstance(tasks, list) and len(tasks) == 1, "Exactly one task is required")
+    card = tasks[0]
+    require(isinstance(card, dict), "Task must be an object")
+    ident = card.get("id")
+    require(isinstance(ident, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", ident),
+            "Invalid task ID")
+    text(card.get("outcome"), "outcome")
+    texts(card.get("allowed_paths"), "allowed_paths")
+    require(card.get("depends_on") == [] and isinstance(card.get("depends_on"), list),
+            "The task must have no predecessors")
+    checks = card.get("checks")
+    require(isinstance(checks, list) and bool(checks), "checks must be a nonempty list")
+    for check in checks:
+        require(isinstance(check, dict), "Check must be an object")
+        text(check.get("command"), "check command")
+        text(check.get("expected"), "check expected outcome")
 
 
 def transition(run, action, args, ctx):
