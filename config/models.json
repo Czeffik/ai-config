@@ -26,6 +26,14 @@
       "lightweight": "claude-haiku-5-5"
     }
   },
+  "efforts": {
+    "openai": {
+      "codex": { "low": "low", "medium": "medium", "high": "high" }
+    },
+    "anthropic": {
+      "claude": { "low": "low", "medium": "medium", "high": "high" }
+    }
+  },
   "provider_overrides": {
     "anthropic": {
       "defaults": {

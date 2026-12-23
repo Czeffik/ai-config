@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Shared model settings",
+  "type": "object",
+  "required": ["providers"],
+  "additionalProperties": false,
+  "properties": {
+    "defaults": {
+      "$ref": "#/$defs/defaultRoles",
+      "properties": {
+        "selection": { "enum": ["configured", "recommended", "ask"] }
+      },
+      "unevaluatedProperties": false
+    },
+    "review_specialists": { "$ref": "#/$defs/roles" },
+    "providers": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": { "$ref": "#/$defs/model" }
+      }
+    },
+    "efforts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": { "$ref": "#/$defs/clientEfforts" }
+      }
+    },
+    "provider_overrides": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/providerOverride" }
+    },
+    "skills": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/skill" }
+    }
+  },
+  "$defs": {
+    "identifier": { "type": "string", "pattern": "^\\S+$" },
+    "portableEffort": { "enum": ["default", "low", "medium", "high"] },
+    "assignment": {
+      "oneOf": [
+        { "$ref": "#/$defs/identifier" },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "tier": { "$ref": "#/$defs/identifier" },
+            "effort": { "$ref": "#/$defs/portableEffort" }
+          }
+        }
+      ]
+    },
+    "model": {
+      "oneOf": [
+        { "$ref": "#/$defs/identifier" },
+        {
+          "type": "object",
+          "required": ["model"],
+          "additionalProperties": false,
+          "properties": {
+            "model": { "$ref": "#/$defs/identifier" },
+            "effort": { "$ref": "#/$defs/portableEffort" }
+          }
+        }
+      ]
+    },
+    "clientEfforts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "low": { "$ref": "#/$defs/identifier" },
+        "medium": { "$ref": "#/$defs/identifier" },
+        "high": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "defaultRoles": {
+      "type": "object",
+      "properties": {
+        "coordinator": { "$ref": "#/$defs/assignment" },
+        "worker": { "$ref": "#/$defs/assignment" },
+        "reviewer": { "$ref": "#/$defs/assignment" }
+      }
+    },
+    "roles": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/assignment" }
+    },
+    "providerOverride": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "defaults": {
+          "$ref": "#/$defs/defaultRoles",
+          "unevaluatedProperties": false
+        },
+        "roles": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/roles" }
+        }
+      }
+    },
+    "skill": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "roles": { "$ref": "#/$defs/roles" },
+        "recommendations": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/recommendation" }
+        }
+      }
+    },
+    "recommendation": {
+      "type": "object",
+      "properties": {
+        "scope": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": { "$ref": "#/$defs/assignment" }
+    }
+  }
+}

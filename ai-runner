@@ -7,6 +7,10 @@ usage() {
     cat <<'EOF'
 ai-runner [--json | --codex] COMMAND [ARGUMENTS]
 
+Preview configured assignments from any directory with Python 3.9 or later.
+
+  models SKILL --provider PROVIDER    Show each role's model, effort and sources
+
 Start in the target Git project. No model starts unless you pass --codex.
 
   start ID 'brief'       Create a delivery branch and worktree from HEAD
@@ -31,6 +35,7 @@ Recovery only (inspect existing worktrees before registering them)
   init ID BRIEF                    worker ID NAME PATH
 
 Examples
+  ai-runner models deliver-task --provider openai
   ai-runner start PROJ-123 'Support partial refunds'
   ai-runner --json status PROJ-123
   ai-runner --codex start PROJ-124 'Preserve refund history'
@@ -62,6 +67,9 @@ fi
 directory=$(cd -- "$(dirname -- "$0")" && pwd -P)
 adapter="$directory/skills/deliver-task/run.sh"
 case "$action" in
+    models)
+        command -v python3 >/dev/null || fail "The models preview needs Python 3.9 or later on PATH."
+        exec python3 -B -E -S "$directory/config/preview.py" "$@" ;;
     start|assign) ;;
     list|status|resume|compare|ask|decide|plan-review|approve|record|check|review|fix|replan|verify|ready|accept|init|worker)
         exec "$adapter" "$action" "$@" ;;

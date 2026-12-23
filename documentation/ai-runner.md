@@ -23,6 +23,21 @@ Expect `PLANNING`, the absolute integration worktree path, the recorded commit a
 
 Use `ai-runner --json status PROJ-123` to see the full event history, including decisions, reviews, worktrees, commit IDs, timestamps and walkthrough. A nonzero exit means the command failed. Check stderr as well as stdout. The last saved checkpoint may differ from the live checkout.
 
+## Preview configured models
+
+Before a delivery, inspect the model and effort settings for every role. The preview requires Python 3.9 or later on `PATH`. From the ai-config checkout, run either command below. From another directory, use the absolute path to `ai-runner`.
+
+```bash
+./ai-runner models deliver-task --provider openai
+./ai-runner --json models deliver-task --provider anthropic
+```
+
+Choose `openai` for Codex or `anthropic` for Claude Code. The preview reads the checkout's settings offline and reports each role's tier, model, effort and configuration sources. A client default leaves effort to the client. A `session` model comes from the current session, and an `inherit` model comes from the coordinator. Where the model depends on the active session, the preview shows it as unresolved. Use the walkthrough to verify assignments observed during a run.
+
+The preview displays the configured team in every selection mode. In `recommended` mode the preview has no task scope to match, and in `ask` mode the team choice is made during the run.
+
+See the [model settings guide](../config/README.md) for editing examples and the [selection guide](../config/agent-tiers.md) for precedence and recommendation scope. The model preview's Python requirement is separate from the [installer prerequisites](installation.md).
+
 ## Run and assignment commands
 
 Use the following command forms. Replace uppercase arguments, quoting multiword evidence. Run list, status, resume and compare from anywhere. Start from the intended target project. Run every other mutation from the root of the integration worktree.
