@@ -107,9 +107,12 @@ def validate_card(card, *, one_card):
         text(check.get("expected"), "check expected outcome")
 
 
-def transition(run, action, args, ctx):
+def transition(run, action, args, ctx, *, saved_plan=False):
     """Decide without Git or SQLite access. Rejected calls leave the old state intact."""
-    validate(action, args)
+    if saved_plan and action == "save-plan":
+        require(len(args) == 1 and bool(args[0].strip()), "Expected save-plan ID REF")
+    else:
+        validate(action, args)
     head, tree, plan = ctx["head"], ctx["staged_tree"], ctx["plan_blob"]
     clean = tree == ctx["head_tree"]
     if action == "init":
@@ -122,37 +125,65 @@ def transition(run, action, args, ctx):
 
     require(run is not None, "Unknown run. Check list and AI_DELIVERY_VOLUME.")
     require(ctx["root"] == run["root"], "Run belongs to a different worktree.")
+    if saved_plan:
+        require(ctx["id"] == run["id"], "Run ID does not match.")
     state = run["state"]
     require(state != "ACCEPTED", "Accepted run is closed.")
     if action != "record":
         require(head == run["head"], "Stale HEAD. Inspect status and any unrecorded commit.")
     if action in {"worker", "eligible", "record", "verify", "ready", "accept"}:
         require(clean, "This action requires a clean index.")
-    if action not in {"ask", "decide", "plan-review", "approve", "replan"}:
+    if not saved_plan and action not in {"ask", "decide", "plan-review", "approve", "replan"}:
         require(plan == run["plan_blob"], "Plan changed. Replan and obtain approval again.")
 
     result = dict(run, tree=tree)
-    if action == "ask":
+    if saved_plan and action == "save-plan":
+        require(state == "PLANNING" and clean, "Save requires planning with a clean index.")
+        revision = run.get("plan_revision")
+        require(type(revision) is int and revision > 0, "Persist the snapshot first.")
+        snapshot = ctx.get("snapshot_plan")
+        validate_plan(snapshot, run["root"], run["base"])
+        require(snapshot_reference(run["id"], revision, head, snapshot) == args[0],
+                "Snapshot reference does not match this run and revision.")
+        result.update(plan_ref=args[0], reviewed_plan_ref=None)
+    elif action == "ask":
         require(state == "PLANNING", "Replan before opening a new decision.")
         result.update(state="WAITING_FOR_DECISION", question=args[0])
     elif action == "decide":
         require(state == "WAITING_FOR_DECISION", "No pending question.")
         result.update(state="PLANNING", question=None)
     elif action == "replan":
-        result.update(state="PLANNING", plan_blob="-", workers=[], implemented=False,
-                      question=None, walkthrough=None, active_plan_ref=None)
+        if saved_plan:
+            result.update(state="WAITING_FOR_DECISION" if run.get("question") else "PLANNING",
+                          plan_ref=None, reviewed_plan_ref=None, walkthrough=None, active_plan_ref=None)
+        else:
+            result.update(state="PLANNING", plan_blob="-", workers=[], implemented=False,
+                          question=None, walkthrough=None, active_plan_ref=None)
     elif action == "plan-review":
         require(state == "PLANNING", "Resolve open decisions or replan first.")
-        require(ctx["path_ok"] == "yes" and not clean and tree == args[0] and plan != "-",
-                "Review requires only the staged plan at the supplied tree.")
-        result.update(state="WAITING_FOR_APPROVAL", plan_blob=plan)
+        if saved_plan:
+            require(clean and run.get("plan_ref") and args[0] == run["plan_ref"]
+                    and args[0] == run.get("active_plan_ref"),
+                    "Review requires the current saved plan and a clean index.")
+            result.update(state="WAITING_FOR_APPROVAL", reviewed_plan_ref=args[0])
+        else:
+            require(ctx["path_ok"] == "yes" and not clean and tree == args[0] and plan != "-",
+                    "Review requires only the staged plan at the supplied tree.")
+            result.update(state="WAITING_FOR_APPROVAL", plan_blob=plan)
     elif action == "approve":
         require(state == "WAITING_FOR_APPROVAL", "Independent plan review required.")
-        require(tree == args[0] == run["tree"] and plan == run["plan_blob"],
-                "Plan differs from review. Replan before approval.")
-        result.update(state="PLAN_APPROVED")
+        if saved_plan:
+            require(clean and args[0] == run.get("plan_ref") == run.get("reviewed_plan_ref")
+                    and run.get("plan_ref") == run.get("active_plan_ref")
+                    and run.get("plan_ref"), "Plan differs from review or index is not clean.")
+            result.update(state="IMPLEMENTING", implemented=False)
+        else:
+            require(tree == args[0] == run["tree"] and plan == run["plan_blob"],
+                    "Plan differs from review. Replan before approval.")
+            result.update(state="PLAN_APPROVED")
     elif action == "record":
-        require(state in {"PLAN_APPROVED", "REVIEWED"}, "Missing plan approval or code review.")
+        require(state == "REVIEWED" if saved_plan else state in {"PLAN_APPROVED", "REVIEWED"},
+                "Missing code review." if saved_plan else "Missing plan approval or code review.")
         require(ctx["parents"] == run["head"] and head != run["head"] and tree == run["tree"],
                 "Expected one direct child with exactly the approved or reviewed tree.")
         result.update(state="IMPLEMENTING", head=head, workers=[], implemented=state == "REVIEWED")
@@ -188,6 +219,33 @@ def transition(run, action, args, ctx):
     else:
         raise Rejected("Expected a workflow transition.")
     return result
+
+
+def transition_saved_plan(run, action, args, ctx):
+    """Decide the saved-plan workflow without changing public command routing.
+
+    Save the snapshot inside the caller’s transaction first, then pass the updated
+    run, snapshot content and returned reference here. Roll back both on rejection.
+    C12 owns the revision increment; this transition only records the current ref.
+    """
+    return transition(run, action, args, ctx, saved_plan=True)
+
+
+def replay_saved_plan_event(run, event, ctx, snapshot=None):
+    """Replay a persisted event without writing snapshots or emitting events.
+
+    Supply the verified saved snapshot for save-plan events. Other events carry
+    their original arguments. The caller supplies the Git context for each event.
+    """
+    action = event["action"]
+    if action == "save-plan":
+        revision = event["revision"]
+        require(type(revision) is int and revision == run.get("plan_revision", 0) + 1,
+                "Snapshot revisions must replay in order.")
+        require(event["head"] == ctx["head"], "Snapshot HEAD does not match replay context.")
+        saved = dict(run, plan_revision=revision, active_plan_ref=event["ref"])
+        return transition_saved_plan(saved, action, [event["ref"]], dict(ctx, snapshot_plan=snapshot))
+    return transition_saved_plan(run, action, event["args"], ctx)
 
 
 def saved_run(db, ident):
