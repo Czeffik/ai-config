@@ -27,3 +27,6 @@ __pycache__/
 
 # Private diagnostic batches
 /tests/evals/results/
+
+# Local ideas and planning notes
+/ideas/
