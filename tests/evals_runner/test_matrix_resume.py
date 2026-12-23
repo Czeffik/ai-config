@@ -180,7 +180,7 @@ class MatrixRecovery(unittest.TestCase):
         cell["records"] = cell["records"][:1]
         batch.write_text(json.dumps(cell))
         # When a revision only updates a published report.
-        report = self.fixture.repo / "tests/evals/decision-matrix-2026-12-13.md"
+        report = self.fixture.repo / "tests/evals/README.md"
         with report.open("a") as generated:
             generated.write("\nGenerated archive update.\n")
         subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",

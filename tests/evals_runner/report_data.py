@@ -21,7 +21,8 @@ from metric_fields import freeze_metrics, thaw_metrics
 
 
 VERSION = 1
-SHARED = ("at", "kind", "task", "condition", "revision", "match", "team", "client", "provider", "basis")
+SHARED = ("at", "kind", "task", "condition", "revision", "match", "variant", "team",
+          "client", "provider", "status", "basis")
 COLUMNS = tuple(field.name for field in fields(Observation))
 DELTAS = ("previous_team", "previous_run")
 DECIMAL = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")

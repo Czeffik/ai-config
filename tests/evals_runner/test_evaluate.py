@@ -187,7 +187,7 @@ class EvaluationCLI(unittest.TestCase):
 
     def test_complete_comparison_isolates_each_condition_and_regrades_without_the_client(self):
         # Given a participant that finishes with an empty answer and existing output files.
-        archive = self.fixture.repo / "tests/evals/decision-matrix-2026-12-13.md"
+        archive = self.fixture.repo / "tests/evals/README.md"
         with archive.open("a") as report:
             report.write("\nGenerated archive update.\n")
         outputs = self.fixture.repo / "tests/evals/results/private/answer.txt"

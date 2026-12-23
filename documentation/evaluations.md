@@ -107,7 +107,7 @@ Before starting another attempt, the runner verifies the observed model and reas
 
 ## Publish and inspect results
 
-The canonical `tests/evals/latest.json` contains the latest observations, partials and comparable deltas. Publication validates evidence, updates JSON under a lock and regenerates `tests/evals/README.md` and `tests/evals/skills.md`. The two pages cover workflow and skill comparisons. Earlier editions remain in Git. If publication stops while writing Markdown, rerender both pages from JSON before reviewing the diff.
+The [canonical JSON](../tests/evals/latest.json) contains the latest observations, partials and comparable deltas. Publication validates evidence, updates JSON under a lock and regenerates [workflow and implementation team results](../tests/evals/README.md) and [decision probes and research diagnostics](../tests/evals/skills.md). If publication stops while writing Markdown, rerender both pages from JSON before reviewing the diff.
 
 ```bash
 evaluator=tests/evals_runner/evaluate.py
@@ -122,6 +122,23 @@ Run these commands after results have been published. The show commands print sa
 Treat differences in USD and score points independently. The report compares each result with the nearest earlier comparable team in the declared order and with the latest comparable prior result for the same team. Results must match in task, inputs, agreed decisions, rubric and scope. Cross-team deltas also require the same measured revision. Cost deltas require compatible prices. When only a partial run is available, check the attempt state and known usage separately from the last verified grade.
 
 Review the output before committing. Keep raw batches, status exports, independent evidence, paths, prompts, answers and private logs out of the report and Git. The CLI accepts evidence through the corresponding evaluation command. Use saved, unchanged inputs to replay publication safely.
+
+### Historical measurements
+
+The report carries forward the 13 December 2026 measurements from the expanded decision catalog and the Java Wallet release trial. The decision matrix measured 1,008 individual decisions at input revision `3ec034a48e9e7d4160bb1b858e1f05a1c10244b4`, with one attempt per case, condition, model and effort. The 990 priced attempts totaled an estimated USD 34.31015066. Eighteen Sol attempts exceeded the pricing limit. The setting-level token splits, date-specific price rates and matrix wall time are stored as historical groups. See the [complete decision matrix](https://github.com/Czeffik/ai-config/blob/c67428f2065ee7e0b68213e3adec24e1abafbb84/tests/evals/decision-matrix-2026-12-13-180922Z-950e51a9.md) and the [paired decision analysis](https://github.com/Czeffik/ai-config/blob/c67428f2065ee7e0b68213e3adec24e1abafbb84/tests/evals/evaluation-2026-12-13-180922Z-950e51a9.md).
+
+Java Wallet measured one implementation submission per variant. All four submissions passed the automated gates and zero met the full release acceptance procedure. The decision probes cover individual decisions, and the Java trial covers implementation team experiments. The published Deliver-task workflow remains unmeasured pending the [validated workflow evidence](#validate-and-publish-a-measured-workflow). See the [original Java trial](https://github.com/Czeffik/ai-config/blob/c67428f2065ee7e0b68213e3adec24e1abafbb84/tests/evals/java-wallet-2026-12-13-182245Z-76583cf4.md).
+
+The earlier decision matrix provides 336 same-setting score comparisons for the 28 unchanged Plain cases. The 335 pairs with prices on both sides compare estimates for completed attempts. The earlier archive excludes one attempt with unknown usage, so those differences cannot establish total spend or isolate the effect of any change. Rules and skill conditions changed between runs and lack a comparable baseline. The JSON's earlier Plain source IDs encode the first four bytes of input revision `bf774c82d9a074c63866ed3b525249d96d791c13` followed by the two-byte, zero-based position in the earlier report's individual decisions table, using URL-safe Base64.
+
+Use Git to inspect older report editions from the checkout root.
+
+```bash
+git show c67428f2065ee7e0b68213e3adec24e1abafbb84:tests/evals/decision-matrix-2026-12-13.md
+git log --first-parent -- tests/evals/latest.json
+```
+
+Open a commit listed by the second command with `git show REVISION:tests/evals/latest.json`, replacing `REVISION` with that commit.
 
 ## Compare decision settings
 
