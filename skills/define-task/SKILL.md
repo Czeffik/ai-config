@@ -5,7 +5,7 @@ description: Turn an initiative or source material into an agreed implementation
 
 # Define tasks for implementation
 
-Produce a plan another agent can use without the conversation. Investigate and write planning documents only. Even after approval, leave implementation, PoCs, provisioning and execution by workers to a separate request.
+Investigate and plan only. A small answer may fit in chat. For a substantial task, leave a self-contained agreement another agent can use without the conversation. Keep working plans and task records outside Git unless the user or target project requires a tracked document. Even after approval, leave implementation, PoCs, provisioning and execution by workers to a separate request.
 
 Resolve links from each file's real directory through symlinks. Follow [collaboration](../../rules/collaboration.md) and its reading map, starting with [requirements](../../rules/requirements.md). Reuse applicable sections and decisions.
 
@@ -42,6 +42,6 @@ For purely technical tasks, plan the actual technical outcome and checks at the 
 
 Check [review scope](../../rules/review-scope.md) for the plan. Complete any required [independent review](../../rules/review.md) of the agreement, design and task dependencies. Schedule future implementation reviews separately.
 
-Finish when the requested depth is covered, each agreed outcome has an implementation and verification path, and the receiving agent can identify prerequisites, owners and the next action. Link the maintained sources, plan and any open questions. Report actual approvals, review results and the first runnable result with its expected evidence.
+Finish when the requested depth is covered, each agreed outcome has an implementation and verification path, and the receiving agent can identify prerequisites, owners and the next action. For substantial agreements, link maintained sources and record their revisions. Link the agreement, refinements and separate open questions where they exist. Report actual approvals and review results, and the first runnable result with its expected evidence when applicable.
 
 An initiative may be ready for refinement. Mark work ready for implementation only with the necessary decisions, acceptance, approvals and reviews settled. If blocked, identify the missing decision, source or check and what can proceed independently. Stop at handoff.

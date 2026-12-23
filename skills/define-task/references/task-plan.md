@@ -1,10 +1,10 @@
 # Task-plan format
 
-Match project conventions. Use links and concise bullets for small tasks. Keep each fact in one primary location.
+Match project conventions. A small answer may fit in chat; keep a substantial agreement self-contained and private outside Git unless the user or target project requires a tracked document. Use links and concise bullets for small tasks. Keep each fact in one primary location.
 
 ## Plan overview
 
-- Link the agreed purpose, current need, scope, acceptance criteria, constraints and authoritative sources. Link architecture, contracts and decision rationale. Keep proposals and unresolved questions in a separate file when present.
+- Record the agreed purpose, current need, scope, acceptance criteria and constraints, with links to authoritative sources and their revisions. Link architecture, contracts and decision rationale. Keep proposals and unresolved questions in a separate file when present.
 - State the planning depth, current stage and any required refinement. Show the execution order from [stage planning](../SKILL.md#order-tasks-within-each-agreed-stage) as a list, table or diagram. Make verification milestones and their prerequisites visible.
 - Identify who owns shared contracts, where changes may conflict, which tasks can proceed in parallel and who integrates the results. Settle shared contracts before scheduling parallel consumers.
 - For refinement, link the parent and detailed plan in both directions. Update the parent's readiness and next action. Preserve unrelated work and execution evidence.
