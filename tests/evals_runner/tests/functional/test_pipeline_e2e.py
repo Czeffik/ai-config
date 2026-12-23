@@ -225,6 +225,114 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         self.git(checkout, "commit", "-qm", "Unrecorded commit", "--allow-empty")
         self.command(one, "assign", "stale", succeeds=False)
 
+    def test_separate_actors_deliver_one_approved_card_to_human_acceptance(self):
+        # Given a new project and a private delivery run.
+        one = self.ids[0]
+        created = self.command(one, "start", "Implement a greeting")
+        checkout = self.checkouts[one]
+        base = created["base"]
+        actor = r'''import json
+import pathlib
+import shutil
+import subprocess
+import sys
+
+runner, ident, phase = sys.argv[1:4]
+root = pathlib.Path.cwd()
+def command(action, *args, input_text=None):
+    result = subprocess.run([runner, "--json", action, ident, *args], input=input_text,
+                            text=True, capture_output=True, check=True)
+    return result.stdout.strip()
+def git(*args):
+    return subprocess.run(["git", *args], text=True, capture_output=True, check=True).stdout.strip()
+if phase == "plan":
+    plan = dict(repository=str(root), base=git("rev-parse", "HEAD"), goal="Implement a greeting",
+                constraints=["Keep the greeting deterministic"], acceptance=["Greeting names its recipient"],
+                tasks=[dict(id="greeting", depends_on=[], outcome="Implement greeting",
+                            allowed_paths=["greeting.py"], checks=[dict(
+                                command="python -c 'from greeting import greet; assert greet(\"Ada\") == \"Hello, Ada!\"'",
+                                expected="Pass")])])
+    print(command("save-plan", input_text=json.dumps(plan)))
+elif phase == "plan-review":
+    plan = json.loads(command("plan"))
+    assert plan["goal"] == "Implement a greeting"
+    assert plan["constraints"] == ["Keep the greeting deterministic"]
+    assert plan["acceptance"] == ["Greeting names its recipient"]
+    assert plan["tasks"][0]["id"] == "greeting"
+    assert plan["tasks"][0]["allowed_paths"] == ["greeting.py"]
+    status = json.loads(command("status"))
+    assert status["active_plan_ref"] == sys.argv[4]
+    command("plan-review", sys.argv[4], "plan-reviewer", "Reviewed greeting acceptance")
+elif phase == "execute":
+    checkpoint = json.loads(command("resume"))
+    card = json.loads(command("plan", checkpoint["task"]))
+    assert card["id"] == "greeting" and card["head"] == git("rev-parse", "HEAD")
+    worker = pathlib.Path(json.loads(command("assign", "implementer"))["workers"][0]["path"])
+    (worker / "greeting.py").write_text("def greet(name):\n    return f'Hello, {name}!'\n")
+    shutil.copyfile(worker / "greeting.py", root / "greeting.py")
+    subprocess.run([sys.executable, "-B", "-c", "from greeting import greet; assert greet('Ada') == 'Hello, Ada!'"], check=True)
+    git("add", "greeting.py")
+    tree = git("write-tree")
+    command("check", tree, "Greeting check passed on staged tree")
+    print(tree)
+elif phase == "code-review":
+    tree, ref = sys.argv[4:6]
+    card = json.loads(command("plan", "greeting"))
+    assert card["ref"] == ref
+    assert card["acceptance"] == ["Greeting names its recipient"]
+    assert card["constraints"] == ["Keep the greeting deterministic"]
+    assert card["allowed_paths"] == ["greeting.py"]
+    status = json.loads(command("status"))
+    assert status["active_plan_ref"] == ref and status["tree"] == tree
+    check = [event for event in status["events"] if event["action"] == "check"][-1]
+    assert check["args"] == [tree, "Greeting check passed on staged tree"]
+    assert git("write-tree") == tree
+    assert git("show", ":greeting.py") == "def greet(name):\n    return f'Hello, {name}!'"
+    command("review", tree, "independent-reviewer", "Reviewed staged greeting and check evidence")
+elif phase == "finish":
+    git("commit", "-qm", "Implement greeting")
+    command("record")
+    head = git("rev-parse", "HEAD")
+    subprocess.run([sys.executable, "-B", "-c", "from greeting import greet; assert greet('Ada') == 'Hello, Ada!'"], check=True)
+    command("verify", head, "Greeting check passed on final HEAD")
+    command("ready", head, "Run the greeting check")
+    print(head)
+'''
+
+        def run_actor(phase, *args):
+            result = subprocess.run([sys.executable, "-c", actor, str(RUNNER), one, phase, *args],
+                                    cwd=checkout, env=self.environment, capture_output=True, text=True, timeout=30)
+            self.assertEqual(0, result.returncode, result.stderr + result.stdout)
+            return result.stdout.strip()
+
+        # When planning and its independent review run in separate processes.
+        ref = run_actor("plan")
+        run_actor("plan-review", ref)
+        self.command(one, "approve", ref, "Human approved the greeting plan")
+        # Then authorization leaves the planning tree and HEAD unchanged.
+        self.assertEqual("", self.git(checkout, "status", "--porcelain"))
+        self.assertEqual(base, self.git(checkout, "rev-parse", "HEAD"))
+
+        # When execution and independent review run in fresh processes.
+        tree = run_actor("execute")
+        run_actor("code-review", tree, ref)
+        head = run_actor("finish")
+        self.assertEqual(base, self.git(checkout, "rev-parse", "HEAD^"))
+        self.assertEqual("1", self.git(checkout, "rev-list", "--count", f"{base}..{head}"))
+        self.assertEqual(tree, self.git(checkout, "rev-parse", "HEAD^{tree}"))
+        self.assertEqual("", self.git(checkout, "status", "--porcelain"))
+        self.command(one, "accept", head, "Human accepted the greeting at final HEAD")
+
+        # Then the recorded evidence identifies both reviewers and the accepted HEAD.
+        status = self.command(one, "status")
+        self.assertEqual("ACCEPTED", status["state"])
+        self.assertEqual(head, status["head"])
+        events = {event["action"]: event for event in status["events"]}
+        self.assertEqual("plan-reviewer", events["plan-review"]["args"][1])
+        self.assertEqual("independent-reviewer", events["review"]["args"][1])
+        for action in ("verify", "ready", "accept"):
+            self.assertEqual(head, events[action]["args"][0])
+
     def test_isolated_runs_complete_review_correction_and_acceptance(self):
         # Given concurrent deliveries sharing one private state store and a dirty primary checkout.
         one, two = self.ids
