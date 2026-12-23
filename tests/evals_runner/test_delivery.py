@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import delivery
 import delivery_project
+import evaluate
 import java_delivery as java
 import model_settings
 from delivery_project import FIXTURE, git, write_json
@@ -56,9 +57,10 @@ class ShuttleComparison(unittest.TestCase):
     def observe(self, directory, home, team, effort, rates):
         self.assertTrue(home.is_dir())
         self.assertEqual("medium", effort)
-        self.assertTrue(rates.is_file())
+        prices = json.loads(rates.read_text())["openai"]
         return {"routing": "pass", "tokens": 200, "cost_usd": "1" if len(team) == 1 else "0.5",
-                "roles": [], "accounting_error": None, "skill_loaded": len(team) > 1, "gaps": []}
+                "roles": [], "accounting_error": None, "skill_loaded": len(team) > 1, "gaps": [],
+                "price_basis": prices["basis"], "rates_usd_per_million": prices["rates"]}
 
     def grade(self, snapshot, image, directory):
         self.assertEqual("image-id", image)
@@ -77,8 +79,57 @@ class ShuttleComparison(unittest.TestCase):
         # Keep version lookup and batch creation local, without replacing Git or temporary client homes.
         with patch.object(delivery, "tempfile") as tmp, patch.object(delivery, "subprocess", wraps=subprocess) as cli:
             tmp.mkdtemp.return_value = str(self.batch)
+            cli.CalledProcessError = subprocess.CalledProcessError
             cli.check_output.return_value = "Fixture CLI"
             return main(["delivery", "--live", "--image", "fixture", *selection])
+
+    def test_explicit_delivery_publication_promotes_a_late_review_and_replays(self):
+        from report_store import publish, show
+
+        # Given a delivered candidate with an isolated report directory and no independent verdict.
+        directory = self.root / "published"
+        self.enterContext(patch.object(delivery, "measured_revision", return_value="a" * 40))
+        self.enterContext(patch.object(delivery, "publish", side_effect=lambda items: publish(items, directory)))
+        rates = self.root / "rates.json"
+        write_json(rates, {"openai": {"basis": "Fixture API prices", "as_of": "2026-12-23",
+                                     "rates": {"gpt-6.3-astra": {"uncached_input": "8",
+                                                                "cached_input": "0.4", "output": "40"}},
+                                     "effective_dates": {"gpt-6.3-astra": "2026-12-13"}}})
+        self.assertEqual(0, self.compare("--variant", "A", "--rates-file", str(rates), "--publish"))
+        scope = "delivery/implement-change/shuttle"
+        original, = show(scope, directory)[scope]["partials"]
+        uid = original["uid"]
+        self.assertEqual("unverified", original["status"])
+        self.assertIsNone(original["score"])
+        self.assertEqual("1", original["usd"])
+        self.assertEqual("2026-12-23", original["details"]["price_date"])
+        rate, = original["details"]["rates"]
+        self.assertEqual("2026-12-13", rate["price_date"])
+
+        # When a late review has been saved, a bare collect leaves publication unchanged.
+        path, = self.batch.glob("reviews/*/assessment.json")
+        form = json.loads(path.read_text())
+        form.update(reviewer="private assessor", independent=True)
+        for key in RUBRIC.keys() - set(PROCESS_CRITERIA):
+            form["criteria"][key] = {"status": "pass", "evidence": "Private review findings"}
+        write_json(path, form)
+        command = ["delivery", "--collect", str(self.batch)]
+        before = (directory / "latest.json").read_bytes()
+        self.assertEqual(0, main(command))
+        self.assertEqual(before, (directory / "latest.json").read_bytes())
+
+        # Then explicit collection upgrades the same observation without another participant call.
+        self.assertEqual(0, main([*command, "--publish"]))
+        canonical = (directory / "latest.json").read_bytes()
+        self.assertNotIn(b"private assessor", canonical)
+        self.assertNotIn(b"Private review findings", canonical)
+        scope_data = show(scope, directory)[scope]
+        self.assertFalse(scope_data["partials"])
+        self.assertEqual(uid, scope_data["rows"][0][0]["uid"])
+        self.assertEqual("pass", scope_data["rows"][0][0]["status"])
+        self.assertEqual(0, main([*command, "--publish"]))
+        self.assertEqual(canonical, (directory / "latest.json").read_bytes())
+        self.assertEqual(1, len(self.commands))
 
     def test_java_trial_runs_only_c_and_replays_its_architecture_and_wallet_review(self):
         # Given a disposable participant with the project starter but no hidden grading inputs.
@@ -330,6 +381,41 @@ class ShuttleComparison(unittest.TestCase):
         self.assertIn("Recorded team cost is 1 USD", report)
         self.assertNotIn("estimated cost vs A", report)
         self.assertEqual(1, len(self.commands))
+
+    def test_checkout_change_during_trusted_checks_excludes_candidate(self):
+        # Given real Git provenance for a delivery test run and a grader that edits measured inputs.
+        repo = self.root / "benchmark"
+        rules = repo / "rules"
+        rules.mkdir(parents=True)
+        measured = rules / "fixture.md"
+        measured.write_text("Committed rule")
+        git(repo, "init", "-q")
+        git(repo, "add", ".")
+        git(repo, "commit", "-qm", "Start fixture")
+        self.enterContext(patch.object(evaluate, "REPO", repo))
+        self.enterContext(patch.object(delivery, "measured_revision", evaluate.measured_revision))
+        publish = self.enterContext(patch.object(delivery, "publish"))
+
+        def grade(snapshot, image, directory):
+            checks = self.grade(snapshot, image, directory)
+            measured.write_text("Changed while grading")
+            return checks
+
+        self.grader.side_effect = grade
+
+        # When trusted grading finishes after the measured rule has changed.
+        with self.assertRaisesRegex(ValueError, "measured checkout changed"):
+            self.compare("--variant", "A", "--publish")
+
+        # Then the invalid candidate is retained privately and cannot be published later.
+        publish.assert_not_called()
+        receipt, = json.loads((self.batch / "delivery.json").read_text())["runs"]
+        self.assertEqual("invalid", receipt["state"])
+        self.assertFalse((self.batch / "runs" / receipt["candidate"] / "result.json").exists())
+        git(repo, "restore", "rules/fixture.md")
+        with self.assertRaisesRegex(ValueError, "measured checkout changed"):
+            main(["delivery", "--collect", str(self.batch), "--publish"])
+        publish.assert_not_called()
 
     def test_confirmed_failures_and_missing_evidence_survive_positive_assessment(self):
         # Given positive judgments but one failed trusted probe.

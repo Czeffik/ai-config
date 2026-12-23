@@ -155,6 +155,12 @@ RATE = {
     "price_date": _date,
     "rates_usd_per_million": _fields(_quantity, TOKEN_CATEGORIES),
 }
+REPORTED_MODEL_COST = {
+    "model": _versioned_label,
+    "usd": _quantity,
+    "price_kind": _price_kind,
+    "price_basis": lambda value: _matching(value, r"list|managed"),
+}
 CHECKPOINT = {
     "id": _digest,
     "revision": _revision,
@@ -175,6 +181,7 @@ METRICS = {
     "segments": (SEGMENT,),
     "checks": (CHECK,),
     "rates": (RATE,),
+    "model_costs": (REPORTED_MODEL_COST,),
     "coverage": COVERAGE,
     "candidate_id": _candidate,
     "checkpoint": CHECKPOINT,

@@ -53,6 +53,9 @@ def read_candidate(root, receipt, batch, variant, effort):
     if (result["candidate"], result["variant"], result["effort"], result["starter"]) != (
             candidate, variant, effort, batch["starter"]):
         raise ValueError(f"Mismatched comparison for {candidate}")
+    if (batch.get("expected_starter", result["starter"]) != result["starter"]
+            or any(result.get(key) != batch.get(key) for key in ("input_protocol", "rubric_sha256"))):
+        raise ValueError(f"Delivery protocol changed for {candidate}")
     for name, expected in result["hashes"].items():
         if (directory / name).parent != directory or file_digest(directory / name) != expected:
             raise ValueError(f"Evidence changed for {candidate}")
@@ -68,12 +71,12 @@ def read_candidate(root, receipt, batch, variant, effort):
     return {**result, "review": review, "status": verdict(result, review)}
 
 
-def collect(root):
+def read_batch(root):
     batch = parse_answer((root / "delivery.json").read_text())
     if batch["version"] not in (1, 2) or file_digest(root / "rates.json") != batch["prices"]:
         raise ValueError("Unsupported protocol or changed prices")
     project = batch.get("project", "shuttle" if batch["version"] == 1 else None)
-    criteria = rubric(project)
+    rubric(project)
     java = project == "java"
     if java and (batch["version"] != 2 or batch.get("archunit", {}).get("jars") != JARS
                  or not re.fullmatch("[0-9a-f]{64}", batch["archunit"].get("checks", ""))):
@@ -91,12 +94,22 @@ def collect(root):
         state = receipt.get("state", "complete")
         if state == "complete":
             results.append(read_candidate(root, receipt, batch, *grid[i]))
-        elif state in ("started", "interrupted"):
+        elif state in ("started", "interrupted", "invalid"):
             interrupted = True
             if i != len(receipts) - 1:
                 raise ValueError("An incomplete attempt must be the last recorded attempt")
         else:
             raise ValueError("Unknown delivery attempt state")
+    return batch, grid, results, interrupted
+
+
+def collect(root):
+    batch, grid, results, interrupted = read_batch(root)
+    project = batch.get("project", "shuttle")
+    criteria = rubric(project)
+    java = project == "java"
+    teams = list(batch["teams"])
+    receipts = batch["runs"]
     complete = len(receipts) == len(grid) and not interrupted
     prices = parse_answer((root / "rates.json").read_text())["openai"]
     title = "Java wallet" if java else "Shuttle"

@@ -5,16 +5,22 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from itertools import product
 import json
+import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
+from threading import Event
 
 from artifacts import RUNNER, SUITE
+from delivery_publication import diagnostic_observations
+from evaluate import measured_revision
 from fact_checks import DIAGNOSTICS
 from fixtures import CASES, DEFAULT_CONFIG, prepare_settings, trial_settings
 from model_settings import selection
 from report import markdown_report
+from report_store import publish
 from snapshots import archive, file_digest, input_fingerprints, normalized_answer, snapshot_order, trial_details
 
 
@@ -31,6 +37,8 @@ def trial_command(args, directory, case, model, effort, condition):
     command = [sys.executable, str(RUNNER / "run.py"), "--live", case,
                "--provider", args.provider, "--model", model, "--effort", effort,
                "--models-config", str(args.models_config), "--run-dir", str(directory)]
+    if revision := getattr(args, "measured_revision", None):
+        command.extend(["--measured-revision", revision])
     if condition:
         command.extend(["--recommendation", condition])
     if args.child_effort and "{child_effort}" in CASES[case]["prompt"]:
@@ -40,20 +48,44 @@ def trial_command(args, directory, case, model, effort, condition):
     return command
 
 
-def run_pair(args, raw, item):
+def run_trial(command, stop):
+    with subprocess.Popen(command, start_new_session=True) as process:
+        while not stop.is_set():
+            try:
+                process.wait(timeout=0.1)
+                return
+            except subprocess.TimeoutExpired:
+                continue
+        try:
+            os.killpg(process.pid, signal.SIGINT)
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        except ProcessLookupError:
+            pass
+
+
+def run_pair(args, raw, stop, item):
     index, (case, model, effort) = item
     runs = []
     for condition in conditions_for(case, index):
+        if stop.is_set():
+            break
         directory = raw / f"{index + 1:03d}-{condition or case}"
         print(f"{case}: {args.provider}/{model}, effort {effort}, recommendation {condition or 'as configured'}", flush=True)
-        subprocess.run(trial_command(args, directory, case, model, effort, condition), check=False)
+        run_trial(trial_command(args, directory, case, model, effort, condition), stop)
+        if stop.is_set():
+            break
         if not (directory / "run.json").is_file():
             raise ValueError(f"Runner did not save metadata for {model}/{effort}/{condition} in {raw}")
         runs.append(directory)
     return runs
 
 
-def run_matrix(args):
+def run_matrix(args, *, raw=None):
     scenarios = list(CASES) if "all" in args.scenario else list(dict.fromkeys(args.scenario))
     config = json.loads(args.models_config.read_text())
     if args.child_effort is not None and not any("{child_effort}" in CASES[case]["prompt"] for case in scenarios):
@@ -70,11 +102,18 @@ def run_matrix(args):
                                  f"for provider {args.provider!r} and client {args.client!r}. Choose one.")
     attempts = sum(len(conditions_for(case, i)) for i, (case, _, _) in enumerate(pairs))
     print(f"Starting {attempts} live attempts with the participant CLI.", flush=True)
-    raw = Path(tempfile.mkdtemp(prefix="research-matrix-"))
+    if raw is None:
+        raw = Path(tempfile.mkdtemp(prefix="research-matrix-"))
     print(f"Raw runs: {raw}", flush=True)
+    stop = Event()
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        runs = pool.map(partial(run_pair, args, raw), enumerate(pairs))
-        return [directory for pair in runs for directory in pair]
+        try:
+            runs = pool.map(partial(run_pair, args, raw, stop), enumerate(pairs))
+            return [directory for pair in runs for directory in pair]
+        except BaseException:
+            stop.set()
+            pool.shutdown(cancel_futures=True)
+            raise
 
 
 def apply_preset(args, parser):
@@ -103,6 +142,7 @@ def parse_args(argv=None):
     mode.add_argument("--collect", type=Path, nargs="+", metavar="RAW_RUN",
                       help="Grade saved run directories and archive a new snapshot without executing a model")
     mode.add_argument("--live", action="store_true", help="Launch participant CLI sessions that consume model usage")
+    parser.add_argument("--publish", action="store_true", help="Refresh published metrics from verified receipts")
     parser.add_argument("--results-dir", type=Path, default=SUITE / "results",
                         help="Directory for snapshots (default: the suite's results directory)")
     parser.add_argument("--rates-file", type=Path, help="Provider-specific USD token rates for live runs or collection")
@@ -121,6 +161,8 @@ def parse_args(argv=None):
     parser.add_argument("--child-effort", choices=selection.EFFORTS,
                         help="Fix child reasoning effort in scenarios with {child_effort}; use default for provider defaults")
     args = parser.parse_args(argv)
+    if args.publish and not (args.live or args.collect):
+        parser.error("--publish requires --live or --collect")
     if not args.live and any((args.model, args.effort, args.child_effort, args.jobs, args.provider,
                               args.client, args.models_config, args.scenario, args.preset)):
         parser.error("Model, provider, scenario, preset, effort and job options require --live")
@@ -141,15 +183,44 @@ def parse_args(argv=None):
     return args
 
 
-def main():
-    args = parse_args()
+def publish_live_diagnostics(raw, rates_file):
+    observations = []
+    rejected = False
+    for path in sorted(raw.glob("*/run.json")):
+        try:
+            observations.extend(diagnostic_observations([path.parent], rates_file))
+        except (KeyError, OSError, TypeError, ValueError, AttributeError) as error:
+            rejected = True
+            print(f"matrix: excluded diagnostic {path.parent.name}: {error}", file=sys.stderr)
+    if observations:
+        publish(observations)
+    return rejected
+
+
+def main(argv=None):
+    args = parse_args(argv)
     try:
         if args.rates_file and not args.rates_file.is_file():
             raise ValueError(f"Price file does not exist: {args.rates_file}")
         if args.live:
-            return archive(run_matrix(args), args.results_dir, args.rates_file)
+            if not args.publish:
+                return archive(run_matrix(args), args.results_dir, args.rates_file)
+            args.measured_revision = measured_revision()
+            raw = Path(tempfile.mkdtemp(prefix="research-matrix-"))
+            try:
+                directories = run_matrix(args, raw=raw)
+            finally:
+                rejected = publish_live_diagnostics(raw, args.rates_file)
+            status = archive(directories, args.results_dir, args.rates_file) if directories else 0
+            return status or int(rejected)
         if args.collect:
-            return archive(args.collect, args.results_dir, args.rates_file)
+            directories = args.collect
+            if args.publish:
+                observations = diagnostic_observations(directories, args.rates_file)
+                publish(observations)
+                directories = [directory for directory, item in zip(directories, observations)
+                               if item.status != "interrupted"]
+            return archive(directories, args.results_dir, args.rates_file) if directories else 0
         path = args.report
         if path is None:
             snapshots = sorted(args.results_dir.glob("*/details.json"), key=snapshot_order)

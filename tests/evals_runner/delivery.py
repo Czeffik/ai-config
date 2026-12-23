@@ -10,22 +10,26 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from tempfile import TemporaryDirectory
 import time
 from uuid import uuid4
 
 import java_delivery
 from account_usage import STANDARD_PRICES
-from artifacts import SHUTTLE_FILES, copy_fixture, file_digest, fixture_file
+from artifacts import REPO, SHUTTLE_FILES, copy_fixture, file_digest, fixture_file
 from decision_matrix import EFFORTS, price_card
 from delivery_checks import preflight, run_checks
-from delivery_project import FIXTURE, TEAM_TIERS, fixture_hash, freeze, prepare, tree_hash, write_json
+from delivery_project import FIXTURE, SKILL, TEAM_TIERS, fixture_hash, freeze, prepare, prompt, tree_hash, write_json
 from delivery_report import collect
-from delivery_review import prepare_review
+from delivery_publication import delivery_observations, evidence_digest
+from delivery_review import prepare_review, rubric
 from delivery_team import interrupted_team, observe
 from evaluate import measured_revision
 from fact_checks import parse_answer
 from model_settings import configured_grid
 from participant import isolated_home, login
+from report_store import publish
+from runtime_inputs import copy_shared_inputs, copy_skill_inputs
 
 
 TIMEOUT = 1800
@@ -71,7 +75,7 @@ def launch(directory, team, effort, client_effort, auth, rates):
                 code = run_client(command, project, env, (directory / "prompt.txt").read_text(), out, err)
             seconds = round(time.monotonic() - start, 2)
             usage = observe(directory, home, team, client_effort, rates)
-            write_json(directory / "usage.json", usage)
+            write_json(directory / "usage.json", {"seconds": seconds, **usage})
         except BaseException:
             write_json(directory / "partial-usage.json", {
                 "seconds": round(time.monotonic() - start, 2), "cost_usd": None,
@@ -79,6 +83,19 @@ def launch(directory, team, effort, client_effort, auth, rates):
             })
             raise
     return {"exit_code": code, "seconds": seconds, **usage}
+
+
+class MeasuredRevisionChanged(ValueError):
+    pass
+
+
+def require_measured_revision(expected):
+    try:
+        actual = measured_revision()
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        raise MeasuredRevisionChanged("The measured checkout changed during delivery") from error
+    if actual != expected:
+        raise MeasuredRevisionChanged("The measured checkout changed during delivery")
 
 
 def attempt(root, batch, variant, effort, auth):
@@ -90,14 +107,27 @@ def attempt(root, batch, variant, effort, auth):
     batch["runs"].append(receipt)
     checkpoint(root, batch)
     try:
+        require_measured_revision(batch["revision"])
         usage, checks = evaluate_candidate(root, batch, receipt, directory, packet, variant, effort, auth)
     except BaseException as error:
         # Keep the last durable checkpoint useful even when the first client never completes.
-        receipt.update(state="interrupted", interruption=type(error).__name__,
+        invalid = isinstance(error, MeasuredRevisionChanged)
+        if not invalid:
+            try:
+                require_measured_revision(batch["revision"])
+            except MeasuredRevisionChanged:
+                invalid = True
+                print("Delivery evidence excluded because measured inputs changed", file=sys.stderr)
+        receipt.update(state="invalid" if invalid else "interrupted", interruption=type(error).__name__,
                        evidence=[name for name in ("prompt.txt", "trace.jsonl", "run.json", "stderr.log",
                                                    "status.txt", "ignored.txt", "answer.txt", "partial-usage.json",
                                                    "usage.json")
                                  if (directory / name).is_file()])
+        for name in ("usage.json", "partial-usage.json"):
+            path = directory / name
+            if path.is_file():
+                receipt["usage_hashes"] = {name: file_digest(path)}
+                break
         checkpoint(root, batch)
         raise
     receipt.update(state="complete", sha256=file_digest(directory / "result.json"))
@@ -115,18 +145,19 @@ def evaluate_candidate(root, batch, receipt, directory, packet, variant, effort,
     client_effort = batch["effort_map"][effort]
     inputs = prepare(directory, variant, team, effort, starter, starter_files=files,
                      client_effort=client_effort)
-    if inputs["starter"] != batch.setdefault("starter", inputs["starter"]):
+    if inputs["starter"] != batch.get("expected_starter", inputs["starter"]) or (
+            inputs["starter"] != batch.setdefault("starter", inputs["starter"])):
         raise ValueError("The starter changed between attempts")
     fingerprint = file_digest(directory / "prompt.txt")
     receipt["stage"] = "delivery"
     checkpoint(root, batch)
     usage = launch(directory, team, effort, client_effort, auth, root / "rates.json")
-    receipt.update(seconds=usage["seconds"], tokens=usage["tokens"], cost_usd=usage["cost_usd"], stage="grading")
+    receipt.update(seconds=usage["seconds"], tokens=usage["tokens"], cost_usd=usage["cost_usd"], stage="grading",
+                   usage_hashes={"usage.json": file_digest(directory / "usage.json")})
     checkpoint(root, batch)
     if file_digest(directory / "prompt.txt") != fingerprint:
         raise ValueError("The participant prompt changed")
-    if measured_revision() != batch["revision"]:
-        raise ValueError("The measured checkout changed during delivery")
+    require_measured_revision(batch["revision"])
     delivery = freeze(directory, packet, inputs["base"])
     prepare_review(packet, candidate, delivery["revision"], project)
     grader = java_delivery.run_checks if project == "java" else run_checks
@@ -138,7 +169,8 @@ def evaluate_candidate(root, batch, receipt, directory, packet, variant, effort,
             delivery["inputs_intact"] = False
     result = {"project": project, "variant": variant, "effort": effort, "candidate": candidate,
               **inputs, **delivery, **usage,
-              "checks": checks, "packet_hash": tree_hash(packet, exclude=("assessment.json",))}
+              "checks": checks, "packet_hash": tree_hash(packet, exclude=("assessment.json",)),
+              "input_protocol": batch.get("input_protocol"), "rubric_sha256": batch.get("rubric_sha256")}
     evidence = ["prompt.txt", "trace.jsonl", "run.json", "status.txt", "ignored.txt"]
     if (directory / "answer.txt").is_file():
         evidence.append("answer.txt")
@@ -146,35 +178,59 @@ def evaluate_candidate(root, batch, receipt, directory, packet, variant, effort,
         result["gaps"].append("Missing final answer")
     evidence.extend(check["log"] for check in checks.values())
     result["hashes"] = {name: file_digest(directory / name) for name in evidence}
+    require_measured_revision(batch["revision"])
     write_json(directory / "result.json", result)
     return usage, checks
 
 
-def measure(teams, effort_map, prices, image, project):
+def input_protocol():
+    # Fingerprint the common instructions without the per-team assignment overlay.
+    with TemporaryDirectory(prefix="delivery-inputs-") as work:
+        root = Path(work)
+        copy_shared_inputs(REPO, root)
+        rules = tree_hash(root)
+        copy_skill_inputs(REPO, root, SKILL)
+        solo = prompt({}, "effort")
+        team = prompt(dict.fromkeys(("coordinator", "implementer", "reviewer"), "model"), "effort")
+        return {"A": evidence_digest(solo), "B": evidence_digest([solo, rules]),
+                "team": evidence_digest([team, tree_hash(root)])}
+
+
+def measure(teams, effort_map, prices, image, project, *, publish_results=False):
     revision = measured_revision()
     if project == "java":
         pinned = java_delivery.preflight(image)
         acceptance = fixture_hash(java_delivery.FIXTURE / "probes", ("HiddenChecks.java",))
+        starter = fixture_hash(java_delivery.STARTER, java_delivery.STARTER_FILES)
     else:
         pinned = preflight(image)
         acceptance = file_digest(fixture_file(FIXTURE, "acceptance.py"))
+        starter = fixture_hash(FIXTURE / "project", SHUTTLE_FILES)
     auth = login()
     client = subprocess.check_output(["codex", "--version"], text=True, timeout=15).strip()
     root = Path(tempfile.mkdtemp(prefix="delivery-")).resolve()
     print(f"Raw runs: {root}", flush=True)
     write_json(root / "rates.json", {"openai": prices})
-    batch = {"version": 2, "project": project, "utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    batch = {"version": 2, "project": project, "utc": datetime.now(timezone.utc).isoformat(),
              "revision": revision, "image": pinned, "client": client, "teams": teams, "efforts": list(effort_map),
              "effort_map": effort_map,
-             "acceptance": acceptance, "prices": file_digest(root / "rates.json"), "runs": []}
+             "acceptance": acceptance, "expected_starter": starter, "rubric_sha256": evidence_digest(rubric(project)),
+             "input_protocol": input_protocol(),
+             "prices": file_digest(root / "rates.json"), "runs": []}
     if project == "java":
         batch["archunit"] = {"checks": fixture_hash(java_delivery.STANDARDS, java_delivery.STANDARD_FILES),
                             "jars": java_delivery.JARS}
     checkpoint(root, batch)
-    for effort in effort_map:
-        for variant in teams:
-            print(f"{variant} · {effort}", flush=True)
-            attempt(root, batch, variant, effort, auth)
+    try:
+        for effort in effort_map:
+            for variant in teams:
+                print(f"{variant} · {effort}", flush=True)
+                attempt(root, batch, variant, effort, auth)
+    finally:
+        if publish_results and batch["runs"]:
+            observations = delivery_observations(root, allow_invalid=True)
+            if observations:
+                publish(observations)
     return root
 
 
@@ -211,7 +267,10 @@ def main(argv=None):
     parser.add_argument("--variant", choices=list("ABCD"), help="Limit to one team, default all four")
     parser.add_argument("--image", help="Trusted local Docker image for grading")
     parser.add_argument("--rates-file", type=Path, help="Dated OpenAI API-equivalent price card")
+    parser.add_argument("--publish", action="store_true", help="Refresh published metrics from verified receipts")
     args = parser.parse_args(argv)
+    if args.publish and not (args.live or args.collect):
+        parser.error("--publish requires --live or --collect")
     if args.check_image:
         if not args.image or args.effort or args.rates_file or args.variant:
             parser.error("--check-image uses --image and optionally --project")
@@ -221,7 +280,10 @@ def main(argv=None):
     if args.collect:
         if args.effort or args.image or args.rates_file or args.project or args.variant:
             parser.error("Collection uses the recorded settings")
-        print(collect(args.collect), end="")
+        report = collect(args.collect)
+        if args.publish:
+            publish(delivery_observations(args.collect))
+        print(report, end="")
         return 0
     project = args.project or "shuttle"
     variants = {args.variant: TEAM_TIERS[args.variant]} if args.variant else TEAM_TIERS
@@ -248,7 +310,7 @@ def main(argv=None):
         return 0
     if not args.image:
         parser.error("--live requires --image with a trusted local runtime")
-    root = measure(teams, effort_map, prices, args.image, project)
+    root = measure(teams, effort_map, prices, args.image, project, publish_results=args.publish)
     (root / "summary.md").write_text(collect(root))
     print(f"Report awaiting independent review: {root / 'summary.md'}")
     return 0

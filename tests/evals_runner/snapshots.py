@@ -2,6 +2,7 @@
 
 import csv
 from datetime import datetime, timezone
+from decimal import Decimal
 import hashlib
 import json
 from pathlib import Path
@@ -9,6 +10,8 @@ import tempfile
 
 import account_usage
 import grading
+from clients import claude_team_cost, trace_events
+from evaluate import digest
 from fixtures import file_digest, fixture_sha256
 from report import markdown_report
 
@@ -73,12 +76,64 @@ def trial_accounting(directory, meta, rates_file):
     client_kind = meta.get("client_kind", "codex")
     if client_kind == "codex":
         accounting = account_usage.summarize(directory, rates_file=rates_file)
+        card = account_usage.STANDARD_PRICES.get(meta.get("provider", "openai"))
+        if rates_file is None and card and accounting["price_basis"] == card["basis"]:
+            accounting["price_card"] = card
     else:
         cost = meta.get("reported_total_cost_usd")
         accounting = {"cost_usd": cost, "price_basis": "client-reported total USD",
                       "roles": [], "reported_model_usage": meta.get("reported_model_usage"),
                       "accounting_error": None if cost is not None else "No client-reported total."}
     return accounting
+
+
+def claude_trace_result(trace):
+    result = {}
+    for event in trace_events(trace):
+        if event.get("type") == "result":
+            result = event
+    return result
+
+
+def claude_trace_accounting(trace):
+    result = claude_trace_result(trace)
+    models = result.get("modelUsage") or {}
+    cost = claude_team_cost(result.get("total_cost_usd"), models)
+    return {"cost_usd": cost, "price_basis": "client-reported total USD",
+            "roles": [], "reported_model_usage": models,
+            "accounting_error": None if cost is not None else "No client-reported total."}
+
+
+def accounting_receipt_digest(publication):
+    return digest([publication[key] for key in ("id", "revision", "trace_sha256", "accounting")])
+
+
+def recorded_accounting(directory, meta, rates_file):
+    publication = meta.get("publication")
+    if not publication:
+        return trial_accounting(directory, meta, rates_file)
+    accounting = publication.get("accounting") or {"roles": [], "cost_usd": None, "price_basis": None}
+    if not rates_file or meta["client_kind"] != "codex" or not accounting["roles"]:
+        return accounting
+
+    provider = meta["provider"]
+    card = json.loads(rates_file.read_text()).get(provider, {})
+    basis = card.get("basis")
+    roles = []
+    used_rates = {}
+    for original in accounting["roles"]:
+        actor = dict(original, usd=None)
+        model = actor["actual_model"]
+        rates = card.get("rates", {}).get(model)
+        if (basis and rates and actor.get("actual_provider") == provider
+                and all(actor.get(key) is not None for key in account_usage.TOKEN_TYPES)):
+            actor["usd"] = account_usage.cost_usd(actor, rates)
+            used_rates[model] = rates
+        roles.append(actor)
+    costs = [Decimal(actor["usd"]) for actor in roles if actor["usd"] is not None]
+    return {**accounting, "roles": roles, "price_basis": basis, "price_card": card,
+            "rates_usd_per_million": used_rates,
+            "cost_usd": str(sum(costs)) if len(costs) == len(roles) else None}
 
 
 def trial_start(directory, meta):
@@ -93,7 +148,7 @@ def trial_start(directory, meta):
 
 def trial_details(directory, rates_file):
     meta = json.loads((directory / "run.json").read_text())
-    accounting = trial_accounting(directory, meta, rates_file)
+    accounting = recorded_accounting(directory, meta, rates_file)
     root = next((role for role in accounting["roles"] if role["role"] == "root"), {})
     grade = grading.grade_run(directory)
     started, time_source = trial_start(directory, meta)
