@@ -121,16 +121,17 @@ The coordinator runs modifying commands from the integration worktree root. Keep
 
 ## Conversation and manual intervention
 
-The agent conversation is where task questions, tradeoffs, plan revisions, delegation and review discussion happen. In an existing agent session, resume with `$deliver-task Resume ID`. The CLI's `resume` command displays state and a prompt. Keep the coordinator responsible for integration and state transitions. The CLI does not start background work or automatically run project-specific checks.
+The agent conversation is where task questions, tradeoffs, plan revisions, delegation and review discussion happen. In an existing agent session, resume with `$deliver-task Resume ID` after following the [recovery guidance](delivery.md#recovery). The CLI's `resume` command displays state and a prompt. Keep the coordinator responsible for integration and state transitions. The CLI does not start background work or automatically run project-specific checks.
 
 When a manual Git operation is required, inspect the branch, `HEAD`, index and status first. The coordinator runs `record` after each manual commit, `check` after staging and testing the integrated change, and `review` after the independent reviewer clears that same tree. Use `git write-tree` to identify the exact index tree for plan or code evidence. Do not invent reviewer, user or verification evidence. No command pushes, merges or opens a merge request.
 
 ## Troubleshooting
 
 - **A command refuses a dirty worktree:** inspect `git status` and stage only intended changes after inspecting the diff. Do not hide unrelated files to force a transition.
-- **A tree or parent does not match:** stop and inspect the commit, index and recorded state. Repeat a receipt only when its required parent/tree still match and the receipt is absent. See [recovery](delivery.md#recovery) before retrying interrupted operations.
-- **A run or worktree already exists:** do not recreate or overwrite it. Check `status`, the branch, path and owner. Register an orphan only after confirming the existing state.
+- **A tree or parent does not match:** stop and inspect the commit, index and recorded state. If a commit succeeded before its receipt, inspect the commit and status. Repeat only `record` when its direct parent and reviewed tree still match and the receipt is absent. Do not repeat a recorded commit. See [recovery](delivery.md#recovery) before retrying interrupted operations.
+- **A run or worktree already exists:** do not recreate or overwrite it. Check `status`, the branch, path, clean state, expected starting commit and owner. Register an orphan with `init` or `worker` only after confirming the existing state and ownership.
 - **The container or state store is unavailable:** check the Docker context and the same `AI_DELIVERY_VOLUME` used by the run. The state commands do not pull images. See [prerequisites and storage](delivery.md#storage-and-isolation).
+- **A command lock is stale:** check that both host and container processes have exited, then remove only the reported empty lock directory with `rmdir`. Never remove a live lock.
 - **A gate rejects a transition:** compare the current run state and exact tree with the prior approval, check or review. Resolve the cause before repeating the command.
 
 For durable state, data protection, interrupted commands and volume recovery, use the [delivery guide](delivery.md).
