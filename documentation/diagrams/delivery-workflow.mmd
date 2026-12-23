@@ -1,0 +1,9 @@
+flowchart TD
+    brief["Your brief and decisions"] --> plan["Coordinator drafts the plan"]
+    models["Shared model settings"] -->|Role assignments| plan
+    plan --> review["Independent plan review"] --> approval["You approve the plan"]
+    approval --> work["Workers edit in separate Git worktrees"]
+    work --> check["Coordinator integrates and tests"]
+    check --> code["Independent code review"] --> commit["Local commits and walkthrough"]
+    commit --> acceptance["You accept or request changes"]
+    plan -.->|Coordinator records progress throughout| state["Docker keeps run history in SQLite"]

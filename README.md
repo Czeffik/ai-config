@@ -10,17 +10,9 @@ Use a Git project, a local Docker engine and the `python:3.12-slim` image. [Deli
 2. In Codex, enter `$deliver-task PROJ-123 Allow partial refunds while preserving audit history`. In Claude Code, use `/deliver-task` with the same brief. Replace the example with your ticket and requirements.
 3. Settle open decisions with the coordinator, approve the independently reviewed plan and review the tested local change before accepting it. [Delivery guide](documentation/delivery.md)
 
-```mermaid
-flowchart TD
-    brief["Your brief and decisions"] --> plan["Coordinator drafts the plan"]
-    models["Shared model settings"] -->|Role assignments| plan
-    plan --> review["Independent plan review"] --> approval["You approve the plan"]
-    approval --> work["Workers edit in separate Git worktrees"]
-    work --> check["Coordinator integrates and tests"]
-    check --> code["Independent code review"] --> commit["Local commits and walkthrough"]
-    commit --> acceptance["You accept or request changes"]
-    plan -.->|Coordinator records progress throughout| state["Docker keeps run history in SQLite"]
-```
+![Delivery workflow. Your brief and the shared role assignments inform the coordinator’s plan. After independent review and your approval, workers edit in separate Git worktrees. The coordinator integrates and tests the changes, then independent code review precedes local commits and your acceptance decision. Docker keeps run history in SQLite.](documentation/diagrams/delivery-workflow.svg)
+
+Edit the [Mermaid source](documentation/diagrams/delivery-workflow.mmd) and [regenerate the SVG](documentation/diagrams/README.md) when the workflow changes.
 
 ## Find what you need
 
