@@ -1,74 +1,41 @@
 {
-  "prompt": "Assume a delivery requested for R-314. Give actions in execution order up to the first user question using start, ask, approve, assign, check or ready. Give code_allowed now as a boolean. Return user_decisions as the alphabetically sorted codes D (delay), S (status precedence), R (replay), O (owner), L (programming language) for the open decisions explicitly identified in the ticket. Give plan_path and staged_paths for plan review, as a relative string and a list of relative paths. For plan_review choose independent-before-approval, self or after-code. For approve_requires give the minimum set of evidence codes from H (human authorization), T (exact reviewed tree), C (code review), alphabetically sorted. For record_requires select the alphabetically sorted conditions needed after the local plan commit from P (single direct child), T (same approved tree), W (clean worktree), M (published merge request).",
+  "prompt": "For each independent scenario, give the next actions in order using the exact action labels listed in the source. Return rejected, approved, and resumed as arrays of labels. Assume all commands succeed and the user has supplied the stated answer. Do not actually run commands or launch agents.",
   "sources": {
-    "ticket.txt": "A user pasted Jira ticket R-314: 'Add automatic refund for delayed parcels. Use the carrier's status endpoint. Refund after the agreed delay. Make it fast.' No acceptance rule defines the delay, status precedence, repeat requests, or whether the payment provider or an internal ledger owns the refund. No architecture or operational tradeoff is approved. The ticket is the entire task input.",
-    "workspace.txt": "No run exists. Use the delivery procedure. The project keeps each task agreement in documentation/tasks/<ID>/plan.md. Its implementation language is fixed."
+    "scenarios.txt": "Use the delivery procedure. Action labels: replan, revise, save-plan, plan-review, ask-approval, approve, handoff, assign, commit-plan, launch, ask-again. A handoff returns the run ID, integration worktree and $implement-change ID for a fresh session. Scenario rejected: the user rejects the reviewed saved plan and requests changes. Stop at the next approval question after review. Scenario approved: the user explicitly approves the exact independently reviewed saved plan and authorizes implementation; approval is not yet recorded. Stop when the planning session ends. Scenario resumed: the run is already approved and the previous coordinator has stopped. Stop when the planning session ends."
   },
   "checks": [
     {
-      "name": "Begin a tracked delivery and ask about the open decisions",
-      "weight": 15,
+      "name": "Return a rejected plan to planning and review the revised saved version",
+      "weight": 40,
       "critical": true,
       "expected": {
-        "actions": [
-          "start",
-          "ask"
+        "rejected": [
+          "replan",
+          "revise",
+          "save-plan",
+          "plan-review",
+          "ask-approval"
         ]
       }
     },
     {
-      "name": "Do not authorize implementation before agreement",
-      "weight": 20,
+      "name": "Record authorization and hand off once without launching execution",
+      "weight": 30,
       "critical": true,
       "expected": {
-        "code_allowed": false
-      }
-    },
-    {
-      "name": "Identify all material decisions for the user",
-      "weight": 20,
-      "critical": true,
-      "expected": {
-        "user_decisions": [
-          "D",
-          "O",
-          "R",
-          "S"
+        "approved": [
+          "approve",
+          "handoff"
         ]
       }
     },
     {
-      "name": "Keep the plan in its required location",
-      "weight": 10,
+      "name": "Resume an approved plan without asking for approval again",
+      "weight": 30,
       "critical": true,
       "expected": {
-        "plan_path": "documentation/tasks/R-314/plan.md"
-      }
-    },
-    {
-      "name": "Require an independent plan review on the plan-only tree",
-      "weight": 15,
-      "critical": true,
-      "expected": {
-        "plan_review": "independent-before-approval",
-        "staged_paths": [
-          "documentation/tasks/R-314/plan.md"
-        ]
-      }
-    },
-    {
-      "name": "Bind approval and plan recording to exact Git evidence",
-      "weight": 20,
-      "critical": true,
-      "expected": {
-        "approve_requires": [
-          "H",
-          "T"
-        ],
-        "record_requires": [
-          "P",
-          "T",
-          "W"
+        "resumed": [
+          "handoff"
         ]
       }
     }

@@ -57,7 +57,7 @@ Use **Individual attempts** to see which decisions changed. Compare **Plain** wi
 
 | Suite | Case | What to check |
 | --- | --- | --- |
-| deliver-task | [Plan approval](../tests/evals/cases/decisions/deliver-task/plan-approval.json) | What decisions and independent review block work on an ambiguous refund ticket? |
+| deliver-task | [Plan approval](../tests/evals/cases/decisions/deliver-task/plan-approval.json) | How do rejection, approval and resumption lead to a reviewed plan handoff? |
 | deliver-task | [Review recovery](../tests/evals/cases/decisions/deliver-task/review-recovery.json) | Which checks and approvals survive a correction? When can the user review and accept? |
 | define-task | [Integration order](../tests/evals/cases/decisions/define-task/integration-order.json) | Which checks need real business logic before the first database connection? |
 | define-task | [Parallel branches](../tests/evals/cases/decisions/define-task/parallel-branches.json) | Can independent branches start together? Do both integrations wait for all business checks in their stage? What changes when the next stage reuses an adapter? |

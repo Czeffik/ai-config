@@ -9,6 +9,8 @@ The coordinator owns execution, integration, review and commits. Resolve links f
 
 ## Validate and prepare execution
 
+If invoked with a delivery run ID, including `$implement-change ID` from a planning handoff, stop: verified run resumption is not yet available in this skill. Tell the user that execution is blocked pending that capability. Do not treat the ID as an implementation brief or dispatch work.
+
 Start from the selected card and stage or an equivalent agreed brief. Reuse the scope, exclusions, contracts, scenarios, task order, ownership, approvals and completed reviews. A complete plan can go straight to execution after the checks below. In guided mode agree on any outstanding approach before coding.
 
 1. Check project instructions, current code and actual predecessor results against the agreement. Inspect the branch, staged, unstaged and untracked work. Preserve existing edits. Run relevant baseline checks where practical.

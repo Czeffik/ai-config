@@ -1,6 +1,6 @@
 # Deliver a task in an agent session
 
-Use this workflow when you want to decide the business behavior and architecture, then review a tested local change. Paste the task, including relevant Jira text. The coordinator stays in the conversation, asks about tradeoffs, delegates and integrates work. It stops for your plan approval and again for your review of the finished change. There is no Jira client, background model service, push, merge request or automatic merge.
+Use this workflow when you want to decide the business behavior and architecture, then review a tested local change. Paste the task, including relevant Jira text. The planning coordinator asks about tradeoffs and stops after recording your approval of the reviewed plan. It returns the run ID, integration worktree and a fresh-session invocation. The `$implement-change ID` handoff is temporarily blocked: verified run resumption is not yet available, and the skill stops without dispatching work. There is no Jira client, background model service, push, merge request or automatic merge.
 
 See the [CLI guide](ai-runner.md) for first use from a terminal, command syntax, decisions and troubleshooting.
 
@@ -12,7 +12,7 @@ After the [shared installation](installation.md), start a new session in the pro
 
 > $deliver-task PROJ-123. Here is the ticket text. Allow a clerk to refund a payment in parts. Preserve the existing audit history. Discuss validation, duplicate requests and recovery with me.
 
-A ticket key alone is insufficient without access to the actual requirements. Expect a proposed run ID, a link to the plan, alternatives and examples. Approve only the exact reviewed plan you want implemented. Ask for revisions at either checkpoint. The saved plan reference is the authoritative agreement for this run; read it with `ai-runner plan ID`. Keep its substantive decisions self-contained and pin any external source versions.
+A ticket key alone is insufficient without access to the actual requirements. Expect a proposed run ID, a link to the plan, alternatives and examples. Approve only the exact reviewed plan you want implemented. Ask for revisions before approving the plan. The saved plan reference is the authoritative agreement for this run; read it with `ai-runner plan ID`. Keep its substantive decisions self-contained and pin any external source versions.
 
 ## Storage and isolation
 

@@ -1,5 +1,5 @@
 interface:
   display_name: "Deliver a task"
-  short_description: "Coordinate an approved task through reviewed changes and human acceptance."
+  short_description: "Review a plan and hand off an approved task for implementation."
 policy:
   allow_implicit_invocation: false
