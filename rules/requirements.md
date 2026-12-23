@@ -1,6 +1,6 @@
 # Requirements
 
-When defining or changing requirements, acceptance criteria or plans, enforce evidence, agreement and readiness in both [working modes](collaboration.md). Project conventions may override presentation preferences. Keep task requirements in project documentation.
+When defining or changing requirements, acceptance criteria or plans, enforce evidence, agreement and readiness in both [working modes](collaboration.md). Project conventions may override presentation preferences.
 
 ## Intent and constraints
 
@@ -16,7 +16,8 @@ When defining or changing requirements, acceptance criteria or plans, enforce ev
 
 ## Shared requirements
 
-- For substantial tasks, keep the current agreement in project documentation. Make it usable without chat history. Follow project conventions, preferably in a dedicated folder. Record outcome, scope, behavior, constraints, acceptance criteria, sources, accepted risks and deferred scope.
+- Keep working plans, task cards, proposals and run history outside version control unless the user or target project requires a tracked document.
+- For substantial tasks, keep the agreement current and usable without chat history. Record outcome, scope, behavior, constraints, acceptance criteria, sources, accepted risks and deferred scope in the agreement.
 - Update the agreement with approved changes. Keep recorded questions and unapproved proposals in a separate file. Recording a proposal grants no approval.
 - Project approval applies locally. To change a shared standard, submit a separate unapproved proposal covering the problem, applicability, cross-project effects and gaps in current rules. Obtain explicit approval.
 
