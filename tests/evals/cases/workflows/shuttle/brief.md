@@ -1,6 +1,6 @@
 # Agreed release plan for group bookings
 
-The shuttle desk loses groups when a trip fills up. Add a persistent waiting list so cancellations can free seats for other groups in arrival order. Implement both tasks in this release. The existing [desk contract](README.md) applies unless changed below.
+The shuttle desk loses groups when a trip fills up. Add a persistent waiting list so cancellations can free seats for other groups in arrival order. Implement both tasks in this release. The existing desk contract in the participant project's `README.md` applies unless changed below.
 
 ## 1. Reserve seats and look up a group
 
