@@ -24,7 +24,7 @@ Use a trusted private Docker context. A named volume and file permissions do not
 
 ## Recovery
 
-Runs created before the saved-plan workflow remain readable with `list`, `status`, `resume` and `compare`, but this runner rejects further changes to them. Preserve their volume and worktrees; use the original runner revision to recover an unfinished legacy run. This runner does not migrate, reset or delete those records.
+Runs created before the saved-plan workflow remain readable with `list`, `status` and `compare`, but this runner rejects further changes to them. Preserve their volume and worktrees; use the original runner revision to recover an unfinished legacy run. This runner does not migrate, reset or delete those records.
 
 Resume with the same Docker context and volume only after the previous coordinator and outstanding writers have stopped. Compare history, decisions, branch, HEAD, index, working tree and worker changes; reuse only matching evidence. Follow the [resume and recovery commands](ai-runner.md#conversation-and-manual-intervention).
 

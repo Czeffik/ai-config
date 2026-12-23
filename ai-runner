@@ -29,7 +29,7 @@ From the integration worktree, record actual decisions and evidence.
   assign ID NAME                   Create an isolated worker at the recorded HEAD
   check ID TREE EVIDENCE           fix ID REASON
   review ID TREE REVIEWER EVIDENCE
-  record ID                        Validate a local commit after approval or review
+  record ID                        Validate a reviewed implementation commit
   verify ID HEAD EVIDENCE          ready ID HEAD WALKTHROUGH
   accept ID HEAD USER_EVIDENCE
 
