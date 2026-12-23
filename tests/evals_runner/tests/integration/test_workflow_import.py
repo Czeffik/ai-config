@@ -64,26 +64,24 @@ class WorkflowImportTest(CommittedSource, unittest.TestCase):
             binding.start()
             self.addCleanup(binding.stop)
 
-    def command(self, action, *args):
+    def command(self, action, *args, input_text=None):
         cwd = self.run / "project" if action in ("start", "status") else self.checkout
         proc = subprocess.run([self.run / "runtime/ai-runner", "--json", action, self.manifest["run"], *args],
-                              cwd=cwd, env=self.env, text=True, capture_output=True, timeout=30)
+                              cwd=cwd, env=self.env, text=True, capture_output=True, timeout=30, input=input_text)
         self.assertEqual(0, proc.returncode, proc.stderr)
-        return json.loads(proc.stdout)
+        return proc.stdout.strip() if action == "save-plan" else json.loads(proc.stdout)
 
     def complete(self, *, ready_only=False, reference=True):
         for question in CASE["decisions"].values():
             self.command("ask", question)
             self.command("decide", "Yes, use that order.")
-        plan = self.checkout / "documentation/tasks/shuttle-test/plan.md"
-        plan.parent.mkdir(parents=True)
-        plan.write_text("Plan for the scripted record sequence.\n")
-        git(self.checkout, "add", ".")
-        tree = git(self.checkout, "write-tree")
-        self.command("plan-review", tree, "reviewer", "Scripted plan review")
-        self.command("approve", tree, "Scripted human approval")
-        git(self.checkout, "commit", "-qm", "Record the scripted plan")
-        self.command("record")
+        plan = dict(repository=str(self.checkout), base=self.initial["base"], goal="Deliver Shuttle",
+                    constraints=[], acceptance=["Bookings work"], tasks=[dict(
+                        id="delivery", outcome="Implement bookings", allowed_paths=["shuttle.py"],
+                        depends_on=[], checks=[dict(command="test", expected="pass")])])
+        ref = self.command("save-plan", input_text=json.dumps(plan))
+        self.command("plan-review", ref, "reviewer", "Scripted plan review")
+        self.command("approve", ref, "Scripted human approval")
         self.command("assign", "worker")
         if reference:
             shutil.copyfile(PROJECT_DIR / "reference.py", self.checkout / "shuttle.py")

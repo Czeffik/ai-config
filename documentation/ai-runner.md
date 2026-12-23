@@ -75,23 +75,18 @@ Inspect both diffs and reproduce the acceptance checks. For example, if one run 
 
 The coordinator runs modifying commands from the integration worktree root. Keep that worktree free of unstaged and untracked changes before each modifying call. Read-only commands such as `status` and `resume` do not require a clean worktree. The CLI records supplied evidence and checks Git state, but it does not verify who supplied an approval or whether the evidence is truthful. The human must actually review and approve the named plan, and a reviewer must be independent of the worker.
 
-1. **Review and approve the plan.** After discussing the task, inspect `documentation/tasks/ID/plan.md`. Use `ai-runner ask ID QUESTION` for an unresolved decision, wait for the user and save the answer with `ai-runner decide ID ANSWER`. The coordinator records the independent review and then your explicit approval of the same version.
+1. **Review and approve the plan.** Use `ai-runner ask ID QUESTION` for an unresolved decision, wait for the user and save the answer with `ai-runner decide ID ANSWER`. Prepare a UTF-8 JSON plan outside the integration worktree. It must contain `repository` (the integration worktree path), `base` (the registered commit), `goal`, `constraints` (a list), `acceptance` (a nonempty list), and one `tasks` entry. The task requires `id`, an empty `depends_on` list, `outcome`, nonempty `allowed_paths`, and nonempty `checks` with `command` and `expected` fields.
 
    ```text
-   ai-runner plan-review ID TREE REVIEWER EVIDENCE
-   ai-runner approve ID TREE USER_EVIDENCE
+   ai-runner save-plan ID < /path/to/plan.json
+   ai-runner plan ID
+   ai-runner plan-review ID REF REVIEWER EVIDENCE
+   ai-runner approve ID REF USER_EVIDENCE
    ```
 
-   `TREE` is the Git tree ID from `git write-tree`. Before review, the coordinator stages only `documentation/tasks/ID/plan.md`. Approve only the exact version you reviewed. Request revisions through the coordinator before approving if needed.
+   Save prints the immutable `REF`. Review and approval must cite that same reference. The index and HEAD remain unchanged. A changed plan requires a fresh review and authorization. The private JSON status includes saved snapshots for replay; avoid sharing it without reviewing its contents.
 
-2. **Record and assign implementation.** After the approved plan is manually committed as a direct child with exactly the approved tree, record it. Then create and register worker assignments as agreed in the plan:
-
-   ```text
-   ai-runner record ID
-   ai-runner assign ID NAME
-   ```
-
-   `record` requires the integration worktree to be clean and the commit's parent and tree to match the approved plan. The coordinator can then give the worker the new worktree path and the scoped assignment. Existing or orphaned worktrees can be registered with `worker ID NAME PATH` after checking their ownership.
+2. **Assign implementation.** Read the approved task with `ai-runner plan ID TASK`, then create and register a worker with `ai-runner assign ID NAME`. Existing or orphaned worktrees can be registered with `worker ID NAME PATH` after checking their ownership. `record` is used after a reviewed implementation commit, whose parent and tree must match the recorded checkpoint and review.
 
 3. **Check and review the integrated code.** Once worker changes are integrated, run project verification and stage the intended integrated change. Record the exact staged tree and evidence, then obtain independent review of that checked tree:
 

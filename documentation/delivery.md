@@ -12,7 +12,7 @@ After the [shared installation](installation.md), start a new session in the pro
 
 > $deliver-task PROJ-123. Here is the ticket text. Allow a clerk to refund a payment in parts. Preserve the existing audit history. Discuss validation, duplicate requests and recovery with me.
 
-A ticket key alone is insufficient without access to the actual requirements. Expect a proposed run ID, a link to the plan, alternatives and examples. Approve only the exact reviewed plan you want implemented. Ask for revisions at either checkpoint. The plan in `documentation/tasks/<id>/plan.md` is the authoritative agreement for this run. Keep its substantive decisions self-contained and pin any external source versions.
+A ticket key alone is insufficient without access to the actual requirements. Expect a proposed run ID, a link to the plan, alternatives and examples. Approve only the exact reviewed plan you want implemented. Ask for revisions at either checkpoint. The saved plan reference is the authoritative agreement for this run; read it with `ai-runner plan ID`. Keep its substantive decisions self-contained and pin any external source versions.
 
 ## Storage and isolation
 
@@ -23,6 +23,8 @@ Use a trusted private Docker context. A named volume and file permissions do not
 [Inspect saved runs](ai-runner.md#run-and-assignment-commands) without launching models. Status is the last recorded state; inspect Git again before acting. Different IDs may run concurrently. Give each run its own integration branch and worktree, and each writing agent a separate branch and worktree. Isolate other mutable resources such as ports and database fixtures too. Keep one coordinator per run. Do not have another writer, including a background checkout or rebase, modify its integration worktree.
 
 ## Recovery
+
+Runs created before the saved-plan workflow remain readable with `list`, `status`, `resume` and `compare`, but this runner rejects further changes to them. Preserve their volume and worktrees; use the original runner revision to recover an unfinished legacy run. This runner does not migrate, reset or delete those records.
 
 Resume with the same Docker context and volume only after the previous coordinator and outstanding writers have stopped. Compare history, decisions, branch, HEAD, index, working tree and worker changes; reuse only matching evidence. Follow the [resume and recovery commands](ai-runner.md#conversation-and-manual-intervention).
 

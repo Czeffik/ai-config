@@ -14,16 +14,16 @@ from pathlib import Path
 STATE_PATH = Path("/state/runs.sqlite3")
 ARGUMENTS = {
     "list": "", "status": "", "resume": "", "compare": "OTHER_ID", "preflight": "", "eligible": "NAME",
-    "init": "BRIEF", "ask": "QUESTION", "decide": "ANSWER",
-    "plan-review": "TREE REVIEWER EVIDENCE", "approve": "TREE USER_EVIDENCE",
+    "init": "BRIEF", "ask": "QUESTION", "decide": "ANSWER", "save-plan": "",
+    "plan-review": "REF REVIEWER EVIDENCE", "approve": "REF USER_EVIDENCE",
     "record": "", "worker": "NAME PATH", "check": "TREE EVIDENCE",
     "review": "TREE REVIEWER EVIDENCE", "fix": "REASON", "replan": "REASON",
     "verify": "HEAD EVIDENCE", "ready": "HEAD WALKTHROUGH", "accept": "HEAD USER_EVIDENCE",
 }
 NEXT = {
-    "PLANNING": "Resolve tradeoffs, stage only the plan and obtain independent plan-review.",
+    "PLANNING": "Save the plan and obtain an independent plan-review.",
     "WAITING_FOR_DECISION": "Wait for the user's answer before decide.",
-    "WAITING_FOR_APPROVAL": "Show the reviewed plan. Wait for explicit approval of this tree.",
+    "WAITING_FOR_APPROVAL": "Show the reviewed plan. Wait for explicit approval of its reference.",
     "PLAN_APPROVED": "Inspect Git. Commit the approved plan if still pending, then record the commit.",
     "IMPLEMENTING": "Assign another worker or verify the completed implementation.",
     "CHECKED": "Request independent review of the checked tree.",
@@ -118,10 +118,13 @@ def transition(run, action, args, ctx, *, saved_plan=False):
     if action == "init":
         require(run is None, "Run ID already exists. Inspect status or choose another ID.")
         require(clean, "Start with a clean index.")
-        return dict(id=ctx["id"], root=ctx["root"], state="PLANNING", base=head, head=head,
+        initial = dict(id=ctx["id"], root=ctx["root"], state="PLANNING", base=head, head=head,
                     tree=tree, brief=args[0], plan_blob="-", workers=[], implemented=False,
                     config_revision=ctx.get("config_revision", "unknown"), snapshot_version=1, plan_revision=0,
                     active_plan_ref=None)
+        if saved_plan:
+            initial["workflow_version"] = 1
+        return initial
 
     require(run is not None, "Unknown run. Check list and AI_DELIVERY_VOLUME.")
     require(ctx["root"] == run["root"], "Run belongs to a different worktree.")
@@ -345,8 +348,11 @@ def summary(run, events):
                 plan_reviews=counts["plan-review"], code_reviews=counts["review"])
 
 
-def execute(db, action, args, ctx):
-    validate(action, args)
+def execute(db, action, args, ctx, plan_input=None):
+    if action == "plan":
+        require(len(args) <= 1, "Expected plan ID [TASK]")
+    else:
+        validate(action, args)
     ident = ctx["id"]
     db.execute("BEGIN IMMEDIATE")
     db.execute("CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
@@ -357,6 +363,24 @@ def execute(db, action, args, ctx):
     if action == "preflight":
         require(run is None, "Run ID already exists. Inspect status or choose another ID.")
         return None
+    if action not in {"status", "resume", "compare", "preflight", "init"}:
+        require(run is not None and run.get("workflow_version") == 1,
+                "Unsupported legacy run. Inspect status and recover with the original runner.")
+    if action == "plan":
+        require(run is not None and run.get("active_plan_ref"), "No active saved plan")
+        ref = run["active_plan_ref"]
+        if args:
+            require(run["state"] not in {"PLANNING", "WAITING_FOR_DECISION", "WAITING_FOR_APPROVAL"}, "Plan approval required")
+            return read_card(db, ident, ref, args[0])
+        return load_snapshot(db, ident, ref)
+    if action == "save-plan":
+        require(plan_input is not None and plan_input.strip(), "Plan input is required")
+        require(ctx["staged_tree"] == ctx["head_tree"], "Save requires a clean index")
+        plan = json.loads(plan_input)
+        ref = save_snapshot(db, ident, ctx["root"], ctx["head"], plan)
+        updated = transition_saved_plan(saved_run(db, ident), action, [ref], dict(ctx, snapshot_plan=plan))
+        db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(updated), ident))
+        return ref
     if action in {"status", "resume", "compare"}:
         require(run is not None, "Unknown run. Check list and AI_DELIVERY_VOLUME.")
         events = history(db, ident)
@@ -365,9 +389,13 @@ def execute(db, action, args, ctx):
             require(other is not None, "Unknown second run. Check list and AI_DELIVERY_VOLUME.")
             return dict(same_base=run["base"] == other["base"],
                         comparison=[summary(run, events), summary(other, history(db, args[0]))])
-        return dict(run, events=events)
+        result = dict(run, events=events)
+        if action == "status" and run.get("plan_revision", 0):
+            rows = db.execute("SELECT ref, revision, head, content FROM plan_snapshots WHERE id=? ORDER BY revision", (ident,))
+            result["plan_snapshots"] = [dict(ref=ref, revision=revision, head=head, plan=json.loads(content)) for ref, revision, head, content in rows]
+        return result
 
-    updated = transition(run, action, args, ctx)
+    updated = transition_saved_plan(run, action, args, ctx)
     if action == "eligible":
         return updated["head"]
     event = dict(action=action, args=args, head=updated["head"], tree=updated["tree"],
@@ -432,8 +460,11 @@ def main(argv):
                    staged_tree=staged_tree, plan_blob=plan_blob, path_ok=path_ok,
                    config_revision=os.getenv("AI_CONFIG_REVISION", "unknown"))
         with closing(sqlite3.connect(STATE_PATH, timeout=10)) as db, db:
-            result = execute(db, action, args, ctx)
-        display(result, as_json)
+            result = execute(db, action, args, ctx, sys.stdin.read() if action == "save-plan" else None)
+        if action == "plan":
+            print(json.dumps(result, ensure_ascii=False))
+        else:
+            display(result, as_json)
         return 0
     except (Rejected, ValueError, sqlite3.Error) as error:
         if as_json:

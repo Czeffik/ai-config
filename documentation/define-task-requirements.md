@@ -35,7 +35,7 @@ Apply the repository's existing architecture and testing rules to purely technic
 
 Each task needs an observable goal, authoritative requirements, scope, dependencies and contracts, acceptance criteria, verification, and required review/completion evidence. Identify opportunities for independent work, conflicting shared changes, contract ownership, and responsibility for integration.
 
-For a substantial task, keep a self-contained agreement with source revisions and linked refinements outside Git by default, with one primary home per fact and separate open questions and proposals. A small answer may fit in chat. Use a tracked document when the user or target project requires one; the delivery runner currently requires a staged plan. Another agent must be able to use a task and its references without the original conversation. Distinguish approval and definition readiness from execution progress and completed verification. This storage requirement reflects the later shared rule; the original approval provenance above remains historical.
+For a substantial task, keep a self-contained agreement with source revisions and linked refinements outside Git by default, with one primary home per fact and separate open questions and proposals. A small answer may fit in chat. Use a tracked document when the user or target project requires one; the delivery runner saves its plan privately. Another agent must be able to use a task and its references without the original conversation. Distinguish approval and definition readiness from execution progress and completed verification. This storage requirement reflects the later shared rule; the original approval provenance above remains historical.
 
 ## Original implementation verification
 

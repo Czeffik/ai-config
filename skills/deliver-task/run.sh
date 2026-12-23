@@ -37,15 +37,11 @@ inspect_integration() {
     parents=$(git log -1 --format=%P)
     head_tree=$(git rev-parse 'HEAD^{tree}')
     staged_tree=$(git write-tree)
-    plan_path="documentation/tasks/$id/plan.md"
-    staged_paths=$(git diff --cached --no-renames --name-only)
-    if [ "$staged_paths" = "$plan_path" ]; then path_ok=yes; else path_ok=no; fi
-    plan_blob=$(git ls-files -s -- "$plan_path" | awk '$1 == "100644" && $3 == 0 {print $2}')
-    plan_blob=${plan_blob:--}
+
 }
 
 case "$action" in
-    list|status|resume|preflight) ;;
+    list|status|resume|preflight|plan) ;;
     compare) identifier "${1:-}" ;;
     *) inspect_integration ;;
 esac
@@ -77,9 +73,12 @@ if [ "$action" = init ]; then
     fi
 fi
 
+source_path=$(cd -- "$(dirname "$0")" && pwd -P)/state.py
+source_path=${source_path//\"/\"\"}
+mount_spec="type=bind,\"src=$source_path\",dst=/runner/state.py,readonly"
+
 docker run --pull=never -i --rm --network none --read-only \
     -e "AI_CONFIG_REVISION=$revision" \
     -e "AI_DELIVERY_FORMAT=${AI_DELIVERY_FORMAT:-json}" \
-    -v "$volume:/state" python:3.12-slim python -B - \
-    "$action" "$id" "$root" "$head" "$parents" "$head_tree" "$staged_tree" "$plan_blob" "$path_ok" "$@" \
-    < "$(dirname "$0")/state.py"
+    -v "$volume:/state" --mount "$mount_spec" python:3.12-slim python -B /runner/state.py \
+    "$action" "$id" "$root" "$head" "$parents" "$head_tree" "$staged_tree" "$plan_blob" "$path_ok" "$@"

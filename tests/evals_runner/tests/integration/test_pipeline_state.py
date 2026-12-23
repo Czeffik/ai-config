@@ -23,6 +23,30 @@ def context(**changes):
 
 
 class PipelineStateTests(unittest.TestCase):
+    def test_legacy_runs_remain_readable_but_never_advance_or_change(self):
+        # Given records created before saved-plan routing, including an approved plan.
+        for phase in ("PLANNING", "IMPLEMENTING", "CHECKED", "REVIEWED"):
+            with self.subTest(phase=phase), sqlite3.connect(":memory:") as db:
+                legacy = state.transition(None, "init", ["legacy"], context())
+                legacy.update(state=phase, plan_blob="approved-blob", workers=[dict(name="worker", path="worker")])
+                db.execute("CREATE TABLE runs (id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+                db.execute("CREATE TABLE events (id TEXT, payload TEXT NOT NULL)")
+                db.execute("INSERT INTO runs VALUES (?,?)", ("R1", json.dumps(legacy)))
+                db.execute("INSERT INTO events VALUES (?,?)", ("R1", json.dumps(dict(action="init"))))
+                db.commit()
+                before = list(db.iterdump())
+                # When a command observes a changed approved plan or tries to save a new one.
+                for action, args, data in (("check", ["t1", "check"], None),
+                                           ("replan", ["recovery"], None),
+                                           ("save-plan", [], "{}")):
+                    with self.assertRaisesRegex(state.Rejected, "Unsupported legacy run"):
+                        state.execute(db, action, args, context(plan_blob="modified-blob", staged_tree="t1"), data)
+                    db.rollback()
+                    self.assertEqual(before, list(db.iterdump()))
+                # Then inspection still works and reports the original record.
+                self.assertEqual(phase, state.execute(db, "status", [], context())["state"])
+                db.rollback()
+
     def test_snapshots_survive_reopening_and_fail_closed(self):
         # Given two registered runs and a valid plan in a private database.
         plan = dict(repository="root-a", base="h0", goal="Deliver", constraints=[],

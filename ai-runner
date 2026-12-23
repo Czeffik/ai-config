@@ -22,8 +22,10 @@ Start in the target Git project. No model starts unless you pass --codex.
 From the integration worktree, record actual decisions and evidence.
 
   ask ID QUESTION                  decide ID ANSWER
-  plan-review ID TREE REVIEWER EVIDENCE
-  approve ID TREE USER_EVIDENCE    replan ID REASON
+  save-plan ID < plan.json          Save a JSON plan from stdin and print its reference
+  plan ID [TASK]                   Read the saved plan or approved task
+  plan-review ID REF REVIEWER EVIDENCE
+  approve ID REF USER_EVIDENCE    replan ID REASON
   assign ID NAME                   Create an isolated worker at the recorded HEAD
   check ID TREE EVIDENCE           fix ID REASON
   review ID TREE REVIEWER EVIDENCE
@@ -71,7 +73,7 @@ case "$action" in
         command -v python3 >/dev/null || fail "The models preview needs Python 3.9 or later on PATH."
         exec python3 -B -E -S "$directory/config/preview.py" "$@" ;;
     start|assign) ;;
-    list|status|resume|compare|ask|decide|plan-review|approve|record|check|review|fix|replan|verify|ready|accept|init|worker)
+    list|status|resume|compare|save-plan|plan|ask|decide|plan-review|approve|record|check|review|fix|replan|verify|ready|accept|init|worker)
         exec "$adapter" "$action" "$@" ;;
     *) fail "Unknown command '$action'. See ai-runner --help." ;;
 esac

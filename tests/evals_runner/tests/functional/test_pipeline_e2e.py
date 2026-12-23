@@ -14,7 +14,8 @@ import uuid
 
 PROJECT = Path(__file__).resolve().parents[4]
 RUNNER = PROJECT / "ai-runner"
-DOCKER_STUB = r'''import os
+DOCKER_STUB = r'''import csv
+import os
 import sys
 
 args = sys.argv[1:]
@@ -24,8 +25,11 @@ for index, option in enumerate(args):
     if option == "-e":
         key, value = args[index + 1].split("=", 1)
         os.environ[key] = value
-sys.argv = args[args.index("-"):]
-program = sys.stdin.read()
+mount = next(value for value in args if value.startswith("type=bind,"))
+fields = next(csv.reader([mount]))
+source = next(field.removeprefix("src=") for field in fields if field.startswith("src="))
+sys.argv = args[args.index("/runner/state.py"):]
+program = open(source).read()
 assert '"/state/runs.sqlite3"' in program
 exec(program.replace('"/state/runs.sqlite3"', repr(os.environ["AI_DELIVERY_E2E_STATE"])))
 '''
@@ -89,13 +93,15 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         return subprocess.run(["git", *map(str, args)], cwd=directory, check=True,
                               capture_output=True, text=True).stdout.strip()
 
-    def command(self, ident, action, *args, succeeds=True):
+    def command(self, ident, action, *args, succeeds=True, input_text=None):
         location = self.primary if action in ("list", "start", "status", "resume", "compare") else self.checkouts[ident]
         result = subprocess.run([str(RUNNER), "--json", action, *([] if action == "list" else [ident]),
                                  *map(str, args)], cwd=location,
-                                env=self.environment, capture_output=True, text=True, timeout=30)
+                                env=self.environment, capture_output=True, text=True, timeout=30, input=input_text)
         if succeeds:
             self.assertEqual(0, result.returncode, f"{action} failed:\n{result.stdout}\n{result.stderr}")
+            if action == "save-plan":
+                return result.stdout.strip()
             try:
                 return json.loads(result.stdout)
             except json.JSONDecodeError as error:
@@ -103,13 +109,28 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         self.assertNotEqual(0, result.returncode, f"{action} unexpectedly succeeded: {result.stdout}")
         return result
 
-    def stage_plan(self, ident):
+    def stage_plan(self, ident, suffix=""):
         checkout = self.checkouts[ident]
-        plan = checkout / "documentation" / "tasks" / ident / "plan.md"
-        plan.parent.mkdir(parents=True, exist_ok=True)
-        plan.write_text(f"# {ident}\n\nAllow positive refunds up to and including the remaining balance.\n")
-        self.git(checkout, "add", str(plan.relative_to(checkout)))
-        return self.git(checkout, "write-tree")
+        plan = dict(repository=str(checkout), base=self.git(checkout, "rev-parse", "HEAD"),
+                    goal="Refunds with quotes: 'yes' and \"no\"\nSecond line" + suffix,
+                    constraints=[], acceptance=["Accept valid refunds"],
+                    tasks=[dict(id="refund", depends_on=[], outcome="Implement refunds",
+                                allowed_paths=["refund.py"],
+                                checks=[dict(command="python test_refund.py", expected="Pass")])])
+        return self.command(ident, "save-plan", input_text=json.dumps(plan))
+
+    def test_runner_source_path_with_comma_is_encoded_as_one_mount_field(self):
+        # Given the adapter is installed under a path containing a comma and a quote.
+        copy = self.base / 'runtime, "quoted"'
+        copy.mkdir()
+        shutil.copy2(RUNNER, copy / "ai-runner")
+        shutil.copytree(PROJECT / "skills" / "deliver-task", copy / "skills" / "deliver-task")
+        # When the real CLI starts a disposable run, the Docker double parses CSV mount fields.
+        result = subprocess.run([str(copy / "ai-runner"), "--json", "start", self.ids[0], "Fixture"],
+                                cwd=self.primary, env=self.environment, capture_output=True, text=True, timeout=30)
+        # Then the bound source is found and the run is initialized.
+        self.assertEqual(0, result.returncode, result.stderr + result.stdout)
+        self.assertEqual("PLANNING", json.loads(result.stdout)["state"])
 
     def test_interactive_launch_requires_opt_in_and_passes_only_the_literal_resume_prompt(self):
         # Given a local CLI double, without model access.
@@ -150,25 +171,25 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         lock.rmdir()
 
         # When the user requests changes, the first review cannot authorize implementation.
+        before = self.git(checkout, "status", "--porcelain")
+        self.command(one, "save-plan", input_text="", succeeds=False)
+        self.assertEqual(["init"], [e["action"] for e in self.command(one, "status")["events"]])
         tree = self.stage_plan(one)
+        self.assertIn("quotes: 'yes'", self.command(one, "plan")["goal"])
         self.command(one, "plan-review", tree, "reviewer", "First review")
         self.command(one, "replan", "Explain the zero case")
         self.command(one, "approve", tree, "Expired", succeeds=False)
-        plan = checkout / "documentation" / "tasks" / one / "plan.md"
-        plan.write_text(plan.read_text() + "Reject zero.\n")
-        self.git(checkout, "add", plan)
-        revised = self.git(checkout, "write-tree")
+        revised = self.stage_plan(one, " Reject zero.")
         self.command(one, "plan-review", revised, "reviewer", "Zero case confirmed")
+        self.command(one, "approve", tree, "Stale", succeeds=False)
         self.command(one, "approve", revised, "Confirmed")
-        self.git(checkout, "commit", "-qm", "Agree on boundaries")
-        self.command(one, "assign", "early", succeeds=False)
-        self.command(one, "record")
+        self.assertEqual("refund", self.command(one, "plan", "refund")["id"])
+        self.assertEqual(before, self.git(checkout, "status", "--porcelain"))
+        self.assertEqual(base, self.git(checkout, "rev-parse", "HEAD"))
 
         # Then only a clean worker starting at the new checkpoint can be recovered.
         worker = self.base / "orphan worker"
         self.git(checkout, "worktree", "add", "-qb", f"codex/worker-{one}-refund", worker, base)
-        self.command(one, "worker", "refund", worker, succeeds=False)
-        self.git(worker, "merge", "--ff-only", self.git(checkout, "rev-parse", "HEAD"))
         registered = self.command(one, "worker", "refund", worker)
         self.assertEqual([{"name": "refund", "path": str(worker)}], registered["workers"])
 
@@ -192,12 +213,10 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         self.command(one, "plan-review", plan_tree, "planner-reviewer", "Plan covers fixture behavior")
         self.command(one, "approve", plan_tree, "Approved fixture plan")
         checkout = self.checkouts[one]
-        self.git(checkout, "commit", "-qm", "Approve delivery plan")
         (checkout / "temporary-dirty.txt").write_text("make record precondition fail\n")
         failed_record = self.command(one, "record", succeeds=False)
         self.assertIn("untracked", failed_record.stderr.lower())
         (checkout / "temporary-dirty.txt").unlink()
-        self.command(one, "record")
 
         # And a registered actor misses the inclusive boundary in its own linked worktree.
         self.command(one, "verify", self.git(checkout, "rev-parse", "HEAD"), "Plan only", succeeds=False)
@@ -250,7 +269,7 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         # Then status/history distinguish both IDs and preserve the primary checkout's dirt.
         status = self.command(one, "status")
         self.assertEqual("ACCEPTED", status["state"])
-        self.assertEqual(["init", "ask", "decide", "plan-review", "approve", "record", "worker",
+        self.assertEqual(["init", "ask", "decide", "save-plan", "plan-review", "approve", "worker",
                           "check", "fix", "check", "review", "record", "verify", "ready", "accept"],
                          [event["action"] for event in status["events"]])
         runs = self.command(two, "list")["runs"]
