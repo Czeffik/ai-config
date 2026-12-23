@@ -78,7 +78,15 @@ def _validate_run(directory, manifest, status):
 
 def _replay_status(project, runtime, manifest, status):
     runner = runpy.run_path(str(runtime / "skills/deliver-task/state.py"))
-    transition = runner["transition"]
+    saved_plan = "plan_snapshots" in status or any(event["action"] == "save-plan" for event in status["events"])
+    snapshots = status.get("plan_snapshots", [])
+    _require(isinstance(snapshots, list), "Invalid private plan snapshots")
+    snapshot_by_ref = {}
+    for snapshot in snapshots:
+        ref = snapshot["ref"]
+        _require(ref not in snapshot_by_ref, "Duplicate private plan snapshot")
+        snapshot_by_ref[ref] = snapshot
+    used_snapshots = set()
     plan = f'documentation/tasks/{status["id"]}/plan.md'
     checkpoint = None
     prior_utc = None
@@ -89,7 +97,7 @@ def _replay_status(project, runtime, manifest, status):
         prior_utc = utc
         head = _commit(project, event["head"])
         head_tree = git(project, "rev-parse", head + "^{tree}")
-        tree = event["tree"]
+        tree = checkpoint["tree"] if event["action"] == "save-plan" and checkpoint else event["tree"]
         _require(_revision(tree) and git(project, "cat-file", "-t", tree) == "tree",
                  "Status event requires an observed Git tree")
         if event["action"] == "init":
@@ -104,10 +112,22 @@ def _replay_status(project, runtime, manifest, status):
                        head_tree=head_tree, staged_tree=tree, plan_blob=plan_blob,
                        path_ok="yes" if paths == plan else "no", config_revision=manifest["runtime_revision"])
         try:
-            checkpoint = transition(checkpoint, event["action"], event["args"], context)
+            if saved_plan:
+                snapshot = None
+                if event["action"] == "save-plan":
+                    record = snapshot_by_ref.get(event["ref"])
+                    _require(record is not None and record["revision"] == event["revision"]
+                             and record["head"] == head, "Private plan snapshot missing or mismatched")
+                    snapshot = record["plan"]
+                    used_snapshots.add(event["ref"])
+                checkpoint = runner["replay_saved_plan_event"](checkpoint, event, context, snapshot)
+            else:
+                checkpoint = runner["transition"](checkpoint, event["action"], event["args"], context)
         except runner["Rejected"] as error:
             raise ValueError("Invalid ai-runner status transition") from error
-        _require(checkpoint["state"] == event["state"], "Status history has a mismatched checkpoint state")
+        if event["action"] != "save-plan":
+            _require(checkpoint["state"] == event["state"], "Status history has a mismatched checkpoint state")
+    _require(used_snapshots == set(snapshot_by_ref), "Unused private plan snapshot")
     _require(checkpoint is not None and all(status.get(key) == value for key, value in checkpoint.items()),
              "Status history does not match the selected checkpoint")
 
@@ -122,7 +142,7 @@ def _workflow_events(status, final_tree, state):
     point_by_question = {question: point for point, question in CASE["decisions"].items()}
     point = None
     for index, event in enumerate(status["events"]):
-        action, args = event["action"], event["args"]
+        action, args = event["action"], event.get("args", [])
         ref = event_reference(status["id"], index, event)
         if action == "ask":
             point = point_by_question.get(args[0])
@@ -314,7 +334,7 @@ def _checkpoints(status):
     for event in reversed(status["events"]):
         if event["action"] in {"fix", "replan"}:
             correction = True
-        ancestors.append(correction and event["state"] == "READY_FOR_HUMAN_REVIEW")
+        ancestors.append(correction and event.get("state") == "READY_FOR_HUMAN_REVIEW")
     records = []
     for event, corrected in zip(status["events"], reversed(ancestors)):
         running.update(bytes.fromhex(digest(event)))

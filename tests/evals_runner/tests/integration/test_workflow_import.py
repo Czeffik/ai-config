@@ -4,6 +4,7 @@ from copy import deepcopy
 from decimal import Decimal
 import json
 import os
+import runpy
 from pathlib import Path
 import shutil
 import subprocess
@@ -159,6 +160,91 @@ class WorkflowImportTest(CommittedSource, unittest.TestCase):
         self.status_path.write_text(json.dumps(status))
         self.evidence_path.write_text(json.dumps(evidence))
         return import_workflow(self.run / "manifest.json", self.status_path, self.evidence_path)
+
+    def saved_plan_status(self):
+        runner = runpy.run_path(str(self.run / "runtime/skills/deliver-task/state.py"))
+        status = deepcopy(self.initial)
+        events = status.pop("events")
+        checkpoint = status
+        snapshots = []
+
+        def apply(action, args=(), plan=None):
+            nonlocal checkpoint
+            head = git(self.checkout, "rev-parse", "HEAD")
+            tree = git(self.checkout, "write-tree")
+            context = dict(id=status["id"], root=status["root"], head=head,
+                           parents=git(self.checkout, "show", "-s", "--format=%P", head),
+                           head_tree=git(self.checkout, "rev-parse", "HEAD^{tree}"),
+                           staged_tree=tree, plan_blob="-", path_ok="no",
+                           config_revision=self.manifest["runtime_revision"])
+            if action == "save-plan":
+                revision = checkpoint["plan_revision"] + 1
+                ref = runner["snapshot_reference"](status["id"], revision, head, plan)
+                event = dict(action=action, ref=ref, revision=revision, head=head,
+                             utc=events[-1]["utc"])
+                snapshots.append(dict(ref=ref, revision=revision, head=head, plan=plan))
+            else:
+                event = dict(action=action, args=list(args), head=head, tree=tree,
+                             utc=events[-1]["utc"])
+            checkpoint = runner["replay_saved_plan_event"](checkpoint, event, context, plan)
+            if action != "save-plan":
+                event["state"] = checkpoint["state"]
+            events.append(event)
+            return event
+
+        for question in CASE["decisions"].values():
+            apply("ask", [question])
+            apply("decide", ["Yes, use that order."])
+        plan = dict(repository=status["root"], base=status["base"], goal="Deliver Shuttle",
+                    constraints=[], acceptance=["Bookings work"], tasks=[dict(
+                        id="delivery", outcome="Implement bookings", allowed_paths=["shuttle.py"],
+                        depends_on=[], checks=[dict(command="test", expected="pass")])])
+        old = apply("save-plan", plan=plan)["ref"]
+        apply("plan-review", [old, "reviewer", "First review"])
+        apply("replan", ["Revise plan"])
+        plan = deepcopy(plan)
+        plan["goal"] = "Deliver revised Shuttle"
+        ref = apply("save-plan", plan=plan)["ref"]
+        apply("plan-review", [ref, "reviewer", "Independent review"])
+        apply("approve", [ref, "Human approval"])
+        apply("worker", ["worker", "shuttle.py"])
+        shutil.copyfile(PROJECT_DIR / "reference.py", self.checkout / "shuttle.py")
+        git(self.checkout, "add", ".")
+        tree = git(self.checkout, "write-tree")
+        apply("check", [tree, "Scripted check"])
+        apply("review", [tree, "reviewer", "Scripted review"])
+        git(self.checkout, "commit", "-qm", "Record the scripted change")
+        apply("record")
+        head = git(self.checkout, "rev-parse", "HEAD")
+        apply("verify", [head, "Scripted verification"])
+        apply("ready", [head, "Scripted walkthrough"])
+        apply("accept", [head, "Scripted acceptance"])
+        return checkpoint | {"events": events, "plan_snapshots": snapshots}
+
+    def test_saved_plan_replay_binds_snapshot_review_and_approval(self):
+        status = self.saved_plan_status()
+        evidence = self.evidence(status)
+        result = self.import_files(status, evidence)
+        self.assertIsInstance(result, Observation)
+        self.assertTrue(eligible(result))
+        self.assertNotIn("Deliver revised Shuttle", repr(result))
+
+        changed = deepcopy(status)
+        changed["plan_snapshots"][-1]["plan"]["goal"] = "Substituted"
+        self.assertIsInstance(self.import_files(changed, evidence), Rejected)
+        changed = deepcopy(status)
+        changed["plan_snapshots"].pop()
+        self.assertIsInstance(self.import_files(changed, evidence), Rejected)
+        changed = deepcopy(status)
+        approval = next(event for event in changed["events"] if event["action"] == "approve")
+        approval["args"][0] = changed["plan_snapshots"][0]["ref"]
+        self.assertIsInstance(self.import_files(changed, evidence), Rejected)
+        for kind in ("plan-review", "approval"):
+            with self.subTest(stale_receipt=kind):
+                stale_receipt = deepcopy(evidence)
+                receipts = [receipt for receipt in stale_receipt["receipts"] if receipt["kind"] == kind]
+                receipts[-1]["target"] = status["plan_snapshots"][0]["ref"]
+                self.assertFalse(self.import_files(status, stale_receipt).verified)
 
     def test_complete_status_needs_separate_independent_review_and_human_acceptance(self):
         status = self.complete()
