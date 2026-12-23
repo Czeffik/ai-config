@@ -29,7 +29,7 @@ Reuse agreements in either working mode, including when the user reprioritizes o
 
 ## Order tasks within each agreed stage
 
-Use the [task-plan format](references/task-plan.md) and [testing rules](../../rules/testing.md) for affected boundaries. Break work into observable results small enough to run and check individually.
+Refine the chosen stage first, then use the [task-plan format](references/task-plan.md) and [testing rules](../../rules/testing.md) for affected boundaries. Turn its outcome into cards with one independently checkable change each. Record shared constraints once, name the integration owner and shared files, and specify shared interfaces only where another card depends on them. Give parallel consumers the shared contract as a prerequisite, not each other; put checks needing both results in a joining task.
 
 1. Establish shared contracts and the minimum scaffolding needed to exercise the stage.
 2. Plan real business logic and validation in small runnable pieces. Give each piece executable scenarios with explicit inputs and outcomes. Replace only dependencies with mocks, stubs or in-memory implementations.
