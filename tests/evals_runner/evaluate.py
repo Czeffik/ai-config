@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from benchmark import build_case, grade, PASS_MARK
 from fact_checks import parse_answer
-from artifacts import REPO, SUITE
+from artifacts import CASES_DIR, MEASURED_PATHS, REPO, RUNNER, SUITE
 from participant import SETTINGS, invoke, login, submission
 from trends import publish, render
 
@@ -26,7 +26,7 @@ def catalog():
     """Require coverage for every implemented skill, while accepting empty placeholders."""
     skills = {p.parent.name for p in (REPO / "skills").glob("*/SKILL.md") if p.read_text().strip()}
     cases = []
-    for path in sorted((SUITE / "cases").glob("*/*.json")):
+    for path in sorted((CASES_DIR / "decisions").glob("*/*.json")):
         try:
             cases.append(build_case(path.parent.name, path.stem, parse_answer(path.read_text())))
         except ValueError as error:
@@ -72,8 +72,8 @@ def collect(root, cases):
 
 
 def measured_revision():
-    paths = ["config", "skills", "rules", "tests/evals", ":(exclude)tests/evals/latest.md"]
-    changes = subprocess.check_output(["git", "status", "--porcelain", "--", *paths], cwd=REPO, text=True)
+    changes = subprocess.check_output(
+        ["git", "status", "--porcelain", "--untracked-files=all", "--", *MEASURED_PATHS], cwd=REPO, text=True)
     if changes:
         raise ValueError(f"Commit the measured inputs before publishing a full comparison:\n{changes}")
     return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
@@ -113,7 +113,7 @@ def main(argv=None):
         parser.add_argument("--docker", action="store_true", help="Use disposable containers and a test volume")
         options = parser.parse_args(argv[1:])
         environment = dict(os.environ, AI_DELIVERY_E2E_DOCKER="1" if options.docker else "0")
-        return subprocess.call([sys.executable, "-B", str(SUITE / "test_pipeline_e2e.py"), "-v"],
+        return subprocess.call([sys.executable, "-B", str(RUNNER / "test_pipeline_e2e.py"), "-v"],
                                env=environment)
     if argv[:1] == ["matrix"]:
         from decision_matrix import main as compare_settings

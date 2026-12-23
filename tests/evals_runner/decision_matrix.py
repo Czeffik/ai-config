@@ -64,8 +64,6 @@ def plan(args):
             raise ValueError("Invalid recorded tiers or efforts")
         if args.collect and len(saved.get("batch_sha256", [])) != len(models) * len(efforts):
             raise ValueError("Incomplete decision matrix")
-        if args.resume and configured_models(models) != models:
-            raise ValueError("Configured tier models differ from the saved selection")
     else:
         tiers, efforts = MODES[args.mode] if args.mode else (args.tier or TIERS, args.effort or EFFORTS)
         models = configured_models(tiers)
@@ -243,6 +241,12 @@ def arguments(argv):
 def run(args, root):
     selection = plan(args)
     suite = selection["suite"]
+    resume_revision = None
+    if args.resume:
+        resume_revision = checkpoint.resume_revision(root, selection)
+        if configured_models(selection["models"]) != selection["models"]:
+            help_text = checkpoint.recovery(checkpoint.resume_context(root, selection))
+            raise ValueError(f"Configured tier models differ from the saved selection. {help_text}")
     cases = [case for case in evaluate.catalog() if suite is None or case.suite == suite]
     if not cases:
         raise ValueError(f"Unknown suite: {suite}")
@@ -263,7 +267,7 @@ def run(args, root):
             print(f"{tier} · {model} · {', '.join(efforts)}{note}")
         if args.live or args.resume:
             print(f"Raw runs: {root}", flush=True)
-            measure(root, selection, cases, args)
+            measure(root, selection, cases, args, resume_revision)
         if args.plan:
             return
     first, groups, receipts = compare(root, selection, cases)

@@ -8,7 +8,10 @@ import tempfile
 import unittest
 
 
-FIXTURE = Path(__file__).resolve().with_name("delivery_fixture")
+from artifacts import CASES_DIR
+
+
+FIXTURE = CASES_DIR / "projects/shuttle"
 
 
 class DeliveryFixtureTests(unittest.TestCase):

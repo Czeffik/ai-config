@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+from artifacts import PROJECTS_DIR
 from fact_checks import parse_answer
 from grading import criterion_score
 
@@ -103,8 +104,8 @@ def process_criteria(project_name: str) -> tuple:
 
 def instructions(project_name="shuttle") -> str:
     criteria = "\n\n".join(f"- **{name}** — {text}" for name, text in rubric(project_name).items())
-    fixture, title = ("java_fixture", "prepaid desk") if project_name == "java" else ("delivery_fixture", "shuttle desk")
-    project = Path(__file__).with_name(fixture) / "project"
+    title = "prepaid desk" if project_name == "java" else "shuttle desk"
+    project = PROJECTS_DIR / project_name / "project"
     diagnostics = ", ".join(f"`{name}`" for name in process_criteria(project_name))
     return f"""# Independent {title} assessment
 

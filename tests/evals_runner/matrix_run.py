@@ -129,10 +129,11 @@ def resume_progress(root, batches, uncertain, progress):
     progress.show()
 
 
-def measure(root, selection, cases, args):
+def measure(root, selection, cases, args, resume_revision):
     """Preflight the whole matrix, then continue only verified-compatible work."""
-    batches, uncertain, revision = checkpoint.inspect(root, selection, cases,
-                                                      None if args.resume else client_version())
+    revision = resume_revision or checkpoint.revision(selection["suite"])
+    batches, uncertain = checkpoint.inspect(root, selection, cases, revision,
+                                            None if args.resume else client_version())
     context = selection["context"]
     trials = list(evaluate.trials(cases))
     progress = Progress(selection, len(trials) * len(batches))
@@ -152,13 +153,13 @@ def measure(root, selection, cases, args):
         batch = batches[cell - 1]
         if all(batch["records"]):
             continue
-        if checkpoint.revision(selection["suite"]) != revision or client_version() != context["client"]:
-            raise ValueError("Revision or client changed during the comparison")
+        checkpoint.check_active_inputs(selection, revision)
+        if client_version() != context["client"]:
+            raise ValueError("Client changed during the comparison")
         print(f"{cell:03d} · {tier} · {model} · {effort}", flush=True)
         path = checkpoint.begin_cell(root, selection, cell, batch)
         schedule(path, batch, trials, context["inputs"], args.jobs, auth, progress)
-    if checkpoint.revision(selection["suite"]) != revision:
-        raise ValueError("Revision changed during the comparison")
+    checkpoint.check_active_inputs(selection, revision)
     selection["interrupted"] = sum(1 for _ in root.glob("*/interrupted-*"))
     selection["elapsed"] = (datetime.fromisoformat(checkpoint.utc_now()) -
                             datetime.fromisoformat(context["started"])).total_seconds()

@@ -4,7 +4,7 @@ developer_instructions = """
 Work in the requested ai-config checkout. Read AGENTS.md and
 documentation/evaluations.md. Use the shared evaluator from the project root.
 Default to offline inspection. Only when the user explicitly requests a live
-measurement, run uv run tests/evals/evaluate.py --live within that scope.
+measurement, run uv run tests/evals_runner/evaluate.py --live within that scope.
 Do not automatically repeat paid runs. Keep the prompts, fixtures, rubrics and
 implementation unchanged. Let the evaluator grade results and write the report.
 Report measured conditions, score changes, incomplete checks, usage when known

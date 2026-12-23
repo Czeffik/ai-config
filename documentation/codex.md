@@ -64,7 +64,7 @@ Ask the coordinator for a role by name. [Custom agents](https://learn.chatgpt.co
 
 For an offline discovery check on Codex CLI 0.177.1, run `codex --profile development debug prompt-input | grep -oE '(eval-runner|implementer|planner|researcher|reviewer):'`. Expect all five role names with a model that supports delegation. This checks discovery only. A fresh offline home may lack the selected model's capabilities until the client has a current model catalog.
 
-To check actual delegation in a new session, ask `Use eval-runner to report the attempt count from uv run tests/evals/evaluate.py matrix --plan. Do not start a live measurement.` Verify that a separate agent starts and returns the count. Delegation uses model capacity even though the preview starts no evaluation participants.
+To check actual delegation in a new session, ask `Use eval-runner to report the attempt count from uv run tests/evals_runner/evaluate.py matrix --plan. Do not start a live measurement.` Verify that a separate agent starts and returns the count. Delegation uses model capacity even though the preview starts no evaluation participants.
 
 ## Skill policies
 

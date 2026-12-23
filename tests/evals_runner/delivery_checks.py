@@ -10,8 +10,10 @@ import tempfile
 import time
 from uuid import uuid4
 
+from artifacts import PROJECTS_DIR, SHUTTLE_FILES, copy_fixture, fixture_file
 
-FIXTURE = Path(__file__).resolve().with_name("delivery_fixture")
+
+FIXTURE = PROJECTS_DIR / "shuttle"
 PROBES = {"public": FIXTURE / "project/tests/test_shuttle.py",
           "hidden": FIXTURE / "acceptance.py", "submitted": None}
 EXPECTED = {"public": 2, "hidden": 7}
@@ -142,7 +144,10 @@ def container(docker, snapshot, image, entrypoint, args, *, probe=None, tools=No
 
 
 def _run(docker, snapshot, image, suite):
-    return container(docker, snapshot, image, "python", ["-I", "-B", "-c", RUNNER, suite], probe=PROBES[suite])
+    probe = PROBES[suite]
+    if probe is not None:
+        probe = fixture_file(probe.parent, probe.name)
+    return container(docker, snapshot, image, "python", ["-I", "-B", "-c", RUNNER, suite], probe=probe)
 
 
 def _verdict(suite, code, output):
@@ -192,7 +197,9 @@ def preflight(image: str) -> str:
     with tempfile.TemporaryDirectory() as config:
         docker = _local_docker(config)
         resolved = resolve_image(image, docker)
-        code, output = _run(docker, FIXTURE / "project", resolved, "public")
+        with tempfile.TemporaryDirectory() as work:
+            project = copy_fixture(FIXTURE / "project", Path(work).resolve() / "starter", SHUTTLE_FILES)
+            code, output = _run(docker, project, resolved, "public")
         if _verdict("public", code, output)[0] != "pass":
             raise ValueError("Docker Python 3.12 starter checks failed: " + output[-2000:])
         return resolved

@@ -1,9 +1,9 @@
 """Verify benchmark facts independently of the participant and grading workflow."""
 
 import json
-from pathlib import Path
 import unittest
 
+from artifacts import CASES_DIR
 from fact_checks import answer_key, check_findings, parse_answer, response_instructions
 
 
@@ -92,7 +92,7 @@ class Answers:
 class FactChecksTest(unittest.TestCase):
     def test_complete_cited_answers_pass_with_saved_keys(self):
         # Given the two collections and the questions asked of each.
-        cases = json.loads((Path(__file__).parent / "diagnostics/cases.json").read_text())
+        cases = json.loads((CASES_DIR / "diagnostics/cases.json").read_text())
         answers = Answers.by_case()
         self.assertEqual(set(cases) - {"translation"}, set(answers))
         for case, fields in answers.items():

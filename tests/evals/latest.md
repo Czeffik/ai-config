@@ -54,13 +54,13 @@ Each cell below shows passes and mean score out of 100, calculated from the [ind
 
 ### Where the decisions changed
 
-- [Architecture](cases/rules/architecture.json) went from 0/12 to 12/12 with rules. Every Plain answer scored 70 and missed the same [local convention](../../rules/architecture.md#command-to-event) requiring a command for a read and an outcome event for both success and denial.
-- [Collection recovery](cases/rules/collection-recovery.json) went from 2/12 to 9/12 with rules. The key distinction was between refusing a pickup at the deadline and returning no business outcome after a technical rollback.
-- [Parallel branches](cases/define-task/parallel-branches.json) scored 0/12 with Plain, 1/12 with Rules and 9/12 with `define-task`. The [planning procedure](../../skills/define-task/SKILL.md#order-tasks-within-each-agreed-stage) makes both SQL and HTTP integration wait for the full stage's business checks.
+- [Architecture](cases/decisions/rules/architecture.json) went from 0/12 to 12/12 with rules. Every Plain answer scored 70 and missed the same [local convention](../../rules/architecture.md#command-to-event) requiring a command for a read and an outcome event for both success and denial.
+- [Collection recovery](cases/decisions/rules/collection-recovery.json) went from 2/12 to 9/12 with rules. The key distinction was between refusing a pickup at the deadline and returning no business outcome after a technical rollback.
+- [Parallel branches](cases/decisions/define-task/parallel-branches.json) scored 0/12 with Plain, 1/12 with Rules and 9/12 with `define-task`. The [planning procedure](../../skills/define-task/SKILL.md#order-tasks-within-each-agreed-stage) makes both SQL and HTTP integration wait for the full stage's business checks.
 
 Across the other 25 cases the totals were **266, 265 and 270 passes out of 300**. Test design, review and verification each had the same pass count in all three conditions. High initial scores left little room to improve.
 
-Some gains hid losses. Adding `research-topic` improved [team cost audit](cases/research-topic/team-cost-audit.json) from 7/12 to 10/12, while [ferry target](cases/research-topic/ferry-target.json) and [effective date](cases/research-topic/effective-date.json) each lost a pass. Three zero scores on Luna pulled down the suite mean. Adding `implement-change` gained five passes and lost four, including two losses on [workshop credits](cases/implement-change/workshop-credits.json).
+Some gains hid losses. Adding `research-topic` improved [team cost audit](cases/decisions/research-topic/team-cost-audit.json) from 7/12 to 10/12, while [ferry target](cases/decisions/research-topic/ferry-target.json) and [effective date](cases/decisions/research-topic/effective-date.json) each lost a pass. Three zero scores on Luna pulled down the suite mean. Adding `implement-change` gained five passes and lost four, including two losses on [workshop credits](cases/decisions/implement-change/workshop-credits.json).
 
 ### Model and effort
 
@@ -102,7 +102,7 @@ On Terra, adding skills to Rules lowered the estimate by 15.1% and added two pas
 
 ### Limits and provenance
 
-The [test contract](benchmark.py) asks a single agent to use an available skill and return structured decisions. It measures adherence to the tested criteria. One observation per condition cannot establish repeatability, implementation quality, spontaneous skill use or savings on review and rework. The report prices 919 of 936 graded attempts and excludes one additional archived attempt with unknown usage. Actual charges and total cost remain unknown. The [matrix](decision-matrix-2026-12-13.md#candidates-for-review) makes no cost recommendation.
+The [test contract](../evals_runner/benchmark.py) asks a single agent to use an available skill and return structured decisions. It measures adherence to the tested criteria. One observation per condition cannot establish repeatability, implementation quality, spontaneous skill use or savings on review and rework. The report prices 919 of 936 graded attempts and excludes one additional archived attempt with unknown usage. Actual charges and total cost remain unknown. The [matrix](decision-matrix-2026-12-13.md#candidates-for-review) makes no cost recommendation.
 
 Started `2026-12-13T15:07:33+00:00` · OpenAI · codex-cli 0.177.4 · legacy mode · input `bf774c82d9a074c63866ed3b525249d96d791c13` · final runner `85fc73c0159b41f69ab65ae717fe86e0fe614134`
 

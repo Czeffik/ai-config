@@ -2,11 +2,12 @@
 
 import json
 import math
-from pathlib import Path
 import re
 
+from artifacts import CASES_DIR
 
-DIAGNOSTICS = Path(__file__).resolve().parent / "diagnostics"
+
+DIAGNOSTICS = CASES_DIR / "diagnostics"
 
 
 def _unique_fields(pairs):

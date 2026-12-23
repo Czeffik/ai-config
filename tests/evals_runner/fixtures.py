@@ -5,12 +5,13 @@ from pathlib import Path
 import shutil
 import subprocess
 
-from artifacts import REPO, SUITE, file_digest, fixture_sha256
-from fact_checks import response_instructions
+from artifacts import REPO, copy_fixture, file_digest, fixture_sha256
+from fact_checks import DIAGNOSTICS, response_instructions
 from runtime_inputs import copy_shared_inputs, copy_skill_inputs
 
 
-CASES = json.loads((SUITE / "diagnostics/cases.json").read_text())
+CASES = json.loads((DIAGNOSTICS / "cases.json").read_text())
+SOURCE_FILES = {"sources": ("fi.txt", "sv.txt"), "topic-sources": ("exports.txt", "visits.txt")}
 
 
 def routing_config(config, provider, recommendation):
@@ -63,7 +64,8 @@ def prepare_project(args, work):
     work.mkdir()
     subprocess.run(["git", "init", "--quiet", str(work)], check=True)
     case = CASES[args.case]
-    shutil.copytree(SUITE / "diagnostics" / case.get("sourceDirectory", "sources"), work / "sources")
+    source_directory = case.get("sourceDirectory", "sources")
+    copy_fixture(DIAGNOSTICS / source_directory, work / "sources", SOURCE_FILES[source_directory])
     prompt = case["prompt"]
     if args.child_effort:
         effort = "provider-default" if args.child_effort == "default" else args.child_effort

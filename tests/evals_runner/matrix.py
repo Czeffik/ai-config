@@ -10,13 +10,15 @@ import subprocess
 import sys
 import tempfile
 
-from fixtures import CASES, SUITE, routing_config
+from artifacts import REPO, RUNNER, SUITE
+from fact_checks import DIAGNOSTICS
+from fixtures import CASES, routing_config
 from report import markdown_report
 from snapshots import archive, file_digest, input_fingerprints, normalized_answer, snapshot_order, trial_details
 
 
-DEFAULT_CONFIG = SUITE.parents[1] / "config" / "models.json"
-PRESETS = json.loads((SUITE / "diagnostics/presets.json").read_text())
+DEFAULT_CONFIG = REPO / "config" / "models.json"
+PRESETS = json.loads((DIAGNOSTICS / "presets.json").read_text())
 
 
 def conditions_for(case, index):
@@ -26,7 +28,7 @@ def conditions_for(case, index):
 
 
 def trial_command(args, directory, case, model, effort, condition):
-    command = [sys.executable, str(SUITE / "run.py"), "--live", case,
+    command = [sys.executable, str(RUNNER / "run.py"), "--live", case,
                "--provider", args.provider, "--model", model, "--effort", effort,
                "--models-config", str(args.models_config), "--run-dir", str(directory)]
     if condition:

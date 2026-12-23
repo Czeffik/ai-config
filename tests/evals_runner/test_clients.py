@@ -8,12 +8,12 @@ import sys
 import tempfile
 import unittest
 
+from artifacts import REPO, RUNNER
 from fact_checks import answer_key
 from grading import grade_run, grading_output
 from run import fixture_sha256
 
 
-SUITE = Path(__file__).resolve().parent
 FAKE_CLI = '''#!/usr/bin/env python3
 import json
 from pathlib import Path
@@ -43,18 +43,18 @@ class ClientProtocols(unittest.TestCase):
             executable.chmod(0o700)
         self.run_dir = self.temp / "run"
         self.args = ["--effort", "high", "--run-dir", str(self.run_dir)]
-        self.config = json.loads((SUITE.parents[1] / "config/models.json").read_text())
+        self.config = json.loads((REPO / "config/models.json").read_text())
 
     def invoke(self, client_args, events):
         (self.temp / "events.json").write_text(json.dumps(events))
         env = dict(os.environ, PATH=str(self.temp) + os.pathsep + os.environ["PATH"])
-        return subprocess.run([sys.executable, str(SUITE / "run.py"), "--live", *client_args, *self.args],
+        return subprocess.run([sys.executable, str(RUNNER / "run.py"), "--live", *client_args, *self.args],
                               capture_output=True, text=True, env=env)
 
     def invoke_matrix(self, *args):
         (self.temp / "events.json").write_text("[]")
         env = dict(os.environ, PATH=str(self.temp) + os.pathsep + os.environ["PATH"], TMPDIR=str(self.temp))
-        command = [sys.executable, str(SUITE / "matrix.py"), "--results-dir", str(self.temp / "results"), *args]
+        command = [sys.executable, str(RUNNER / "matrix.py"), "--results-dir", str(self.temp / "results"), *args]
         return subprocess.run(command, capture_output=True, text=True, env=env)
 
     def test_saved_evidence_grades_offline_without_an_assessment_or_client(self):

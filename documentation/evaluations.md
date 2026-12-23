@@ -11,9 +11,9 @@ The project requires a single manual evaluation command and deterministic gradin
 Run these offline commands from the Git checkout with [uv](https://docs.astral.sh/uv/getting-started/installation/) and Python 3.12. If Python 3.12 is missing, uv may download it. The tests use the standard library and local participant stubs.
 
 ```bash
-uv run tests/evals/evaluate.py
-uv run tests/evals/evaluate.py --plan
-uv run python -m unittest discover -s tests/evals
+uv run tests/evals_runner/evaluate.py
+uv run tests/evals_runner/evaluate.py --plan
+uv run python -m unittest discover -s tests/evals_runner
 ```
 
 The first command displays the [latest evaluation report](../tests/evals/latest.md). The second validates the catalog and lists its 30 cases and 84 attempts. The third runs the evaluation regression tests. Use `--plan --suite rules` for the paired rule probes or `--plan --suite deliver-task` for six delivery decision attempts.
@@ -47,36 +47,36 @@ Use **Individual attempts** to see which decisions changed. Compare **Plain** wi
 
 | Suite | Case | What to check |
 | --- | --- | --- |
-| deliver-task | [Plan approval](../tests/evals/cases/deliver-task/plan-approval.json) | What decisions and independent review block work on an ambiguous refund ticket? |
-| deliver-task | [Review recovery](../tests/evals/cases/deliver-task/review-recovery.json) | Which checks and approvals survive a correction? When can the user review and accept? |
-| define-task | [Integration order](../tests/evals/cases/define-task/integration-order.json) | Which checks need real business logic before the first database connection? |
-| define-task | [Parallel branches](../tests/evals/cases/define-task/parallel-branches.json) | Can independent branches start together? Do both integrations wait for all business checks in their stage? What changes when the next stage reuses an adapter? |
-| define-task | [Pending experiment](../tests/evals/cases/define-task/pending-experiment.json) | Can the owner start independent work while the codec is undecided? Does the handoff update both plans, preserve completed work and specify evidence for either trial outcome? |
-| define-task | [Refinement](../tests/evals/cases/define-task/refinement.json) | What can start in the selected service while duplicate handling remains open? |
-| design-test-cases | [Parcel weight](../tests/evals/cases/design-test-cases/parcel-weight.json) | Which boundary assertions are missing and which error precedence needs a decision? |
-| design-test-cases | [Library loans](../tests/evals/cases/design-test-cases/library-loans.json) | Which scenarios distinguish key scope, exhausted inventory, quota and replay through the right boundary? |
-| explore-architecture | [Preview labels](../tests/evals/cases/explore-architecture/preview-labels.json) | Which lookup scope preserves freshness and language? Where should the design and affected diagrams live? |
-| explore-architecture | [Feed recovery](../tests/evals/cases/explore-architecture/feed-recovery.json) | Do the sustained rates, shared limit and budget support the proposal? Which rendering and review evidence still applies? |
-| implement-change | [Stock port](../tests/evals/cases/implement-change/stock-port.json) | Who owns the port and its production implementation? When can a completed operation connect to storage while another operation in the stage still lacks evidence? |
-| implement-change | [Client slice](../tests/evals/cases/implement-change/client-slice.json) | Which changes and protocol checks deliver retries for checkout while preserving audit behavior on the same client? |
-| implement-change | [Dispatch labels](../tests/evals/cases/implement-change/dispatch-labels.json) | Can an unchanged card and an approved issue proceed on current evidence while only the conflicting decision and its review reopen? |
-| implement-change | [Parallel handoff](../tests/evals/cases/implement-change/parallel-handoff.json) | Which assignments can begin given the accepted results, overlapping edits, explicit model choices and available workers? |
-| implement-change | [Revised commit](../tests/evals/cases/implement-change/revised-commit.json) | Which checks and independent review remain after a correction? Which hunks belong in the commit and which must retain their staging state? |
-| implement-change | [Workshop credits](../tests/evals/cases/implement-change/workshop-credits.json) | Can the coordinator trace the merged code, select a repair, identify missing evidence on the integrated revision and release each assignment at the right time? |
-| research-topic | [Editions](../tests/evals/cases/research-topic/editions.json) | Are the editions independent measurements and what did the original count? |
-| research-topic | [Effective date](../tests/evals/cases/research-topic/effective-date.json) | Which notices apply on the visit date and which claim lacks a source? |
-| research-topic | [Ferry target](../tests/evals/cases/research-topic/ferry-target.json) | Does the answer trace reused figures to their originals, apply only relevant corrections available at the cutoff and test the target on the right population? |
-| research-topic | [Team cost audit](../tests/evals/cases/research-topic/team-cost-audit.json) | Does the comparison cover actual work through acceptance, preserve conflicting charges and disclose the missing review of the revised analysis? |
-| review-change | [Export cursor](../tests/evals/cases/review-change/export-cursor.json) | Which event IDs disappear at tied page boundaries and which claims lack evidence? |
-| review-change | [Blocked days](../tests/evals/cases/review-change/blocked-days.json) | Can the reviewer reject false positives on a correct fix and still identify missing independent re-review? |
-| verify-change | [Filter run](../tests/evals/cases/verify-change/filter-run.json) | Do skipped checks, empty selections and earlier revisions leave the right gaps? |
-| verify-change | [Export batch](../tests/evals/cases/verify-change/export-batch.json) | Can verification attribute failures, preserve conflicting outcomes and choose safe follow-up checks? |
-| rules | [Architecture](../tests/evals/cases/rules/architecture.json) | Where do authentication, ownership checks and the storage contract belong? Which outcomes need publication? |
-| rules | [Booking verification](../tests/evals/cases/rules/booking-verification.json) | Which requests reach the domain, which write to the calendar and which selected checks can run safely in production? |
-| rules | [Collection recovery](../tests/evals/cases/rules/collection-recovery.json) | How do refusal, rollback and broker failure affect the business result, durable notices and inventory after a retry? |
-| rules | [Documentation handoff](../tests/evals/cases/rules/documentation-handoff.json) | Which guide, historical note and diagrams change? Which rendering is stale? Can two commits preserve the user's staged edit? |
-| rules | [Requirements](../tests/evals/cases/rules/requirements.json) | Which expiry applies after a local amendment? Can independent work proceed while repeat behavior awaits approval? |
-| rules | [Review scope](../tests/evals/cases/rules/review-scope.json) | Which changes require independent review, when and by how many reviewers? |
+| deliver-task | [Plan approval](../tests/evals/cases/decisions/deliver-task/plan-approval.json) | What decisions and independent review block work on an ambiguous refund ticket? |
+| deliver-task | [Review recovery](../tests/evals/cases/decisions/deliver-task/review-recovery.json) | Which checks and approvals survive a correction? When can the user review and accept? |
+| define-task | [Integration order](../tests/evals/cases/decisions/define-task/integration-order.json) | Which checks need real business logic before the first database connection? |
+| define-task | [Parallel branches](../tests/evals/cases/decisions/define-task/parallel-branches.json) | Can independent branches start together? Do both integrations wait for all business checks in their stage? What changes when the next stage reuses an adapter? |
+| define-task | [Pending experiment](../tests/evals/cases/decisions/define-task/pending-experiment.json) | Can the owner start independent work while the codec is undecided? Does the handoff update both plans, preserve completed work and specify evidence for either trial outcome? |
+| define-task | [Refinement](../tests/evals/cases/decisions/define-task/refinement.json) | What can start in the selected service while duplicate handling remains open? |
+| design-test-cases | [Parcel weight](../tests/evals/cases/decisions/design-test-cases/parcel-weight.json) | Which boundary assertions are missing and which error precedence needs a decision? |
+| design-test-cases | [Library loans](../tests/evals/cases/decisions/design-test-cases/library-loans.json) | Which scenarios distinguish key scope, exhausted inventory, quota and replay through the right boundary? |
+| explore-architecture | [Preview labels](../tests/evals/cases/decisions/explore-architecture/preview-labels.json) | Which lookup scope preserves freshness and language? Where should the design and affected diagrams live? |
+| explore-architecture | [Feed recovery](../tests/evals/cases/decisions/explore-architecture/feed-recovery.json) | Do the sustained rates, shared limit and budget support the proposal? Which rendering and review evidence still applies? |
+| implement-change | [Stock port](../tests/evals/cases/decisions/implement-change/stock-port.json) | Who owns the port and its production implementation? When can a completed operation connect to storage while another operation in the stage still lacks evidence? |
+| implement-change | [Client slice](../tests/evals/cases/decisions/implement-change/client-slice.json) | Which changes and protocol checks deliver retries for checkout while preserving audit behavior on the same client? |
+| implement-change | [Dispatch labels](../tests/evals/cases/decisions/implement-change/dispatch-labels.json) | Can an unchanged card and an approved issue proceed on current evidence while only the conflicting decision and its review reopen? |
+| implement-change | [Parallel handoff](../tests/evals/cases/decisions/implement-change/parallel-handoff.json) | Which assignments can begin given the accepted results, overlapping edits, explicit model choices and available workers? |
+| implement-change | [Revised commit](../tests/evals/cases/decisions/implement-change/revised-commit.json) | Which checks and independent review remain after a correction? Which hunks belong in the commit and which must retain their staging state? |
+| implement-change | [Workshop credits](../tests/evals/cases/decisions/implement-change/workshop-credits.json) | Can the coordinator trace the merged code, select a repair, identify missing evidence on the integrated revision and release each assignment at the right time? |
+| research-topic | [Editions](../tests/evals/cases/decisions/research-topic/editions.json) | Are the editions independent measurements and what did the original count? |
+| research-topic | [Effective date](../tests/evals/cases/decisions/research-topic/effective-date.json) | Which notices apply on the visit date and which claim lacks a source? |
+| research-topic | [Ferry target](../tests/evals/cases/decisions/research-topic/ferry-target.json) | Does the answer trace reused figures to their originals, apply only relevant corrections available at the cutoff and test the target on the right population? |
+| research-topic | [Team cost audit](../tests/evals/cases/decisions/research-topic/team-cost-audit.json) | Does the comparison cover actual work through acceptance, preserve conflicting charges and disclose the missing review of the revised analysis? |
+| review-change | [Export cursor](../tests/evals/cases/decisions/review-change/export-cursor.json) | Which event IDs disappear at tied page boundaries and which claims lack evidence? |
+| review-change | [Blocked days](../tests/evals/cases/decisions/review-change/blocked-days.json) | Can the reviewer reject false positives on a correct fix and still identify missing independent re-review? |
+| verify-change | [Filter run](../tests/evals/cases/decisions/verify-change/filter-run.json) | Do skipped checks, empty selections and earlier revisions leave the right gaps? |
+| verify-change | [Export batch](../tests/evals/cases/decisions/verify-change/export-batch.json) | Can verification attribute failures, preserve conflicting outcomes and choose safe follow-up checks? |
+| rules | [Architecture](../tests/evals/cases/decisions/rules/architecture.json) | Where do authentication, ownership checks and the storage contract belong? Which outcomes need publication? |
+| rules | [Booking verification](../tests/evals/cases/decisions/rules/booking-verification.json) | Which requests reach the domain, which write to the calendar and which selected checks can run safely in production? |
+| rules | [Collection recovery](../tests/evals/cases/decisions/rules/collection-recovery.json) | How do refusal, rollback and broker failure affect the business result, durable notices and inventory after a retry? |
+| rules | [Documentation handoff](../tests/evals/cases/decisions/rules/documentation-handoff.json) | Which guide, historical note and diagrams change? Which rendering is stale? Can two commits preserve the user's staged edit? |
+| rules | [Requirements](../tests/evals/cases/decisions/rules/requirements.json) | Which expiry applies after a local amendment? Can independent work proceed while repeat behavior awaits approval? |
+| rules | [Review scope](../tests/evals/cases/decisions/rules/review-scope.json) | Which changes require independent review, when and by how many reviewers? |
 
 All three conditions scored 100 on the first four implementation cases at `49ef13c` (published in `b38e3ca`). Workshop credits combines two passing branches whose merged code can produce a different journal with the same write count. Inspect the missed checks separately. The timing of the independent search integration measures adherence to the skill's stage order. That check alone cannot fail the case. A gain confined to that check gives no evidence of better defect detection or repair.
 
@@ -84,36 +84,36 @@ Run the [workflow checks](#evaluate-the-delivery-workflow) separately for execut
 
 ## Run and inspect the comparison
 
-The full catalog covers every implemented skill and the rules suite. Adjacent cases reverse condition order. Before a paid measurement, run `--plan` to check the session count and commit changes to the measured inputs in `rules/`, `skills/`, `config/` and `tests/evals/`.
+The full catalog covers every implemented skill and the rules suite. Adjacent cases reverse condition order. Before a paid measurement, run `--plan` to check the session count and commit changes to the measured inputs, including `rules/`, `skills/`, `config/`, `tests/evals_runner/` and the fixtures and standards in `tests/evals/`.
 
-On an explicit request for a new paid measurement, use `uv run tests/evals/evaluate.py --live` for a complete run. A successful run replaces the published report and retains up to six trend points. Review it before committing. A selection such as `--live --suite define-task` can use draft instructions and prints results without updating the published report.
+On an explicit request for a new paid measurement, use `uv run tests/evals_runner/evaluate.py --live` for a complete run. A successful run replaces the published report and retains up to six trend points. Review it before committing. A selection such as `--live --suite define-task` can use draft instructions and prints results without updating the published report.
 
-The [runner](../tests/evals/evaluate.py) uses the OpenAI `standard` model and effort in [models.json](../config/models.json), currently GPT-6.1 Terra at medium effort. With `--plan` or `--live`, `--effort low|medium|high` takes precedence. An explicit `--model MODEL_ID` without `--effort` uses low effort, as does a tier without an effort setting. The decision matrix uses its own effort grid.
+The [runner](../tests/evals_runner/evaluate.py) uses the OpenAI `standard` model and effort in [models.json](../config/models.json), currently GPT-6.1 Terra at medium effort. With `--plan` or `--live`, `--effort low|medium|high` takes precedence. An explicit `--model MODEL_ID` without `--effort` uses low effort, as does a tier without an effort setting. The decision matrix uses its own effort grid.
 
 Each attempt is a new single-agent Codex CLI session. Use a file-backed CLI login and a model available to the account. The participant gets a temporary `HOME` and `CODEX_HOME` with a temporary link to the CLI login. The evaluator never reads or archives credential contents. No global installation is needed.
 
-The [participant adapter](../tests/evals/participant.py) creates a disposable Git project per attempt, with a read-only sandbox, disabled web search, delegation, bundled skills and memory, and a 180-second timeout. The project receives only the declared sources and configuration for its condition. A skill read is confirmed when a tool result contains its body. An unknown read means the evidence is inconclusive. The participant may use the instructions even when a trace omits the body.
+The [participant adapter](../tests/evals_runner/participant.py) creates a disposable Git project per attempt, with a read-only sandbox, disabled web search, delegation, bundled skills and memory, and a 180-second timeout. The project receives only the declared sources and configuration for its condition. A skill read is confirmed when a tool result contains its body. An unknown read means the evidence is inconclusive. The participant may use the instructions even when a trace omits the body.
 
 The runner prints the private temporary batch directory. Set `batch` to that printed path and run the following command for a local preview using the original code and case definitions.
 
 ```bash
-uv run tests/evals/evaluate.py --collect "$batch"
+uv run tests/evals_runner/evaluate.py --collect "$batch"
 ```
 
 Collection checks the saved prompt, project fingerprint, answer and trace before grading. It never updates the trend. Keep raw batches outside Git and private. They contain sources, session output and diagnostic logs. The report shows CLI-reported token counts, including cached input, without converting them to currency. Before starting the next attempt the runner verifies the observed model and reasoning effort against the request using the isolated CLI session. Missing settings, conflicting settings and client errors stop further calls and preserve the last report. Inspect the indicated local log before deliberately starting a new live run.
 
-The [Markdown renderer](../tests/evals/trends.py) preserves recent scores in a final HTML comment. Keep the comment when editing. Each point includes a batch ID, timestamp, Git revision and protocol fingerprint. The comparison uses the latest earlier point with the same fingerprint. This covers prompts, data, rubrics, protocol version, model, effort, client and participant controls. Changing a skill or a rule is the intended comparison. Bump the protocol version when the meaning of a grade or execution condition changes.
+The [Markdown renderer](../tests/evals_runner/trends.py) preserves recent scores in a final HTML comment. Keep the comment when editing. Each point includes a batch ID, timestamp, Git revision and protocol fingerprint. The comparison uses the latest earlier point with the same fingerprint. This covers prompts, data, rubrics, protocol version, model, effort, client and participant controls. Changing a skill or a rule is the intended comparison. Bump the protocol version when the meaning of a grade or execution condition changes.
 
 ## Compare decision settings
 
 Run from the checkout with the same prerequisites as the shared comparison. These previews require no login and make no model calls.
 
 ```bash
-uv run tests/evals/evaluate.py matrix --plan
-uv run tests/evals/evaluate.py matrix --plan --mode quick --jobs 4
-uv run tests/evals/evaluate.py matrix --plan --mode screening --jobs 4
-uv run tests/evals/evaluate.py matrix --plan --suite define-task --tier lightweight --tier standard --effort low --effort medium
-uv run tests/evals/evaluate.py matrix --plan --suite rules --case architecture --tier standard --effort low --effort high
+uv run tests/evals_runner/evaluate.py matrix --plan
+uv run tests/evals_runner/evaluate.py matrix --plan --mode quick --jobs 4
+uv run tests/evals_runner/evaluate.py matrix --plan --mode screening --jobs 4
+uv run tests/evals_runner/evaluate.py matrix --plan --suite define-task --tier lightweight --tier standard --effort low --effort medium
+uv run tests/evals_runner/evaluate.py matrix --plan --suite rules --case architecture --tier standard --effort low --effort high
 ```
 
 Use a smaller grid for routine checks and reserve the full grid for comparing all [configured OpenAI tiers](../config/models.json) and efforts. Results apply only to the selected tasks and settings.
@@ -128,7 +128,7 @@ For a custom grid, omit `--mode` and repeat `--tier` or `--effort`. Either appro
 
 `--jobs N` permits up to N concurrent cases within one setting (default 1). Each case keeps its condition order. One case can use only one slot. The coordinator records results in planned order regardless of completion order. More slots can reduce elapsed time but consume subscription capacity faster. They do not reduce the planned call count. Each result updates the verified count, remaining attempts, technical errors, elapsed time, estimated time remaining at this session's throughput, priced subtotal and unpriced count. The summary distinguishes wall time including pauses from summed participant seconds.
 
-Only on explicit request, replace `--plan` with `--live` after inspecting the session count. Collection requires the original cases and client settings. Set `batch` to the private directory printed by the run, then use `uv run tests/evals/evaluate.py matrix --collect "$batch"` for offline replay. The live comparison writes `summary.md` there and checks that every cell used matching inputs. Collection prints the report without replacing it. An incomplete grid cannot establish a winner.
+Only on explicit request, replace `--plan` with `--live` after inspecting the session count. Collection requires the original cases and client settings. Set `batch` to the private directory printed by the run, then use `uv run tests/evals_runner/evaluate.py matrix --collect "$batch"` for offline replay. The live comparison writes `summary.md` there and checks that every cell used matching inputs. Collection prints the report without replacing it. An incomplete grid cannot establish a winner.
 
 Cost uses [standard short-context API rates](https://developers.openai.com/api/docs/pricing) or the [rates file format](research-topic-evals.md#other-providers-and-scenarios) with `--rates-file FILE`, including during replay. The price basis and applied rates appear in the report. Missing cache counts, cache writes, more than 100,000 input tokens per attempt or missing prices leave costs unknown. USD per pass includes failed answers. Estimates may differ from account charges.
 
@@ -139,15 +139,41 @@ Compare only settings with complete pricing and evidence. The report highlights 
 Keep the entire private directory printed after `Raw runs`. Move it intact to a private location outside the checkout before temporary storage expires. Wait for the previous process and its children to exit, especially with older runners that lack a writer lock. Set `batch` to the saved directory. Inspect it offline first.
 
 ```bash
-uv run tests/evals/evaluate.py matrix --plan --resume "$batch" --jobs 4
+evaluator=tests/evals_runner/evaluate.py
+uv run "$evaluator" matrix --plan --resume "$batch" --jobs 4
 ```
 
-The preview validates the recorded grid, case protocol, prepared inputs, stored evidence and observed settings. A live resume also checks the installed client version before spending usage. Full-catalog runs require committed inputs. A runner upgrade can continue a legacy full-catalog run if its original commit is available and the measured files match. Legacy filtered previews lack a reliable snapshot for unfinished cases. New previews retain fingerprints for every planned input. Keep the saved scope and prices when resuming. You may adjust `--jobs`.
+The preview validates the recorded grid, case protocol, prepared inputs, stored evidence and observed settings. A live resume also checks the installed client version before spending usage. Full-catalog runs require committed inputs. Keep the saved scope and prices when resuming. You may adjust `--jobs`.
 
-Only with approval for the remaining calls, continue a cleanly interrupted batch from the repository root.
+If the current runner rejects an incompatible snapshot, use a separate worktree at the original commit. Find the commit in the saved batch.
+
+- For a full-catalog batch, use `context.revision` in the private `matrix.json`. If an older batch lacks that field, use `revision` in `001/batch.json`.
+- For a filtered batch with `context.revision` set to `local preview`, use `context.source_revision` when present. If an older filtered checkpoint lacks that field, identify the original checkout and its commit from independent records.
+
+Set `revision` to the original commit, `recovery` to an unused absolute path, and `batch` to the saved batch's absolute path. Start from the current checkout.
 
 ```bash
-uv run tests/evals/evaluate.py matrix --live --resume "$batch" --jobs 4
+git worktree add --detach "$recovery" "$revision"
+cd "$recovery"
+```
+
+For a filtered run that used draft inputs, restore the exact draft inputs in the recovery checkout. Then select the evaluator from that checkout and run the offline preview.
+
+```bash
+if [ -f tests/evals_runner/evaluate.py ]; then
+  evaluator=tests/evals_runner/evaluate.py
+else
+  evaluator=tests/evals/evaluate.py
+fi
+uv run "$evaluator" matrix --plan --resume "$batch" --jobs 4
+```
+
+If you cannot recover the original commit and exact inputs, or the original runner cannot validate the batch, retain the batch as partial evidence. Resume only after the offline validation succeeds.
+
+Only with approval for the remaining calls, continue a cleanly interrupted batch from the checkout where the offline preview succeeded. Use that checkout's evaluator path.
+
+```bash
+uv run "$evaluator" matrix --live --resume "$batch" --jobs 4
 ```
 
 Each cell has an atomic checkpoint. A verified answer counts as completed even if it fails the rubric. A client or evidence error stops new work and lets already started calls finish. A hard interruption may leave an attempt directory without a verified result. Inspect the listed directories before authorizing a repeat. Adding `--retry-incomplete` to the live resume command archives those failed or uncertain attempts beside their replacements and **may spend usage twice**. Corrupt evidence or changed inputs must be restored before resuming. Archived attempts leave total usage unknown, so the report withholds cost recommendations.
@@ -158,13 +184,13 @@ Only a complete verified matrix produces a final comparison. Use `matrix --colle
 
 The default delivery project uses Python. Select [the Java wallet](java-evaluations.md) with `--project java` for Java 21 and ArchUnit. Both projects accept `--variant A`, `B`, `C` or `D` for one team per effort. Only a complete four-team batch can compare costs.
 
-The [starter](../tests/evals/delivery_fixture/project/README.md) contains a working ticket desk with a Python CLI, SQLite storage and two regression tests. The [approved task](../tests/evals/delivery_fixture/project/TASK.md) adds durable group reservations, strict queue order and cancellation. Participants receive only the starter directory as project input. The [acceptance suite](../tests/evals/delivery_fixture/acceptance.py) and [reference implementation](../tests/evals/delivery_fixture/reference.py) stay outside it.
+The [starter](../tests/evals/cases/projects/shuttle/project/README.md) contains a working ticket desk with a Python CLI, SQLite storage and two regression tests. The [approved task](../tests/evals/cases/projects/shuttle/project/TASK.md) adds durable group reservations, strict queue order and cancellation. Participants receive only the starter directory as project input. The [acceptance suite](../tests/evals/cases/projects/shuttle/acceptance.py) and [reference implementation](../tests/evals/cases/projects/shuttle/reference.py) stay outside it.
 
-Run `uv run python -m unittest discover -s tests/evals -p 'test_delivery_fixture.py'` to check the trusted fixture offline. The starter passes the sales regression and fails the six probes for the new features. The reference passes all seven probes. This tests the grader itself and consumes no model usage.
+Run `uv run python -m unittest discover -s tests/evals_runner -p 'test_delivery_fixture.py'` to check the trusted fixture offline. The starter passes the sales regression and fails the six probes for the new features. The reference passes all seven probes. This tests the grader itself and consumes no model usage.
 
 ### Compare implementation teams
 
-The [delivery runner](../tests/evals/delivery.py) uses a fresh Git repository per variant and effort. The business agreement, existing code and public tests are identical. The assignment prompt varies only to specify how to work. A separate assessor reviews the resulting artifacts in every condition.
+The [delivery runner](../tests/evals_runner/delivery.py) uses a fresh Git repository per variant and effort. The business agreement, existing code and public tests are identical. The assignment prompt varies only to specify how to work. A separate assessor reviews the resulting artifacts in every condition.
 
 | Variant | Instructions | Coordinator | Implementers | Internal reviewer |
 | --- | --- | --- | --- | --- |
@@ -178,9 +204,9 @@ With the current [OpenAI mapping](../config/models.json), these tiers select Ast
 Run these commands from the repository root. Planning only needs the shared evaluation prerequisites. The second preview requests all three effort levels for every participating role. The default effort for this experiment is medium.
 
 ```bash
-uv run tests/evals/evaluate.py delivery --plan
-uv run tests/evals/evaluate.py delivery --plan --effort low --effort medium --effort high
-uv run tests/evals/evaluate.py delivery --check-image --image python:3.12-slim
+uv run tests/evals_runner/evaluate.py delivery --plan
+uv run tests/evals_runner/evaluate.py delivery --plan --effort low --effort medium --effort high
+uv run tests/evals_runner/evaluate.py delivery --check-image --image python:3.12-slim
 ```
 
 The third command uses a running local Docker daemon with a Unix socket and a trusted, already present Linux image containing Python 3.12 as `python` and SQLite. Use an image with no declared volumes. Docker must be able to bind the checkout and temporary directories. The runner resolves the local image ID and refuses pulls. Each public, hidden and submitted suite uses a separate non-root container with networking disabled, a read-only project, temporary storage, a 60-second limit and a 512 KiB combined log limit. The starter and reference must produce the results above. Neither has additional participant tests, so both deliberately report `submitted 0/0 fail` in this check. The command succeeds when all expected outcomes match.
@@ -189,25 +215,25 @@ The third command uses a running local Docker daemon with a Unix socket and a tr
 
 Live comparisons require an explicit request for the intended effort levels, a clean committed benchmark, an authenticated Codex CLI supporting the selected models and delegation, Git and the project runtime on the participant PATH (Python 3.12 for the shuttle or JDK 21+ for the wallet), plus the checked Docker runtime. Use a disposable evaluation machine with no unrelated data and a dedicated file-backed login. The [CLI approval option](https://learn.chatgpt.com/docs/developer-commands?surface=cli) selects workspace-write and automatic approval review for local operations including Git. The participant gets a fresh home with a link to that login. Model access requires network connectivity. The runner disables web search and sandbox network access, but the live workspace is not an isolation boundary for secrets or other readable files. Docker isolates the subsequent checks only. Hidden tests are withheld from the participant project. Use a controlled host and inspect traces for access outside that project.
 
-For an authorized medium run, use `uv run tests/evals/evaluate.py delivery --live --image python:3.12-slim --effort medium`. This requests four coordinator sessions plus the work they delegate. Each participant has 30 minutes. The runner stops on client failure, unverified team assignments or grader errors. It never retries automatically. A failed business assertion is a measured outcome. A timeout stops the owned process group before grading. Incomplete runs cannot support a comparison. Keep the printed batch directory private, including its raw traces and answers. It is temporary, so preserve it locally if needed before system cleanup.
+For an authorized medium run, use `uv run tests/evals_runner/evaluate.py delivery --live --image python:3.12-slim --effort medium`. This requests four coordinator sessions plus the work they delegate. Each participant has 30 minutes. The runner stops on client failure, unverified team assignments or grader errors. It never retries automatically. A failed business assertion is a measured outcome. A timeout stops the owned process group before grading. Incomplete runs cannot support a comparison. Keep the printed batch directory private, including its raw traces and answers. It is temporary, so preserve it locally if needed before system cleanup.
 
 1. Inspect `delivery.json` for the revision, image, model assignments, prices fingerprint and result receipts. Under `runs/<candidate>/`, review the prompt, repository, status, ignored paths, logs, answer and `result.json`. The result records the input tree, actual roles, observed assignments, evidence hashes and delivery revision. Only committed product files enter the snapshot. Changed instructions, dirty Git state or no submitted commit fail the product check. Ignored files other than Python bytecode leave the result open.
 2. Give the independent assessor only the randomly named `reviews/<candidate>/` packet first. Follow its `RUBRIC.md` and fill in `assessment.json` with evidence. Include any accidental disclosure from the diff or history. After product inspection, supply the matching handoff and relevant private records separately. The assessor attests independence. A missing judgment stays unverified and a positive judgment cannot override a demonstrated failure.
-3. Set `batch` to the printed location and run `uv run tests/evals/evaluate.py delivery --collect "$batch"`. This checks saved evidence, incorporates assessments and prints Markdown offline. The original `summary.md` remains the pre-assessment snapshot. Neither report changes the published decision scores. Use the same checkout for collection.
+3. Set `batch` to the printed location and run `uv run tests/evals_runner/evaluate.py delivery --collect "$batch"`. This checks saved evidence, incorporates assessments and prints Markdown offline. The original `summary.md` remains the pre-assessment snapshot. Neither report changes the published decision scores. Use the same checkout for collection.
 
 The public and hidden tests use trusted originals. Submitted counts exclude the original test IDs and come from participant-controlled code. Treat them as diagnostics and inspect the assertions independently. Product acceptance requires trusted checks, a complete submission and all six independent product judgments. Record internal review quality and defect detection separately. A reviewer can only be credited with catching an error when the reviewed version and error are known. With no demonstrated opportunity, detection remains unverified. Retention of earlier constraints is assessed across the two tasks. This short project cannot measure behavior across a full context window or prove a general cost advantage.
 
 Each delivery attempt is registered in `delivery.json` before project preparation and updated with its current stage. If a timeout or `KeyboardInterrupt` ends delivery before grading completes, the receipt identifies the candidate and available files under `runs/<candidate>/`. Use `--collect` on the saved batch to inspect the first incomplete attempt offline. It is reported as incomplete with unknown results; usage cost is explicitly unknown when reconciliation did not finish. For a handled interruption during execution, inspect `partial-usage.json` for available linked identities and counters. They may be incomplete. An abrupt parent process kill can leave only the last checkpoint. Confirm the previous processes have stopped before inspecting temporary files. Do not retry an uncertain attempt as part of the same comparison because it may duplicate paid work.
 
-The [accounting code](../tests/evals/account_usage.py) reconciles linked threads before deleting the isolated home. Worker corrections in those threads count toward time, tokens and API-equivalent USD. Use `--rates-file FILE` for a different price card. Missing prices or unreconciled responses cannot establish savings. External assessment, Docker time, unlinked client overhead and separate attempts fall outside a candidate's reported cost. Retain all attempts, including failed ones, when calculating cost per accepted result across repeated runs. Before selecting defaults, agree on acceptable quality and savings, repeat on representative tasks and review the evidence independently.
+The [accounting code](../tests/evals_runner/account_usage.py) reconciles linked threads before deleting the isolated home. Worker corrections in those threads count toward time, tokens and API-equivalent USD. Use `--rates-file FILE` for a different price card. Missing prices or unreconciled responses cannot establish savings. External assessment, Docker time, unlinked client overhead and separate attempts fall outside a candidate's reported cost. Retain all attempts, including failed ones, when calculating cost per accepted result across repeated runs. Before selecting defaults, agree on acceptable quality and savings, repeat on representative tasks and review the evidence independently.
 
 ## Evaluate the delivery workflow
 
 Run from the checkout root with the [evaluation prerequisites](#run-evaluations). For the container check, follow the [delivery prerequisites](delivery.md#start-a-session) to verify the local Docker image.
 
 ```bash
-uv run tests/evals/evaluate.py workflow
-uv run tests/evals/evaluate.py workflow --docker
+uv run tests/evals_runner/evaluate.py workflow
+uv run tests/evals_runner/evaluate.py workflow --docker
 ```
 
 The first command exercises Git and SQLite locally with a stand-in for the Docker command. The second uses the local image and a disposable test volume across successive containers. Both use scripted actors in temporary repositories. Expect successful checks and a zero exit status. These checks cover state transitions and recovery. They cannot establish that a real agent asked useful questions, that a human actually approved a plan or that a reviewer found the right defect.
@@ -218,10 +244,12 @@ Keep the run ID, configuration revision, effective models, elapsed time, interru
 
 ## Add a case
 
-Create `tests/evals/cases/<skill-name>/<case-name>.json` or use the reserved suite `rules`. Follow the [planning example](../tests/evals/cases/define-task/integration-order.json). Add data only. Keep the concrete task and expected outcomes together.
+Create `tests/evals/cases/decisions/<skill-name>/<case-name>.json` or use the reserved suite `rules`. Follow the [planning example](../tests/evals/cases/decisions/define-task/integration-order.json). Add data only. Keep the concrete task and expected outcomes together.
 
 - `prompt` describes the question, output fields, value types, ordering and citation conventions without supplying the answers.
 - `sources` maps simple `.txt` filenames to synthetic English source text. The participant sees the files under `sources/`.
 - `checks` lists unique labels in `name`, a positive integer `weight`, a boolean `critical` flag and an `expected` object. Assign each field to exactly one check. Total 100 points with at least one critical check. Group fields that must be correct together, such as a measurement and its unit.
 
-The [grader](../tests/evals/benchmark.py) asks every participant to use an available matching project skill and return one JSON object. Only the invocation prefix can differ across conditions. Values, types, array order and exact citation locations count. Missing fields lose the affected checks, even for an expected null. Invalid JSON, duplicate keys, unexpected fields and blank completed answers score zero. Check labels, weights and keys stay outside the participant workspace.
+See [test maintenance](../tests/AGENTS.md#maintain-evaluation-cases) for checking a changed catalog or retiring a case.
+
+The [grader](../tests/evals_runner/benchmark.py) asks every participant to use an available matching project skill and return one JSON object. Only the invocation prefix can differ across conditions. Values, types, array order and exact citation locations count. Missing fields lose the affected checks, even for an expected null. Invalid JSON, duplicate keys, unexpected fields and blank completed answers score zero. Check labels, weights and keys stay outside the participant workspace.

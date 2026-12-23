@@ -10,8 +10,7 @@ import tempfile
 import unittest
 
 
-SUITE = Path(__file__).resolve().parent
-REPO = SUITE.parents[1]
+from artifacts import REPO, RUNNER
 
 
 class MatrixTest(unittest.TestCase):
@@ -33,7 +32,7 @@ class MatrixTest(unittest.TestCase):
                       "seconds": 1.5, "cost_usd": None, "price_basis": None}
             details = directory / "details.json"
             details.write_text(json.dumps([{"summary": sample}]))
-            cli = [sys.executable, str(SUITE / "matrix.py")]
+            cli = [sys.executable, str(RUNNER / "matrix.py")]
             # When the CLI reads the latest snapshot without live flags.
             offline = subprocess.run(cli + ["--results-dir", temp], capture_output=True, text=True)
             # Then missing costs are explicit and the recorded status is preserved.
@@ -98,7 +97,7 @@ print(json.dumps({"type": "result", "subtype": "error" if failed else "success",
             settings = root / "models.json"
             settings.write_text(json.dumps(config))
             results = root / "archive"
-            command = [sys.executable, str(SUITE / "matrix.py"), "--results-dir", str(results)]
+            command = [sys.executable, str(RUNNER / "matrix.py"), "--results-dir", str(results)]
             # When two models run both conditions at each effort.
             run = subprocess.run(command + ["--live", "--provider", "anthropic", "--models-config", str(settings),
                                             "--model", "model-a", "--model", "model-b",
@@ -109,7 +108,7 @@ print(json.dumps({"type": "result", "subtype": "error" if failed else "success",
             snapshot, = results.iterdir()
             details = json.loads((snapshot / "details.json").read_text())
             self.assertEqual(8, len(details))
-            markdown = subprocess.run([sys.executable, str(SUITE / "matrix.py"), "--report", str(snapshot / "details.json")],
+            markdown = subprocess.run([sys.executable, str(RUNNER / "matrix.py"), "--report", str(snapshot / "details.json")],
                                       capture_output=True, text=True, env=environment)
             self.assertEqual(0, markdown.returncode, markdown.stderr)
             self.assertEqual(markdown.stdout, (snapshot / "summary.md").read_text())
@@ -168,7 +167,7 @@ print(json.dumps({"type": "result", "subtype": "error" if failed else "success",
             settings.write_text(json.dumps(config))
             env = dict(os.environ, TMPDIR=temp, PYTHONDONTWRITEBYTECODE="1")
             # When its paired comparison is requested.
-            result = subprocess.run([sys.executable, str(SUITE / "matrix.py"), "--live", "--model", "worker", "--provider", "anthropic",
+            result = subprocess.run([sys.executable, str(RUNNER / "matrix.py"), "--live", "--model", "worker", "--provider", "anthropic",
                                      "--models-config", str(settings),
                                      "--results-dir", temp], capture_output=True, text=True, env=env)
             # Then the preflight exits before creating any run.

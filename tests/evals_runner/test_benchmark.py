@@ -2,9 +2,9 @@
 
 from copy import deepcopy
 import json
-from pathlib import Path
 import unittest
 
+from artifacts import CASES_DIR
 from benchmark import build_case, grade
 from fact_checks import parse_answer
 
@@ -72,7 +72,9 @@ class RubricTests(unittest.TestCase):
                 build_case("sample", "count", Scenario.contract() | {"sources": {key: "x"}})
 
     def test_every_shipped_case_accepts_its_key_and_detects_each_mutation(self):
-        for path in sorted(Path(__file__).with_name("cases").glob("*/*.json")):
+        paths = sorted((CASES_DIR / "decisions").glob("*/*.json"))
+        self.assertTrue(paths, "No shipped decision cases found")
+        for path in paths:
             # Given a complete answer assembled from every check.
             case = build_case(path.parent.name, path.stem, parse_answer(path.read_text()))
             correct = {k: v for c in case.checks for k, v in c["expected"].items()}

@@ -3,16 +3,15 @@
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 
-from artifacts import REPO, SUITE, file_digest
+from artifacts import PROJECTS_DIR, REPO, SHUTTLE_FILES, copy_fixture, file_digest, fixture_file
 from evaluate import digest
 from fact_checks import parse_answer
 from runtime_inputs import copy_shared_inputs, copy_skill_inputs
 
 
-FIXTURE = SUITE / "delivery_fixture"
+FIXTURE = PROJECTS_DIR / "shuttle"
 STARTER = FIXTURE / "project"
 SUPPORT = ("AGENTS.md", "rules", "config", "skills", ".agents")
 SKILL = "implement-change"
@@ -42,6 +41,10 @@ def tree_hash(base, *, exclude=()):
         if path.is_file():
             entries[name] = file_digest(path)
     return digest(entries)
+
+
+def fixture_hash(base, names):
+    return digest({name: file_digest(fixture_file(base, name)) for name in names})
 
 
 def install_instructions(project, variant, team, effort):
@@ -88,9 +91,8 @@ def prompt(team, effort):
     )
 
 
-def prepare(directory, variant, team, effort, starter_path=STARTER):
-    project = shutil.copytree(starter_path, directory / "project",
-                              ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.class"))
+def prepare(directory, variant, team, effort, starter_path=STARTER, *, starter_files=SHUTTLE_FILES):
+    project = copy_fixture(starter_path, directory / "project", starter_files)
     starter = tree_hash(project)
     install_instructions(project, variant, team, effort)
     git(project, "init", "-q")

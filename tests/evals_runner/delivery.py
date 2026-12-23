@@ -14,10 +14,10 @@ from uuid import uuid4
 
 import java_delivery
 from account_usage import STANDARD_PRICES
-from artifacts import file_digest
+from artifacts import SHUTTLE_FILES, copy_fixture, file_digest, fixture_file
 from decision_matrix import EFFORTS, TIERS, configured_models, price_card
 from delivery_checks import preflight, run_checks
-from delivery_project import FIXTURE, freeze, prepare, tree_hash, write_json
+from delivery_project import FIXTURE, fixture_hash, freeze, prepare, tree_hash, write_json
 from delivery_report import collect
 from delivery_review import prepare_review
 from delivery_team import interrupted_team, observe
@@ -116,7 +116,8 @@ def evaluate_candidate(root, batch, receipt, directory, packet, variant, effort,
     team = batch["teams"][variant]
     project = batch["project"]
     starter = java_delivery.STARTER if project == "java" else FIXTURE / "project"
-    inputs = prepare(directory, variant, team, effort, starter)
+    files = java_delivery.STARTER_FILES if project == "java" else SHUTTLE_FILES
+    inputs = prepare(directory, variant, team, effort, starter, starter_files=files)
     if inputs["starter"] != batch.setdefault("starter", inputs["starter"]):
         raise ValueError("The starter changed between attempts")
     fingerprint = file_digest(directory / "prompt.txt")
@@ -156,10 +157,10 @@ def measure(teams, efforts, prices, image, project):
     revision = measured_revision()
     if project == "java":
         pinned = java_delivery.preflight(image)
-        acceptance = tree_hash(java_delivery.FIXTURE / "probes")
+        acceptance = fixture_hash(java_delivery.FIXTURE / "probes", ("HiddenChecks.java",))
     else:
         pinned = preflight(image)
-        acceptance = file_digest(FIXTURE / "acceptance.py")
+        acceptance = file_digest(fixture_file(FIXTURE, "acceptance.py"))
     auth = login()
     client = subprocess.check_output(["codex", "--version"], text=True, timeout=15).strip()
     root = Path(tempfile.mkdtemp(prefix="delivery-")).resolve()
@@ -169,7 +170,8 @@ def measure(teams, efforts, prices, image, project):
              "revision": revision, "image": pinned, "client": client, "teams": teams, "efforts": efforts,
              "acceptance": acceptance, "prices": file_digest(root / "rates.json"), "runs": []}
     if project == "java":
-        batch["archunit"] = {"checks": tree_hash(java_delivery.STANDARDS), "jars": java_delivery.JARS}
+        batch["archunit"] = {"checks": fixture_hash(java_delivery.STANDARDS, java_delivery.STANDARD_FILES),
+                            "jars": java_delivery.JARS}
     checkpoint(root, batch)
     for effort in efforts:
         for variant in teams:
@@ -185,10 +187,9 @@ def check_image(image):
     with tempfile.TemporaryDirectory() as work:
         for label, expected in (("starter", 1), ("reference", 7)):
             path = Path(work).resolve() / label
-            project = shutil.copytree(FIXTURE / "project", path / "source",
-                                      ignore=shutil.ignore_patterns("__pycache__"))
+            project = copy_fixture(FIXTURE / "project", path / "source", SHUTTLE_FILES)
             if label == "reference":
-                shutil.copyfile(FIXTURE / "reference.py", project / "shuttle.py")
+                shutil.copyfile(fixture_file(FIXTURE, "reference.py"), project / "shuttle.py")
             checks = run_checks(project, pinned, path)
             print(label, *(f"{name} {c['passed']}/{c['total']} {c['status']}" for name, c in checks.items()))
             wanted = {"public": ("pass", 2, 2), "hidden": ("pass" if expected == 7 else "fail", expected, 7),

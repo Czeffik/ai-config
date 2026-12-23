@@ -8,13 +8,12 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
+from artifacts import CASES_DIR, REPO, RUNNER
 from test_trends import Evaluation
 from trends import render
 
 
-SUITE = Path(__file__).resolve().parent
-REPO = SUITE.parents[1]
-CASES = tuple(SUITE.glob("cases/*/*.json"))
+CASES = tuple((CASES_DIR / "decisions").glob("*/*.json"))
 ATTEMPTS = sum(2 if path.parent.name == "rules" else 3 for path in CASES)
 
 
@@ -37,12 +36,13 @@ class Fixture:
         # Only the test participant and Git are discoverable, even on a logged-in workstation.
         (self.bin / "git").symlink_to(shutil.which("git"))
         executable = self.bin / "codex"
-        executable.write_text(f"#!{sys.executable}\n" + (SUITE / "participant_stub.py").read_text())
+        executable.write_text(f"#!{sys.executable}\n" + (RUNNER / "participant_stub.py").read_text())
         executable.chmod(0o700)
-        for name in ("config", "skills", "rules", "tests/evals"):
+        for name in ("config", "skills", "rules", "tests/evals", "tests/evals_runner"):
             shutil.copytree(REPO / name, self.repo / name,
                             ignore=shutil.ignore_patterns("__pycache__", "results", "latest.md"))
-        shutil.copyfile(REPO / "AGENTS.md", self.repo / "AGENTS.md")
+        for name in ("AGENTS.md", ".gitignore"):
+            shutil.copyfile(REPO / name, self.repo / name)
         # Background Git maintenance can recreate .git/info after fixture cleanup starts.
         for args in (["init", "-q"], ["config", "maintenance.auto", "false"], ["add", "."],
                      ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
@@ -50,7 +50,7 @@ class Fixture:
             subprocess.run(["git", *args], cwd=self.repo, env=self.env, check=True, timeout=10)
 
     def invoke(self, *args):
-        return subprocess.run([sys.executable, "-B", "tests/evals/evaluate.py", *args],
+        return subprocess.run([sys.executable, "-B", "tests/evals_runner/evaluate.py", *args],
                               cwd=self.repo, env=self.env, text=True, capture_output=True, timeout=30)
 
     def calls(self):
@@ -128,7 +128,16 @@ class EvaluationCLI(unittest.TestCase):
         self.assertEqual(0, self.fixture.invoke("--collect", raw).returncode)
 
     def test_complete_comparison_isolates_each_condition_and_regrades_without_the_client(self):
-        # Given a participant that completes every attempt with an empty JSON object.
+        # Given a participant that finishes with an empty answer and existing output files.
+        archive = self.fixture.repo / "tests/evals/decision-matrix-2026-12-13.md"
+        with archive.open("a") as report:
+            report.write("\nGenerated archive update.\n")
+        outputs = self.fixture.repo / "tests/evals/results/private/answer.txt"
+        outputs.parent.mkdir(parents=True)
+        outputs.write_text("Private participant response\n")
+        check = subprocess.run(["git", "check-ignore", str(outputs)], cwd=self.fixture.repo,
+                               env=self.fixture.env, text=True, capture_output=True, timeout=10)
+        self.assertEqual(0, check.returncode, check.stderr)
         # When explicitly requesting a complete measurement.
         run = self.fixture.invoke("--live")
         self.assertEqual(0, run.returncode, run.stderr + run.stdout)
@@ -210,11 +219,46 @@ class EvaluationCLI(unittest.TestCase):
                 self.assertEqual(original, self.fixture.latest.read_text())
                 (self.fixture.bin / marker).unlink()
 
-    def test_uncommitted_rules_cannot_be_attributed_to_the_current_revision(self):
-        # Given changes outside the recorded Git revision.
-        (self.fixture.repo / "rules/architecture.md").write_text("Draft")
-        # When publishing a full comparison.
+    def test_uncommitted_measured_inputs_block_full_comparisons_before_client_setup(self):
+        for name in (
+            "config/models.json",
+            "rules/architecture.md",
+            "skills/define-task/SKILL.md",
+            "tests/evals_runner/report.py",
+            "tests/evals/cases/decisions/rules/architecture.json",
+            "tests/evals/cases/diagnostics/sources/fi.txt",
+            "tests/evals/cases/projects/shuttle/project/shuttle.py",
+            "tests/evals/cases/projects/shuttle/acceptance.py",
+            "tests/evals/cases/projects/java/probes/HiddenChecks.java",
+            "tests/evals/standards/java/grade.sh",
+        ):
+            with self.subTest(path=name):
+                # Given an input that differs from the recorded Git revision.
+                path = self.fixture.repo / name
+                original = path.read_bytes()
+                self.addCleanup(path.write_bytes, original)
+                path.write_bytes(original + b"\n")
+
+                # When requesting a full comparison.
+                result = self.fixture.invoke("--live")
+                path.write_bytes(original)
+
+                # Then the runner reports the changed input before querying the client.
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn(name, result.stderr)
+                self.assertFalse((self.fixture.bin / "version-check").exists())
+                self.assertEqual([], self.fixture.calls())
+
+    def test_untracked_runner_file_blocks_a_full_comparison(self):
+        # Given a new measured source file absent from the recorded revision.
+        name = "tests/evals_runner/new_check.py"
+        (self.fixture.repo / name).write_text("# A new check.\n")
+
+        # When requesting a full comparison.
         result = self.fixture.invoke("--live")
-        # Then the runner stops before even querying the client.
-        self.assertIn("rules/architecture.md", result.stderr)
+
+        # Then the runner reports the untracked path before querying the client.
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn(name, result.stderr)
         self.assertFalse((self.fixture.bin / "version-check").exists())
+        self.assertEqual([], self.fixture.calls())

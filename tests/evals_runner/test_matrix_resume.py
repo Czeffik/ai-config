@@ -108,7 +108,65 @@ class MatrixRecovery(unittest.TestCase):
                 self.assertFalse((root / "summary.md").exists())
                 self.assertFalse(list((root / "001").glob("interrupted-*")))
 
-    def test_legacy_partial_grid_survives_runner_upgrade_and_unrecorded_call(self):
+    def test_filtered_resume_requires_the_same_draft_runner_inputs(self):
+        # Given a filtered preview started with a draft measured input.
+        runner = self.fixture.repo / "tests/evals_runner/report.py"
+        draft = runner.read_text() + "\n# Draft runner input.\n"
+        runner.write_text(draft)
+        root = self.fail_second(*ONE)
+        state = (root / "matrix.json").read_bytes()
+        original = json.loads(state)["context"]["source_revision"]
+        (self.fixture.bin / "version-check").unlink()
+        options = ("--plan", "--resume", root)
+
+        # When inspecting the preview with the original draft and a changed report.
+        self.fixture.latest.write_text("Generated report update.\n")
+        valid = self.fixture.invoke(*options)
+
+        # Then it can reuse the saved result.
+        self.assertEqual(0, valid.returncode, valid.stderr)
+        self.assertIn("Verified 1/2", valid.stdout)
+
+        # When that draft runner input changes again.
+        runner.write_text(draft + "# Different draft.\n")
+        changed = self.fixture.invoke(*options)
+
+        # Then it identifies how to recover and leaves the saved checkpoint intact.
+        self.assertNotEqual(0, changed.returncode)
+        self.assertIn("Measured inputs changed", changed.stderr)
+        self.assertIn(original, changed.stderr)
+        self.assertIn("Restore any original draft inputs", changed.stderr)
+        self.assertEqual(state, (root / "matrix.json").read_bytes())
+        self.assertFalse((self.fixture.bin / "version-check").exists())
+        self.assertEqual(2, len(self.fixture.calls()))
+
+    def test_committed_runner_change_requires_the_original_revision(self):
+        # Given an interrupted full matrix and a committed change to the grading runner.
+        root = self.fail_second("--tier", "lightweight", "--effort", "low")
+        state = (root / "matrix.json").read_bytes()
+        original = json.loads(state)["context"]["revision"]
+        runner = self.fixture.repo / "tests/evals_runner/report.py"
+        with runner.open("a") as source:
+            source.write("\n# Changed runner input.\n")
+        subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                        "commit", "-qam", "Change a measured runner file"],
+                       cwd=self.fixture.repo, env=self.fixture.env, check=True, timeout=10)
+        (self.fixture.bin / "version-check").unlink()
+
+        # When inspecting or attempting to continue.
+        for mode, flags in (("--plan", ()), ("--live", ("--retry-incomplete",))):
+            with self.subTest(mode=mode):
+                result = self.fixture.invoke(mode, "--resume", root, *flags)
+
+                # Then both paths direct the operator to the original revision.
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn("Measured inputs changed", result.stderr)
+                self.assertIn(original, result.stderr)
+                self.assertEqual(state, (root / "matrix.json").read_bytes())
+                self.assertFalse((self.fixture.bin / "version-check").exists())
+                self.assertEqual(2, len(self.fixture.calls()))
+
+    def test_legacy_partial_grid_survives_an_unrelated_revision_and_unrecorded_call(self):
         # Given the old runner's manifest and prefix-only records without final receipts.
         root = self.fail_second("--tier", "lightweight", "--effort", "low")
         manifest = root / "matrix.json"
@@ -121,10 +179,13 @@ class MatrixRecovery(unittest.TestCase):
         del cell["checkpoint_sha256"]
         cell["records"] = cell["records"][:1]
         batch.write_text(json.dumps(cell))
-        # When a new runner revision alone has been committed.
+        # When a revision only updates a published report.
+        report = self.fixture.repo / "tests/evals/decision-matrix-2026-12-13.md"
+        with report.open("a") as generated:
+            generated.write("\nGenerated archive update.\n")
         subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                        "commit", "--allow-empty", "-qm", "Upgrade orchestration"],
-                       cwd=self.fixture.repo, env=self.fixture.env, check=True)
+                        "commit", "-qam", "Update generated report"],
+                       cwd=self.fixture.repo, env=self.fixture.env, check=True, timeout=10)
         preview = self.fixture.invoke("--plan", "--resume", root)
         self.assertEqual(0, preview.returncode, preview.stderr)
         self.assertIn(f"Verified 1/{ATTEMPTS}", preview.stdout)

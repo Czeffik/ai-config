@@ -1,5 +1,7 @@
 """Use Docker doubles and the trusted shuttle oracle only. Never run submissions here."""
 
+from contextlib import redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -10,6 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import delivery
 import delivery_checks as checks
 
 
@@ -52,7 +55,48 @@ class DockerChecks(unittest.TestCase):
         self.assertIn(IMAGE, run)
         self.assertNotIn("python:3.12-slim", run)
         self.assertEqual(checks.PROBES["public"], source)
-        self.assertIn(str(checks.FIXTURE / "project"), run[run.index("--mount") + 1])
+        self.assertNotIn(str(checks.FIXTURE / "project"), run[run.index("--mount") + 1])
+
+    def test_image_check_mounts_only_starter_and_reference_inputs(self):
+        # Given a disposable fixture with local SQLite state and an extra link.
+        fixture = shutil.copytree(checks.FIXTURE, self.snapshot.parent / "shuttle")
+        starter = fixture / "project"
+        (starter / "scratch.db").write_bytes(b"Private fixture state")
+        outside = self.snapshot.parent / "private.txt"
+        outside.write_text("Outside the starter\n")
+        (starter / "extra-link.txt").symlink_to(outside)
+        self.docker.side_effect = [docker_response(SOCKET), docker_response(IMAGE),
+                                   docker_response(SOCKET), docker_response(SOCKET)]
+        reference = (fixture / "reference.py").read_bytes()
+        mounted = []
+
+        def capture(command, source):
+            suite = command[-1]
+            mount = command[command.index("--mount") + 1]
+            project = Path(mount.removeprefix("type=bind,source=").removesuffix(",target=/desk,readonly"))
+            self.assertNotEqual(starter, project)
+            self.assertFalse((project / "scratch.db").exists())
+            self.assertFalse((project / "extra-link.txt").exists())
+            self.assertFalse((project / "extra-link.txt").is_symlink())
+            is_reference = (project / "shuttle.py").read_bytes() == reference
+            mounted.append((suite, is_reference))
+            if suite == "public":
+                return receipt(2, 2)
+            if suite == "hidden":
+                return receipt(7, 7 if is_reference else 1, successful=is_reference)
+            return receipt(0, 0, False)
+
+        self.capture.side_effect = capture
+        probes = {suite: fixture / source.relative_to(checks.FIXTURE) if source else None
+                  for suite, source in checks.PROBES.items()}
+        # When qualifying the image through preflight and both trusted checks.
+        with (patch.multiple(checks, FIXTURE=fixture, PROBES=probes),
+              patch.object(delivery, "FIXTURE", fixture), redirect_stdout(io.StringIO())):
+            self.assertEqual(0, delivery.check_image("python:3.12-slim"))
+
+        # Then all mounts were inspected before Docker could read any private files.
+        self.assertEqual([("public", False), ("public", False), ("hidden", False), ("submitted", False),
+                          ("public", True), ("hidden", True), ("submitted", True)], mounted)
 
     def test_preflight_stops_on_remote_context_missing_image_or_broken_python(self):
         # Given no usable local interpreter, never fall back to a pull or host Python.

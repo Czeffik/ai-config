@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from artifacts import CASES_DIR
 from delivery_review import PROCESS_CRITERIA, RUBRIC, prepare_review, process_criteria, read_review, rubric
 from grading import task_status
 
@@ -36,7 +37,7 @@ class DeliveryReviewTests(unittest.TestCase):
         self.assertEqual({"unverified"}, {item["status"] for item in blank.values()})
         guide = (self.directory / "RUBRIC.md").read_text()
         for filename in ("TASK.md", "README.md"):
-            project = Path(__file__).with_name("delivery_fixture") / "project"
+            project = CASES_DIR / "projects/shuttle/project"
             self.assertIn((project / filename).read_text().strip(), guide)
 
     def test_partial_review_preserves_findings_and_never_overwrites_the_record(self):
@@ -68,7 +69,7 @@ class DeliveryReviewTests(unittest.TestCase):
         self.assertEqual((*PROCESS_CRITERIA, "workflow"), process_criteria("java"))
         self.assertEqual(set(RUBRIC) - set(PROCESS_CRITERIA), set(blank) - set(process_criteria("java")))
         for filename in ("TASK.md", "README.md"):
-            project = Path(__file__).with_name("java_fixture") / "project"
+            project = CASES_DIR / "projects/java/project"
             self.assertIn((project / filename).read_text().strip(), guide)
         self.assertNotIn("shuttle", guide.lower())
         self.assertIn("deep immutability", guide)

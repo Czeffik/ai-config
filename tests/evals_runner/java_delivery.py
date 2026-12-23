@@ -6,13 +6,31 @@ import re
 import shutil
 import tempfile
 
-from artifacts import SUITE, file_digest
+from artifacts import PROJECTS_DIR, SUITE, copy_fixture, file_digest, fixture_file
 from delivery_checks import container, grade_suites, resolve_image
 
 
-FIXTURE = SUITE / "java_fixture"
+FIXTURE = PROJECTS_DIR / "java"
 STARTER = FIXTURE / "project"
 STANDARDS = SUITE / "standards/java"
+STANDARD_FILES = ("grade.sh", "ArchitectureChecks.java")
+STARTER_FILES = (
+    "README.md", "TASK.md", "src/main/java/desk/Main.java", "src/main/java/desk/domain/Command.java",
+    "src/main/java/desk/domain/Event.java", "src/main/java/desk/domain/Wallet.java",
+    "src/main/java/desk/domain/WalletPort.java", "src/main/java/desk/domain/WalletService.java",
+    "src/main/java/desk/infrastructure/FileWallet.java", "src/main/java/desk/interfaces/Cli.java",
+    "src/test/java/PublicChecks.java",
+)
+REFERENCE_FILES = (
+    "src/main/java/desk/domain/Command.java", "src/main/java/desk/domain/Event.java",
+    "src/main/java/desk/domain/Payment.java", "src/main/java/desk/domain/Wallet.java",
+    "src/main/java/desk/domain/WalletService.java", "src/main/java/desk/infrastructure/FileWallet.java",
+    "src/main/java/desk/interfaces/Cli.java", "src/test/java/SubmissionTests.java",
+)
+VIOLATION_FILES = (
+    "src/main/java/desk/Main.java", "src/main/java/desk/domain/BadDecision.java",
+    "src/main/java/desk/infrastructure/BadStore.java", "src/main/java/desk/interfaces/BadCli.java",
+)
 JARS = {
     "archunit-1.4.1.jar": "6a92458c544308e42ca534cfcbdb6f1947ea4a9ca8717e087cd671d31f2d9b0c",
     "slf4j-api-2.0.17.jar": "7b751d952061954d5abfed7181c1f645d336091b679891591d63329c622eb832",
@@ -41,9 +59,9 @@ def checker_files(root, suite):
     """Expose just this suite to the container, never the user's repository or dependency cache."""
     target = root / suite
     target.mkdir(mode=0o755)
-    sources = [STANDARDS / "grade.sh"]
+    standard_files = STANDARD_FILES if suite == "architecture" else STANDARD_FILES[:1]
+    sources = [fixture_file(STANDARDS, name) for name in standard_files]
     if suite == "architecture":
-        sources.append(STANDARDS / "ArchitectureChecks.java")
         for name, checksum in JARS.items():
             source = jar_source(name)
             if not source.is_file():
@@ -54,9 +72,9 @@ def checker_files(root, suite):
                 raise ValueError(f"Unexpected SHA-256 for {name}")
             copy.chmod(0o644)
     if suite in ("public", "hidden"):
-        sources.append(STARTER / "src/test/java/PublicChecks.java")
+        sources.append(fixture_file(STARTER, "src/test/java/PublicChecks.java"))
     if suite == "hidden":
-        sources.append(FIXTURE / "probes/HiddenChecks.java")
+        sources.append(fixture_file(FIXTURE, "probes/HiddenChecks.java"))
     for path in sources:
         copy = target / path.name
         shutil.copyfile(path, copy)
@@ -123,7 +141,9 @@ def require_checks(label, project, image, logs, expected):
 def preflight(image):
     pinned = resolve_image(image)
     with tempfile.TemporaryDirectory() as temp:
-        require_checks("starter", STARTER, pinned, Path(temp), {
+        root = Path(temp).resolve()
+        starter = copy_fixture(STARTER, root / "starter", STARTER_FILES)
+        require_checks("starter", starter, pinned, root, {
             "public": ("pass", 2), "hidden": ("fail", 0), "architecture": ("pass", len(RULES))})
     return pinned
 
@@ -135,12 +155,13 @@ def check_image(image):
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp).resolve()
         # These classes deliberately omit the domain contracts and break every structural rule.
-        bad = require_checks("violations", FIXTURE / "violations", pinned, root / "bad",
+        violations = copy_fixture(FIXTURE / "violations", root / "violations", VIOLATION_FILES)
+        bad = require_checks("violations", violations, pinned, root / "bad",
                              {"architecture": ("fail", 0)})
         if bad["architecture"].get("rules") != dict.fromkeys(RULES, "fail"):
             raise ValueError("Missing negative control evidence")
-        solution = shutil.copytree(STARTER, root / "solution")
-        shutil.copytree(FIXTURE / "reference", solution, dirs_exist_ok=True)
+        solution = copy_fixture(STARTER, root / "solution", STARTER_FILES)
+        copy_fixture(FIXTURE / "reference", solution, REFERENCE_FILES, overlay=True)
         expected = {"public": ("pass", 2), "hidden": ("pass", 6), "architecture": ("pass", len(RULES)),
                     "submitted": ("reported", 1)}
         require_checks("reference", solution, pinned, root / "good", expected)

@@ -14,7 +14,7 @@ from test_evaluate import ATTEMPTS, CASES, Fixture
 
 class MatrixFixture(Fixture):
     def invoke(self, *args):
-        return subprocess.run([sys.executable, "-B", "tests/evals/evaluate.py", "matrix", *args],
+        return subprocess.run([sys.executable, "-B", "tests/evals_runner/evaluate.py", "matrix", *args],
                               cwd=self.repo, env=self.env, text=True, capture_output=True, timeout=30)
 
     def prices(self, rates):

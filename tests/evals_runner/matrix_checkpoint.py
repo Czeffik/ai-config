@@ -7,12 +7,13 @@ from itertools import product
 import json
 from pathlib import Path
 import re
+from stat import S_IXUSR
 import subprocess
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from uuid import uuid4
 
 import evaluate
-from artifacts import REPO
+from artifacts import MEASURED_PATHS, REPO, file_digest
 from fact_checks import parse_answer
 from participant import prepare, submission
 
@@ -55,28 +56,83 @@ def writer(root):
 
 
 def fingerprints(trials):
-    # Also covers draft rules and skills in filtered previews, absent from the protocol.
+    # Verify the exact participant workspace independently of the checkout.
     with TemporaryDirectory() as name:
         return [prepare(Path(name) / str(index), case, condition)
                 for index, (case, condition) in enumerate(trials)]
 
 
+def preview_inputs():
+    """Fingerprint measured files in a preview, including drafts absent from HEAD."""
+    files = subprocess.check_output(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *MEASURED_PATHS],
+        cwd=REPO, text=True, errors="surrogateescape")
+    entries = []
+    for name in sorted(set(files.split("\0")) - {""}):
+        path = REPO / name
+        if path.is_symlink():
+            entries.append([name, "link", str(path.readlink())])
+        elif path.is_file():
+            entries.append([name, "file", bool(path.stat().st_mode & S_IXUSR), file_digest(path)])
+    return evaluate.digest(entries)
+
+
+def recovery(context):
+    original = context.get("source_revision", context.get("revision", ""))
+    suffix = f" {original}" if re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", original) else ""
+    message = f"Use the original revision{suffix} to resume."
+    if context.get("revision") == "local preview":
+        message += " Restore any original draft inputs for the preview."
+    return message
+
+
 def check_revision(original, current):
+    if not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", original):
+        raise ValueError("Invalid measured revision")
     if original == current:
         return
-    # A runner upgrade can resume a committed v1 measurement. Never combine different
-    # participant code, case catalogs, rules, skill inputs or grading protocols.
-    if not re.fullmatch(r"[a-f0-9]{40,64}", original):
-        raise ValueError("Invalid measured revision")
-    paths = ["config", "skills", "rules", "tests/evals/cases"]
-    paths.extend(f"tests/evals/{module}.py" for module in
-                 ("evaluate", "participant", "artifacts", "clients", "benchmark", "fact_checks", "account_usage"))
-    if subprocess.run(["git", "diff", "--quiet", original, current, "--", *paths], cwd=REPO).returncode:
-        raise ValueError("Measured inputs changed since this matrix started")
+    result = subprocess.run(["git", "diff", "--quiet", "--no-ext-diff", original, current, "--", *MEASURED_PATHS],
+                            cwd=REPO, capture_output=True)
+    if result.returncode:
+        reason = "Measured inputs changed" if result.returncode == 1 else "Could not verify measured inputs"
+        raise ValueError(f"{reason} since this matrix started. {recovery({'revision': original})}")
 
 
 def revision(suite):
     return "local preview" if suite else evaluate.measured_revision()
+
+
+def check_preview(context):
+    if context.get("measured_sha256") != preview_inputs():
+        raise ValueError(f"Measured inputs changed since this matrix started. {recovery(context)}")
+
+
+def resume_context(root, selection):
+    if selection["version"] == 1:
+        return load(root / "001/batch.json", legacy=True)
+    return selection["context"]
+
+
+def resume_revision(root, selection):
+    context = resume_context(root, selection)
+    try:
+        current = revision(selection["suite"])
+    except ValueError as error:
+        raise ValueError(f"{error}\n{recovery(context)}") from error
+    if selection["suite"]:
+        if selection["version"] == 1:
+            raise ValueError(f"Legacy previews lack a snapshot of measured inputs. {recovery(context)}")
+        check_preview(context)
+    else:
+        check_revision(context["revision"], current)
+    return current
+
+
+def check_active_inputs(selection, expected_revision):
+    if selection["suite"]:
+        check_preview(selection["context"])
+    elif revision(selection["suite"]) != expected_revision:
+        raise ValueError(f"Revision changed during the comparison. {recovery(selection['context'])}")
 
 
 def cell_header(selection, cases, model, effort):
@@ -95,26 +151,24 @@ def verify_record(directory, record, trial, expected, batch):
     return submission(directory, record, case, batch["model"], batch["effort"])[0] == "completed"
 
 
-def validate_context(root, selection, cases, new_client):
-    current = revision(selection["suite"])
+def validate_context(root, selection, cases, revision, new_client):
     inputs = fingerprints(evaluate.trials(cases))
     catalog = evaluate.protocol(cases, "", "", "")
     if new_client is not None:
-        selection["context"] = {"revision": current, "client": new_client, "inputs": inputs,
+        selection["context"] = {"revision": revision, "client": new_client, "inputs": inputs,
                                 "started": utc_now(), "catalog": catalog}
-    elif selection["version"] == 1:
-        first = load(root / "001/batch.json", legacy=True)
         if selection["suite"]:
-            raise ValueError("Legacy previews lack a snapshot of unmeasured inputs")
-        selection["context"] = {"revision": first["revision"], "client": first["client"],
-                                "inputs": inputs, "started": first["utc"], "catalog": catalog}
+            source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
+            selection["context"].update(source_revision=source, measured_sha256=preview_inputs())
+    elif selection["version"] == 1:
+        context = resume_context(root, selection)
+        selection["context"] = {"revision": context["revision"], "client": context["client"],
+                                "inputs": inputs, "started": context["utc"], "catalog": catalog}
     context = selection["context"]
-    check_revision(context["revision"], current)
     if context["inputs"] != inputs:
-        raise ValueError("Participant inputs changed since this matrix started")
+        raise ValueError(f"Participant inputs changed since this matrix started. {recovery(context)}")
     if context["catalog"] != catalog:
-        raise ValueError("Case checks changed since this matrix started")
-    return current
+        raise ValueError(f"Case checks changed since this matrix started. {recovery(context)}")
 
 
 def last_numbered_directory(path):
@@ -130,11 +184,11 @@ def check_legacy_prefix(path, records, last_cell):
         raise ValueError(f"Missing legacy checkpoint or attempt in {path}")
 
 
-def inspect(root, selection, cases, new_client=None):
+def inspect(root, selection, cases, revision, new_client=None):
     """Validate every existing cell before granting even the first new call."""
     if "batch_sha256" in selection or (root / "summary.md").exists():
         raise ValueError("Matrix already finished. Use --collect for offline replay.")
-    current = validate_context(root, selection, cases, new_client)
+    validate_context(root, selection, cases, revision, new_client)
     legacy = selection["version"] == 1
     last_cell = last_numbered_directory(root)
     if last_cell > len(selection["models"]) * len(selection["efforts"]):
@@ -171,7 +225,7 @@ def inspect(root, selection, cases, new_client=None):
                 raise ValueError(f"Unverified attempt before later legacy work in {directory}")
             uncertain.append((cell, index))
         batches.append(batch)
-    return batches, uncertain, current
+    return batches, uncertain
 
 
 def begin_run(root, selection, batches, revision, jobs, reused):

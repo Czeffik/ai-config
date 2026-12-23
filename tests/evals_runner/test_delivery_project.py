@@ -2,10 +2,11 @@
 
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 
-from delivery_project import freeze, git, prepare, tree_hash
+from delivery_project import STARTER, freeze, git, prepare, tree_hash
 
 
 class DeliveryProject(unittest.TestCase):
@@ -39,6 +40,41 @@ class DeliveryProject(unittest.TestCase):
                 self.assertEqual("high", config["providers"]["openai"]["lightweight"]["effort"])
                 self.assertIn("$implement-change", (path / "prompt.txt").read_text())
         self.assertEqual(1, len(starters))
+
+    def test_private_files_and_extra_links_do_not_enter_the_project(self):
+        # Given equivalent starter inputs with and without local SQLite state.
+        starter = shutil.copytree(STARTER, self.root / "starter")
+        clean = prepare(self.root / "clean", "A", self.solo, "low", starter)
+        for name in ("scratch.db", "scratch.db-wal"):
+            (starter / name).write_bytes(b"Private fixture state")
+        outside = self.root / "private.txt"
+        outside.write_text("Outside the starter\n")
+        (starter / "extra-link.txt").symlink_to(outside)
+
+        # When preparing a project from that starter.
+        run = self.root / "participant"
+        prepared = prepare(run, "A", self.solo, "low", starter)
+
+        # Then it has the same inputs and no local data.
+        self.assertEqual(clean["starter"], prepared["starter"])
+        self.assertEqual(clean["tree"], prepared["tree"])
+        project = run / "project"
+        self.assertFalse(list(project.glob("scratch.db*")))
+        self.assertFalse((project / "extra-link.txt").exists())
+        self.assertFalse((project / "extra-link.txt").is_symlink())
+
+    def test_starter_file_cannot_be_substituted_with_a_symlink(self):
+        # Given a required source replaced by a link outside the starter.
+        starter = shutil.copytree(STARTER, self.root / "starter")
+        outside = self.root / "private.py"
+        (starter / "shuttle.py").rename(outside)
+        (starter / "shuttle.py").symlink_to(outside)
+
+        # When preparing a participant project, then the invalid source is rejected.
+        run = self.root / "participant"
+        with self.assertRaisesRegex(ValueError, "shuttle.py"):
+            prepare(run, "A", self.solo, "low", starter)
+        self.assertFalse((run / "prompt.txt").exists())
 
     def test_grading_uses_the_commit_and_preserves_a_dirty_worktree(self):
         # Given a committed edit with a different staged change and a new file.
