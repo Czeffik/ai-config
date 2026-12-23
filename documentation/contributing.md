@@ -33,8 +33,6 @@ Choose the skill for the result you want. Use `$name` in Codex or `/name` in Cla
 | [review-change](../skills/review-change/SKILL.md) | Independent findings, evidence and gaps for a change or correction. | Explicit |
 | [verify-change](../skills/verify-change/SKILL.md) | Evidence, failures and gaps for each requested outcome of an existing change. | Explicit |
 
-See [planned skills](planned-skills.md) for ideas under consideration.
-
 Keep each skill's trigger and outcome in the `SKILL.md` frontmatter, and its task-specific decisions in the body. Enclose the frontmatter between two lines containing only `---`, starting at line one. [Update the installed Codex entry](installation.md#shared-destinations) when those fields change. Put conditional details in linked references. Set both clients' invocation policies consistently and use shared model settings for delegated roles. Close with observable `Finish when` criteria and the information to report when blocked. Resolve relative references from the real source directory.
 
 ## How instructions load
