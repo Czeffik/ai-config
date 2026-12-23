@@ -4,7 +4,7 @@ import unittest
 
 from measurements import Snapshot, update
 from metric_fields import freeze_metrics
-from report_data import scope_digest
+from report_data import decode, encode, scope_digest
 from report_pages import pages
 from test_measurements import observation, workflow
 
@@ -75,22 +75,62 @@ class ReportPagesTests(unittest.TestCase):
         self.assertIn("| 2.00 | 90 | −1.00000007 | +5 | +0.50000001 | −5 |", report)
 
     def test_experiments_controls_diagnostics_and_history_are_separate(self):
+        # given: decisions under applied and control conditions plus distinct experiment types
         original = "a" * 40
+        details = freeze_metrics({"observed_model": "observed-model", "observed_effort": "low",
+                                  "coverage": {"checked": 4, "passed": 4, "total": 5}})
         items = [
-            observation("decision"),
-            observation("control", condition="plain"),
+            observation("decision", details=details),
+            observation("pending", variant="C", order=2, model="model-c", verified=False,
+                        status="unverified", score=None, critical=None, details=details),
+            observation("control", variant="control-only", condition="plain"),
             observation("rule", condition="rules", task="rules/architecture"),
+            observation("rule-control", variant="rule-control-only", condition="plain",
+                        task="rules/architecture"),
             observation("diagnostic", kind="diagnostic", task="research-topic/roles"),
-            observation("delivery", kind="delivery", task="implement-change/java", accepted=False),
+            observation("delivery", kind="delivery", task="implement-change/java",
+                        accepted=False, details=details),
         ]
-        rendered = pages(update(Snapshot(), items), {}, {"batch": {"source_revision": original}})
+        snapshot = update(Snapshot(), items)
+
+        # when: the summary and full report are rendered
+        rendered = pages(snapshot, {}, {"batch": {"source_revision": original}})
+        decoded, _, _ = decode(encode(snapshot, {}))
         readme, skills = rendered["README.md"], rendered["skills.md"]
-        self.assertIn("| pass | Declined |", readme)
+        decisions, diagnostics = skills.split("## Research diagnostics")
+
+        # then: each decision table uses the task's applied condition and observed assignments
+        self.assertIn("<summary>deliver-task/review-recovery</summary>", decisions)
+        self.assertIn("<summary>rules/architecture</summary>", decisions)
+        self.assertEqual(decisions.count("Condition `skill`"), 1)
+        self.assertEqual(decisions.count("Condition `rules`"), 1)
+        self.assertIn("| A | observed-model / low | pass | 0 | 4/5 |", decisions)
+        self.assertIn("| C | observed-model / low | unverified | — | 4/5 |", decisions)
+        self.assertNotIn("| Condition |", decisions)
+        self.assertNotIn("coordinator:", decisions)
+
+        # and: control measurements remain in the full report
+        self.assertEqual(decisions.count("Control observations are included in [the full report](latest.json)."), 1)
+        self.assertNotIn("control-only", decisions)
+        self.assertEqual({row.observation.uid for row in decoded.rows if row.observation.condition == "plain"},
+                         {"control", "rule-control"})
+
+        # and: experiment and diagnostic tables retain their labels and publication context
+        self.assertIn("| A | skill | coordinator: observed-model / low | pass | Declined |", readme)
         self.assertIn("Original measurement groups and coverage", readme)
-        self.assertIn("<summary>deliver-task/review-recovery</summary>", skills)
-        self.assertIn("Control observation in [latest.json](latest.json) (1).", skills)
-        self.assertIn("<summary>rules/architecture</summary>", skills)
-        self.assertIn("## Research diagnostics", skills)
-        self.assertIn("<summary>research-topic/roles</summary>", skills)
+        self.assertIn("<summary>research-topic/roles</summary>", diagnostics)
+        self.assertIn("| Team | Condition |", diagnostics)
         self.assertIn("Advice pending.", skills)
         self.assertNotIn("Recommendation eligible", readme)
+
+    def test_control_only_probe_reports_applied_condition_is_unmeasured(self):
+        # given: the control is the only measurement of this skill
+        snapshot = update(Snapshot(), [observation("control", condition="plain")])
+
+        # when: the skill page is rendered
+        report = pages(snapshot, {})["skills.md"]
+
+        # then: the task identifies the missing applied condition and points to the control
+        self.assertIn("The applied condition (`skill`) is unmeasured.", report)
+        self.assertIn("Control observations are included in [the full report](latest.json).", report)
+        self.assertNotIn("| Team |", report)

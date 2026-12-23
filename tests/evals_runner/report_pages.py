@@ -31,11 +31,13 @@ def _assignments(item, details):
     agents = details.get("agents") or []
     if not agents and len(item.team) == 1:
         agents = [{"role": "coordinator", **details}]
+    show_roles = item.kind != "decision" or len(item.team) != 1
     assignments = []
     for role, _, _ in item.team:
         pairs = sorted({_pair(agent.get("observed_model"), agent.get("observed_effort"))
                         for agent in agents if agent.get("role") == role})
-        assignments.append(f"{role}: {' · '.join(pairs) if pairs else MISSING}")
+        observed = " · ".join(pairs) if pairs else MISSING
+        assignments.append(f"{role}: {observed}" if show_roles else observed)
     return "<br>".join(assignments)
 
 
@@ -53,7 +55,9 @@ def _acceptance(item):
 
 def _values(item, kind):
     details = thaw_metrics(item.details)
-    values = [item.variant, item.condition]
+    values = [item.variant]
+    if kind != "decision":
+        values.append(item.condition)
     if kind == "workflow":
         values.append(item.provider)
     values.extend([_assignments(item, details), item.status])
@@ -70,7 +74,9 @@ def _row(values):
 
 
 def _observations_table(rows, partials, kind):
-    header = ["Team", "Condition"]
+    header = ["Team"]
+    if kind != "decision":
+        header.append("Condition")
     if kind == "workflow":
         header.append("Provider")
     header.extend(["Observed model / effort", "Result"])
@@ -109,15 +115,12 @@ def _task_sections(snapshot, advice, kind, *, collapsed=False):
         measured, pending = rows.get(task, []), partials.get(task, [])
         if kind == "decision":
             applied = "rules" if task.startswith("rules/") else "skill"
-            omitted = len(measured) + len(pending)
             measured = [row for row in measured if row.observation.condition == applied]
             pending = [item for item in pending if item.condition == applied]
-            omitted -= len(measured) + len(pending)
-            if omitted:
-                noun = "observation" if omitted == 1 else "observations"
-                lines.extend([f"Control {noun} in [latest.json](latest.json) ({omitted}).", ""])
-            if not measured and not pending:
-                lines.extend(["The applied condition is unmeasured.", ""])
+            if measured or pending:
+                lines.extend([f"Condition `{applied}`", ""])
+            else:
+                lines.extend([f"The applied condition (`{applied}`) is unmeasured.", ""])
         if measured:
             lines.extend([*_observations_table(measured, [], kind), ""])
         if pending:
@@ -171,6 +174,7 @@ def pages(snapshot, advice, groups=None):
         "## Decision probes", "",
         "Deliver-task decision probes measure individual assistant decisions.", "",
         _decision_summary(snapshot), "",
+        *(["Control observations are included in [the full report](latest.json).", ""] if decisions else []),
         *decisions,
         "## Research diagnostics", "",
         *(diagnostics or ["Research diagnostics are unmeasured.", ""]),
