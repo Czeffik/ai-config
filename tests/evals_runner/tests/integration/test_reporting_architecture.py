@@ -6,7 +6,7 @@ from pathlib import Path
 import unittest
 
 
-RUNNER = Path(__file__).resolve().parent.parent
+RUNNER = Path(__file__).resolve().parents[2] / "src"
 DOMAIN_DEPENDENCIES = {
     "domain.metric_fields": set(),
     "domain.measurements": {"domain.metric_fields"},
@@ -28,7 +28,7 @@ ADAPTER_IMPORTS = {
         "domain.delivery_review", "infrastructure.delivery_review", "domain.parsing", "infrastructure.grading", "hashlib", "json", "domain.measurements", "domain.metric_fields",
         "pathlib", "re", "infrastructure.research_roles", "infrastructure.snapshots", "domain.workflow_checks",
     },
-    "evaluate": {"interfaces.cli", "subprocess", "sys"},
+    "evaluate": {"interfaces.cli", "subprocess", "sys", "pathlib"},
     "interfaces.cli": {"domain.decision_publication",  "domain.trials",
         "argparse", "infrastructure.artifacts", "infrastructure.decision_collection", "infrastructure.decision_inputs", "interfaces.decision_matrix", "interfaces.report_pages", "infrastructure.cli_io",
         "infrastructure.decision_publication", "interfaces.delivery", "domain.parsing", "json", "domain.measurements", "domain.parsing",
@@ -100,6 +100,7 @@ class ReportingArchitectureTests(unittest.TestCase):
             ".".join(path.relative_to(RUNNER).with_suffix("").parts): path
             for path in RUNNER.rglob("*.py") if not path.stem.startswith("test_") and path.stem != "__init__"
         }
+        project_modules["evaluate"] = RUNNER.parent / "evaluate.py"
         graph = {}
         for module, source in project_modules.items():
             tree = ast.parse(source.read_text(), filename=str(source))

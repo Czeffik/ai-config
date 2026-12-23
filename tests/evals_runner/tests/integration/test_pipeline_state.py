@@ -8,7 +8,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-SCRIPT = Path(__file__).parents[3] / "skills" / "deliver-task" / "state.py"
+SCRIPT = Path(__file__).parents[4] / "skills" / "deliver-task" / "state.py"
 SPEC = importlib.util.spec_from_file_location("pipeline_state", SCRIPT)
 state = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(state)

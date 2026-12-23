@@ -192,6 +192,7 @@ class ReportStoreTests(unittest.TestCase):
             "from interfaces.report_pages import pages\n"
             "from functools import partial\n"
             "publish = partial(store_publish, pages=pages)\n"
+            f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r})\n"
             "from unit.test_measurements import observation\n"
             "import sys\n"
             "def observations():\n"
@@ -202,7 +203,7 @@ class ReportStoreTests(unittest.TestCase):
             "publish(observations(), sys.argv[1])",
             str(self.directory),
         ]
-        options = {"cwd": Path(__file__).parent.parent, "stdin": subprocess.PIPE, "stdout": subprocess.PIPE,
+        options = {"cwd": Path(__file__).resolve().parents[2] / "src", "stdin": subprocess.PIPE, "stdout": subprocess.PIPE,
                    "stderr": subprocess.PIPE, "text": True}
         first = subprocess.Popen([*command, "first"], **options)
         self.addCleanup(self.finish_process, first)

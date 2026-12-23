@@ -7,11 +7,7 @@ import sys
 import unittest
 
 
-RUNNER = Path(__file__).resolve().parent.parent
-# Test suites are consumers of the runner, not production components. The
-# participant stub is a fixture executed as a separate simulated client.
-NON_RUNNER_DIRS = {"functional", "integration", "unit", "__pycache__"}
-NON_RUNNER_FILES = {"participant_stub.py"}
+RUNNER = Path(__file__).resolve().parents[2] / "src"
 LAYERS = {"domain", "interfaces", "infrastructure"}
 # Entrypoint scripts compose adapters and intentionally live at runner root.
 ENTRYPOINTS = {"account_usage", "decision_matrix", "evaluate", "grading", "matrix", "run"}
@@ -25,9 +21,6 @@ EFFECT_CALLS = {"open", "print", "input", "exec", "eval", "__import__", "breakpo
 def inventory(root):
     modules = {}
     for path in root.rglob("*.py"):
-        parts = path.relative_to(root).parts
-        if parts[0] in NON_RUNNER_DIRS or path.name in NON_RUNNER_FILES or path.name.startswith("test_"):
-            continue
         name_parts = list(path.relative_to(root).with_suffix("").parts)
         if name_parts[-1] == "__init__":
             name_parts.pop()
@@ -75,6 +68,7 @@ def imports_for(name, path, modules):
 class ArchitectureLayersTests(unittest.TestCase):
     def test_runner_dependencies_and_placement(self):
         modules = inventory(RUNNER)
+        modules.update({path.stem: path for path in RUNNER.parent.glob("*.py")})
         self.assertTrue(modules, "runner inventory is empty")
         graph = {}
         errors = []

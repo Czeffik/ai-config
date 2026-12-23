@@ -59,7 +59,7 @@ with patch("pathlib.Path.read_text", side_effect=AssertionError("Unexpected file
     import domain.workflow_checks
 assert "fixtures" not in sys.modules
 """
-        result = subprocess.run([sys.executable, "-c", source], cwd=RUNNER, capture_output=True, text=True)
+        result = subprocess.run([sys.executable, "-c", source], cwd=RUNNER / "src", capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stderr)
 
     def test_configured_research_uses_shared_defaults_with_provider_exceptions(self):

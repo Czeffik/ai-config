@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 
 
-RUNNER = Path(__file__).resolve().parent.parent
+RUNNER = Path(__file__).resolve().parents[2]
 REPO = RUNNER.parents[1]
 SUITE = RUNNER.with_name("evals")
 CASES_DIR = SUITE / "cases"

@@ -11,7 +11,7 @@ from config.model_selection import (
 )
 
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(__file__).resolve().parents[4]
 
 
 def settings():

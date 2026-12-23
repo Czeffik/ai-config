@@ -12,7 +12,7 @@ uv run tests/evals_runner/evaluate.py delivery --project java --variant C --effo
 
 For grading, use a local Docker Unix socket and a trusted Linux JDK image with Java 21 or later, a POSIX shell, find and xargs. The commands below use the locally available `eclipse-temurin:25` image and compile with `--release 21`. The client needs a local JDK 21 or newer on PATH for its own development checks. Product and submitted test sources use the standard library only.
 
-[ArchUnit](https://www.archunit.org/userguide/html/000_Index.html) runs outside the participant project. Keep the two unmodified JARs in the usual Maven or Gradle cache, or put both in one directory and set `AI_CONFIG_JAVA_LIBS` to its absolute path. The [grader](../tests/evals_runner/infrastructure/java_delivery.py) verifies both SHA-256 digests before use. It never downloads images, JARs or a build tool.
+[ArchUnit](https://www.archunit.org/userguide/html/000_Index.html) runs outside the participant project. Keep the two unmodified JARs in the usual Maven or Gradle cache, or put both in one directory and set `AI_CONFIG_JAVA_LIBS` to its absolute path. The [grader](../tests/evals_runner/src/infrastructure/java_delivery.py) verifies both SHA-256 digests before use. It never downloads images, JARs or a build tool.
 
 | Artifact | SHA-256 |
 | --- | --- |
@@ -52,7 +52,7 @@ The trusted [ArchUnit rules](../tests/evals/standards/java/ArchitectureChecks.ja
 | `domain_telemetry` | [Logging](../rules/engineering.md#logging-and-observability) excludes direct console and standard Java logging use in domain code |
 | `domain_time` | [Time](../rules/engineering.md#time-resilience-and-load) checks selected implicit system clocks and permits explicit clock inputs |
 
-All twelve checks must pass. They cannot establish that every branch uses the handler, each command returns the correct event, objects are deeply immutable or every indirect effect is safe. [Hidden CLI probes](../tests/evals/cases/projects/java/probes/HiddenChecks.java) exercise amount and key boundaries, replay, independent wallets, old data, failed writes and retry. The [independent assessment](../tests/evals_runner/infrastructure/delivery_review.py) covers behavior, design, tests including participant-authored architecture checks, atomic commits, decomposition and handoff. The internal review, defect detection and team workflow are separate diagnostics. Missing evidence of test order, approvals or re-review stays unverified. Service messaging, cloud deployment and other unrelated obligations are outside this local project.
+All twelve checks must pass. They cannot establish that every branch uses the handler, each command returns the correct event, objects are deeply immutable or every indirect effect is safe. [Hidden CLI probes](../tests/evals/cases/projects/java/probes/HiddenChecks.java) exercise amount and key boundaries, replay, independent wallets, old data, failed writes and retry. The [independent assessment](../tests/evals_runner/src/infrastructure/delivery_review.py) covers behavior, design, tests including participant-authored architecture checks, atomic commits, decomposition and handoff. The internal review, defect detection and team workflow are separate diagnostics. Missing evidence of test order, approvals or re-review stays unverified. Service messaging, cloud deployment and other unrelated obligations are outside this local project.
 
 ## Run one authorized trial
 

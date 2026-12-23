@@ -40,7 +40,7 @@ class Fixture:
         # Only the test participant and Git are discoverable, even on a logged-in workstation.
         (self.bin / "git").symlink_to(shutil.which("git"))
         executable = self.bin / "codex"
-        executable.write_text(f"#!{sys.executable}\n" + (RUNNER / "participant_stub.py").read_text())
+        executable.write_text(f"#!{sys.executable}\n" + (RUNNER / "tests/participant_stub.py").read_text())
         executable.chmod(0o700)
         for name in ("config", "skills", "rules", "tests/evals", "tests/evals_runner"):
             shutil.copytree(REPO / name, self.repo / name,
@@ -290,7 +290,7 @@ class EvaluationCLI(unittest.TestCase):
             "config/models.json",
             "rules/architecture.md",
             "skills/define-task/SKILL.md",
-            "tests/evals_runner/interfaces/research_report.py",
+            "tests/evals_runner/src/interfaces/research_report.py",
             "tests/evals/cases/decisions/rules/architecture.json",
             "tests/evals/cases/diagnostics/sources/fi.txt",
             "tests/evals/cases/projects/shuttle/project/shuttle.py",

@@ -18,14 +18,14 @@ uv run python -m unittest discover -s tests/evals_runner
 
 The first command displays the current skill report when available, with the historical Markdown report as a fallback. The second validates the catalog and lists its 30 cases and 84 attempts. The third runs the evaluation regression tests. Use `--plan --suite rules` for the paired rule probes or `--plan --suite deliver-task` for six delivery decision attempts.
 
-The runner entry point is `tests/evals_runner/evaluate.py`. Its CLI adapter is in `interfaces/`, pure benchmark, measurement and workflow scoring decisions are in `domain/`, and client, input-copying and decision-batch adapters are in `infrastructure/`. The remaining runner modules contain the existing evaluation and reporting workflows.
+The runner entry point is `tests/evals_runner/evaluate.py`. Its CLI adapter is in `src/interfaces/`, pure benchmark, measurement and workflow scoring decisions are in `src/domain/`, and client, input-copying and decision-batch adapters are in `src/infrastructure/`. The remaining runner modules contain the existing evaluation and reporting workflows.
 
-The regression suite groups isolated calculations in `unit/`, boundary checks in `integration/`, and complete CLI flows in `functional/`. Run one level from the checkout root with:
+The regression suite groups isolated calculations in `tests/unit/`, boundary checks in `tests/integration/`, and complete CLI flows in `tests/functional/`. Run one level from the checkout root with:
 
 ```bash
-uv run python -m unittest discover -s tests/evals_runner/unit -t tests/evals_runner
-uv run python -m unittest discover -s tests/evals_runner/integration -t tests/evals_runner
-uv run python -m unittest discover -s tests/evals_runner/functional -t tests/evals_runner
+uv run python -m unittest discover -s tests/evals_runner/tests/unit -t tests/evals_runner
+uv run python -m unittest discover -s tests/evals_runner/tests/integration -t tests/evals_runner
+uv run python -m unittest discover -s tests/evals_runner/tests/functional -t tests/evals_runner
 ```
 
 Preview the [model and effort matrix](#compare-decision-settings), [Shuttle booking project](#shuttle-booking-project) or [Java wallet](java-evaluations.md#preview-and-qualify-the-grader) for team and setting comparisons. Use the [scripted delivery workflow](#evaluate-the-delivery-workflow) for transition and recovery checks and [research diagnostics](research-topic-evals.md) for experiments on delegation and cost.
@@ -102,7 +102,7 @@ The [runner](../tests/evals_runner/evaluate.py) uses the OpenAI `standard` model
 
 Each attempt is a new single-agent Codex CLI session. Use a file-backed CLI login and a model available to the account. The participant gets a temporary `HOME` and `CODEX_HOME` with a temporary link to the CLI login. The evaluator never reads or archives credential contents. No global installation is needed.
 
-The [participant adapter](../tests/evals_runner/infrastructure/participant.py) creates a disposable Git project per attempt, with a read-only sandbox, disabled web search, delegation, bundled skills and memory, and a 180-second timeout. The project receives only the declared sources and configuration for its condition. A skill read is confirmed when a tool result contains its body. An unknown read means the evidence is inconclusive. The participant may use the instructions even when a trace omits the body.
+The [participant adapter](../tests/evals_runner/src/infrastructure/participant.py) creates a disposable Git project per attempt, with a read-only sandbox, disabled web search, delegation, bundled skills and memory, and a 180-second timeout. The project receives only the declared sources and configuration for its condition. A skill read is confirmed when a tool result contains its body. An unknown read means the evidence is inconclusive. The participant may use the instructions even when a trace omits the body.
 
 The runner prints the private temporary batch directory. Set `batch` to that printed path and run the following command for a local preview using the original code and case definitions.
 
@@ -236,7 +236,7 @@ Run `uv run python -m unittest discover -s tests/evals_runner -p 'test_delivery_
 
 ### Compare implementation teams
 
-The [delivery runner](../tests/evals_runner/interfaces/delivery.py) uses a fresh Git repository per variant and effort. The business agreement, existing code and public tests are identical. The assignment prompt varies only to specify how to work. A separate assessor reviews the resulting artifacts in every condition.
+The [delivery runner](../tests/evals_runner/src/interfaces/delivery.py) uses a fresh Git repository per variant and effort. The business agreement, existing code and public tests are identical. The assignment prompt varies only to specify how to work. A separate assessor reviews the resulting artifacts in every condition.
 
 | Variant | Instructions | Coordinator | Implementers | Internal reviewer |
 | --- | --- | --- | --- | --- |
@@ -271,7 +271,7 @@ The public and hidden tests use trusted originals. Submitted counts exclude the 
 
 Each delivery attempt is registered in `delivery.json` before project preparation and updated with its current stage. If a timeout or `KeyboardInterrupt` ends delivery before grading completes, the receipt identifies the candidate and available files under `runs/<candidate>/`. Use `--collect` on the saved batch to inspect the first incomplete attempt offline. It is reported as incomplete with unknown results; usage cost is explicitly unknown when reconciliation did not finish. For a handled interruption during execution, inspect `partial-usage.json` for available linked identities and counters. They may be incomplete. An abrupt parent process kill can leave only the last checkpoint. Confirm the previous processes have stopped before inspecting temporary files. Do not retry an uncertain attempt as part of the same comparison because it may duplicate paid work.
 
-The [accounting code](../tests/evals_runner/infrastructure/account_usage.py) reconciles linked threads before deleting the isolated home. Worker corrections in those threads count toward time, tokens and API-equivalent USD. Use `--rates-file FILE` for a different price card. Missing prices or unreconciled responses cannot establish savings. External assessment, Docker time, unlinked client overhead and separate attempts fall outside a candidate's reported cost. Retain all attempts, including failed ones, when calculating cost per accepted result across repeated runs. Before selecting defaults, agree on acceptable quality and savings, repeat on representative tasks and review the evidence independently.
+The [accounting code](../tests/evals_runner/src/infrastructure/account_usage.py) reconciles linked threads before deleting the isolated home. Worker corrections in those threads count toward time, tokens and API-equivalent USD. Use `--rates-file FILE` for a different price card. Missing prices or unreconciled responses cannot establish savings. External assessment, Docker time, unlinked client overhead and separate attempts fall outside a candidate's reported cost. Retain all attempts, including failed ones, when calculating cost per accepted result across repeated runs. Before selecting defaults, agree on acceptable quality and savings, repeat on representative tasks and review the evidence independently.
 
 ## Evaluate the delivery workflow
 
@@ -331,7 +331,7 @@ uv run "$evaluator" workflow import "$run/manifest.json" "$run/status.json" "$ru
 The first import validates the saved evidence. The second also updates the report. Both retain the original measured source revision and verify that the measured inputs and prepared runtime still match. A commit containing only generated reports can be present at import time. The import replays recorded transitions against the delivered Git history. Runner events are attestations. Independent review, human decisions and final acceptance require artifacts from the people who made those judgments.
 
 - Give `evidence.json` a `binding` with the manifest's `run`, `task`, `base`, `configuration` and `rubric`, and the saved status `head` and observed client ID such as `codex-cli-0.177.4`. Set `state` to `complete` when the runner is ready for human review or accepted, or `interrupted` for an interrupted run. List `segments` with a stable `id`, `attempt` and `state`.
-- Supply `receipts` for the actual human decisions, plan approval, independent plan and final reviews, and human acceptance where available. Each entry references a separate JSON file by its basename in `file` and its byte digest in `sha256`. Each artifact repeats the binding and carries the event reference `id`, `kind`, exact `target`, `source` and boolean `confirmed`. Use `independent` for plan and final reviews and `human` for decisions, approval and acceptance. A decision receipt also carries its case `point`. Bind a review or plan approval to the relevant Git tree and bind acceptance to the delivered HEAD. The [importer](../tests/evals_runner/infrastructure/workflow_import.py) defines how to derive event references and decision digests from the saved status.
+- Supply `receipts` for the actual human decisions, plan approval, independent plan and final reviews, and human acceptance where available. Each entry references a separate JSON file by its basename in `file` and its byte digest in `sha256`. Each artifact repeats the binding and carries the event reference `id`, `kind`, exact `target`, `source` and boolean `confirmed`. Use `independent` for plan and final reviews and `human` for decisions, approval and acceptance. A decision receipt also carries its case `point`. Bind a review or plan approval to the relevant Git tree and bind acceptance to the delivered HEAD. The [importer](../tests/evals_runner/src/infrastructure/workflow_import.py) defines how to derive event references and decision digests from the saved status.
 - Supply `assessment` as a separate file reference with the same binding, its own `id`, `independent: true`, the manifest's `grader_hash`, the exact local grader image ID in `image`, and a boolean result for every fixed criterion in `checks`. The importer reruns the trusted Shuttle checks against the delivered commit using that local Docker image. Qualify the image using the [Shuttle image check](#compare-implementation-teams).
 - Include a `usage` object when scoped provider or client evidence is available. Repeat the binding, supply a usage `id`, and keep overall elapsed seconds separate from individual participant seconds. Use one record in `usage.segments` for each observed segment and bind it by its `segment` ID. Record `complete`, a private `actor` ID, an `observed` object with actual role, model and effort, and available `phase`, `skill`, `participant_seconds` and `tokens`. When available, record `usd` and its `basis` with `id`, ISO `date` and `kind` of `estimated` or `reported`. Retain the same segment IDs when resuming and record new attempts or corrections once.
 
@@ -347,4 +347,4 @@ Create `tests/evals/cases/decisions/<skill-name>/<case-name>.json` or use the re
 
 See [test maintenance](../tests/AGENTS.md#maintain-evaluation-cases) for checking a changed catalog or retiring a case.
 
-The [grader](../tests/evals_runner/domain/benchmark.py) asks every participant to use an available matching project skill and return one JSON object. Only the invocation prefix can differ across conditions. Values, types, array order and exact citation locations count. Missing fields lose the affected checks, even for an expected null. Invalid JSON, duplicate keys, unexpected fields and blank completed answers score zero. Check labels, weights and keys stay outside the participant workspace.
+The [grader](../tests/evals_runner/src/domain/benchmark.py) asks every participant to use an available matching project skill and return one JSON object. Only the invocation prefix can differ across conditions. Values, types, array order and exact citation locations count. Missing fields lose the affected checks, even for an expected null. Invalid JSON, duplicate keys, unexpected fields and blank completed answers score zero. Check labels, weights and keys stay outside the participant workspace.

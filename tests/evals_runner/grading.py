@@ -1,5 +1,10 @@
 """Grade saved research evidence locally and accept assessments of unresolved checks."""
 
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
+
 from interfaces.grading import main
 
 

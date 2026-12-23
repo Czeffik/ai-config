@@ -110,7 +110,7 @@ class MatrixRecovery(unittest.TestCase):
 
     def test_filtered_resume_requires_the_same_draft_runner_inputs(self):
         # Given a filtered preview started with a draft measured input.
-        runner = self.fixture.repo / "tests/evals_runner/interfaces/research_report.py"
+        runner = self.fixture.repo / "tests/evals_runner/src/interfaces/research_report.py"
         draft = runner.read_text() + "\n# Draft runner input.\n"
         runner.write_text(draft)
         root = self.fail_second(*ONE)
@@ -145,7 +145,7 @@ class MatrixRecovery(unittest.TestCase):
         root = self.fail_second("--tier", "lightweight", "--effort", "low")
         state = (root / "matrix.json").read_bytes()
         original = json.loads(state)["context"]["revision"]
-        runner = self.fixture.repo / "tests/evals_runner/interfaces/research_report.py"
+        runner = self.fixture.repo / "tests/evals_runner/src/interfaces/research_report.py"
         with runner.open("a") as source:
             source.write("\n# Changed runner input.\n")
         subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",

@@ -10,7 +10,7 @@ from infrastructure.artifacts import RUNNER, SUITE
 
 def run_workflow(docker):
     environment = dict(os.environ, AI_DELIVERY_E2E_DOCKER="1" if docker else "0")
-    return subprocess.call([sys.executable, "-B", str(RUNNER / "functional/test_pipeline_e2e.py"), "-v"],
+    return subprocess.call([sys.executable, "-B", str(RUNNER / "tests/functional/test_pipeline_e2e.py"), "-v"],
                            env=environment)
 
 

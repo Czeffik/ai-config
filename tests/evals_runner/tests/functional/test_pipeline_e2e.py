@@ -12,7 +12,7 @@ import unittest
 import uuid
 
 
-PROJECT = Path(__file__).resolve().parents[3]
+PROJECT = Path(__file__).resolve().parents[4]
 RUNNER = PROJECT / "ai-runner"
 DOCKER_STUB = r'''import os
 import sys

@@ -152,7 +152,7 @@ sys.exit(main(sys.argv[1:]))
 
         # When running the real CLI and store with that interruption.
         run = subprocess.run([sys.executable, "-B", "-c", driver, "--live", *ARCHITECTURE, *self.publish],
-                             cwd=self.fixture.repo, env={**self.fixture.env, "PYTHONPATH": "tests/evals_runner"},
+                             cwd=self.fixture.repo, env={**self.fixture.env, "PYTHONPATH": "tests/evals_runner/src"},
                              text=True, capture_output=True, timeout=30)
 
         # Then the active call finishes and only its control is published.
@@ -207,7 +207,7 @@ sys.exit(main(sys.argv[1:]))
 """
 
         # When the second grant is reserved but dispatch is interrupted.
-        env = {**self.fixture.env, "PYTHONPATH": "tests/evals_runner", "CREATE_DIRECTORY": str(int(create_directory))}
+        env = {**self.fixture.env, "PYTHONPATH": "tests/evals_runner/src", "CREATE_DIRECTORY": str(int(create_directory))}
         interrupted = subprocess.run([sys.executable, "-B", "-c", driver, "--live", *ARCHITECTURE, *self.publish],
                                      cwd=self.fixture.repo, env=env, text=True, capture_output=True, timeout=30)
 
@@ -259,7 +259,7 @@ sys.exit(main(sys.argv[1:]))
 
         # When collecting partial evidence and recovering the stopped batch.
         run = subprocess.run([sys.executable, "-B", "-c", driver, "--live", *ARCHITECTURE, *self.publish],
-                             cwd=self.fixture.repo, env={**self.fixture.env, "PYTHONPATH": "tests/evals_runner"},
+                             cwd=self.fixture.repo, env={**self.fixture.env, "PYTHONPATH": "tests/evals_runner/src"},
                              text=True, capture_output=True, timeout=30)
         self.assertIn("Scripted receipt loss", run.stderr)
         root = self.fixture.batch(run)
@@ -320,7 +320,7 @@ sys.exit(main(sys.argv[1:]))
 
         # When the coordinator handles the interrupt via the real CLI.
         run = subprocess.run([sys.executable, "-B", "-c", driver, "--live", *ARCHITECTURE, *self.publish],
-                             cwd=self.fixture.repo, env={**self.fixture.env, "PYTHONPATH": "tests/evals_runner"},
+                             cwd=self.fixture.repo, env={**self.fixture.env, "PYTHONPATH": "tests/evals_runner/src"},
                              text=True, capture_output=True, timeout=30)
 
         # Then it checkpoints and publishes the completed control with its measured usage.
@@ -389,7 +389,7 @@ sys.exit(main(sys.argv[1:]))
 
     def test_dirty_inputs_and_selected_preview_cannot_publish(self):
         # Given a selected matrix run from draft measured inputs.
-        runner = self.fixture.repo / "tests/evals_runner/interfaces/research_report.py"
+        runner = self.fixture.repo / "tests/evals_runner/src/interfaces/research_report.py"
         runner.write_text(runner.read_text() + "\n# A draft input.\n")
         preview = self.fixture.invoke("--live", *ARCHITECTURE)
         self.assertEqual(0, preview.returncode, preview.stderr)

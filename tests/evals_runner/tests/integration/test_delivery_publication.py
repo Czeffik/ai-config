@@ -138,7 +138,7 @@ import runpy
 import sys
 os.environ["STOP_MATRIX_PID"] = str(os.getpid())
 script = sys.argv.pop(1)
-sys.path.insert(0, str(Path(script).parent))
+sys.path.insert(0, str(Path(script).parent / "src"))
 runpy.run_path(script, run_name="__main__")
 """
         command = [sys.executable, "-c", wrapper, *self.command[1:], "--live", "--scenario", "translation",
@@ -280,7 +280,7 @@ for event in ({"type": "thread.started", "thread_id": "fixture-thread"},
 from pathlib import Path
 import signal
 import sys
-sys.path.insert(0, str(Path(sys.argv.pop(1)).parent))
+sys.path.insert(0, str(Path(sys.argv.pop(1)).parent / "src"))
 import infrastructure.run as run
 from interfaces.run import main
 
