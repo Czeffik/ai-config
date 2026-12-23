@@ -26,9 +26,9 @@ def _unique_pairs(pairs):
     return record
 
 
-def _load(path):
+def _load(path, *, decimal=True):
     with Path(path).open(encoding="utf-8") as stream:
-        return json.load(stream, parse_float=Decimal, object_pairs_hook=_unique_pairs)
+        return json.load(stream, parse_float=Decimal if decimal else float, object_pairs_hook=_unique_pairs)
 
 
 def _require(condition, message):
@@ -78,7 +78,12 @@ def _validate_run(directory, manifest, status):
 
 def _replay_status(project, runtime, manifest, status):
     runner = runpy.run_path(str(runtime / "skills/deliver-task/state.py"))
-    saved_plan = "plan_snapshots" in status or any(event["action"] == "save-plan" for event in status["events"])
+    version = status.get("workflow_version")
+    _require(version is None or type(version) is int and version == 1, "Unsupported workflow version")
+    saved_plan = version == 1
+    _require(saved_plan or ("plan_snapshots" not in status
+                            and not any(event["action"] == "save-plan" for event in status["events"])),
+             "Saved plans require workflow version 1")
     snapshots = status.get("plan_snapshots", [])
     _require(isinstance(snapshots, list), "Invalid private plan snapshots")
     snapshot_by_ref = {}
@@ -97,7 +102,9 @@ def _replay_status(project, runtime, manifest, status):
         prior_utc = utc
         head = _commit(project, event["head"])
         head_tree = git(project, "rev-parse", head + "^{tree}")
-        tree = checkpoint["tree"] if event["action"] == "save-plan" and checkpoint else event["tree"]
+        # A saved plan is accepted only with a clean index; its event records HEAD
+        # but not the index tree. The preceding event can have a staged tree.
+        tree = head_tree if event["action"] == "save-plan" else event["tree"]
         _require(_revision(tree) and git(project, "cat-file", "-t", tree) == "tree",
                  "Status event requires an observed Git tree")
         if event["action"] == "init":
@@ -391,7 +398,7 @@ def import_workflow(manifest_path, status_path, evidence_path):
     """Read three private JSON files and return one publishable observation or rejection."""
     try:
         manifest = _load(manifest_path)
-        status = _load(status_path)
+        status = _load(status_path, decimal=False)
         evidence = _load(evidence_path)
         workflow = _read_workflow(Path(manifest_path).resolve().parent, Path(evidence_path).resolve().parent,
                                   manifest, status, evidence)

@@ -244,6 +244,72 @@ class WorkflowImportTest(CommittedSource, unittest.TestCase):
                 receipts[-1]["target"] = status["plan_snapshots"][0]["ref"]
                 self.assertFalse(self.import_files(status, stale_receipt).verified)
 
+    def test_replays_saved_plan_after_replanning_and_stashing_staged_work(self):
+        # given: an approved plan and checked, staged implementation work
+        for question in CASE["decisions"].values():
+            self.command("ask", question)
+            self.command("decide", "Yes, use that order.")
+        plan = dict(repository=str(self.checkout), base=self.initial["base"], goal="Deliver Shuttle",
+                    constraints=[], acceptance=["Bookings work"], tasks=[dict(
+                        id="delivery", outcome="Implement bookings", allowed_paths=["shuttle.py"],
+                        depends_on=[], checks=[dict(command="test", expected="pass")],
+                        decisions=[{"rate": 0.1}])])
+        ref = self.command("save-plan", input_text=json.dumps(plan))
+        self.command("plan-review", ref, "reviewer", "First review")
+        self.command("approve", ref, "Human approval")
+        self.command("assign", "worker")
+        shutil.copyfile(PROJECT_DIR / "reference.py", self.checkout / "shuttle.py")
+        git(self.checkout, "add", ".")
+        tree = git(self.checkout, "write-tree")
+        self.command("check", tree, "First check")
+
+        # when: planning resumes after the staged work is put aside
+        self.command("replan", "Revise plan")
+        git(self.checkout, "stash", "push", "-m", "pending implementation")
+        plan["goal"] = "Deliver revised Shuttle"
+        revised = self.command("save-plan", input_text=json.dumps(plan))
+        self.command("plan-review", revised, "reviewer", "Revised review")
+        self.command("approve", revised, "Revised approval")
+        git(self.checkout, "stash", "pop", "--index")
+        status = self.record_delivery(ready_only=False)
+
+        # then: the actual runner history imports through the complete recovery
+        result = self.import_files(status, self.evidence(status))
+        self.assertIsInstance(result, Observation)
+        self.assertTrue(eligible(result))
+
+    def test_version_one_cannot_replay_legacy_staged_plan_without_snapshot(self):
+        # given: a valid legacy plan review and approval without saved snapshots
+        runner = runpy.run_path(str(self.run / "runtime/skills/deliver-task/state.py"))
+        status = deepcopy(self.initial)
+        events = status.pop("events")
+        status.pop("workflow_version")
+        plan = self.checkout / "documentation/tasks" / status["id"] / "plan.md"
+        plan.parent.mkdir(parents=True)
+        plan.write_text("Legacy staged plan\n")
+        git(self.checkout, "add", ".")
+        head = status["head"]
+        tree = git(self.checkout, "write-tree")
+        context = dict(id=status["id"], root=status["root"], head=head,
+                       parents=git(self.checkout, "show", "-s", "--format=%P", head),
+                       head_tree=git(self.checkout, "rev-parse", head + "^{tree}"),
+                       staged_tree=tree, plan_blob=git(self.checkout, "rev-parse", f"{tree}:documentation/tasks/{status['id']}/plan.md"),
+                       path_ok="yes", config_revision=self.manifest["runtime_revision"])
+        for action, args in (("plan-review", [tree, "reviewer", "Review"]),
+                             ("approve", [tree, "Approval"])):
+            status = runner["transition"](status, action, args, context)
+            events.append(dict(action=action, args=args, head=head, tree=tree,
+                               state=status["state"], utc=events[-1]["utc"]))
+        status["events"] = events
+        evidence = self.evidence(status, interrupted=True)
+        self.assertIsInstance(self.import_files(status, evidence), Observation)
+
+        # when: that legacy history claims to be version one
+        status["workflow_version"] = 1
+
+        # then: replay requires the version-one saved-plan transitions
+        self.assertIsInstance(self.import_files(status, evidence), Rejected)
+
     def test_complete_status_needs_separate_independent_review_and_human_acceptance(self):
         status = self.complete()
         evidence = self.evidence(status)
