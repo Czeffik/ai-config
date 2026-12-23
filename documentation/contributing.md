@@ -1,6 +1,6 @@
 # Contribute to ai-config
 
-Start with the [repository instructions](../AGENTS.md). Use English for project content. Keep company and project agreements in their own repositories, and keep credentials, session history and generated memory outside this checkout.
+Start with the [repository instructions](../AGENTS.md). Use English for project content. Keep lasting company and project documentation and decisions in their own repositories, and keep credentials, session history and generated memory outside this checkout.
 
 ## Where a change belongs
 
