@@ -96,3 +96,33 @@ decide_agent_action() {
     fi
     printf '%s\n' "$outcome"
 }
+
+skill_member_is_publishable() {
+    case "$2" in
+        references/AGENTS.md|references/*/*) return 1 ;;
+        SKILL.md|agents/openai.yaml|references/*.md) return 0 ;;
+        run.sh|state.py) [ "$1" = deliver-task ] ;;
+        *) return 1 ;;
+    esac
+}
+
+decide_skill_directory_action() {
+    local operation=$1 available=$2 kind=$3 owned_legacy=$4
+    if removing_entry "$operation" "$available"; then
+        if [ "$owned_legacy" = true ]; then
+            printf '%s\n' remove
+        elif [ "$kind" = directory ]; then
+            printf '%s\n' scan_directory
+        elif [ "$kind" != missing ]; then
+            printf '%s\n' keep_link
+        fi
+    elif [ "$available" = true ]; then
+        case "$kind:$owned_legacy:$operation" in
+            directory:*) printf '%s\n' scan_directory ;;
+            missing:*) printf '%s\n' create_directory ;;
+            symlink:true:update) printf '%s\n' migrate_skill ;;
+            symlink:true:install) printf '%s\n' migration_required ;;
+            *) printf '%s\n' conflict_link ;;
+        esac
+    fi
+}

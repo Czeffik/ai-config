@@ -4,7 +4,6 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
-import shutil
 import sqlite3
 import subprocess
 from tempfile import TemporaryDirectory
@@ -13,6 +12,7 @@ import time
 from account_usage import read_team
 from artifacts import REPO, file_digest, fixture_sha256
 from clients import codex_command
+from runtime_inputs import copy_shared_inputs, copy_skill_inputs
 
 
 SETTINGS = ("agents.enabled=false", "skills.bundled.enabled=false", "features.memories=false",
@@ -40,12 +40,11 @@ def prepare(directory, case, condition):
         (sources / name).write_text(text)
     (directory / "prompt.txt").write_text(participant_prompt(case, condition))
     if condition != "plain":
-        for folder in ("rules", "config"):
-            shutil.copytree(REPO / folder, project / folder)
+        copy_shared_inputs(REPO, project)
         (project / "AGENTS.md").symlink_to("rules/collaboration.md")
     if condition == "skill":
-        skill = project / "skills" / case.suite
-        shutil.copytree(REPO / "skills" / case.suite, skill)
+        if not copy_skill_inputs(REPO, project, case.suite):
+            raise ValueError(f"No runtime skill available for {case.suite}")
         catalog = project / ".agents/skills"
         catalog.mkdir(parents=True)
         (catalog / case.suite).symlink_to(Path("../../skills") / case.suite)

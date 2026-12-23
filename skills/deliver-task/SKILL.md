@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Act as the session coordinator. Follow [collaboration](../../rules/collaboration.md) and its reading map. For a decision-only exercise, answer from the supplied evidence and the gates below. Leave Git, Docker, the runner and agents untouched.
 
-For execution, resolve the real skill directory through symlinks. Set `runner` to the absolute path of `../../ai-runner` from that directory. Use `"$runner" --help` for syntax. Read [the delivery guide](../../documentation/delivery.md) for prerequisites and recovery. Keep the checkout available. Follow client instructions for attaching each new worktree to the session. Never push, open a merge request or merge.
+For execution, follow symlinks on `SKILL.md` itself, then take the directory of the resolved file. Set `runner` to the absolute path of `../../ai-runner` from that directory. Use `"$runner" --help` for syntax. Read [the delivery guide](../../documentation/delivery.md) for prerequisites and recovery. Keep the checkout available. Follow client instructions for attaching each new worktree to the session. Never push, open a merge request or merge.
 
 Resolve `skills.deliver-task.roles` through the [selection guide](../../config/agent-tiers.md) and [model settings](../../config/models.json). Pass selected models explicitly, check observed assignments and agree on unavailable choices before substitutions. The coordinator owns integration and commits. Use a fresh independent read-only reviewer for the plan and every integrated change, even for low-risk work. Follow [review](../../rules/review.md). Never count author inspection as independent review.
 

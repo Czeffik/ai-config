@@ -9,7 +9,7 @@ All operations preview by default. Inspect the paths and any conflicts, then rer
 | Operation | Preview | Effect when applied |
 | --- | --- | --- |
 | Install | `/bin/bash install.sh all` | Adds missing entries and accepts existing entries owned by this checkout. |
-| Update | `/bin/bash update.sh all` | Reconciles entries with the current checkout, adding available sources and removing stale entries it owns. Get any desired Git updates separately. |
+| Update | `/bin/bash update.sh all` | Reconciles entries with the current checkout, adding available sources, removing stale entries it owns and migrating its legacy skill links. Get any desired Git updates separately. |
 | Remove | `/bin/bash remove.sh all` | Removes selected entries owned by this checkout. Empty destination directories may remain. |
 
 For example, `/bin/bash install.sh all --apply` installs the shared package. All three commands accept these selectors.
@@ -29,10 +29,16 @@ Use `--home PATH` to choose another user directory. The Codex instruction and co
 | --- | --- |
 | `~/.ai/rules/NAME.md` | Individual files under [rules](../rules/). |
 | `~/.codex/AGENTS.md` and `~/.claude/CLAUDE.md` | [Collaboration rules](../rules/collaboration.md), selected by `all` or `rule collaboration`. |
-| `~/.agents/skills/NAME` and `~/.claude/skills/NAME` | Directory links to implemented [skills](contributing.md#skills). |
+| `~/.agents/skills/NAME` and `~/.claude/skills/NAME` | Directories of individual runtime file links to implemented [skills](contributing.md#skills). |
 | `~/.ai/config/models.json` and `~/.ai/config/agent-tiers.md` | [Model settings](../config/models.json) and [selection guide](../config/agent-tiers.md), selected by `all` or `rule review`. |
 
-Links expose source edits immediately. Review checkout updates and start a fresh session to reload global instructions. A standalone rule or skill can resolve references from its real source directory, so keep rules, skills and config together. The lifecycle scripts preserve credentials, plugins and the clients' main configuration.
+Skill directories publish `SKILL.md`, `agents/openai.yaml`, immediate Markdown files under `references/` except `AGENTS.md`, and the delivery skill's `run.sh` and `state.py`. Links expose source edits immediately. Resolve the real source file before following its relative references or locating `ai-runner`. Keep rules, skills and config together in the checkout. Review checkout updates and start a fresh session to reload global instructions. The lifecycle scripts preserve credentials, plugins and the clients' main configuration.
+
+## Migrate existing skill links
+
+Previous installations may have linked whole skill directories. Those links expose newly added files in the checkout until migrated. From the original checkout, run `/bin/bash update.sh all` for a preview, then `/bin/bash update.sh all --apply` to replace exact checkout-owned directory links with runtime file links. To migrate a single skill, use `skill NAME` in place of `all`. Reuse any original home options.
+
+Migration preserves links from other checkouts and reports conflicts on occupied file destinations. Removing a legacy skill unlinks its directory entry. Removing a migrated skill removes owned file links and preserves existing directories, even if they become empty.
 
 ## Verify discovery
 

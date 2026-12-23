@@ -1,11 +1,13 @@
 """Prepare isolated research fixtures and identify their exact inputs."""
 
 import json
+from pathlib import Path
 import shutil
 import subprocess
 
 from artifacts import REPO, SUITE, file_digest, fixture_sha256
 from fact_checks import response_instructions
+from runtime_inputs import copy_shared_inputs, copy_skill_inputs
 
 
 CASES = json.loads((SUITE / "diagnostics/cases.json").read_text())
@@ -40,8 +42,7 @@ def routing_config(config, provider, recommendation):
 
 
 def install_project_skills(args, work):
-    for name in ("rules", "config", "skills"):
-        shutil.copytree(REPO / name, work / name)
+    copy_shared_inputs(REPO, work)
     settings = work / "config/models.json"
     if args.models_config:
         shutil.copyfile(args.models_config, settings)
@@ -52,9 +53,10 @@ def install_project_skills(args, work):
 
     catalog = work / (".claude" if args.client == "claude" else ".agents") / "skills"
     catalog.mkdir(parents=True)
-    for skill in sorted((work / "skills").glob("*/SKILL.md")):
-        if skill.read_text().strip():
-            (catalog / skill.parent.name).symlink_to(skill.parent)
+    for manifest in sorted((REPO / "skills").glob("*/SKILL.md")):
+        name = manifest.parent.name
+        if copy_skill_inputs(REPO, work, name):
+            (catalog / name).symlink_to(Path("../../skills") / name)
 
 
 def prepare_project(args, work):

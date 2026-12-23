@@ -1,7 +1,10 @@
 # Filesystem discovery, ownership evidence and reversible mutations.
 
 checkout_root() { cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P; }
-path_parent() { dirname -- "$1"; }
+path_parent() {
+    local parent=${1%/*}
+    printf '%s\n' "${parent:-/}"
+}
 exists() { [ -e "$1" ] || [ -L "$1" ]; }
 is_symlink() { [ -L "$1" ]; }
 is_directory() { [ -d "$1" ]; }
@@ -25,7 +28,9 @@ path_kind() {
 
 owned_link() {
     local target
-    is_symlink "$2" && target=$(readlink "$2") && link_is_owned "$1" "$target"
+    # A sentinel preserves trailing newlines in the target through command substitution.
+    is_symlink "$2" && target=$(readlink -n "$2" && printf '.') &&
+        link_is_owned "$1" "${target%.}"
 }
 
 file_digest() {
@@ -57,21 +62,64 @@ discover_skill_sources() { print_paths "$1"/skills/*/SKILL.md; }
 discover_installed_skills() { print_paths "$1"/.agents/skills/* "$1"/.claude/skills/*; }
 discover_codex_files() { print_paths "$1"/*"$2"; }
 
+# Consult the runtime allowlist after discovering files within a single folder.
+discover_skill_members() {
+    case "$2" in
+        '') print_paths "$1/SKILL.md" "$1/run.sh" "$1/state.py" ;;
+        agents) print_paths "$1/agents/openai.yaml" ;;
+        references) print_paths "$1"/references/*.md ;;
+    esac
+}
+
+usable_skill_source() {
+    [ "$(path_kind "$1")" = directory ] &&
+        regular_file "$1/SKILL.md" && active_file "$1/SKILL.md"
+}
+
+# Guard the selected home and every installer-managed component below it.
+unusable_skill_parent() {
+    local parent=${1%/*}
+    while [ -n "$parent" ]; do
+        if { [[ "$parent" = "$user_dir" || "$parent" = "$user_dir/"* ]] && is_symlink "$parent"; } ||
+           { exists "$parent" && ! is_directory "$parent"; }; then
+            printf '%s\n' "$parent"
+            return 0
+        fi
+        parent=${parent%/*}
+    done
+    return 1
+}
+
+create_skill_directory() {
+    ! exists "$1" && ! unusable_skill_parent "$1" &&
+        mkdir -p -- "$(path_parent "$1")" &&
+        ! unusable_skill_parent "$1" && mkdir -- "$1"
+}
+
+remove_empty_skill_directory() {
+    ! unusable_skill_parent "$1" && [ "$(path_kind "$1")" = directory ] &&
+        rmdir -- "$1"
+}
+
 unusable_parent() {
-    local parent
-    parent=$(path_parent "$1")
-    while [ "$parent" != / ]; do
+    local parent=${1%/*}
+    while [ -n "$parent" ]; do
         if exists "$parent" && ! is_directory "$parent"; then
             printf '%s\n' "$parent"
             return 0
         fi
-        parent=$(path_parent "$parent")
+        parent=${parent%/*}
     done
     return 1
 }
 
 create_link() {
     ! exists "$2" && mkdir -p -- "$(path_parent "$2")" && ln -sn -- "$1" "$2"
+}
+
+create_skill_link() {
+    ! exists "$2" && is_directory "${2%/*}" &&
+        ! unusable_skill_parent "$2" && ln -sn -- "$1" "$2"
 }
 
 remove_link() { owned_link "$1" "$2" && rm -- "$2"; }
@@ -136,13 +184,20 @@ discard_stage() {
 
 # Record rollback failures for the CLI to report in reverse application order.
 rollback_files() {
-    local n index source destination action
+    local n index source destination action kind
     for ((n=${#changed[@]}-1; n>=0; n--)); do
         index=${changed[$n]}
         source=${sources[$index]}
         destination=${destinations[$index]}
         action=${actions[$index]}
+        kind=${kinds[$index]}
+        if [[ "$kind" = skill_* ]] && unusable_skill_parent "$destination" >/dev/null; then
+            rollback_failures[$index]=changed_link
+            continue
+        fi
         case "$action" in
+            create_directory)
+                remove_empty_skill_directory "$destination" || rollback_failures[$index]=remove_link ;;
             *_agent)
                 if ! restore_agent "$index" "$source" "$destination"; then
                     keep_stage=true
@@ -154,7 +209,7 @@ rollback_files() {
                 else
                     rollback_failures[$index]=changed_link
                 fi ;;
-            remove)
+            remove|migrate_skill)
                 if ! exists "$destination"; then
                     ln -sn -- "$source" "$destination" || rollback_failures[$index]=restore_link
                 else

@@ -9,6 +9,7 @@ import subprocess
 from artifacts import REPO, SUITE, file_digest
 from evaluate import digest
 from fact_checks import parse_answer
+from runtime_inputs import copy_shared_inputs, copy_skill_inputs
 
 
 FIXTURE = SUITE / "delivery_fixture"
@@ -46,12 +47,12 @@ def tree_hash(base, *, exclude=()):
 def install_instructions(project, variant, team, effort):
     if variant == "A":
         return
-    for name in ("config", "rules"):
-        shutil.copytree(REPO / name, project / name)
+    copy_shared_inputs(REPO, project)
     (project / "AGENTS.md").symlink_to("rules/collaboration.md")
     if variant == "B":
         return
-    shutil.copytree(REPO / "skills" / SKILL, project / "skills" / SKILL)
+    if not copy_skill_inputs(REPO, project, SKILL):
+        raise ValueError(f"No runtime skill available for {SKILL}")
     catalog = project / ".agents/skills"
     catalog.mkdir(parents=True)
     (catalog / SKILL).symlink_to("../../skills/" + SKILL)
