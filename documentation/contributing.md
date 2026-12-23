@@ -33,7 +33,7 @@ Choose the skill for the result you want. Use `$name` in Codex or `/name` in Cla
 
 See [planned skills](planned-skills.md) for ideas under consideration.
 
-Keep each skill's trigger and outcome in the `SKILL.md` frontmatter, and its task-specific decisions in the body. Put conditional details in linked references. Set both clients' invocation policies consistently and use shared model settings for delegated roles. Close with observable `Finish when` criteria and the information to report when blocked. Resolve relative references from the real source directory so they work through installed links.
+Keep each skill's trigger and outcome in the `SKILL.md` frontmatter, and its task-specific decisions in the body. Enclose the frontmatter between two lines containing only `---`, starting at line one. [Update the installed Codex entry](installation.md#shared-destinations) when those fields change. Put conditional details in linked references. Set both clients' invocation policies consistently and use shared model settings for delegated roles. Close with observable `Finish when` criteria and the information to report when blocked. Resolve relative references from the real source directory.
 
 ## How instructions load
 
@@ -46,5 +46,6 @@ Instructions guide agent behavior. Use project tests, CI and runtime permissions
 ## Check a change
 
 - For lifecycle behavior, package contents or skill entry points, run `/bin/bash tests/test_install.sh` from the checkout root. The suite uses temporary homes and fixtures to check selection, ownership, failure recovery, relative references and each skill's completion and blocked criteria. After changing package contents, also run it from a fresh checkout of the commit to check the advertised files are tracked.
+- With Python 3.9+ and Codex CLI 0.177.4, run `python3 tests/test_codex_discovery.py` from the checkout root. Set `CODEX_BIN` to an absolute executable path to check another client. The test installs both packages in a disposable home and checks the skill picker, automatic invocation policies, global instructions and custom roles without starting a model session. Role discovery requires a client with delegation support in its offline model catalog.
 - For workflow, rule or model comparisons, use the [evaluation guide](evaluations.md) and its offline checks first. Compare teams on identical inputs and evaluate automatic selection, research and review separately when roles differ. Record observed model assignments, scope, limitations, retries and delegated work with any recommendation.
 - Check [review scope](../rules/review-scope.md) before implementation or handoff. Obtain [independent review](../rules/review.md) when required and follow the [atomic commit rules](../rules/commits.md).

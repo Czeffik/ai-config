@@ -32,13 +32,23 @@ assert_link() {
     [ -L "$1" ] && readlink -n "$1" | cmp - <(printf '%s' "$2")
 }
 assert_absent() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
+assert_copy_receipt() {
+    local source=$1 installed=$2 digest
+    [ -f "$installed" ] && [ ! -L "$installed" ] || return 1
+    [ -f "$installed.ai-config" ] && [ ! -L "$installed.ai-config" ] || return 1
+    digest=$(shasum -a 256 <"$installed") || return 1
+    printf '%s\n%s\n' "$source" "${digest%% *}" | cmp - "$installed.ai-config"
+}
 assert_skill_entry() {
-    local name=$1 client directory
-    for client in .agents .claude; do
-        directory=$user_dir/$client/skills/$name
+    local name=$1 source=$fixture/skills/$1/SKILL.md directory
+    for directory in "$user_dir/.agents/skills/$name" "$user_dir/.claude/skills/$name"; do
         [ -d "$directory" ] && [ ! -L "$directory" ] || return 1
-        assert_link "$directory/SKILL.md" "$fixture/skills/$name/SKILL.md" || return 1
     done
+    assert_copy_receipt "$source" "$user_dir/.agents/skills/$name/SKILL.md" || return 1
+    assert_link "$user_dir/.claude/skills/$name/SKILL.md" "$source"
+}
+skill_frontmatter() {
+    awk '{ print } /^---$/ && ++delimiters == 2 { exit }' "$1"
 }
 assert_skill_runtime_removed() {
     local name=$1 client directory remaining
@@ -65,8 +75,9 @@ assert_legacy_skill() {
 }
 
 runtime_skill_files() {
-    local source=$1 file
+    local source=$1 client=$2 file
     printf '%s\n' './SKILL.md'
+    if [ "$client" = .agents ]; then printf '%s\n' './SKILL.md.ai-config'; fi
     if [ -f "$source/agents/openai.yaml" ]; then printf '%s\n' './agents/openai.yaml'; fi
     for file in "$source"/references/*.md; do
         if [ -f "$file" ] && [ "${file##*/}" != AGENTS.md ]; then
@@ -77,12 +88,9 @@ runtime_skill_files() {
 }
 
 assert_agent() {
-    local installed=$codex_dir/agents/$1.toml source=$fixture/clients/codex/agents/$1.toml digest
-    [ -f "$installed" ] && [ ! -L "$installed" ] || return 1
-    [ -f "$installed.ai-config" ] && [ ! -L "$installed.ai-config" ] || return 1
+    local installed=$codex_dir/agents/$1.toml source=$fixture/clients/codex/agents/$1.toml
+    assert_copy_receipt "$source" "$installed" || return 1
     cmp "$source" "$installed"
-    digest=$(shasum -a 256 <"$source")
-    printf '%s\n%s\n' "$source" "${digest%% *}" | cmp - "$installed.ai-config"
 }
 assert_no_agent() {
     assert_absent "$codex_dir/agents/$1.toml"
@@ -171,6 +179,12 @@ assert_action() {
     fi
 }
 
+assert_no_planned_changes() {
+    if grep -Eq '^(DIRECTORY|LINK|COPY|MIGRATE|UPDATE|REMOVE|CONFLICT):' "$output"; then
+        return 1
+    fi
+}
+
 shell_imports() {
     awk '
         /^[[:space:]]*(source|\.)[[:space:]]/ {
@@ -230,9 +244,9 @@ cp "$fixture/install/domain.sh" "$domain_dir/"
     foreign_source='/other checkout/clients/codex/agents/reviewer.toml'
     assert_status 0 link_is_owned "$expected_source" "$expected_source"
     assert_status 1 link_is_owned "$expected_source" "$foreign_source"
-    assert_status 0 agent_is_owned "$expected_source" installed-digest "$expected_source" installed-digest
-    assert_status 1 agent_is_owned "$expected_source" installed-digest "$foreign_source" installed-digest
-    assert_status 1 agent_is_owned "$expected_source" installed-digest "$expected_source" earlier-digest
+    assert_status 0 copy_is_owned "$expected_source" installed-digest "$expected_source" installed-digest
+    assert_status 1 copy_is_owned "$expected_source" installed-digest "$foreign_source" installed-digest
+    assert_status 1 copy_is_owned "$expected_source" installed-digest "$expected_source" earlier-digest
 
     # When/Then: link actions follow the operation, source availability, destination
     # existence and link ownership, in that argument order.
@@ -245,22 +259,22 @@ cp "$fixture/install/domain.sh" "$domain_dir/"
     assert_action keep_link decide_link_action remove true true false
     assert_action none decide_link_action remove true false false
 
-    # When/Then: agent actions follow the operation, source availability, destination
+    # When/Then: copy actions follow the operation, source availability, destination
     # and receipt existence, link and copy ownership, and whether source bytes match.
-    assert_action copy_agent decide_agent_action install true false false false false false
-    assert_action migrate_agent decide_agent_action update true true false true false false
-    assert_action ok_agent decide_agent_action install true true true false true true
-    assert_action refresh_agent decide_agent_action update true true true false true false
-    assert_action keep_stale_agent decide_agent_action install true true true false true false
-    assert_action conflict_agent decide_agent_action install true true false false false false
-    assert_action conflict_agent decide_agent_action update true true true true false true
-    assert_action conflict_agent decide_agent_action update true false true false false false
-    assert_action none decide_agent_action install false true true false true true
-    assert_action delete_agent decide_agent_action update false true true false true false
-    assert_action remove decide_agent_action remove true true false true false false
-    assert_action keep_agent decide_agent_action remove true true true true false false
-    assert_action keep_agent decide_agent_action remove true false true false false false
-    assert_action none decide_agent_action remove true false false false false false
+    assert_action create_copy decide_copy_action install true false false false false false
+    assert_action migrate_copy decide_copy_action update true true false true false false
+    assert_action ok_copy decide_copy_action install true true true false true true
+    assert_action refresh_copy decide_copy_action update true true true false true false
+    assert_action keep_stale_copy decide_copy_action install true true true false true false
+    assert_action conflict_copy decide_copy_action install true true false false false false
+    assert_action conflict_copy decide_copy_action update true true true true false true
+    assert_action conflict_copy decide_copy_action update true false true false false false
+    assert_action none decide_copy_action install false true true false true true
+    assert_action delete_copy decide_copy_action update false true true false true false
+    assert_action remove decide_copy_action remove true true false true false false
+    assert_action keep_copy decide_copy_action remove true true true true false false
+    assert_action keep_copy decide_copy_action remove true false true false false false
+    assert_action none decide_copy_action remove true false false false false false
 
     # When/Then: the publishable skill inventory depends on its name and relative path.
     assert_status 0 skill_member_is_publishable define-task SKILL.md
@@ -317,7 +331,7 @@ mkdir -p "$fixture/skills/define-task/references/archive"
 printf '# Archived reference\n' >"$fixture/skills/define-task/references/archive/old.md"
 # When: the default selection is installed.
 run_command install --apply
-# Then: rules and implemented skills are linked, with usable references.
+# Then: rules and implemented skills are published with usable references.
 [ -d "$user_dir/.ai" ] && [ ! -L "$user_dir/.ai" ]
 check_references "$repo/README.md"
 check_references "$repo/documentation/delivery.md"
@@ -339,26 +353,34 @@ check_references "$user_dir/.ai/config/agent-tiers.md"
 for skill in "$fixture"/skills/*/SKILL.md; do
     directory=${skill%/SKILL.md}; name=${directory##*/}
     check_skill_completion "$skill"
-    runtime_skill_files "$directory" | LC_ALL=C sort >"$temp_dir/expected-runtime"
+    if ! grep -q '[^[:space:]]' "$skill"; then
+        assert_absent "$user_dir/.agents/skills/$name"
+        assert_absent "$user_dir/.claude/skills/$name"
+        grep -Fq "SKIP: Missing or empty skill: $name" "$output"
+        continue
+    fi
+    assert_skill_entry "$name"
+    wrapper=$user_dir/.agents/skills/$name/SKILL.md
+    cmp <(skill_frontmatter "$skill") <(skill_frontmatter "$wrapper")
+    grep -Fq 'SKILL.md.ai-config' "$wrapper"
+    IFS= read -r source <"$wrapper.ai-config"
+    check_references "$source"
     for client in .agents .claude; do
         installed=$user_dir/$client/skills/$name
-        if grep -q '[^[:space:]]' "$skill"; then
-            [ -d "$installed" ] && [ ! -L "$installed" ]
-            (cd -- "$installed" && find . ! -type d | LC_ALL=C sort) >"$temp_dir/installed-runtime"
-            diff -u "$temp_dir/expected-runtime" "$temp_dir/installed-runtime"
-            while IFS= read -r file; do
-                assert_link "$installed/${file#./}" "$directory/${file#./}"
-                case "$file" in *.md) check_references "$installed/${file#./}" ;; esac
-            done <"$temp_dir/expected-runtime"
-        else
-            assert_absent "$installed"
-            grep -Fq "SKIP: Missing or empty skill: $name" "$output"
-        fi
+        runtime_skill_files "$directory" "$client" | LC_ALL=C sort >"$temp_dir/expected-runtime"
+        (cd -- "$installed" && find . ! -type d | LC_ALL=C sort) >"$temp_dir/installed-runtime"
+        diff -u "$temp_dir/expected-runtime" "$temp_dir/installed-runtime"
+        while IFS= read -r file; do
+            case "$client:$file" in .agents:./SKILL.md|.agents:./SKILL.md.ai-config) continue ;; esac
+            assert_link "$installed/${file#./}" "$directory/${file#./}"
+            case "$file" in *.md) check_references "$installed/${file#./}" ;; esac
+        done <"$temp_dir/expected-runtime"
     done
 done
-# And: both installed delivery skill links resolve the checkout's runner from another directory.
-for client in .agents .claude; do
-    source=$(source_file "$user_dir/$client/skills/deliver-task/SKILL.md")
+# And: each installed delivery entry reaches the checkout's runner from another directory.
+IFS= read -r codex_source <"$user_dir/.agents/skills/deliver-task/SKILL.md.ai-config"
+claude_source=$(source_file "$user_dir/.claude/skills/deliver-task/SKILL.md")
+for source in "$codex_source" "$claude_source"; do
     runner_root=$(cd -- "$(dirname -- "$source")/../.." && pwd -P)
     [ "$runner_root" = "$fixture" ]
     (cd -- "$user_dir" && "$runner_root/ai-runner" --help) | grep -q 'ai-runner start PROJ-123'
@@ -369,16 +391,17 @@ for name in define-task implement-change research-topic; do
 done
 for name in deliver-task design-test-cases explore-architecture review-change verify-change; do
     grep -qx '  allow_implicit_invocation: false' "$user_dir/.agents/skills/$name/agents/openai.yaml"
+    grep -qx 'disable-model-invocation: true' "$user_dir/.agents/skills/$name/SKILL.md"
     grep -qx 'disable-model-invocation: true' "$user_dir/.claude/skills/$name/SKILL.md"
 done
 # When: the same installation is requested again.
 run_command install all --apply
-# Then: no links need to change.
-if grep -Eq 'DIRECTORY:|LINK:|MIGRATE:|REMOVE:|CONFLICT:' "$output"; then exit 1; fi
+# Then: no installed files need to change.
+assert_no_planned_changes
 # When: the current installation is reconciled.
 run_command update all --apply
 # Then: reconciliation is also idempotent.
-if grep -Eq 'DIRECTORY:|LINK:|MIGRATE:|REMOVE:|CONFLICT:' "$output"; then exit 1; fi
+assert_no_planned_changes
 
 start_case codex_package
 # Given: the Codex home is separate from the shared installation.
@@ -394,7 +417,7 @@ assert_absent "$codex_dir"
 run_command install codex --apply
 run_command install codex --apply
 # Then: the second operation is idempotent and only the selected files exist.
-if grep -Eq 'LINK:|COPY:|MIGRATE:|UPDATE:|REMOVE:|CONFLICT:' "$output"; then exit 1; fi
+assert_no_planned_changes
 for role in reviewer researcher implementer planner eval-runner; do
     assert_agent "$role"
 done
@@ -565,6 +588,11 @@ assert_absent "$temp_dir/personal/reviewer.toml"
 assert_absent "$codex_dir/review.config.toml"
 
 start_case install_skill
+# When: installing only define-task is previewed.
+run_command install skill define-task
+# Then: the plan includes the Codex wrapper and receipt, without creating either destination.
+grep -F 'COPY:' "$output" | grep -Fq "$user_dir/.agents/skills/define-task/SKILL.md.ai-config"
+assert_absent "$user_dir"
 # When: only define-task is installed.
 run_command install skill define-task --apply
 # Then: both clients receive that skill without global rules.
@@ -574,7 +602,7 @@ assert_absent "$codex_dir"
 assert_absent "$user_dir/.claude/CLAUDE.md"
 # When: removal is previewed.
 run_command remove skill define-task
-# Then: the installed files remain linked.
+# Then: the installed files remain in place.
 assert_skill_entry define-task
 # When: the selected skill is removed.
 run_command remove skill define-task --apply
@@ -582,7 +610,31 @@ run_command remove skill define-task --apply
 assert_skill_runtime_removed define-task
 # When: removal is repeated.
 run_command remove skill define-task --apply
-# Then: the command succeeds even though its links are already absent.
+# Then: the command succeeds even though its files are already absent.
+
+for command in install update; do
+    start_case "codex_manifest_migration_$command"
+    # Given: the previous installer linked the manifest inside a regular skill directory.
+    run_command install skill define-task --apply
+    manifest=$user_dir/.agents/skills/define-task/SKILL.md
+    source=$fixture/skills/define-task/SKILL.md
+    rm "$manifest" "$manifest.ai-config"
+    ln -s "$source" "$manifest"
+    # When: migration is previewed.
+    run_command "$command" skill define-task
+    # Then: migration is planned for the Codex manifest alone, without changing its link.
+    grep -F 'MIGRATE:' "$output" | grep -Fq "$manifest"
+    assert_link "$manifest" "$source"
+    assert_absent "$manifest.ai-config"
+    # When: the command is applied.
+    run_command "$command" skill define-task --apply
+    # Then: the Codex manifest becomes a wrapper and the source and other links are intact.
+    assert_skill_entry define-task
+    cmp <(skill_frontmatter "$source") <(skill_frontmatter "$manifest")
+    cmp "$repo/skills/define-task/SKILL.md" "$source"
+    assert_link "${manifest%/*}/agents/openai.yaml" "${source%/*}/agents/openai.yaml"
+    assert_link "${manifest%/*}/references/task-plan.md" "${source%/*}/references/task-plan.md"
+done
 
 start_case legacy_skill_migration
 # Given: both clients have exact checkout links for two skills.
@@ -607,7 +659,7 @@ assert_legacy_skill define-task
 assert_legacy_skill implement-change
 # When: the same update is applied to the selected skill.
 run_command update skill define-task --apply
-# Then: both clients have only its runtime links and the unselected skill stays linked.
+# Then: both clients have only its runtime files and the unselected skill stays linked.
 assert_skill_entry define-task
 assert_legacy_skill implement-change
 for client in .agents .claude; do
@@ -620,8 +672,8 @@ assert_absent "$user_dir/.ai"
 [ -f "$fixture/skills/define-task/AGENTS.md" ]
 # When: update is repeated.
 run_command update skill define-task --apply
-# Then: there is no further migration or link change.
-if grep -Eq 'DIRECTORY:|LINK:|MIGRATE:|REMOVE:|CONFLICT:' "$output"; then exit 1; fi
+# Then: there is no further migration or file change.
+assert_no_planned_changes
 
 start_case legacy_skill_migration_all
 # Given: two usable legacy skills and one dangling link to a removed source.
@@ -645,7 +697,7 @@ assert_absent "$user_dir/.agents/skills/retired-skill"
 assert_absent "$user_dir/.claude/skills/retired-skill"
 assert_link "$codex_dir/AGENTS.md" "$fixture/rules/collaboration.md"
 run_command update all --apply
-if grep -Eq 'DIRECTORY:|LINK:|MIGRATE:|REMOVE:|CONFLICT:' "$output"; then exit 1; fi
+assert_no_planned_changes
 
 start_case remove_legacy_skill
 # Given: both clients have a legacy link for an existing skill.
@@ -798,8 +850,9 @@ rm -rf "$fixture/skills/define-task"
 rm "$fixture/rules/architecture.md" "$fixture/rules/collaboration.md" "$fixture/config/agent-tiers.md"
 # When: reconciliation is previewed.
 run_command update
-# Then: the dangling owned links remain untouched.
+# Then: the owned wrapper pair and dangling links remain untouched.
 assert_skill_entry define-task
+grep -F 'REMOVE:' "$output" | grep -Fq "$user_dir/.agents/skills/define-task/SKILL.md.ai-config"
 assert_link "$codex_dir/AGENTS.md" "$fixture/rules/collaboration.md"
 # When: reconciliation is applied.
 run_command update --apply
@@ -813,10 +866,32 @@ assert_absent "$user_dir/.ai/config/agent-tiers.md"
 assert_link "$user_dir/.ai/rules/testing.md" "$fixture/rules/testing.md"
 
 start_case update_skill_members
-# Given: source edits, a renamed reference, deleted metadata and a new foreign link.
+# Given: an installed skill with a live source procedure.
 run_command install skill define-task --apply
 source_dir=$fixture/skills/define-task
+wrapper=$user_dir/.agents/skills/define-task/SKILL.md
+cp "$wrapper" "$temp_dir/old-wrapper"
+cp "$wrapper.ai-config" "$temp_dir/old-wrapper-receipt"
 printf '\nRuntime change\n' >>"$source_dir/SKILL.md"
+# When: only the procedure body changes.
+run_command update skill define-task --apply
+# Then: no installed files change and the new instructions are reachable through the receipt.
+assert_no_planned_changes
+cmp "$temp_dir/old-wrapper" "$wrapper"
+cmp "$temp_dir/old-wrapper-receipt" "$wrapper.ai-config"
+IFS= read -r source <"$wrapper.ai-config"
+grep -qx 'Runtime change' "$source"
+if grep -Fq 'Runtime change' "$wrapper"; then exit 1; fi
+# Given: the source frontmatter now changes too.
+sed 's/^description:.*/description: Updated discovery description./' "$source_dir/SKILL.md" >"$temp_dir/revised-skill"
+mv "$temp_dir/revised-skill" "$source_dir/SKILL.md"
+# When: install is repeated.
+run_command install skill define-task --apply
+# Then: it leaves the existing wrapper and receipt in place.
+assert_no_planned_changes
+cmp "$temp_dir/old-wrapper" "$wrapper"
+cmp "$temp_dir/old-wrapper-receipt" "$wrapper.ai-config"
+# Given: a reference was renamed, metadata was deleted and a foreign link was added.
 mv "$source_dir/references/task-plan.md" "$source_dir/references/renamed.md"
 rm "$source_dir/agents/openai.yaml"
 for client in .agents .claude; do
@@ -825,17 +900,25 @@ for client in .agents .claude; do
 done
 # When: the selected skill update is previewed.
 run_command update skill define-task
-# Then: edits are live and dangling owned links remain until apply.
+# Then: preview plans a wrapper refresh and leaves the pair and dangling links intact.
 assert_skill_entry define-task
+grep -F 'UPDATE:' "$output" | grep -Fq "$wrapper.ai-config"
+cmp "$temp_dir/old-wrapper" "$wrapper"
+cmp "$temp_dir/old-wrapper-receipt" "$wrapper.ai-config"
+grep -qx 'description: Updated discovery description.' "$user_dir/.claude/skills/define-task/SKILL.md"
+grep -qx 'Runtime change' "$user_dir/.claude/skills/define-task/SKILL.md"
 for client in .agents .claude; do
     installed=$user_dir/$client/skills/define-task
-    grep -qx 'Runtime change' "$installed/SKILL.md"
     assert_link "$installed/references/task-plan.md" "$source_dir/references/task-plan.md"
     assert_link "$installed/agents/openai.yaml" "$source_dir/agents/openai.yaml"
     assert_absent "$installed/references/renamed.md"
 done
-# When: the selected skill is updated and then another source vanishes before removal.
+# When: the selected skill is updated.
 run_command update skill define-task --apply
+# Then: the wrapper header and receipt are refreshed along with the runtime links.
+assert_skill_entry define-task
+cmp <(skill_frontmatter "$source_dir/SKILL.md") <(skill_frontmatter "$wrapper")
+if grep -Fq 'Runtime change' "$wrapper"; then exit 1; fi
 for client in .agents .claude; do
     installed=$user_dir/$client/skills/define-task
     assert_absent "$installed/references/task-plan.md"
@@ -843,12 +926,14 @@ for client in .agents .claude; do
     assert_link "$installed/references/renamed.md" "$source_dir/references/renamed.md"
     assert_link "$installed/references/personal.md" "$temp_dir/missing reference"
 done
+# When: the skill is removed after another reference source vanishes.
 rm "$source_dir/references/renamed.md"
 run_command remove skill define-task --apply
 # Then: all owned members disappear while the foreign dangling links survive.
 for client in .agents .claude; do
     installed=$user_dir/$client/skills/define-task
     assert_absent "$installed/SKILL.md"
+    assert_absent "$installed/SKILL.md.ai-config"
     assert_absent "$installed/references/renamed.md"
     assert_absent "$installed/references/plan-one-service.md"
     assert_link "$installed/references/personal.md" "$temp_dir/missing reference"
@@ -873,12 +958,16 @@ assert_link "$codex_dir/AGENTS.md" "$fixture/rules/collaboration.md"
 start_case update_creates_new_sources
 # Given: the checkout contains a new usable skill and rule.
 mkdir -p "$fixture/skills/new-skill"
-printf '%s\n' '---' 'name: new-skill' 'description: A fixture skill.' '---' 'Test instructions.' >"$fixture/skills/new-skill/SKILL.md"
+printf '%s\n' '---' 'name: new-skill' 'description: |' '  A fixture skill.' '  With multiline metadata.' \
+    '---' 'Test instructions.' >"$fixture/skills/new-skill/SKILL.md"
 printf '# New rule\n' >"$fixture/rules/new-rule.md"
 # When: the new skill is selected for update.
 run_command update skill new-skill --apply
 # Then: it is installed for both clients.
 assert_skill_entry new-skill
+wrapper=$user_dir/.agents/skills/new-skill/SKILL.md
+cmp <(skill_frontmatter "$fixture/skills/new-skill/SKILL.md") <(skill_frontmatter "$wrapper")
+if grep -Fq 'Test instructions.' "$wrapper"; then exit 1; fi
 # When: the new rule is selected for update.
 run_command update rule new-rule --apply
 # Then: its library link is created.
@@ -890,13 +979,42 @@ run_command install skill define-task --apply
 : >"$fixture/skills/define-task/SKILL.md"
 # When: install is requested for that skill again.
 run_command install skill define-task --apply
-# Then: install reports the skip and preserves the existing links.
+# Then: install reports the skip and preserves the wrapper pair and links.
 grep -q 'SKIP:' "$output"
 assert_skill_entry define-task
 # When: update is requested instead.
 run_command update skill define-task --apply
-# Then: update removes the stale links.
+# Then: update removes the stale wrapper pair and links.
 assert_skill_runtime_removed define-task
+
+start_case malformed_skill_frontmatter
+source=$fixture/skills/define-task/SKILL.md
+for defect in missing_opening missing_closing; do
+    # Given: a nonempty skill source with no opening or no closing YAML delimiter.
+    case "$defect" in
+        missing_opening) printf 'name: define-task\n' >"$source" ;;
+        missing_closing) printf '%s\n' '---' 'name: define-task' >"$source" ;;
+    esac
+    for command in install update; do
+        # When: all shared items are selected, with other usable entries present.
+        expect_failure "$command" all --apply
+        # Then: preflight identifies the malformed source before creating any files.
+        grep -Fq "$source" "$output"
+        assert_absent "$user_dir"
+    done
+done
+
+start_case checkout_path_with_trailing_newline
+# Given: the checkout's physical path ends with a newline.
+mv "$fixture" "$fixture"$'\n'
+fixture=$fixture$'\n'
+for command in install update; do
+    # When: a skill that needs a receipt is selected.
+    expect_failure "$command" skill define-task --apply
+    # Then: preflight reports the unsupported path before any writes to the home.
+    grep -Fq 'Codex skill source path cannot contain a newline' "$output"
+    assert_absent "$user_dir"
+done
 
 start_case existing_preferences
 # Given: the user already has a global Claude instruction file.
@@ -919,6 +1037,57 @@ expect_failure update --apply
 [ "$(cat "$user_dir/.agents/skills/define-task/SKILL.md")" = 'Personal skill' ]
 assert_absent "$user_dir/.ai"
 
+for problem in local_edit wrapper_only receipt_only foreign_receipt foreign_manifest; do
+    start_case "preserve_codex_skill_$problem"
+    # Given: a local edit, incomplete pair or foreign link at the selected skill.
+    run_command install skill define-task --apply
+    wrapper=$user_dir/.agents/skills/define-task/SKILL.md
+    receipt=$wrapper.ai-config
+    reference=${wrapper%/*}/references/task-plan.md
+    rm "$reference"
+    case "$problem" in
+        local_edit) printf '\nPersonal notes\n' >>"$wrapper" ;;
+        wrapper_only) rm "$receipt" ;;
+        receipt_only) rm "$wrapper" ;;
+        foreign_receipt)
+            mv "$receipt" "$temp_dir/foreign-receipt"
+            ln -s "$temp_dir/foreign-receipt" "$receipt" ;;
+        foreign_manifest)
+            rm "$wrapper" "$receipt"
+            ln -s "$temp_dir/foreign-skill" "$wrapper" ;;
+    esac
+    for path in "$wrapper" "$receipt"; do
+        if [ -f "$path" ] && [ ! -L "$path" ]; then
+            cp "$path" "$fixture/${path##*/}.before"
+        fi
+    done
+    # When: install or update is applied to the selected skill.
+    expect_failure install skill define-task --apply
+    assert_absent "$reference"
+    expect_failure update skill define-task --apply
+    # Then: preflight reports the conflict before repairing the missing reference.
+    grep -F 'CONFLICT:' "$output" | grep -Fq "$wrapper"
+    assert_absent "$reference"
+    # When: the same skill is removed.
+    run_command remove skill define-task --apply
+    # Then: owned runtime links are removed and the remaining user paths are preserved.
+    assert_absent "$user_dir/.claude/skills/define-task/SKILL.md"
+    assert_absent "${wrapper%/*}/agents/openai.yaml"
+    for path in "$wrapper" "$receipt"; do
+        before=$fixture/${path##*/}.before
+        if [ -f "$before" ]; then
+            [ -f "$path" ] && [ ! -L "$path" ]
+            cmp "$before" "$path"
+        fi
+    done
+    case "$problem" in
+        wrapper_only|foreign_manifest) assert_absent "$receipt" ;;
+        receipt_only) assert_absent "$wrapper" ;;
+        foreign_receipt) assert_link "$receipt" "$temp_dir/foreign-receipt" ;;
+    esac
+    if [ "$problem" = foreign_manifest ]; then assert_link "$wrapper" "$temp_dir/foreign-skill"; fi
+done
+
 start_case skill_shares_directory_with_user_content
 # Given: each destination has a personal file and a separate empty directory.
 for client in .agents .claude; do
@@ -934,6 +1103,7 @@ run_command remove skill define-task --apply
 for client in .agents .claude; do
     installed=$user_dir/$client/skills/define-task
     assert_absent "$installed/SKILL.md"
+    assert_absent "$installed/SKILL.md.ai-config"
     assert_absent "$installed/agents/openai.yaml"
     assert_absent "$installed/references/task-plan.md"
     assert_absent "$installed/references/plan-one-service.md"
@@ -1124,8 +1294,27 @@ mkdir -p "$mock_bin"
 cat >"$mock_bin/ln" <<'MOCK'
 #!/bin/bash
 destination=${!#}
-if [ "$destination" = "${FAIL_LINK:-}" ]; then echo 'Simulated link creation failure' >&2; exit 1; fi
-exec /bin/ln "$@"
+command=/bin/${0##*/}
+# Target the publication attempt and allow rollback to restore the prior pair.
+case "$1" in *.old|*.old.ai-config) exec "$command" "$@" ;; esac
+if [ "$destination" = "${OCCUPY_LINK:-}" ]; then /bin/mkdir "$destination" || exit 1; fi
+if [ "$destination" = "${FAIL_LINK:-}" ]; then
+    if [ -n "${REPLACE_SKILL_PARENT_WITH:-}" ]; then
+        directory=${destination%/*}
+        [ -f "$destination.ai-config" ] || exit 1
+        /bin/mv "$directory" "$directory.saved" || exit 1
+        /bin/ln -s "$REPLACE_SKILL_PARENT_WITH" "$directory" || exit 1
+    fi
+    echo 'Simulated link creation failure' >&2
+    exit 1
+fi
+exec "$command" "$@"
+MOCK
+ln -s ln "$mock_bin/link"
+cat >"$mock_bin/mv" <<'MOCK'
+#!/bin/bash
+if [ "$1" = "${FAIL_MOVE_SOURCE:-}" ]; then echo 'Simulated backup failure' >&2; exit 1; fi
+exec /bin/mv "$@"
 MOCK
 cat >"$mock_bin/rm" <<'MOCK'
 #!/bin/bash
@@ -1141,20 +1330,35 @@ if [ "$destination" = "${TERM_AFTER_REMOVE:-}" ]; then
 fi
 exec /bin/rm "$@"
 MOCK
-chmod +x "$mock_bin/ln" "$mock_bin/rm"
+chmod +x "$mock_bin/ln" "$mock_bin/mv" "$mock_bin/rm"
+
+for member in SKILL.md SKILL.md.ai-config; do
+    start_case "occupied_during_publication_$member"
+    # Given: a directory appears after the final check for an occupied path.
+    directory=$user_dir/.agents/skills/define-task
+    mkdir -p "$directory"
+    # When: the installer publishes a new wrapper and receipt.
+    PATH="$mock_bin:$PATH" OCCUPY_LINK="$directory/$member" expect_failure install skill define-task --apply
+    # Then: nothing is added to the new directory, and any partial pair is removed.
+    [ -d "$directory/$member" ] && [ ! -L "$directory/$member" ]
+    [ -z "$(find "$directory" ! -type d -print)" ]
+    grep -q 'Rollback attempted' "$output"
+done
 
 start_case rollback_skill_migration
 # Given: both clients still link to the checkout's skill directory.
 link_legacy_skill define-task
 cp -R "$fixture/skills/define-task" "$temp_dir/original-skill"
-# When: creating a runtime link in the later client fails.
-destination=$user_dir/.claude/skills/define-task/SKILL.md
-PATH="$mock_bin:$PATH" FAIL_LINK="$destination" expect_failure update skill define-task --apply
-# Then: both legacy links are restored and the checkout is unchanged.
-grep -q 'Simulated link creation failure' "$output"
-grep -q 'Rollback attempted' "$output"
-assert_legacy_skill define-task
-diff -r "$fixture/skills/define-task" "$temp_dir/original-skill"
+for destination in "$user_dir/.agents/skills/define-task/SKILL.md.ai-config" \
+    "$user_dir/.claude/skills/define-task/SKILL.md"; do
+    # When: publishing the Codex receipt or creating a later Claude link fails.
+    PATH="$mock_bin:$PATH" FAIL_LINK="$destination" expect_failure update skill define-task --apply
+    # Then: both legacy links are restored and the checkout is unchanged.
+    grep -q 'Simulated link creation failure' "$output"
+    grep -q 'Rollback attempted' "$output"
+    assert_legacy_skill define-task
+    diff -r "$fixture/skills/define-task" "$temp_dir/original-skill"
+done
 # When: the update is retried after the failure clears.
 run_command update skill define-task --apply
 # Then: both legacy links migrate successfully.
@@ -1175,6 +1379,64 @@ fi
 grep -q 'Sent TERM after unlinking the legacy skill' "$output"
 grep -q 'Rollback attempted' "$output"
 assert_legacy_skill define-task
+
+start_case rollback_incomplete_skill_refresh
+# Given: a discovery header change needs both installed files replaced.
+run_command install skill define-task --apply
+wrapper=$user_dir/.agents/skills/define-task/SKILL.md
+source=$fixture/skills/define-task/SKILL.md
+cp "$wrapper" "$temp_dir/original-wrapper"
+cp "$wrapper.ai-config" "$temp_dir/original-wrapper-receipt"
+sed 's/^description:.*/description: Updated after retry./' "$source" >"$temp_dir/retry-skill"
+mv "$temp_dir/retry-skill" "$source"
+find "$user_dir" | LC_ALL=C sort >"$temp_dir/paths-before-refresh"
+for fault in backup_receipt publish_receipt publish_wrapper; do
+    # When: backing up the old receipt or publishing either new file fails.
+    case "$fault" in
+        backup_receipt)
+            PATH="$mock_bin:$PATH" FAIL_MOVE_SOURCE="$wrapper.ai-config" expect_failure update skill define-task --apply
+            grep -q 'Simulated backup failure' "$output" ;;
+        publish_receipt|publish_wrapper)
+            destination=$wrapper
+            if [ "$fault" = publish_receipt ]; then destination=$wrapper.ai-config; fi
+            PATH="$mock_bin:$PATH" FAIL_LINK="$destination" expect_failure update skill define-task --apply
+            grep -q 'Simulated link creation failure' "$output" ;;
+    esac
+    # Then: the original usable pair and the installed filesystem layout are restored.
+    grep -q 'Rollback attempted' "$output"
+    assert_skill_entry define-task
+    cmp "$temp_dir/original-wrapper" "$wrapper"
+    cmp "$temp_dir/original-wrapper-receipt" "$wrapper.ai-config"
+    cmp "$temp_dir/paths-before-refresh" <(find "$user_dir" | LC_ALL=C sort)
+done
+# When: the update is retried after the failure clears.
+run_command update skill define-task --apply
+# Then: the new wrapper and receipt are installed.
+assert_skill_entry define-task
+cmp <(skill_frontmatter "$source") <(skill_frontmatter "$wrapper")
+grep -qx 'description: Updated after retry.' "$wrapper"
+
+start_case rollback_changed_skill_parent
+# Given: an installed skill needs a header refresh and a personal directory exists.
+run_command install skill define-task --apply
+wrapper=$user_dir/.agents/skills/define-task/SKILL.md
+source=$fixture/skills/define-task/SKILL.md
+cp "$wrapper" "$temp_dir/wrapper-before-parent-change"
+cp "$wrapper.ai-config" "$temp_dir/receipt-before-parent-change"
+printf '%s\n' '---' 'name: define-task' 'description: Changed metadata.' '---' >"$source"
+personal=$temp_dir/personal-skill-directory
+mkdir "$personal"
+# When: the skill folder becomes a symlink during wrapper publication.
+PATH="$mock_bin:$PATH" FAIL_LINK="$wrapper" REPLACE_SKILL_PARENT_WITH="$personal" \
+    expect_failure update skill define-task --apply
+# Then: rollback preserves the new link, leaves the personal directory empty and keeps the backup.
+grep -q 'Simulated link creation failure' "$output"
+grep -Fq "Could not restore $wrapper. Inspect " "$output"
+assert_link "${wrapper%/*}" "$personal"
+[ -z "$(ls -A "$personal")" ]
+backup=$(find "$user_dir/.agents/skills" -type f -name '*.old' -print)
+cmp "$temp_dir/wrapper-before-parent-change" "$backup"
+cmp "$temp_dir/receipt-before-parent-change" "$backup.ai-config"
 
 start_case rollback_incomplete_agent
 # Given: a changed source needs both files in the installed pair replaced.

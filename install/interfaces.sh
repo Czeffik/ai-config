@@ -46,6 +46,9 @@ check_package_directories() {
         directories=("$codex_dir/agents")
     else
         directories=("$library" "$library/rules" "$library/config")
+        case "$selection:$repo" in
+            all:*$'\n'*|skill:*$'\n'*) fail 'A Codex skill source path cannot contain a newline.' ;;
+        esac
     fi
     for directory in "${directories[@]}"; do
         conflict=$(protected_directory_conflict "$(path_kind "$directory")")
@@ -75,9 +78,9 @@ add_rule() {
 }
 
 add_skill_members() {
-    local source=$1 destination=$2 folder=$3 available=$4 legacy=$5
+    local source=$1 destination=$2 folder=$3 available=$4 legacy=$5 client=$6
     local source_folder=$source${folder:+/$folder} target_folder=$destination${folder:+/$folder}
-    local name=${source##*/} path member desired=false target_kind=missing
+    local name=${source##*/} path member kind desired=false target_kind=missing
     if [ -z "$legacy" ]; then target_kind=$(path_kind "$target_folder"); fi
 
     if [ "$operation" != remove ] && [ "$available" = true ] &&
@@ -93,25 +96,32 @@ add_skill_members() {
                 esac
             fi
             desired=true
-            add_entry "$path" "$destination/$member" true skill_file '' "$legacy"
+            kind=skill_file
+            if [ "$client:$member" = codex:SKILL.md ]; then kind=skill_copy; fi
+            add_entry "$path" "$destination/$member" true "$kind" '' "$legacy"
         done < <(discover_skill_members "$source" "$folder")
     fi
 
     if [ "$operation" = install ] || [ "$target_kind" != directory ]; then return; fi
     while IFS= read -r -d '' path; do
         member=${path#"$destination/"}
-        skill_member_is_publishable "$name" "$member" &&
-            owned_link "$source/$member" "$path" || continue
+        skill_member_is_publishable "$name" "$member" || continue
         if [ "$operation" = update ] && [ "$available" = true ] &&
            [ "$(path_kind "$source_folder")" = directory ] && regular_file "$source/$member"; then
             continue
         fi
-        add_entry "$source/$member" "$path" false skill_file
+        if [ "$client:$member" = codex:SKILL.md ]; then
+            if exists "$path" || exists "$path.ai-config"; then
+                add_entry "$source/$member" "$path" false skill_copy
+            fi
+        elif owned_link "$source/$member" "$path"; then
+            add_entry "$source/$member" "$path" false skill_file
+        fi
     done < <(discover_skill_members "$destination" "$folder")
 }
 
 add_skill_client() {
-    local source=$1 destination=$2 available=$3 directory_action owned_legacy=false legacy= folder
+    local source=$1 destination=$2 available=$3 client=$4 directory_action owned_legacy=false legacy= folder
     owned_link "$source" "$destination" && owned_legacy=true
     directory_action=$(decide_skill_directory_action "$operation" "$available" \
         "$(path_kind "$destination")" "$owned_legacy")
@@ -127,7 +137,7 @@ add_skill_client() {
     esac
 
     for folder in '' agents references; do
-        add_skill_members "$source" "$destination" "$folder" "$available" "$legacy"
+        add_skill_members "$source" "$destination" "$folder" "$available" "$legacy" "$client"
     done
 }
 
@@ -135,9 +145,16 @@ add_skill() {
     local name=$1 source=$repo/skills/$1 available=false
     case " $seen_skills " in *" $name "*) return ;; esac
     seen_skills="$seen_skills $name"
-    if usable_skill_source "$source"; then available=true; else echo "SKIP: Missing or empty skill: $name"; fi
-    add_skill_client "$source" "$user_dir/.agents/skills/$name" "$available"
-    add_skill_client "$source" "$user_dir/.claude/skills/$name" "$available"
+    if usable_skill_source "$source"; then
+        available=true
+        if [ "$operation" != remove ] && ! skill_frontmatter "$source/SKILL.md" >/dev/null; then
+            fail "Missing YAML frontmatter delimiters: $source/SKILL.md"
+        fi
+    else
+        echo "SKIP: Missing or empty skill: $name"
+    fi
+    add_skill_client "$source" "$user_dir/.agents/skills/$name" "$available" codex
+    add_skill_client "$source" "$user_dir/.claude/skills/$name" "$available" claude
 }
 
 add_codex_files() {
@@ -216,22 +233,24 @@ collect_entries() {
 
 entry_outcome() {
     local source=$1 destination=$2 available=$3 kind=$4 legacy=$5
-    local destination_exists=false link_owned=false receipt_exists=false agent_owned=false source_matches=false
+    local destination_exists=false link_owned=false receipt_exists=false copy_owned=false source_matches=false
     if [ -z "$legacy" ]; then
         exists "$destination" && destination_exists=true
         owned_link "$source" "$destination" && link_owned=true
     fi
-    if [ "$kind" = agents ]; then
-        exists "$destination.ai-config" && receipt_exists=true
-        if { removing_entry "$operation" "$available" || [ "$available" = true ]; } &&
-           owned_agent "$source" "$destination"; then
-            agent_owned=true
-            if ! removing_entry "$operation" "$available" && same_contents "$source" "$destination"; then
-                source_matches=true
+    if [ "$kind" = agents ] || [ "$kind" = skill_copy ]; then
+        if [ -z "$legacy" ]; then
+            exists "$destination.ai-config" && receipt_exists=true
+            if { removing_entry "$operation" "$available" || [ "$available" = true ]; } &&
+               owned_copy "$source" "$destination"; then
+                copy_owned=true
+                if ! removing_entry "$operation" "$available" && copy_matches_source "$kind" "$source" "$destination"; then
+                    source_matches=true
+                fi
             fi
         fi
-        decide_agent_action "$operation" "$available" "$destination_exists" "$receipt_exists" \
-            "$link_owned" "$agent_owned" "$source_matches"
+        decide_copy_action "$operation" "$available" "$destination_exists" "$receipt_exists" \
+            "$link_owned" "$copy_owned" "$source_matches"
     else
         decide_link_action "$operation" "$available" "$destination_exists" "$link_owned"
     fi
@@ -239,35 +258,43 @@ entry_outcome() {
 
 plan_entries() {
     local i source destination receipt outcome action parent checked_path parent_check override_present conflicts=false
+    local kind copy_label refresh_selector
     for i in "${!sources[@]}"; do
         source=${sources[$i]}; destination=${destinations[$i]}; receipt=$destination.ai-config
+        kind=${kinds[$i]}
         outcome=${outcomes[$i]}
         if [ -z "$outcome" ]; then
-            outcome=$(entry_outcome "$source" "$destination" "${wanted[$i]}" "${kinds[$i]}" "${legacy_roots[$i]}")
+            outcome=$(entry_outcome "$source" "$destination" "${wanted[$i]}" "$kind" "${legacy_roots[$i]}")
+        fi
+        copy_label=agent; refresh_selector=codex
+        if [ "$kind" = skill_copy ]; then
+            copy_label='skill wrapper'
+            parent=${source%/SKILL.md}
+            refresh_selector="skill ${parent##*/}"
         fi
         action=none
         case "$outcome" in
             create) action=create; echo "LINK: $destination -> $source" ;;
             create_directory) action=create_directory; echo "DIRECTORY: $destination" ;;
-            migrate_skill) action=migrate_skill; echo "MIGRATE: $destination to a directory of runtime file links" ;;
+            migrate_skill) action=migrate_skill; echo "MIGRATE: $destination to a directory of runtime files" ;;
             migration_required) conflicts=true; echo "CONFLICT: Legacy skill link: $destination. Use update.sh --apply to migrate." ;;
             remove) action=remove; echo "REMOVE: $destination -> $source" ;;
             keep_link) echo "KEEP: Not owned by this checkout: $destination" ;;
             ok_link) echo "OK: $destination -> $source" ;;
             conflict_link) conflicts=true; echo "CONFLICT: Existing path would be replaced: $destination" ;;
-            copy_agent) action=copy_agent; echo "COPY: $source -> $destination and $receipt" ;;
-            migrate_agent) action=migrate_agent; echo "MIGRATE: $destination to a regular file with $receipt" ;;
-            delete_agent) action=delete_agent; echo "REMOVE: $destination and $receipt" ;;
-            refresh_agent) action=refresh_agent; echo "UPDATE: $destination and $receipt" ;;
-            keep_agent) echo "KEEP: Modified or unmanaged agent: $destination" ;;
-            ok_agent) echo "OK: $destination" ;;
-            keep_stale_agent) echo "KEEP: Run update.sh codex to refresh $destination" ;;
-            conflict_agent) conflicts=true; echo "CONFLICT: Modified or unmanaged agent or receipt: $destination, $receipt" ;;
+            create_copy) action=create_copy; echo "COPY: $source -> $destination and $receipt" ;;
+            migrate_copy) action=migrate_copy; echo "MIGRATE: $destination to a regular file with $receipt" ;;
+            delete_copy) action=delete_copy; echo "REMOVE: $destination and $receipt" ;;
+            refresh_copy) action=refresh_copy; echo "UPDATE: $destination and $receipt" ;;
+            keep_copy) echo "KEEP: Modified or unmanaged $copy_label: $destination" ;;
+            ok_copy) echo "OK: $destination" ;;
+            keep_stale_copy) echo "KEEP: Run update.sh $refresh_selector to refresh $destination" ;;
+            conflict_copy) conflicts=true; echo "CONFLICT: Modified or unmanaged $copy_label or receipt: $destination, $receipt" ;;
         esac
         actions+=("$action")
         checked_path=${legacy_roots[$i]:-$destination}
         parent_check=unusable_parent
-        if [[ "${kinds[$i]}" = skill_* ]]; then parent_check=unusable_skill_parent; fi
+        if [[ "$kind" = skill_* ]]; then parent_check=unusable_skill_parent; fi
         if [ "$action" != none ] && parent=$("$parent_check" "$checked_path"); then
             echo "CONFLICT: Parent is not a usable directory: $parent"
             conflicts=true
@@ -296,7 +323,7 @@ rollback() {
     for ((n=${#changed[@]}-1; n>=0; n--)); do
         index=${changed[$n]}; destination=${destinations[$index]}
         case "${rollback_failures[$index]}" in
-            restore_agent) echo "Could not restore $destination. Inspect $stage/$index.old and its receipt." >&2 ;;
+            restore_copy) echo "Could not restore $destination. Inspect $stage/$index.old and its receipt." >&2 ;;
             remove_link) echo "Could not roll back: $destination" >&2 ;;
             changed_link) echo "Could not roll back changed path: $destination" >&2 ;;
             restore_link) echo "Could not restore: $destination" >&2 ;;
@@ -308,7 +335,7 @@ rollback() {
 }
 
 apply_entries() {
-    local i source destination kind link_creator stage= interrupted=false
+    local i source destination kind link_creator copy_label stage= interrupted=false
     local -a changed=() new_digests=()
     # Finish recording the active change before reacting to an interrupt.
     trap 'interrupted=true' INT TERM
@@ -320,11 +347,13 @@ apply_entries() {
             rollback; fail "Parent is not a usable directory: $destination"
         fi
         case "${actions[$i]}" in
-            *_agent)
-                prepare_agent_stage || { rollback; fail "Could not prepare agent directory: $codex_dir/agents"; }
+            *_copy)
+                copy_label=agent
+                if [ "$kind" = skill_copy ]; then copy_label='skill wrapper'; fi
+                prepare_copy_stage "$kind" || { rollback; fail "Could not prepare $copy_label staging for: $destination"; }
                 changed+=("$i")
-                if ! apply_agent "$i" "$source" "$destination" "${actions[$i]}"; then
-                    rollback; fail "Could not apply agent change: $destination"
+                if ! apply_copy "$i" "$source" "$destination" "${actions[$i]}" "$kind"; then
+                    rollback; fail "Could not apply $copy_label change: $destination"
                 fi
                 continue ;;
             create_directory)
@@ -360,7 +389,9 @@ installer_main() {
     # Bash 3.2 functions share the current plan through these locally scoped arrays.
     local -a sources=() destinations=() wanted=() kinds=() actions=() outcomes=() legacy_roots=()
     parse_args "$@"
-    repo=$(checkout_root)
+    # Keep path newlines visible to receipt validation.
+    repo=$(checkout_root && printf '.')
+    repo=${repo%$'\n.'}
     library=$user_dir/.ai
     check_package_directories
     shopt -s nullglob

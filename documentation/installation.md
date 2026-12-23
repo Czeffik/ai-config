@@ -29,20 +29,26 @@ Use `--home PATH` to choose another user directory. The Codex instruction and co
 | --- | --- |
 | `~/.ai/rules/NAME.md` | Individual files under [rules](../rules/). |
 | `~/.codex/AGENTS.md` and `~/.claude/CLAUDE.md` | [Collaboration rules](../rules/collaboration.md), selected by `all` or `rule collaboration`. |
-| `~/.agents/skills/NAME` and `~/.claude/skills/NAME` | Directories of individual runtime file links to implemented [skills](contributing.md#skills). |
+| `~/.agents/skills/NAME` and `~/.claude/skills/NAME` | Runtime files for each implemented [skill](contributing.md#skills). |
 | `~/.ai/config/models.json` and `~/.ai/config/agent-tiers.md` | [Model settings](../config/models.json) and [selection guide](../config/agent-tiers.md), selected by `all` or `rule review`. |
 
-Skill directories publish `SKILL.md`, `agents/openai.yaml`, immediate Markdown files under `references/` except `AGENTS.md`, and the delivery skill's `run.sh` and `state.py`. Links expose source edits immediately. Resolve the real source file before following its relative references or locating `ai-runner`. Keep rules, skills and config together in the checkout. Review checkout updates and start a fresh session to reload global instructions. The lifecycle scripts preserve credentials, plugins and the clients' main configuration.
+Both clients receive links to `agents/openai.yaml`, immediate Markdown files under `references/` except `AGENTS.md`, and the delivery skill's `run.sh` and `state.py`. Claude Code also receives a link to `SKILL.md`.
+
+Codex scans a regular `SKILL.md` containing the source YAML frontmatter and instructions to load the live procedure. The adjacent `SKILL.md.ai-config` records the absolute source path on line one and the SHA-256 digest of the installed file on line two. Use a checkout path without newlines. Keep rules, skills and config together so relative references and `ai-runner` resolve from the source directory. Procedure edits are live. After changing frontmatter, run an update to refresh Codex discovery.
+
+The lifecycle scripts preserve credentials, plugins and the clients' main configuration.
 
 ## Migrate existing skill links
 
-Previous installations may have linked whole skill directories. Those links expose newly added files in the checkout until migrated. From the original checkout, run `/bin/bash update.sh all` for a preview, then `/bin/bash update.sh all --apply` to replace exact checkout-owned directory links with runtime file links. To migrate a single skill, use `skill NAME` in place of `all`. Reuse any original home options.
+Codex CLI 0.177.4 and desktop client 0.180.0-alpha.5.1 skip a symlinked `SKILL.md` during discovery. [Codex supports linked skill directories](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills), but those older installations expose every file added to the skill directory, including maintainer instructions.
 
-Migration preserves links from other checkouts and reports conflicts on occupied file destinations. Removing a legacy skill unlinks its directory entry. Removing a migrated skill removes owned file links and preserves existing directories, even if they become empty.
+From the original checkout, preview with `/bin/bash update.sh all`. Look for `MIGRATE` on the affected skill directories or Codex `SKILL.md` links. Review the paths and run `/bin/bash update.sh all --apply`. For one skill, replace `all` with `skill NAME`. Reuse any original home options. The separate `codex` selector manages roles and profiles only.
+
+Only exact checkout-owned links migrate. Install can also convert individual Codex entry links. Whole-directory links require update. Removal unlinks legacy entries or removes owned runtime files and receipts, preserving existing directories and unrelated files.
 
 ## Verify discovery
 
-Start a fresh session in your target project. In Claude Code, inspect `/memory` or `/context` and the skill menu. In Codex, open the skill picker, for example `/skills` in the CLI. For a real task, check the instructions actually read, expected artifacts and applicable review and test evidence. See [skills and invocation](contributing.md#skills).
+Start a fresh session in your target project. In Claude Code, inspect `/memory` or `/context` and the skill menu. In Codex, open the skill picker, for example `/skills` in the CLI. Expect all eight [skills](contributing.md#skills), including explicit-only ones such as `$deliver-task`. Check [agent roles](codex.md#delegate-a-role) separately. For a real task, check the instructions actually read, expected artifacts and applicable review and test evidence.
 
 A remote or cloud session needs its own supported way to load the package. For another Mac, copy or clone the full checkout and preview there.
 
@@ -50,6 +56,7 @@ A remote or cloud session needs its own supported way to load the package. For a
 
 - **Linked library directory.** The shared package uses a normal `~/.ai` directory so each rule can be managed independently. If a legacy `~/.ai` symlink blocks the operation, inspect where it points, preserve the target contents, then move the old link aside and preview again. The same check applies to `~/.ai/rules` and `~/.ai/config`.
 - **Codex instructions are hidden.** A non-empty `AGENTS.override.md` in the Codex home blocks installation of the global collaboration entry point. Inspect and reconcile the existing override before retrying.
+- **Codex skips installed skills.** If `~/.agents/skills/NAME/SKILL.md` is a symlink, [migrate it](#migrate-existing-skill-links). If Codex still shows an old list, restart the client. A modified entry or missing, altered or foreign receipt can block an update. Save any local edits, compare them with the source, then move the conflicting files aside and preview again.
 - **Missing rule or skill.** Check the checkout and the selector name. Install reports an unknown item when the selected source is absent. If the item was previously installed from this checkout, preview `update.sh` or `remove.sh` with that selector to clean up its stale links.
 - **Checkout moved or destination conflicts.** Shared link ownership follows the exact source path, even for dangling links. A checkout at a new path leaves entries owned by the old location alone. Inspect the destination and preserve personal files and foreign links. When possible, remove the old entries from the original checkout before installing from the new location. For Codex role copies, use the [receipt and recovery guidance](codex.md#install-or-remove-the-optional-package).
 - **An apply fails.** The scripts check for conflicts before writing and attempt to roll back the current operation on failure. Inspect any reported cleanup failures and preview again before retrying.

@@ -37,7 +37,7 @@ link_is_owned() {
     [ "$1" = "$2" ]
 }
 
-agent_is_owned() {
+copy_is_owned() {
     local expected_source=$1 actual_digest=$2 recorded_source=$3 recorded_digest=$4
     [ "$expected_source" = "$recorded_source" ] && [ "$actual_digest" = "$recorded_digest" ]
 }
@@ -66,32 +66,32 @@ decide_link_action() {
     printf '%s\n' "$outcome"
 }
 
-decide_agent_action() {
+decide_copy_action() {
     local operation=$1 available=$2 destination_exists=$3 receipt_exists=$4
-    local owned_link=$5 owned_agent=$6 source_matches=$7 outcome=none
+    local owned_link=$5 owned_copy=$6 source_matches=$7 outcome=none
     if removing_entry "$operation" "$available"; then
-        if [ "$owned_agent" = true ]; then
-            outcome=delete_agent
+        if [ "$owned_copy" = true ]; then
+            outcome=delete_copy
         elif [ "$owned_link" = true ] && [ "$receipt_exists" = false ]; then
             outcome=remove
         elif [ "$destination_exists" = true ] || [ "$receipt_exists" = true ]; then
-            outcome=keep_agent
+            outcome=keep_copy
         fi
     elif [ "$available" = true ]; then
         if [ "$destination_exists" = false ] && [ "$receipt_exists" = false ]; then
-            outcome=copy_agent
+            outcome=create_copy
         elif [ "$owned_link" = true ] && [ "$receipt_exists" = false ]; then
-            outcome=migrate_agent
-        elif [ "$owned_agent" = true ]; then
+            outcome=migrate_copy
+        elif [ "$owned_copy" = true ]; then
             if [ "$source_matches" = true ]; then
-                outcome=ok_agent
+                outcome=ok_copy
             elif [ "$operation" = update ]; then
-                outcome=refresh_agent
+                outcome=refresh_copy
             else
-                outcome=keep_stale_agent
+                outcome=keep_stale_copy
             fi
         else
-            outcome=conflict_agent
+            outcome=conflict_copy
         fi
     fi
     printf '%s\n' "$outcome"
