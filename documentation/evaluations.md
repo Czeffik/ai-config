@@ -131,6 +131,8 @@ Run these commands after results have been published. The show commands print sa
 
 Treat differences in USD and score points independently. The report compares each result with the nearest earlier comparable team in the declared order and with the latest comparable prior result for the same team. Results must match in task, inputs, agreed decisions, rubric and scope. Cross-team deltas also require the same measured revision. Cost deltas require compatible prices. When only a partial run is available, check the attempt state and known usage separately from the last verified grade.
 
+An incompatible intervening team does not prevent comparison with an earlier compatible team. Missing prices suppress the cost delta without changing the selected comparison. Repeat deltas use the pre-update snapshot or verified prior editions in local Git history; unavailable evidence leaves the delta unavailable. The report records the source IDs. Publication rejects stale or conflicting replacements, and replaying identical evidence is idempotent.
+
 Review the output before committing. Keep raw batches, status exports, independent evidence, paths, prompts, answers and private logs out of the report and Git. The CLI accepts evidence through the corresponding evaluation command. Use saved, unchanged inputs to replay publication safely.
 
 ### Historical measurements
