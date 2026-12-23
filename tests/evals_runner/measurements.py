@@ -98,11 +98,17 @@ def _validate_segment_counts(record):
         ids = [part["id"] for part in segments if part.get("id")]
         if len(set(ids)) != len(ids):
             raise ValueError("Repeated usage segment in measurement")
-        if (observed not in (None, len(segments))
-                or finalized not in (None, sum(part.get("complete") is True for part in segments))
-                or priced not in (None, sum(part.get("usd") is not None for part in segments))):
+        with_usage = [part for part in segments if part.get("usage_observed") is not False]
+        if (observed not in (None, len(with_usage))
+                or finalized not in (None, sum(part.get("complete") is True for part in with_usage))
+                or priced not in (None, sum(part.get("usd") is not None for part in with_usage))
+                or expected is not None and len(segments) > expected):
             raise ValueError("Usage segment counts do not match the inventory")
-        observed = len(segments)
+        if any(any(part.get(key) is not None for key in ("complete", "usd", "usage", "participant_seconds",
+                                                        "observed_model", "observed_effort"))
+               for part in segments if part.get("usage_observed") is False):
+            raise ValueError("A segment without usage evidence cannot contain usage figures")
+        observed = len(with_usage)
     upper_bound = observed if observed is not None else expected
     if (expected is not None and observed is not None and observed > expected
             or upper_bound is not None and any(count is not None and count > upper_bound
@@ -269,6 +275,28 @@ def _validate_grade_coverage(record):
         raise ValueError("Inconsistent grade coverage")
 
 
+def _validate_checkpoints(metrics):
+    checkpoint = metrics.get("checkpoint")
+    ancestors = metrics.get("checkpoint_ancestors") or []
+    grade = metrics.get("provisional_grade")
+    if checkpoint is None and not ancestors and grade is None:
+        return
+    records = [checkpoint, *ancestors]
+    if (any(not isinstance(record, dict) or not record.get("id") or not record.get("revision")
+            or type(record.get("correction")) is not bool for record in records)
+            or len({record["id"] for record in records}) != len(records)
+            or checkpoint["correction"]
+            or metrics.get("delivered_revision") not in (None, checkpoint["revision"])):
+        raise ValueError("Invalid workflow checkpoint lineage")
+    if grade is not None:
+        if (grade.get("score") is None or not any(
+                entry["correction"] and (entry["id"], entry["revision"]) == (grade.get("checkpoint_id"), grade.get("revision"))
+                for entry in ancestors
+        )):
+            raise ValueError("Provisional grade must belong to a prior corrected checkpoint")
+        _validate_grade_coverage(grade)
+
+
 def _normalize(item):
     if not isinstance(item, Observation):
         raise ValueError("Expected a measurement observation")
@@ -310,6 +338,7 @@ def _normalize(item):
     except ValueError:
         raise ValueError("Invalid frozen measurement metrics") from None
     _validate_segment_counts(metrics)
+    _validate_checkpoints(metrics)
     for agent in metrics.get("agents") or []:
         _validate_segment_counts(agent)
     reconciled, segment_views = _reconcile_segment_views(metrics)
@@ -399,7 +428,9 @@ def _segment_total(record, field, category=None, *, partial=False):
             if len(terms) > 1:
                 return None
     for segment in segments:
-        value = segment.get(field)
+        # Workflow timelines can record an execution failure even when no usage was collected.
+        default = 0 if field == "failures" and "usage_observed" in segment else None
+        value = segment.get(field, default)
         if category is not None:
             value = (value or {}).get(category)
         if not segment.get("id") or value is None:
@@ -529,16 +560,46 @@ def _extends_metrics(old, new, field="", *, resuming=False):
     if field in DECIMAL_SEGMENT_FIELDS and new is not None:
         return Decimal(old) == Decimal(new)
     return (field == "status" and old == "unverified" and new in GRADED
-            or resuming and field == "complete" and old is False and new is True)
+            or resuming and field in {"complete", "usage_observed"} and old is False and new is True)
+
+
+def _checkpoint_progress(before, after):
+    """Match adapter-validated checkpoints. Prefix IDs alone carry no trust."""
+    old, new = before.get("checkpoint"), after.get("checkpoint")
+    prior = before.get("checkpoint_ancestors") or []
+    later = after.get("checkpoint_ancestors") or []
+    if not old or not new or old == new:
+        return False, False
+    if len(later) <= len(prior):
+        return False, False
+    if any((old_entry["id"], old_entry["revision"]) != (new_entry["id"], new_entry["revision"])
+           or old_entry["correction"] and not new_entry["correction"]
+           for old_entry, new_entry in zip(prior, later)):
+        return False, False
+    ancestor = later[len(prior)]
+    matches = (ancestor["id"], ancestor["revision"]) == (old["id"], old["revision"])
+    return matches, matches and ancestor["correction"]
 
 
 def _extends(old, new):
     # A late assessment may establish missing facts. Already observed execution and grade facts persist.
     before, _ = _reconcile_segment_views(thaw_metrics(old.details))
     after, _ = _reconcile_segment_views(thaw_metrics(new.details))
-    resuming = old.kind == "workflow" and old.status == "interrupted"
+    workflow = old.kind == "workflow"
+    progressed, correction = _checkpoint_progress(before, after) if workflow else (False, False)
+    corrected = (correction and not _complete(old) and old.accepted is None
+                 and (new.status in {"interrupted", "error"}
+                      or before["checkpoint"]["revision"] != after["checkpoint"]["revision"]))
+    if before.get("checkpoint") is not None and before.get("checkpoint") != after.get("checkpoint") and not progressed:
+        return False
+    if before.get("checkpoint") == after.get("checkpoint") and before.get("checkpoint_ancestors") != after.get("checkpoint_ancestors"):
+        return False
+    same_checkpoint = before.get("checkpoint") is not None and before["checkpoint"] == after.get("checkpoint")
+    resuming = workflow and not _complete(old) and (
+        progressed or same_checkpoint or old.status == "interrupted" and before.get("checkpoint") is None
+    )
     facts = ("score", "accepted")
-    if any(getattr(old, name) not in (None, getattr(new, name)) for name in facts):
+    if any(getattr(old, name) not in (None, getattr(new, name)) for name in facts) and not corrected:
         return False
     if old.usd not in (None, new.usd) and not (resuming and _resumed_usage(before, after, "usd", old.usd, new.usd)):
         return False
@@ -549,21 +610,48 @@ def _extends(old, new):
         return False
     if (old.critical is not None
             and (new.critical is None or new.critical < old.critical
-                 or _complete(old) and new.critical != old.critical)):
+                 or _complete(old) and new.critical != old.critical)) and not corrected:
         return False
-    if old.status != new.status and not (old.status == "interrupted"
+    recoverable_error = workflow and old.status == "error" and progressed
+    if old.status != new.status and not (old.status == "interrupted" or recoverable_error or corrected
                                         or old.status == "unverified" and _complete(new)):
         return False
-    if old.verified and not new.verified:
+    if old.verified and not new.verified and not corrected:
         return False
     if old.match != new.match and not (
-        old.kind == "workflow" and not _complete(old)
-        and "decisions_hash" in before and before["decisions_hash"] is None and after.get("decisions_hash")
+        workflow and not _complete(old)
+        and "decisions_hash" in before and (
+            corrected or before["decisions_hash"] is None and after.get("decisions_hash")
+        )
     ):
         return False
+    for metrics in (before, after):
+        for field in ("checkpoint", "checkpoint_ancestors", "provisional_grade"):
+            metrics.pop(field, None)
+        if corrected:
+            for field in ("delivered_revision", "assessment_hash", "coverage", "checks", "decisions_hash"):
+                metrics.pop(field, None)
     return (replace(new, match=old.match, status=old.status, verified=old.verified, critical=old.critical,
                     details=old.details, usd=old.usd, basis=old.basis, **{name: getattr(old, name) for name in facts}) == old
             and _extends_metrics(before, after, resuming=resuming))
+
+
+def _retain_provisional_grade(old, new):
+    before, after = thaw_metrics(old.details), thaw_metrics(new.details)
+    if new.kind != "workflow" or _complete(new) or new.score is not None:
+        return new
+    prior_grade = before.get("provisional_grade")
+    _, correction = _checkpoint_progress(before, after)
+    if correction and old.score is not None and before.get("delivered_revision"):
+        prior_grade = {
+            "checkpoint_id": before["checkpoint"]["id"], "revision": before["delivered_revision"],
+            "assessment_hash": before.get("assessment_hash"), "score": old.score,
+            "verified": old.verified, "critical": old.critical, "coverage": before.get("coverage"),
+        }
+    if prior_grade:
+        after["provisional_grade"] = prior_grade
+        return replace(new, details=freeze_metrics(after))
+    return new
 
 
 def _difference(value, prior):
@@ -665,6 +753,7 @@ def update(previous: Snapshot, incoming: Iterable[Observation],
                     continue
                 if not _extends(old, item):
                     raise ValueError("Conflicting evidence for a measurement UID")
+                item = _retain_provisional_grade(old, item)
             key = _key(item)
             target = complete if _complete(item) else partials
             current = target.get(key)

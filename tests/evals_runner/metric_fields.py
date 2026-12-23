@@ -139,6 +139,7 @@ SEGMENT = {
     "attempt_id": _digest,
     "agent_id": _digest,
     "receipt_hash": _digest,
+    "usage_observed": _boolean,
 }
 AGENT = {
     **MEASUREMENT,
@@ -153,6 +154,11 @@ RATE = {
     "price_basis": _label,
     "price_date": _date,
     "rates_usd_per_million": _fields(_quantity, TOKEN_CATEGORIES),
+}
+CHECKPOINT = {
+    "id": _digest,
+    "revision": _revision,
+    "correction": _boolean,
 }
 METRICS = {
     **MEASUREMENT,
@@ -171,6 +177,12 @@ METRICS = {
     "rates": (RATE,),
     "coverage": COVERAGE,
     "candidate_id": _candidate,
+    "checkpoint": CHECKPOINT,
+    "checkpoint_ancestors": (CHECKPOINT,),
+    "provisional_grade": {
+        "revision": _revision, "checkpoint_id": _digest, "assessment_hash": _digest, "score": _score,
+        "verified": _boolean, "critical": _count, "coverage": COVERAGE,
+    },
     "date": _date,
     "routing": _status,
     "score": _score,

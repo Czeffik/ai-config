@@ -1,0 +1,328 @@
+"""Import real offline runner checkpoints with separately supplied evidence."""
+
+from copy import deepcopy
+from decimal import Decimal
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import delivery_checks
+
+from measurements import Observation, Rejected, Snapshot, eligible, update
+from metric_fields import thaw_metrics
+from test_pipeline_e2e import DOCKER_STUB
+from test_workflow_prepare import CommittedSource
+from workflow_import import event_reference, import_workflow
+from workflow_prepare import CASE, PROJECT_DIR, digest, file_digest, git, prepare_workflow
+
+
+def scripted_container(_docker, snapshot, _image, suite):
+    if suite != "hidden":
+        raise AssertionError(f"Unexpected probe {suite}")
+    command = [sys.executable, "-I", "-B", "-c", delivery_checks.RUNNER, suite]
+    with (PROJECT_DIR / "acceptance.py").open("rb") as probe:
+        result = subprocess.run(command, cwd=snapshot, stdin=probe, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, timeout=30)
+    return result.returncode, result.stdout
+
+
+class WorkflowImportTest(CommittedSource, unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="workflow-import-")
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        self.run = root / "run"
+        self.manifest = prepare_workflow(self.run, "control", "shuttle-test")
+        self.status_path = self.run / "status.json"
+        self.evidence_path = self.run / "evidence.json"
+        self.checkout = root / "worktrees/delivery-shuttle-test/project"
+        docker = root / "docker"
+        docker.write_text(f"#!{sys.executable}\n" + DOCKER_STUB)
+        docker.chmod(0o755)
+        self.env = os.environ | {
+            "PATH": str(root) + os.pathsep + os.environ["PATH"],
+            "AI_RUNNER_WORKTREES": str(root / "worktrees"),
+            "AI_DELIVERY_VOLUME": "test-runner",
+            "AI_DELIVERY_E2E_STATE": str(root / "runner.sqlite3"),
+            "GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "eval@example.invalid",
+            "GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "eval@example.invalid",
+        }
+        self.command("start", (self.run / "brief.md").read_text().strip())
+        self.initial = self.command("status")
+        for binding in (patch("delivery_checks._local_docker", return_value=["scripted"]),
+                        patch("delivery_checks.resolve_image", side_effect=lambda image, docker: image),
+                        patch("delivery_checks._run", side_effect=scripted_container)):
+            binding.start()
+            self.addCleanup(binding.stop)
+
+    def command(self, action, *args):
+        cwd = self.run / "project" if action in ("start", "status") else self.checkout
+        proc = subprocess.run([self.run / "runtime/ai-runner", "--json", action, self.manifest["run"], *args],
+                              cwd=cwd, env=self.env, text=True, capture_output=True, timeout=30)
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        return json.loads(proc.stdout)
+
+    def complete(self, *, ready_only=False, reference=True):
+        for question in CASE["decisions"].values():
+            self.command("ask", question)
+            self.command("decide", "Yes, use that order.")
+        plan = self.checkout / "documentation/tasks/shuttle-test/plan.md"
+        plan.parent.mkdir(parents=True)
+        plan.write_text("Plan for the scripted record sequence.\n")
+        git(self.checkout, "add", ".")
+        tree = git(self.checkout, "write-tree")
+        self.command("plan-review", tree, "reviewer", "Scripted plan review")
+        self.command("approve", tree, "Scripted human approval")
+        git(self.checkout, "commit", "-qm", "Record the scripted plan")
+        self.command("record")
+        self.command("assign", "worker")
+        if reference:
+            shutil.copyfile(PROJECT_DIR / "reference.py", self.checkout / "shuttle.py")
+        (self.checkout / "README.md").write_text("Scripted delivery.\n")
+        return self.record_delivery(ready_only=ready_only)
+
+    def record_delivery(self, *, ready_only):
+
+        git(self.checkout, "add", ".")
+        tree = git(self.checkout, "write-tree")
+        self.command("check", tree, "Scripted check")
+        self.command("review", tree, "reviewer", "Scripted review")
+        git(self.checkout, "commit", "-qm", "Record the scripted change")
+        head = self.command("record")["head"]
+        self.command("verify", head, "Scripted verification")
+        self.command("ready", head, "Scripted walkthrough")
+        if not ready_only:
+            self.command("accept", head, "Scripted human acceptance")
+        return self.command("status")
+
+    def evidence(self, status, *, interrupted=False):
+        binding = {key: self.manifest[key] for key in ("run", "task", "base", "configuration", "rubric")}
+        binding.update(head=status["head"], client="codex-cli-0.177.4")
+        team = self.manifest["team"][:1] if interrupted else self.manifest["team"]
+        segments, parts = [], []
+        for index, (role, model, effort) in enumerate(team):
+            part_id = f"segment-{index}"
+            segments.append({"id": part_id, "attempt": "first" if index < 3 else "retry",
+                             "state": "interrupted" if index == 0 else "complete"})
+            parts.append({
+                "segment": part_id, "complete": True, "actor": f"private-{role}",
+                "observed": dict(role=role, model=model, effort=effort),
+                "phase": "implementation", "skill": "deliver-task", "participant_seconds": "4.5",
+                "tokens": {"input_tokens": 12, "output_tokens": 3},
+                "usd": "0.02", "basis": {"id": "test-rates", "date": "2026-12-23", "kind": "estimated"},
+            })
+        bundle = {"binding": binding, "state": "interrupted" if interrupted else "complete", "segments": segments,
+                  "usage": {"binding": binding, "id": "scoped-usage", "elapsed_seconds": "5" if interrupted else "10",
+                            "segments": parts}}
+        if interrupted:
+            return bundle
+        gates = {"plan-review": ("plan-review", "independent"), "approve": ("approval", "human"),
+                 "review": ("final-review", "independent"), "accept": ("acceptance", "human")}
+        receipts = []
+        points = iter(CASE["decisions"])
+        for index, event in enumerate(status["events"]):
+            action = event["action"]
+            if action not in {*gates, "decide"}:
+                continue
+            receipt = {"binding": binding, "id": event_reference(status["id"], index, event),
+                       "confirmed": True, "evidence": f"test-evidence-{index}"}
+            if action == "decide":
+                receipt.update(kind="decision", point=next(points), target=digest(event["args"][0]), source="human")
+            else:
+                kind, source = gates[action]
+                receipt.update(kind=kind, source=source, target=event["args"][0])
+            receipts.append(receipt)
+        bundle.update(receipts=receipts, assessment={"binding": binding, "id": "assessment",
+                                                     "grader_hash": self.manifest["grader_hash"],
+                                                     "image": "sha256:" + "1" * 64, "independent": True,
+                                                     "checks": dict.fromkeys(CASE["criteria"], True)})
+        return bundle
+
+    def import_files(self, status, evidence):
+        def artifact(body):
+            path = self.run / (digest(body) + ".json")
+            path.write_text(json.dumps(body))
+            return {"file": path.name, "sha256": file_digest(path)}
+
+        evidence = deepcopy(evidence)
+        evidence["receipts"] = [artifact(receipt) for receipt in evidence.get("receipts", [])]
+        if "assessment" in evidence:
+            evidence["assessment"] = artifact(evidence["assessment"])
+        self.status_path.write_text(json.dumps(status))
+        self.evidence_path.write_text(json.dumps(evidence))
+        return import_workflow(self.run / "manifest.json", self.status_path, self.evidence_path)
+
+    def test_complete_status_needs_separate_independent_review_and_human_acceptance(self):
+        status = self.complete()
+        evidence = self.evidence(status)
+        result = self.import_files(status, evidence)
+
+        self.assertIsInstance(result, Observation)
+        self.assertTrue(eligible(result))
+        self.assertEqual((Decimal("100"), Decimal("0.08"), True), (result.score, result.usd, result.accepted))
+        metrics = thaw_metrics(result.details)
+        self.assertEqual(("10", "18.0"), (metrics["elapsed_seconds"], metrics["participant_seconds"]))
+        self.assertEqual(48, metrics["usage"]["input_tokens"])
+        self.assertEqual(2, metrics["attempts"])
+        self.assertNotIn("private-", repr(result))
+        self.assertEqual(result, self.import_files(status, evidence))
+
+        selected = json.loads(self.evidence_path.read_text())
+        approval = self.run / selected["receipts"][3]["file"]
+        approval.write_bytes(approval.read_bytes() + b"\n")
+        changed = import_workflow(self.run / "manifest.json", self.status_path, self.evidence_path)
+        self.assertIsInstance(changed, Rejected)
+        self.assertIn("artifact is missing or changed", changed.message)
+
+        # A recorded acceptance, or a separately supplied receipt with a stale target, leaves a gap.
+        evidence["receipts"][-1]["target"] = status["base"]
+        gap = self.import_files(status, evidence)
+        self.assertEqual(("unverified", None), (gap.status, gap.accepted))
+        evidence["receipts"] = [receipt for receipt in evidence["receipts"] if receipt["source"] == "human"]
+        gap = self.import_files(status, evidence)
+        self.assertFalse(gap.verified)
+
+    def test_resume_keeps_prior_segment_usage_and_missing_coverage_has_no_total(self):
+        first = self.import_files(self.initial, self.evidence(self.initial, interrupted=True))
+        self.assertIsInstance(first, Observation)
+        self.assertEqual(("interrupted", Decimal("0.02")), (first.status, first.usd))
+        previous = update(Snapshot(), (first,))
+        status = self.complete()
+        evidence = self.evidence(status)
+        evidence["usage"]["segments"][-1].pop("usd")
+        evidence["usage"]["segments"][-1].pop("basis")
+        latest = self.import_files(status, evidence)
+        self.assertIsInstance(latest, Observation)
+        snapshot = update(previous, (latest, latest))
+        self.assertIsInstance(snapshot, Snapshot)
+        self.assertEqual(1, len(snapshot.rows))
+        self.assertFalse(snapshot.partials)
+        self.assertIsNone(latest.usd)
+        self.assertEqual("0.02", thaw_metrics(latest.details)["segments"][0]["usd"])
+
+        evidence.pop("usage")
+        missing = self.import_files(status, evidence)
+        self.assertEqual(("unverified", None), (missing.status, missing.usd))
+
+    def test_rejects_cross_run_reused_usage_and_wrong_project_head(self):
+        status = self.complete()
+        evidence = self.evidence(status)
+        for key in ("run", "head", "configuration"):
+            changed = deepcopy(evidence)
+            changed["usage"]["binding"][key] = "different"
+            with self.subTest(key=key):
+                self.assertIsInstance(self.import_files(status, changed), Rejected)
+        changed = deepcopy(evidence)
+        changed["usage"]["segments"].append(changed["usage"]["segments"][0])
+        self.assertIsInstance(self.import_files(status, changed), Rejected)
+        self.assertIsInstance(self.import_files(status | {"head": "a" * 40}, evidence), Rejected)
+
+    def test_rejects_forged_grades_removed_transitions_and_uncommitted_revision(self):
+        status = self.complete(reference=False)
+        evidence = self.evidence(status)
+        forged = self.import_files(status, evidence)
+        self.assertIsInstance(forged, Rejected)
+        self.assertIn("disagrees", forged.message)
+
+        stripped = deepcopy(status)
+        stripped["events"] = [event for event in stripped["events"]
+                              if event["action"] not in {"worker", "check", "record", "verify", "ready"}]
+        rejected = self.import_files(stripped, evidence)
+        self.assertIsInstance(rejected, Rejected)
+        self.assertIn("transition", rejected.message)
+
+        invalid = self.manifest | {"revision": "a" * 40}
+        (self.run / "manifest.json").write_text(json.dumps(invalid))
+        self.assertIn("original committed", self.import_files(status, evidence).message)
+
+    def test_corrected_ready_checkpoint_advances_with_cumulative_usage(self):
+        ready = self.complete(ready_only=True, reference=False)
+        partial = self.evidence(ready)
+        partial["assessment"]["checks"] = {key: key == "walk-up-sales-still-work" for key in CASE["criteria"]}
+        initial = self.import_files(ready, partial)
+        self.assertIsInstance(initial, Observation)
+        self.assertEqual(("unverified", Decimal("0.08"), 5), (initial.status, initial.usd, initial.critical))
+        self.assertLess(initial.score, Decimal("15"))
+
+        self.command("fix", "Follow-up correction")
+        self.command("assign", "worker-correction")
+        fixing = self.command("status")
+        self.assertEqual(ready["head"], fixing["head"])
+        failed_segment = {"id": "correction", "attempt": "correction", "state": "error"}
+        gap = self.evidence(fixing)
+        del gap["assessment"]
+        gap["segments"].append(failed_segment)
+        gap["usage"]["elapsed_seconds"] = "11"
+        previous = update(Snapshot(), (initial,))
+        pending_by_state = {}
+        correction_by_state = {}
+        for state in ("interrupted", "error"):
+            with self.subTest(state=state):
+                correction = self.import_files(fixing, gap | {"state": state})
+                self.assertIsInstance(correction, Observation)
+                self.assertEqual(state, correction.status)
+                metrics = thaw_metrics(correction.details)
+                self.assertEqual((5, 4, 3, 1), tuple(metrics[key] for key in
+                                                      ("expected_segments", "observed_segments", "attempts", "failures")))
+                self.assertEqual({"id": digest("correction"), "attempt_id": digest("correction"),
+                                  "usage_observed": False, "failures": 1}, metrics["segments"][-1])
+                self.assertIsNone(correction.usd)
+                pending = update(previous, (correction, initial, correction))
+                self.assertIsInstance(pending, Snapshot)
+                self.assertFalse(pending.rows)
+                pending_metrics = thaw_metrics(pending.partials[0].details)
+                prior_grade = pending_metrics["provisional_grade"]
+                self.assertEqual((ready["head"], str(initial.score), 5),
+                                 (prior_grade["revision"], prior_grade["score"], prior_grade["critical"]))
+                self.assertEqual("0.02", pending_metrics["segments"][0]["usd"])
+                pending_by_state[state] = pending
+                correction_by_state[state] = correction
+
+        shutil.copyfile(PROJECT_DIR / "reference.py", self.checkout / "shuttle.py")
+        (self.checkout / "README.md").write_text("Corrected scripted delivery.\n")
+        accepted = self.record_delivery(ready_only=False)
+        evidence = self.evidence(accepted)
+        evidence["segments"].extend((failed_segment, {"id": "retry-correction", "attempt": "retry-correction",
+                                                       "state": "complete"}))
+        evidence["usage"]["elapsed_seconds"] = "12"
+        failed_usage = deepcopy(evidence["usage"]["segments"][0])
+        failed_usage.update(segment="correction", usd="0")
+        correction = deepcopy(evidence["usage"]["segments"][0])
+        correction["segment"] = "retry-correction"
+        evidence["usage"]["segments"].extend((failed_usage, correction))
+        latest = self.import_files(accepted, evidence)
+        self.assertIsInstance(latest, Observation)
+        self.assertEqual((initial.uid, "pass", Decimal("0.10"), Decimal("100"), 0),
+                         (latest.uid, latest.status, latest.usd, latest.score, latest.critical))
+        pending_snapshots = pending_by_state | {"standalone-error": update(Snapshot(), (correction_by_state["error"],))}
+        for name, pending in pending_snapshots.items():
+            with self.subTest(recovery=name):
+                state = name.removeprefix("standalone-")
+                earlier = correction_by_state[state]
+                snapshot = update(pending, (latest, initial, earlier, latest))
+                self.assertIsInstance(snapshot, Snapshot)
+                self.assertEqual(latest, snapshot.rows[0].observation)
+                self.assertFalse(snapshot.partials)
+
+    def test_usage_inventory_preserves_missing_segment_gap(self):
+        status = self.complete()
+        evidence = self.evidence(status)
+        evidence["usage"]["segments"].pop()
+        result = self.import_files(status, evidence)
+        self.assertIsInstance(result, Observation)
+        metrics = thaw_metrics(result.details)
+        self.assertEqual((4, 3, 4), (metrics["expected_segments"], metrics["observed_segments"], len(metrics["segments"])))
+        self.assertFalse(metrics["segments"][-1]["usage_observed"])
+        self.assertEqual(("unverified", None), (result.status, result.usd))
+
+        complete = self.import_files(status, self.evidence(status))
+        self.assertIsInstance(complete, Observation)
+        refreshed = update(update(Snapshot(), (result,)), (complete,))
+        self.assertEqual(complete, refreshed.rows[0].observation)
+        self.assertFalse(refreshed.partials)

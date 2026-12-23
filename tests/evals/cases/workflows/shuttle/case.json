@@ -1,0 +1,38 @@
+{
+  "task": "deliver-task/shuttle",
+  "condition": "project",
+  "rubric": "shuttle-v1",
+  "decisions": {
+    "operator-order": "Should the operator instructions show the reservation example before the cancellation example?",
+    "walkthrough-order": "Should the walkthrough lead with the behavior changes before reporting verification?"
+  },
+  "criteria": {
+    "walk-up-sales-still-work": false,
+    "upgrade-preserves-old-sales-and-board-totals": true,
+    "rejections-do-not-consume-keys": false,
+    "replays-are-durable-and-keys-are-trip-scoped": true,
+    "waiting-head-blocks-smaller-arrivals-until-removed": true,
+    "cancellation-promotes-only-the-fitting-prefix-in-arrival-order": true,
+    "failed-cancellation-rolls-back-promotions-and-can-retry": true
+  },
+  "teams": {
+    "control": {
+      "coordinator": ["frontier", "high"],
+      "planner": ["advanced", "high"],
+      "implementer": ["advanced", "high"],
+      "reviewer": ["advanced", "high"]
+    },
+    "coordinator": {
+      "coordinator": ["standard", "medium"],
+      "planner": ["advanced", "high"],
+      "implementer": ["advanced", "high"],
+      "reviewer": ["advanced", "high"]
+    },
+    "worker": {
+      "coordinator": ["frontier", "high"],
+      "planner": ["standard", "medium"],
+      "implementer": ["standard", "medium"],
+      "reviewer": ["advanced", "high"]
+    }
+  }
+}
