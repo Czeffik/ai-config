@@ -14,6 +14,8 @@ Start with the [repository instructions](../AGENTS.md). Use English for project 
 
 Keep explanations of purpose, consumers, design rationale and operational tradeoffs with the affected capability. Use a decision record when a lasting decision needs a separate explanation. Preserve historical decisions and label proposals as such. See the [documentation rules](../rules/documentation.md), [decision records](../rules/decision-records.md) and the [December 2026 improvements proposal](../ai-config-improvements-plan.md).
 
+The root installer entry points share [CLI orchestration](../install/interfaces.sh). Keep selection, ownership and action decisions on supplied facts in the [domain](../install/domain.sh). Keep discovery, checksums, staging, mutations and rollback in the [filesystem adapter](../install/infrastructure.sh).
+
 ## Skills
 
 Choose the skill for the result you want. Use `$name` in Codex or `/name` in Claude Code, followed by the brief. For example, run `$implement-change Implement the retry card in documentation/checkout/plan.md.` in the target project after the card is agreed. Announce the skill when using it.

@@ -1,4 +1,5 @@
 #!/bin/bash
-# Remove this checkout's links and unchanged agent copies. Preserve user files.
-operation=remove
-source "$(dirname -- "${BASH_SOURCE[0]}")/install.sh"
+set -e
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/install/interfaces.sh"
+installer_main remove "$@"
