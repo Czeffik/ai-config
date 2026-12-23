@@ -11,7 +11,7 @@ Resolve links from each file's real directory through symlinks. Follow [collabor
 
 ## Choose the scope and depth
 
-Inspect project instructions, supplied material, approved plans, relevant code and contracts. Establish the outcome, exclusions, constraints, affected systems and stage to plan. Distinguish the current stage from later roadmap items.
+Inspect project instructions, supplied material, approved plans, relevant code and contracts. Establish the outcome, exclusions, constraints, affected systems and stage to plan. Distinguish the current stage from later roadmap items. In guided mode, propose a small work map of user-visible outcomes, their suggested order and what can ship first, respecting the user’s stated priorities. Surface the most consequential open choice and let the user reorder, split or remove an outcome before detailed design. Keep executor internals open until the relevant outcome is refined.
 
 - **Initiative across systems** — Define service responsibilities, observable outcomes, contracts, dependencies, stages and cross-service verification. Leave internal design for refinement.
 - **Selected services** — Cover flows, component responsibilities, ports, data and effect contracts, adapters and verification. Specify types or interfaces only where coordination depends on them.
@@ -21,7 +21,7 @@ Work directly by default. For independent service refinements, optionally delega
 
 ## Resolve decisions that affect the plan
 
-Reuse agreements in either working mode. In direct mode proceed when authoritative sources settle the question. In guided mode, first summarize the desired outcome, how the user will recognize it and the main constraint, reusing supplied decisions. Ask only about a material gap. Establish expected progress and the user’s role and intervention before discussing mechanisms such as persistence or command syntax. Address one topic at a time in small groups of related questions. Ask a single question when the answer determines what comes next. Explain options and consequences with concrete scenarios and recommend a supported choice.
+Reuse agreements in either working mode, including when the user reprioritizes outcomes. In direct mode proceed when authoritative sources settle the question; a settled request needs no new approval gate. In guided mode, first summarize the desired outcome, how the user will recognize it and the main constraint, reusing supplied decisions. Ask only about a material gap. Establish expected progress and the user’s role and intervention before discussing mechanisms such as persistence or command syntax. Address one topic at a time in small groups of related questions. Ask a single question when the answer determines what comes next. Explain options and consequences with concrete scenarios and recommend a supported choice.
 
 1. Establish agreed behavior and acceptance. Check who acts, what changes, what must never happen and which boundary, rejection or repeat cases matter. Record decisions as they are made under [documentation](../../rules/documentation.md). Keep proposals and open questions separate.
 2. Apply [architecture](../../rules/architecture.md) and [engineering](../../rules/engineering.md) at the chosen depth. Use [clean code](../../rules/clean-code.md) for internal responsibilities and state. Resolve ownership, contracts and failure behavior. Obtain workload, timing, availability and recovery requirements where they change the design. Document consequential choices, tradeoffs and the limits of deferred design.
