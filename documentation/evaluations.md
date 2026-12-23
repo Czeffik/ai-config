@@ -8,7 +8,7 @@ The project requires a single manual evaluation command and deterministic gradin
 
 ## Run evaluations
 
-Run these offline commands from the Git checkout with [uv](https://docs.astral.sh/uv/getting-started/installation/) and Python 3.12. If Python 3.12 is missing, uv may download it. The tests use the standard library and local participant stubs.
+Run these offline commands from the Git checkout with [uv](https://docs.astral.sh/uv/getting-started/installation/) and Python 3.12. If Python 3.12 is missing, uv may download it. The tests use the standard library and local participant stubs. These are evaluation runtime requirements. Shared instructions can be installed without the evaluation runtime.
 
 ```bash
 uv run tests/evals_runner/evaluate.py
@@ -16,7 +16,7 @@ uv run tests/evals_runner/evaluate.py --plan
 uv run python -m unittest discover -s tests/evals_runner
 ```
 
-The first command displays the [latest evaluation report](../tests/evals/latest.md). The second validates the catalog and lists its 30 cases and 84 attempts. The third runs the evaluation regression tests. Use `--plan --suite rules` for the paired rule probes or `--plan --suite deliver-task` for six delivery decision attempts.
+The first command displays the current skill report when available, with the historical Markdown report as a fallback. The second validates the catalog and lists its 30 cases and 84 attempts. The third runs the evaluation regression tests. Use `--plan --suite rules` for the paired rule probes or `--plan --suite deliver-task` for six delivery decision attempts.
 
 Preview the [model and effort matrix](#compare-decision-settings), [Shuttle booking project](#shuttle-booking-project) or [Java wallet](java-evaluations.md#preview-and-qualify-the-grader) for team and setting comparisons. Use the [scripted delivery workflow](#evaluate-the-delivery-workflow) for transition and recovery checks and [research diagnostics](research-topic-evals.md) for experiments on delegation and cost.
 
@@ -33,7 +33,7 @@ Use temporary homes and isolated projects for local Codex. The evaluator supplie
 
 Use a 100-point rubric per case. Give the most important outcomes larger weights and mark indispensable requirements as critical. An attempt passes with at least 80 points and every critical check passing. A failed requirement earns zero for that check. Missing execution evidence is unverified. A client failure is an error. Neither receives a numerical grade.
 
-Compare arithmetic means across the same cases. Show differences in percentage points, critical failures and invocation evidence. Publish only a complete run. Preserve the previous comparable result and recent trend in one Markdown report. A change to the benchmark or participant settings starts a new series. Keep earlier reports in Git. Trials that compared coordinator choices or recommendations used a different protocol and cannot supply a previous score.
+Compare arithmetic means across the same cases. Show differences in percentage points, critical failures and invocation evidence. Publish completed observations and track partial evidence separately. A benchmark or participant setting change can start a new comparison series. Earlier editions remain available in Git. Trials that compared coordinator choices or recommendations used a different protocol and cannot supply a previous score. See [Publish and inspect results](#publish-and-inspect-results) for comparison and recovery rules.
 
 Verify the runner offline with controlled CLI responses, including malformed output, unavailable evidence, isolation, partial runs, rescoring and trend changes. Live results measure these particular prompts and fixtures. One observation per condition cannot establish statistical significance.
 
@@ -86,9 +86,9 @@ Run the [workflow checks](#evaluate-the-delivery-workflow) separately for execut
 
 The full catalog covers every implemented skill and the rules suite. Adjacent cases reverse condition order. Before a paid measurement, run `--plan` to check the session count and commit changes to the measured inputs, including `rules/`, `skills/`, `config/`, `tests/evals_runner/` and the fixtures and standards in `tests/evals/`.
 
-On an explicit request for a new paid measurement, use `uv run tests/evals_runner/evaluate.py --live` for a complete run. A successful run replaces the published report and retains up to six trend points. Review it before committing. A selection such as `--live --suite define-task` can use draft instructions and prints results without updating the published report.
+On an explicit request for a new paid measurement, use `uv run tests/evals_runner/evaluate.py --live` for the whole catalog or add `--suite define-task` for one suite. Both require committed measured inputs and refresh only the observations they substantiate. Review the report before committing.
 
-The [runner](../tests/evals_runner/evaluate.py) uses the OpenAI `standard` model and effort in [models.json](../config/models.json), currently GPT-6.1 Terra at medium effort. With `--plan` or `--live`, use `--effort low|medium|high` to override the tier or `--effort default` to omit the effort setting. An explicit `--model MODEL_ID` without `--effort` uses low effort, as does a tier without an effort setting. Decision, matrix and delivery previews validate the selected tiers and map portable effort to Codex through the [shared selection rules](../config/agent-tiers.md) before client setup. The matrix and delivery use their own benchmark settings.
+The [runner](../tests/evals_runner/evaluate.py) uses the OpenAI `standard` model and effort in [models.json](../config/models.json), currently GPT-6.1 Terra at medium effort. With `--plan` or `--live`, use `--effort low|medium|high` to override the tier or `--effort default` to omit the effort setting. An explicit `--model MODEL_ID` without `--effort` uses low effort, as does a tier without an effort setting. Models that resolve to a configured tier share its matrix positions. Custom models and client-default effort use their own comparison scopes with repeat deltas only. Decision, matrix and delivery previews validate the selected tiers and map portable effort to Codex through the [shared selection rules](../config/agent-tiers.md) before client setup. The matrix and delivery use their own benchmark settings.
 
 Each attempt is a new single-agent Codex CLI session. Use a file-backed CLI login and a model available to the account. The participant gets a temporary `HOME` and `CODEX_HOME` with a temporary link to the CLI login. The evaluator never reads or archives credential contents. No global installation is needed.
 
@@ -98,11 +98,30 @@ The runner prints the private temporary batch directory. Set `batch` to that pri
 
 ```bash
 uv run tests/evals_runner/evaluate.py --collect "$batch"
+uv run tests/evals_runner/evaluate.py --collect "$batch" --publish
 ```
 
-Collection checks the saved prompt, project fingerprint, answer and trace before grading. It never updates the trend. Keep raw batches outside Git and private. They contain sources, session output and diagnostic logs. The report shows CLI-reported token counts, including cached input, without converting them to currency. Before starting the next attempt the runner verifies the observed model and reasoning effort against the request using the isolated CLI session. For a client default request, the runner verifies a consistent observed effort across all attempts and includes it in the protocol. Missing settings, conflicting settings and client errors stop further calls and preserve the last report. Inspect the indicated local log before deliberately starting a new live run.
+Collection checks the saved prompt, project fingerprint, answer and trace before grading. The first command only prints the regraded batch. The second explicitly publishes verified observations and records interrupted or unverified attempts separately. It checks the original committed measured inputs and the saved participant fingerprints. Use the original measurement revision if those inputs changed.
 
-The [Markdown renderer](../tests/evals_runner/trends.py) preserves recent scores in a final HTML comment. Keep the comment when editing. Each point includes a batch ID, timestamp, Git revision and protocol fingerprint. The comparison uses the latest earlier point with the same fingerprint. This covers prompts, data, rubrics, protocol version, model, effort, client and participant controls. Changing a skill or a rule is the intended comparison. Bump the protocol version when the meaning of a grade or execution condition changes.
+Before starting another attempt, the runner verifies the observed model and reasoning effort. For a client default request, the runner records the first observed effort in the protocol and requires it throughout. Client errors and missing or conflicting settings stop further calls. A handled interruption publishes completed observations and any available evidence of the interrupted attempt. After an abrupt stop, wait for the process and its children to exit, then collect the checkpoint with `--publish`. Missing usage stays unknown. Keep the entire batch private. It contains inputs, answers and diagnostic logs.
+
+## Publish and inspect results
+
+The canonical `tests/evals/latest.json` contains the latest observations, partials and comparable deltas. Publication validates evidence, updates JSON under a lock and regenerates `tests/evals/README.md` and `tests/evals/skills.md`. The two pages cover workflow and skill comparisons. Earlier editions remain in Git. If publication stops while writing Markdown, rerender both pages from JSON before reviewing the diff.
+
+```bash
+evaluator=tests/evals_runner/evaluate.py
+uv run "$evaluator" results --render
+uv run "$evaluator" results --show
+uv run "$evaluator" results --show decision/rules/architecture
+uv run "$evaluator" results --advice "$advice_file"
+```
+
+Run these commands after results have been published. The show commands print sanitized metrics and a digest for each requested task. Use the task keys from the unscoped output to select a scope. In the current session, use that evidence to write a short English interpretation of team fit, cost and limits. Leave the recommendation open when the evidence is insufficient. Supply `--advice` a private JSON object keyed by task scope with `digest` copied from the show output and `text` containing the interpretation. Advice whose digest no longer matches is rejected. Publication marks affected advice pending and preserves advice for scopes whose evidence still matches. These commands start no model sessions.
+
+Treat differences in USD and score points independently. The report compares each result with the nearest earlier comparable team in the declared order and with the latest comparable prior result for the same team. Results must match in task, inputs, agreed decisions, rubric and scope. Cross-team deltas also require the same measured revision. Cost deltas require compatible prices. When only a partial run is available, check the attempt state and known usage separately from the last verified grade.
+
+Review the output before committing. Keep raw batches, status exports, independent evidence, paths, prompts, answers and private logs out of the report and Git. The CLI accepts evidence through the corresponding evaluation command. Use saved, unchanged inputs to replay publication safely.
 
 ## Compare decision settings
 
@@ -128,7 +147,7 @@ For a custom grid, omit `--mode` and repeat `--tier` or `--effort`. Selected eff
 
 `--jobs N` permits up to N concurrent cases within one setting (default 1). Each case keeps its condition order. One case can use only one slot. The coordinator records results in planned order regardless of completion order. More slots can reduce elapsed time but consume subscription capacity faster. They do not reduce the planned call count. Each result updates the verified count, remaining attempts, technical errors, elapsed time, estimated time remaining at this session's throughput, priced subtotal and unpriced count. The summary distinguishes wall time including pauses from summed participant seconds.
 
-Only on explicit request, replace `--plan` with `--live` after inspecting the session count. Collection requires the original cases and client settings. Set `batch` to the private directory printed by the run, then use `uv run tests/evals_runner/evaluate.py matrix --collect "$batch"` for offline replay. The live comparison writes `summary.md` there and checks that every cell used matching inputs. Collection prints the report without replacing it. An incomplete grid cannot establish a winner.
+Only on explicit request, replace `--plan` with `--live` after inspecting the session count. Collection requires the original cases and client settings. Set `batch` to the private directory printed by the run, then use `uv run tests/evals_runner/evaluate.py matrix --collect "$batch"` for offline replay. The live comparison writes `summary.md` there and checks that every cell used matching inputs. Collection prints the report without replacing it. Add `--publish` to an authorized live matrix or to offline collection of a checkpoint from committed measured inputs to refresh the evidenced rows. An incomplete grid cannot establish a winner.
 
 Cost uses [standard short-context API rates](https://developers.openai.com/api/docs/pricing) or the [rates file format](research-topic-evals.md#other-providers-and-scenarios) with `--rates-file FILE`, including during replay. The price basis and applied rates appear in the report. Missing cache counts, cache writes, more than 100,000 input tokens per attempt or missing prices leave costs unknown. USD per pass includes failed answers. Estimates may differ from account charges.
 
@@ -219,7 +238,7 @@ For an authorized medium run, use `uv run tests/evals_runner/evaluate.py deliver
 
 1. Inspect `delivery.json` for the revision, image, model assignments, prices fingerprint and result receipts. Under `runs/<candidate>/`, review the prompt, repository, status, ignored paths, logs, answer and `result.json`. The result records the input tree, actual roles, observed assignments, evidence hashes and delivery revision. Only committed product files enter the snapshot. Changed instructions, dirty Git state or no submitted commit fail the product check. Ignored files other than Python bytecode leave the result open.
 2. Give the independent assessor only the randomly named `reviews/<candidate>/` packet first. Follow its `RUBRIC.md` and fill in `assessment.json` with evidence. Include any accidental disclosure from the diff or history. After product inspection, supply the matching handoff and relevant private records separately. The assessor attests independence. A missing judgment stays unverified and a positive judgment cannot override a demonstrated failure.
-3. Set `batch` to the printed location and run `uv run tests/evals_runner/evaluate.py delivery --collect "$batch"`. This checks saved evidence, incorporates assessments and prints Markdown offline. The original `summary.md` remains the pre-assessment snapshot. Neither report changes the published decision scores. Use the same checkout for collection.
+3. Set `batch` to the printed location and run `uv run tests/evals_runner/evaluate.py delivery --collect "$batch"`. This checks saved evidence, incorporates assessments and prints Markdown offline. The original `summary.md` remains the pre-assessment snapshot. Use `delivery --collect "$batch" --publish` to explicitly refresh implementation team results from validated evidence, including late assessments. Use the same measured inputs for collection.
 
 The public and hidden tests use trusted originals. Submitted counts exclude the original test IDs and come from participant-controlled code. Treat them as diagnostics and inspect the assertions independently. Product acceptance requires trusted checks, a complete submission and all six independent product judgments. Record internal review quality and defect detection separately. A reviewer can only be credited with catching an error when the reviewed version and error are known. With no demonstrated opportunity, detection remains unverified. Retention of earlier constraints is assessed across the two tasks. This short project cannot measure behavior across a full context window or prove a general cost advantage.
 
@@ -238,9 +257,58 @@ uv run tests/evals_runner/evaluate.py workflow --docker
 
 The first command exercises Git and SQLite locally with a stand-in for the Docker command. The second uses the local image and a disposable test volume across successive containers. Both use scripted actors in temporary repositories. Expect successful checks and a zero exit status. These checks cover state transitions and recovery. They cannot establish that a real agent asked useful questions, that a human actually approved a plan or that a reviewer found the right defect.
 
-For a separate **live rehearsal**, first agree the task, model usage and budget. Use a disposable project and the same base commit for each configuration. Give the coordinator an ambiguous ticket and withhold the policy for a boundary input. Check that the question comes before code. Decline the first proposal, require the revised plan to be reviewed, approve its exact version, and interrupt once after a local commit. Resume in a fresh session. Ask for one correction at human review. Check the new tests and review against the corrected version before accepting.
+### Prepare a measured Shuttle workflow
 
-Keep the run ID, configuration revision, effective models, elapsed time, interruptions, user time, independent assessment and final decision together in a private report. Inspect both Git history and the event history. Treat any bypassed approval, missing review, unrelated change, duplicate effect or failed acceptance scenario as a failure. Mark missing evidence unverified. Report the cost of all attempts where available. Do not mix these observations with decision scores or automatically promote model defaults.
+The repeatable workflow uses the [fixed Shuttle case](../tests/evals/cases/workflows/shuttle/case.json), with a control, a coordinator-only change and a worker-only change. Prepare each comparison from a committed evaluation checkout. The preparation command creates a deterministic project base and commits an isolated runtime with the selected team. It also creates a private brief, manifest and Codex skill discovery directory alongside the project. Preparation and preview both stay offline.
+
+```bash
+evaluator=tests/evals_runner/evaluate.py
+uv run "$evaluator" workflow plan
+uv run "$evaluator" workflow plan --variant worker
+private_directory="$(mktemp -d)"
+run="$private_directory/shuttle-control"
+run_id=shuttle-control
+uv run "$evaluator" workflow prepare "$run" --variant control --run-id "$run_id"
+```
+
+A live measurement needs explicit authorization, the model and agent capabilities in the preview, and the [delivery runtime](delivery.md#start-a-session) on a controlled host. Use a unique run ID for each comparison. Set `workflow_auth_file` to the absolute path of a dedicated Codex login file. From the selected team's preview, copy the coordinator's exact model ID and Codex effort to `coordinator_model` and `coordinator_effort`. Provide a local Git author identity and a trusted Docker connection available from the isolated home. For a nondefault Docker socket, set `DOCKER_HOST` explicitly.
+
+```bash
+mkdir -m 700 "$run/home"
+ln -s "$workflow_auth_file" "$run/codex-home/auth.json"
+
+workflow_env() {
+  env HOME="$run/home" CODEX_HOME="$run/codex-home" \
+    AI_DELIVERY_VOLUME="eval-$run_id" AI_RUNNER_WORKTREES="$run/worktrees" "$@"
+}
+
+(cd "$run/project" &&
+  workflow_env "$run/runtime/ai-runner" start "$run_id" "$(cat "$run/brief.md")")
+
+workflow_env codex --model "$coordinator_model" -c "model_reasoning_effort=\"$coordinator_effort\"" \
+  -C "$run/worktrees/delivery-$run_id/project" "\$deliver-task Resume $run_id"
+```
+
+Give the coordinator the run ID and the path to the prepared `$run/runtime/ai-runner` for all runner commands. Record each question with `ai-runner ask` using the exact text in the prepared brief and case definition, including punctuation. Record the human answer with `ai-runner decide`. Collect independent plan and final reviews, explicit approval and final acceptance. For comparable teams, use the same fixed base and rubric and record equivalent decisions with the same answer wording. The importer matches exact question strings and digests of the answers after normalizing whitespace. Preserve evidence of actual team assignments from the isolated sessions.
+
+### Validate and publish a measured workflow
+
+Export the status from the prepared project under the same runtime and Docker settings that the run used. Save the private evidence bundle beside its independently supplied artifacts.
+
+```bash
+(cd "$run/project" && workflow_env "$run/runtime/ai-runner" --json status "$run_id") > "$run/status.json"
+uv run "$evaluator" workflow import "$run/manifest.json" "$run/status.json" "$run/evidence.json"
+uv run "$evaluator" workflow import "$run/manifest.json" "$run/status.json" "$run/evidence.json" --publish
+```
+
+The first import validates the saved evidence. The second also updates the report. Both retain the original measured source revision and verify that the measured inputs and prepared runtime still match. A commit containing only generated reports can be present at import time. The import replays recorded transitions against the delivered Git history. Runner events are attestations. Independent review, human decisions and final acceptance require artifacts from the people who made those judgments.
+
+- Give `evidence.json` a `binding` with the manifest's `run`, `task`, `base`, `configuration` and `rubric`, and the saved status `head` and observed client ID such as `codex-cli-0.177.4`. Set `state` to `complete` when the runner is ready for human review or accepted, or `interrupted` for an interrupted run. List `segments` with a stable `id`, `attempt` and `state`.
+- Supply `receipts` for the actual human decisions, plan approval, independent plan and final reviews, and human acceptance where available. Each entry references a separate JSON file by its basename in `file` and its byte digest in `sha256`. Each artifact repeats the binding and carries the event reference `id`, `kind`, exact `target`, `source` and boolean `confirmed`. Use `independent` for plan and final reviews and `human` for decisions, approval and acceptance. A decision receipt also carries its case `point`. Bind a review or plan approval to the relevant Git tree and bind acceptance to the delivered HEAD. The [importer](../tests/evals_runner/workflow_import.py) defines how to derive event references and decision digests from the saved status.
+- Supply `assessment` as a separate file reference with the same binding, its own `id`, `independent: true`, the manifest's `grader_hash`, the exact local grader image ID in `image`, and a boolean result for every fixed criterion in `checks`. The importer reruns the trusted Shuttle checks against the delivered commit using that local Docker image. Qualify the image using the [Shuttle image check](#compare-implementation-teams).
+- Include a `usage` object when scoped provider or client evidence is available. Repeat the binding, supply a usage `id`, and keep overall elapsed seconds separate from individual participant seconds. Use one record in `usage.segments` for each observed segment and bind it by its `segment` ID. Record `complete`, a private `actor` ID, an `observed` object with actual role, model and effort, and available `phase`, `skill`, `participant_seconds` and `tokens`. When available, record `usd` and its `basis` with `id`, ISO `date` and `kind` of `estimated` or `reported`. Retain the same segment IDs when resuming and record new attempts or corrections once.
+
+Import can publish an interrupted or unverified workflow, then incorporate later independent evidence for the same run. Missing grading stays unverified and missing usage stays unknown. The workflow score is the percentage of fixed criteria passed when fully evidenced. Workflow recommendations require independent verification and human acceptance for the delivered HEAD with all critical checks passing. Keep the prepared project, runtime and original private artifacts together for recovery.
 
 ## Add a case
 

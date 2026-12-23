@@ -7,7 +7,7 @@ from decimal import Decimal
 import subprocess
 import time
 
-import evaluate
+from decision_inputs import trials
 from account_usage import cost_usd
 from fact_checks import parse_answer
 import matrix_checkpoint as checkpoint
@@ -154,8 +154,8 @@ def measure(root, selection, cases, args, resume_revision):
     batches, uncertain = checkpoint.inspect(root, selection, cases, revision,
                                             None if args.resume else client_version())
     context = selection["context"]
-    trials = list(evaluate.trials(cases))
-    progress = Progress(selection, len(trials) * len(batches))
+    jobs = list(trials(cases))
+    progress = Progress(selection, len(jobs) * len(batches))
     if args.resume:
         resume_progress(root, batches, uncertain, progress)
         if args.plan:
@@ -177,7 +177,7 @@ def measure(root, selection, cases, args, resume_revision):
             raise ValueError("Client changed during the comparison")
         print(f"{cell:03d} · {tier} · {model} · {effort}", flush=True)
         path = checkpoint.begin_cell(root, selection, cell, batch)
-        schedule(path, batch, trials, context["inputs"], args.jobs, auth, progress)
+        schedule(path, batch, jobs, context["inputs"], args.jobs, auth, progress)
     checkpoint.check_active_inputs(selection, revision)
     selection["interrupted"] = sum(1 for _ in root.glob("*/interrupted-*"))
     selection["elapsed"] = (datetime.fromisoformat(checkpoint.utc_now()) -

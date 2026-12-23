@@ -7,7 +7,7 @@ import re
 
 from account_usage import STANDARD_PRICES, TOKEN_TYPES
 from benchmark import PASS_MARK, grade
-import evaluate
+from decision_inputs import digest, protocol, trials
 from fact_checks import parse_answer
 import matrix_checkpoint as checkpoint
 from matrix_run import attempt_cost
@@ -24,7 +24,7 @@ RUBRIC = "decision-v1"
 def _client_id(version):
     if re.fullmatch(r"codex-cli [0-9]+(?:\.[0-9]+)+(?:-[a-z0-9.-]+)?", version):
         return version.replace(" ", ":")
-    return "codex-cli:" + evaluate.digest(version)
+    return "codex-cli:" + digest(version)
 
 
 def _setting(batch, tier, portable_effort):
@@ -32,10 +32,9 @@ def _setting(batch, tier, portable_effort):
     requested = batch["effort"] or "default"
     portable = portable_effort or batch.get("portable_effort") or requested
     tier = tier or batch.get("tier") or "standard"
+    order = None
     if tier in TIERS and portable in EFFORTS:
         order = TIERS.index(tier) * len(EFFORTS) + EFFORTS.index(portable)
-    else:
-        order = len(TIERS) * len(EFFORTS) + int(evaluate.digest([tier, model, portable])[:12], 16)
     return f"{tier}:{portable}", order, tier, (("coordinator", model, requested),)
 
 
@@ -49,7 +48,7 @@ def validate_setting(model, effort):
 
 def pricing_identity(prices):
     """Distinguish tariffs with the same label while keeping filters comparable."""
-    return evaluate.digest([prices["basis"], prices["rates"], prices.get("as_of"), prices.get("effective_dates")])
+    return digest([prices["basis"], prices["rates"], prices.get("as_of"), prices.get("effective_dates")])
 
 
 def _price_date(value):
@@ -110,8 +109,8 @@ def _attempt(path, record, case, condition, input_hash, batch, uid, terms, rates
     model = batch["model"]
     effort = batch["effort"] or batch.get("observed_effort")
     state, answer, _, loaded = submission(path, record, case, model, effort)
-    receipt = evaluate.digest(record)
-    part_id = evaluate.digest([uid, receipt])
+    receipt = digest(record)
+    part_id = digest([uid, receipt])
     part = {"id": part_id, "attempt_id": part_id, "receipt_hash": receipt,
             "seconds": record["seconds"], "participant_seconds": record["seconds"],
             "failures": int(state != "completed")}
@@ -130,12 +129,15 @@ def _attempt(path, record, case, condition, input_hash, batch, uid, terms, rates
 
 
 def _unknown_part(uid, attempt):
-    return {"id": evaluate.digest([uid, attempt]), "usage_observed": False}
+    return {"id": digest([uid, attempt]), "usage_observed": False}
 
 
 def _total_usage(parts):
     confirmed = sum("attempt_id" in part for part in parts)
-    totals = {"attempts": confirmed, "retries": max(0, confirmed - 1), "expected_segments": len(parts)}
+    totals = {"expected_segments": len(parts)}
+    # Count confirmed receipts. A launch marker alone leaves the count unknown.
+    if confirmed:
+        totals.update(attempts=confirmed, retries=max(0, confirmed - 1))
     for field in ("tokens", "failures", "seconds", "participant_seconds"):
         if parts and all(field in part for part in parts):
             if field in ("seconds", "participant_seconds"):
@@ -152,7 +154,7 @@ def _total_usage(parts):
 
 def _observation(root, index, case, condition, record, input_hash, batch, setting, prices, retryable):
     variant, order, tier, team = setting
-    uid = evaluate.digest([batch["id"], case.suite, case.name, condition])
+    uid = digest([batch["id"], case.suite, case.name, condition])
     task = f"{case.suite}/{case.name}"
     terms, rates, rate_details = _rates(prices, batch["model"])
     path = root / f"{index:03d}"
@@ -175,7 +177,7 @@ def _observation(root, index, case, condition, record, input_hash, batch, settin
         if not parts:
             return None
 
-    grader_hash = evaluate.digest([RUBRIC, PASS_MARK, case.checks])
+    grader_hash = digest([RUBRIC, PASS_MARK, case.checks])
     metrics = {"scope": "attempt", "suite": case.suite, "tier": tier, "rubric": RUBRIC,
                "input_hash": input_hash, "grader_hash": grader_hash, "provenance": "decision-runner",
                "requested_model": team[0][1], "requested_effort": team[0][2], "segments": parts}
@@ -206,8 +208,13 @@ def _observation(root, index, case, condition, record, input_hash, batch, settin
     verified = status in ("pass", "fail")
     if verified or not retryable:
         metrics.update(_total_usage(parts))
+    match_inputs = [input_hash, grader_hash]
+    if order is None:
+        # Settings outside the declared grid support repeat deltas only.
+        match_inputs.extend((variant, team))
+        order = 0
     return Observation(uid=uid, at=batch["utc"], kind="decision", task=task, condition=condition,
-                       revision=batch["revision"], match=evaluate.digest([input_hash, grader_hash]),
+                       revision=batch["revision"], match=digest(match_inputs),
                        variant=variant, order=order, team=team, client=_client_id(batch["client"]),
                        provider="openai", status=status, usd=usd, basis=terms["price_basis"] if usd is not None else None,
                        score=score, accepted=None, critical=critical, verified=verified,
@@ -220,23 +227,24 @@ def observations(root, cases, batch, *, prices=None, tier=None, portable_effort=
     root = Path(root)
     if not REVISION.fullmatch(batch["revision"]):
         raise ValueError("Publication requires a committed measured revision")
-    protocol = evaluate.protocol(cases, batch["model"], batch["effort"], batch["client"],
-                                 batch.get("observed_effort"))
-    if protocol != batch["protocol"]:
+    expected_protocol = protocol(
+        cases, batch["model"], batch["effort"], batch["client"], batch.get("observed_effort")
+    )
+    if expected_protocol != batch["protocol"]:
         raise ValueError("Publish with the original benchmark and participant settings")
-    trials = list(evaluate.trials(cases))
+    jobs = list(trials(cases))
     inputs = expected_inputs if expected_inputs is not None else batch.get("inputs")
     if inputs is None:
-        inputs = checkpoint.fingerprints(trials)
+        inputs = checkpoint.fingerprints(jobs)
     records = batch["records"]
-    if len(inputs) != len(trials) or not isinstance(records, list) or len(records) > len(trials):
+    if len(inputs) != len(jobs) or not isinstance(records, list) or len(records) > len(jobs):
         raise ValueError("Invalid decision inputs or receipt inventory")
-    records = records + [None] * (len(trials) - len(records))
+    records = records + [None] * (len(jobs) - len(records))
     setting = _setting(batch, tier, portable_effort)
     prices = STANDARD_PRICES["openai"] if prices is None else prices
     return tuple(
         observation
-        for index, ((case, condition), record, input_hash) in enumerate(zip(trials, records, inputs, strict=True), 1)
+        for index, ((case, condition), record, input_hash) in enumerate(zip(jobs, records, inputs, strict=True), 1)
         if (observation := _observation(root, index, case, condition, record, input_hash, batch,
                                         setting, prices, retryable)) is not None
     )

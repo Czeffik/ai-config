@@ -26,11 +26,21 @@ def _locked(directory):
         yield work
 
 
-def _read(directory):
+def _read(directory, *, missing_ok=False):
     try:
         return decode((directory / LATEST).read_text(encoding="utf-8"))
     except FileNotFoundError:
+        if missing_ok:
+            return None
         raise ValueError("No published results") from None
+
+
+def validate_current(directory=SUITE):
+    """Reject unreadable public results without creating files before model dispatch."""
+    try:
+        _read(Path(directory), missing_ok=True)
+    except ValueError as error:
+        raise ValueError(f"Invalid published {LATEST}: {error}") from error
 
 
 def _committed_editions(directory):

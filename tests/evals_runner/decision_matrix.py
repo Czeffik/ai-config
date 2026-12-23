@@ -9,7 +9,8 @@ import subprocess
 import sys
 import tempfile
 
-import evaluate
+from decision_collection import collect
+from decision_inputs import catalog, measured_revision, trials
 from artifacts import SUITE, file_digest
 from decision_publication import EFFORTS, TIERS, observations, pricing_identity, validate_setting
 from measurements import REVISION
@@ -98,7 +99,7 @@ def compare(root, selection, cases):
         suite = selection["suite"]
         if selection["version"] == 2:
             checkpoint.load(path / "batch.json")
-        batch = evaluate.collect(path, cases)
+        batch = collect(path, cases)
         receipts.append(file_digest(path / "batch.json"))
         if "batch_sha256" in selection and receipts[-1] != selection["batch_sha256"][index - 1]:
             raise ValueError(f"Saved measurement changed in {path}")
@@ -264,7 +265,7 @@ def publish_saved(root, selection, cases, directory):
     from report_store import publish
 
     context = publication_context(selection)
-    revision = evaluate.measured_revision()
+    revision = measured_revision()
     checkpoint.check_revision(context["revision"], revision)
     checkpoint.validate_context(root, selection, cases, revision, None)
     collection = []
@@ -310,7 +311,7 @@ def run(args, root):
         if (models, mapped) != (selection["models"], checkpoint.effort_map(selection)):
             help_text = checkpoint.recovery(checkpoint.resume_context(root, selection))
             raise ValueError(f"Configured tier models or efforts differ from the saved selection. {help_text}")
-    cases = [case for case in evaluate.catalog() if suite is None or case.suite == suite]
+    cases = [case for case in catalog() if suite is None or case.suite == suite]
     if not cases:
         raise ValueError(f"Unknown suite: {suite}")
     if selection.get("case") is not None:
@@ -325,7 +326,7 @@ def run(args, root):
         return
     if not args.collect:
         models, efforts = selection["models"], selection["efforts"]
-        count = len(list(evaluate.trials(cases))) * len(models) * len(efforts)
+        count = len(list(trials(cases))) * len(models) * len(efforts)
         print(f"{count} attempts · {', '.join(sorted({case.suite for case in cases}))}")
         print(f"Mode {selection.get('mode', 'legacy')} · concurrent case limit {min(args.jobs, len(cases))}")
         if selection.get("case"):
@@ -365,6 +366,10 @@ def main(argv=None):
     try:
         root = args.resume or args.collect
         if args.live:
+            if args.publish:
+                from report_store import validate_current
+
+                validate_current(args.publish_dir or SUITE)
             root = root.resolve() if root else Path(tempfile.mkdtemp(prefix="decision-matrix-")).resolve()
             with checkpoint.writer(root):
                 run(args, root)

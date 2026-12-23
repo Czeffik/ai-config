@@ -24,11 +24,11 @@ from delivery_report import collect
 from delivery_publication import delivery_observations, evidence_digest
 from delivery_review import prepare_review, rubric
 from delivery_team import interrupted_team, observe
-from evaluate import measured_revision
+from decision_inputs import measured_revision
 from fact_checks import parse_answer
 from model_settings import configured_grid
 from participant import isolated_home, login
-from report_store import publish
+from report_store import publish, validate_current
 from runtime_inputs import copy_shared_inputs, copy_skill_inputs
 
 
@@ -197,6 +197,8 @@ def input_protocol():
 
 
 def measure(teams, effort_map, prices, image, project, *, publish_results=False):
+    if publish_results:
+        validate_current()
     revision = measured_revision()
     if project == "java":
         pinned = java_delivery.preflight(image)

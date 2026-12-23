@@ -15,12 +15,12 @@ from threading import Event
 
 from artifacts import RUNNER, SUITE
 from delivery_publication import diagnostic_observations
-from evaluate import measured_revision
+from decision_inputs import measured_revision
 from fact_checks import DIAGNOSTICS
 from fixtures import CASES, DEFAULT_CONFIG, prepare_settings, trial_settings
 from model_settings import selection
 from report import markdown_report
-from report_store import publish
+from report_store import publish, validate_current
 from snapshots import archive, file_digest, input_fingerprints, normalized_answer, snapshot_order, trial_details
 
 
@@ -205,6 +205,7 @@ def main(argv=None):
         if args.live:
             if not args.publish:
                 return archive(run_matrix(args), args.results_dir, args.rates_file)
+            validate_current()
             args.measured_revision = measured_revision()
             raw = Path(tempfile.mkdtemp(prefix="research-matrix-"))
             try:

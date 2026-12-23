@@ -11,7 +11,7 @@ import tempfile
 import account_usage
 import grading
 from clients import claude_team_cost, trace_events
-from evaluate import digest
+from decision_inputs import digest
 from fixtures import file_digest, fixture_sha256
 from report import markdown_report
 

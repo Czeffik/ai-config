@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import delivery
 import delivery_project
-import evaluate
+import decision_inputs
 import java_delivery as java
 import model_settings
 from delivery_project import FIXTURE, git, write_json
@@ -392,8 +392,8 @@ class ShuttleComparison(unittest.TestCase):
         git(repo, "init", "-q")
         git(repo, "add", ".")
         git(repo, "commit", "-qm", "Start fixture")
-        self.enterContext(patch.object(evaluate, "REPO", repo))
-        self.enterContext(patch.object(delivery, "measured_revision", evaluate.measured_revision))
+        self.enterContext(patch.object(decision_inputs, "REPO", repo))
+        self.enterContext(patch.object(delivery, "measured_revision", decision_inputs.measured_revision))
         publish = self.enterContext(patch.object(delivery, "publish"))
 
         def grade(snapshot, image, directory):

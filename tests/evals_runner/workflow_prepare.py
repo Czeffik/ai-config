@@ -53,11 +53,22 @@ def _commit(directory, message):
 def source_revision(expected=None):
     revision = git(REPO, "rev-parse", "HEAD")
     paths = (*MEASURED_PATHS, "ai-runner", "documentation/delivery.md", "documentation/ai-runner.md")
-    if expected is not None and revision != expected:
-        raise ValueError("Use the original committed evaluation source revision")
     if git(REPO, "status", "--porcelain", "--untracked-files=all", "--", *paths):
         raise ValueError("Workflow evaluation requires committed measurement inputs")
-    return revision
+    if expected is None:
+        return revision
+    recovery = "Use the original committed evaluation source revision"
+    if not isinstance(expected, str) or not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", expected):
+        raise ValueError(recovery)
+    try:
+        original = git(REPO, "rev-parse", "--verify", expected + "^{commit}")
+    except ValueError as error:
+        raise ValueError(recovery) from error
+    if original != expected:
+        raise ValueError(recovery)
+    if git(REPO, "diff", "--name-only", "--no-ext-diff", original, revision, "--", *paths):
+        raise ValueError(f"Measured workflow inputs changed. {recovery}")
+    return expected
 
 
 def _load_config():

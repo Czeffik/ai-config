@@ -1,6 +1,7 @@
 """Exercise the shared evaluation CLI against an isolated participant executable."""
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -9,6 +10,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from artifacts import CASES_DIR, REPO, RUNNER
+from test_pipeline_e2e import DOCKER_STUB
 from test_trends import Evaluation
 from trends import render
 
@@ -19,10 +21,12 @@ ATTEMPTS = sum(2 if path.parent.name == "rules" else 3 for path in CASES)
 
 class Fixture:
     def __init__(self, base):
+        self.base = base
         self.repo = base / "checkout"
         self.bin = base / "bin"
         self.home = base / "personal"
         self.latest = self.repo / "tests/evals/latest.md"
+        self.published = self.latest.with_suffix(".json")
         self.repo.mkdir()
         (self.bin / "calls").mkdir(parents=True)
         (self.home / ".codex").mkdir(parents=True)
@@ -40,14 +44,24 @@ class Fixture:
         executable.chmod(0o700)
         for name in ("config", "skills", "rules", "tests/evals", "tests/evals_runner"):
             shutil.copytree(REPO / name, self.repo / name,
-                            ignore=shutil.ignore_patterns("__pycache__", "results", "latest.md"))
-        for name in ("AGENTS.md", ".gitignore"):
-            shutil.copyfile(REPO / name, self.repo / name)
+                            ignore=shutil.ignore_patterns("__pycache__", "results", "latest.md", "latest.json", "skills.md"))
+        for name in ("AGENTS.md", ".gitignore", "ai-runner", "documentation/delivery.md",
+                     "documentation/ai-runner.md"):
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO / name, path)
+        self.git("init", "-q")
         # Background Git maintenance can recreate .git/info after fixture cleanup starts.
-        for args in (["init", "-q"], ["config", "maintenance.auto", "false"], ["add", "."],
-                     ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                      "commit", "-qm", "Prepare evaluation inputs"]):
-            subprocess.run(["git", *args], cwd=self.repo, env=self.env, check=True, timeout=10)
+        self.git("config", "maintenance.auto", "false")
+        self.commit()
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.repo, env=self.env, text=True, timeout=10).strip()
+
+    def commit(self):
+        self.git("add", ".")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "Prepare evaluation inputs")
 
     def invoke(self, *args):
         return subprocess.run([sys.executable, "-B", "tests/evals_runner/evaluate.py", *args],
@@ -111,6 +125,8 @@ class EvaluationCLI(unittest.TestCase):
         self.assertFalse((self.fixture.bin / "version-check").exists())
         self.assertEqual([], self.fixture.calls())
 
+        self.fixture.commit()
+
         # When running with the baseline and with the client default.
         for args, sent, observed in (
                 ((), 'model_reasoning_effort="fixture-medium"', "fixture-medium"),
@@ -137,12 +153,8 @@ class EvaluationCLI(unittest.TestCase):
                     batch["records"][-1]["observed"]["effort"] = "different"
                     (raw / "batch.json").write_text(json.dumps(batch))
                     altered = self.fixture.invoke("--collect", raw)
-                    self.assertEqual(2, altered.returncode, altered.stderr)
-                    self.assertIn("| unverified |", altered.stdout)
-                    batch["observed_effort"] = "different"
-                    (raw / "batch.json").write_text(json.dumps(batch))
-                    altered = self.fixture.invoke("--collect", raw)
-                    self.assertIn("original benchmark and participant settings", altered.stderr)
+                    self.assertNotEqual(0, altered.returncode)
+                    self.assertIn("Saved measurement changed", altered.stderr)
 
     def test_new_skill_without_cases_stops_before_spending_usage(self):
         # Given a new implementation without an evaluation suite.
@@ -161,6 +173,7 @@ class EvaluationCLI(unittest.TestCase):
         # Given an explicit-only policy in a temporary checkout.
         policy = self.fixture.repo / "skills/define-task/agents/openai.yaml"
         policy.write_text("policy:\n  allow_implicit_invocation: false\n")
+        self.fixture.commit()
         # When running this suite against the local stub.
         result = self.fixture.invoke("--live", "--suite", "define-task")
         self.assertEqual(0, result.returncode, result.stderr)
@@ -218,11 +231,9 @@ class EvaluationCLI(unittest.TestCase):
                     skill, = [c for c in matched if c["skills"]]
                     self.assertEqual({suite: True}, skill["skills"])
                 self.assertCountEqual(expected, [c["contents"] for c in matched])
-        report = self.fixture.latest.read_text()
-        self.assertEqual(ATTEMPTS, report.count("| 0 | fail |"))
-        self.assertEqual(ATTEMPTS, report.count("| 38 |"))
-        self.assertEqual(sum(p.parent.name != "rules" for p in CASES),
-                         report.count("| Rules + skill | 0 | fail | yes |"))
+        self.assertEqual(ATTEMPTS, run.stdout.count("| 0 | fail |"))
+        self.assertEqual(ATTEMPTS, run.stdout.count("| 38 |"))
+        report = self.fixture.published.read_bytes()
         # When collecting stored evidence without a participant.
         raw, = [s.removeprefix("Raw runs: ") for s in run.stdout.splitlines() if s.startswith("Raw runs: ")]
         (self.fixture.bin / "codex").unlink()
@@ -230,7 +241,7 @@ class EvaluationCLI(unittest.TestCase):
         # Then failed answers retain their scores and collection cannot advance the trend.
         self.assertEqual(0, replay.returncode, replay.stderr)
         self.assertEqual(ATTEMPTS, replay.stdout.count("| 0 | fail |"))
-        self.assertEqual(report, self.fixture.latest.read_text())
+        self.assertEqual(report, self.fixture.published.read_bytes())
         # When an answer or the supporting evidence changes.
         for name in ("answer.txt", "trace.jsonl", "prompt.txt"):
             with self.subTest(changed=name):
@@ -239,7 +250,8 @@ class EvaluationCLI(unittest.TestCase):
                 path.write_text(original + "\n")
                 # Then collection rejects the changed record.
                 self.assertNotEqual(0, self.fixture.invoke("--collect", raw).returncode)
-                self.assertEqual(report, self.fixture.latest.read_text())
+                self.assertNotEqual(0, self.fixture.invoke("--collect", raw, "--publish").returncode)
+                self.assertEqual(report, self.fixture.published.read_bytes())
                 path.write_text(original)
 
     def test_subset_and_failed_runs_preserve_the_last_complete_report(self):
@@ -248,20 +260,29 @@ class EvaluationCLI(unittest.TestCase):
         self.fixture.latest.write_text(original)
         # When only the rules suite runs.
         subset = self.fixture.invoke("--live", "--suite", "rules")
-        # Then paired rule cases stay outside published history.
+        # Then only the selected attempts appear in the new report.
         self.assertEqual(0, subset.returncode, subset.stderr)
         self.assertEqual(2 * sum(p.parent.name == "rules" for p in CASES), len(self.fixture.calls()))
         self.assertEqual(original, self.fixture.latest.read_text())
+        results = json.loads(self.fixture.invoke("results", "--show").stdout)
+        self.assertTrue(results)
+        self.assertTrue(all(scope.startswith("decision/rules/") for scope in results))
         # When a complete request has either a client error or an incomplete trace.
         for marker in ("fail", "incomplete", "missing", "fallback"):
             with self.subTest(marker=marker):
                 (self.fixture.bin / marker).touch()
                 before = len(self.fixture.calls())
                 failed = self.fixture.invoke("--live")
-                # Then no incomplete batch can replace the existing measurement.
+                # Then partial evidence leaves the earlier verified measurements in place.
                 self.assertEqual(before + 1, len(self.fixture.calls()))
                 self.assertNotEqual(0, failed.returncode)
                 self.assertEqual(original, self.fixture.latest.read_text())
+                display = self.fixture.invoke("results", "--show")
+                self.assertEqual(0, display.returncode, display.stderr)
+                updated = json.loads(display.stdout)
+                self.assertEqual({key: value["rows"] for key, value in results.items()},
+                                 {key: value["rows"] for key, value in updated.items() if value["rows"]})
+                self.assertTrue(any(value["partials"] for value in updated.values()))
                 (self.fixture.bin / marker).unlink()
 
     def test_uncommitted_measured_inputs_block_full_comparisons_before_client_setup(self):
@@ -307,3 +328,249 @@ class EvaluationCLI(unittest.TestCase):
         self.assertIn(name, result.stderr)
         self.assertFalse((self.fixture.bin / "version-check").exists())
         self.assertEqual([], self.fixture.calls())
+
+    def test_interruption_publishes_completed_and_started_attempts(self):
+        executable = self.fixture.bin / "codex"
+        program = executable.read_text().replace(
+            '    if (directory / "fail").exists():',
+            '    if len(list((directory / "calls").iterdir())) == 2:\n'
+            '        os.kill(os.getppid(), 2)\n'
+            '        return 130\n'
+            '    if (directory / "fail").exists():',
+        )
+        executable.write_text(program)
+        result = self.fixture.invoke("--live", "--suite", "define-task")
+        self.assertEqual(130, result.returncode, result.stderr)
+        self.assertEqual(2, len(self.fixture.calls()))
+        raw, = [line.removeprefix("Raw runs: ") for line in result.stdout.splitlines()
+                if line.startswith("Raw runs: ")]
+        shown = self.fixture.invoke("results", "--show")
+        self.assertEqual(0, shown.returncode, shown.stderr)
+        results = json.loads(shown.stdout)
+        self.assertEqual(1, sum(len(scope["rows"]) for scope in results.values()))
+        partial, = [item for scope in results.values() for item in scope["partials"]]
+        self.assertEqual("interrupted", partial["status"])
+        self.assertIsNone(partial["usd"])
+        self.assertNotIn("attempts", partial["details"])
+        self.assertNotIn("retries", partial["details"])
+
+        published = self.fixture.published.read_bytes()
+        (self.fixture.bin / "codex").unlink()
+        replay = self.fixture.invoke("--collect", raw, "--publish")
+        self.assertEqual(0, replay.returncode, replay.stderr)
+        self.assertEqual(published, self.fixture.published.read_bytes())
+
+    def test_custom_model_publication_is_unranked_and_configured_matrix_matches(self):
+        suite = ("--suite", "deliver-task", "--effort", "low")
+        default = self.fixture.invoke("--live", *suite)
+        self.assertEqual(0, default.returncode, default.stderr)
+        for model in ("custom-one", "custom-two"):
+            published = self.fixture.invoke("--live", *suite, "--model", model)
+            self.assertEqual(0, published.returncode, published.stderr)
+        self.assertEqual(18, len(self.fixture.calls()))
+        before = json.loads(self.fixture.invoke("results", "--show").stdout)
+
+        # A filtered matrix cell must replace the configured direct observation.
+        measured = self.fixture.invoke("matrix", "--live", *suite, "--tier", "standard",
+                                       "--case", "review-recovery", "--publish")
+        self.assertEqual(0, measured.returncode, measured.stderr)
+        after = json.loads(self.fixture.invoke("results", "--show").stdout)
+        scope = "decision/deliver-task/review-recovery"
+        self.assertEqual(9, len(after[scope]["rows"]))
+        for row, previous_team, previous_run in after[scope]["rows"]:
+            self.assertIsNone(previous_team)
+            if row["variant"] == "standard:low":
+                prior_ids = {item[0]["uid"] for item in before[scope]["rows"]}
+                self.assertIn(previous_run[0], prior_ids)
+            else:
+                self.assertEqual("custom:low", row["variant"])
+                self.assertIn([row, previous_team, previous_run], before[scope]["rows"])
+        self.assertEqual(21, len(self.fixture.calls()))
+
+        repeated = self.fixture.invoke("--live", *suite, "--model", "custom-one")
+        self.assertEqual(0, repeated.returncode, repeated.stderr)
+        later = json.loads(self.fixture.invoke("results", "--show", scope).stdout)[scope]
+        prior_ids = {row["uid"] for row, *_ in after[scope]["rows"]
+                     if row["team"][0][1] == "custom-one"}
+        self.assertEqual(3, len(prior_ids))
+        self.assertEqual(prior_ids, {previous_run[0] for row, previous_team, previous_run in later["rows"]
+                                    if row["team"][0][1] == "custom-one" and previous_team is None})
+        raw, = [line.removeprefix("Raw runs: ") for line in repeated.stdout.splitlines()
+                if line.startswith("Raw runs: ")]
+        saved = self.fixture.published.read_bytes()
+        replayed = self.fixture.invoke("--collect", raw, "--publish")
+        self.assertEqual(0, replayed.returncode, replayed.stderr)
+        self.assertEqual(saved, self.fixture.published.read_bytes())
+        self.assertEqual(27, len(self.fixture.calls()))
+
+    def test_client_default_effort_has_repeat_deltas_without_grid_ranking(self):
+        scope = "decision/deliver-task/review-recovery"
+        args = ("--live", "--suite", "deliver-task", "--effort")
+        for effort in ("medium", "default"):
+            measured = self.fixture.invoke(*args, effort)
+            self.assertEqual(0, measured.returncode, measured.stderr)
+        first = json.loads(self.fixture.invoke("results", "--show", scope).stdout)[scope]["rows"]
+        variants = ["standard:medium"] * 3 + ["standard:default"] * 3
+        self.assertCountEqual(variants, [row["variant"] for row, *_ in first])
+        prior_ids = set()
+        for row, previous_team, previous_run in first:
+            self.assertIsNone(previous_team)
+            self.assertIsNone(previous_run)
+            if row["variant"] == "standard:default":
+                self.assertEqual("fixture-client-default", row["details"]["observed_effort"])
+                prior_ids.add(row["uid"])
+        self.assertEqual(3, len(prior_ids))
+
+        repeated = self.fixture.invoke(*args, "default")
+        self.assertEqual(0, repeated.returncode, repeated.stderr)
+        latest = json.loads(self.fixture.invoke("results", "--show", scope).stdout)[scope]["rows"]
+        self.assertCountEqual(variants, [row["variant"] for row, *_ in latest])
+        compared = set()
+        for row, previous_team, previous_run in latest:
+            self.assertIsNone(previous_team)
+            if row["variant"] == "standard:default":
+                self.assertEqual("fixture-client-default", row["details"]["observed_effort"])
+                compared.add(previous_run[0])
+        self.assertEqual(prior_ids, compared)
+
+        raw, = [line.removeprefix("Raw runs: ") for line in repeated.stdout.splitlines()
+                if line.startswith("Raw runs: ")]
+        saved = self.fixture.published.read_bytes()
+        (self.fixture.bin / "codex").unlink()
+        replayed = self.fixture.invoke("--collect", raw, "--publish")
+        self.assertEqual(0, replayed.returncode, replayed.stderr)
+        self.assertEqual(saved, self.fixture.published.read_bytes())
+        self.assertEqual(18, len(self.fixture.calls()))
+
+    def test_corrupt_canonical_report_blocks_paid_dispatch_without_side_effects(self):
+        self.fixture.published.write_text("invalid report")
+        auth = self.fixture.home / ".codex/auth.json"
+        auth.unlink()
+        for args in (("--live", "--suite", "deliver-task"),
+                     ("matrix", "--live", "--suite", "deliver-task", "--tier", "standard",
+                      "--effort", "low", "--publish")):
+            with self.subTest(args=args):
+                rejected = self.fixture.invoke(*args)
+                self.assertNotEqual(0, rejected.returncode)
+                self.assertIn("Invalid published latest.json", rejected.stderr)
+        self.assertEqual("invalid report", self.fixture.published.read_text())
+        self.assertFalse((self.fixture.published.parent / "results").exists())
+        self.assertFalse((self.fixture.bin / "version-check").exists())
+        self.assertEqual([], self.fixture.calls())
+
+    def test_selected_live_run_preflights_publishable_settings_and_revision(self):
+        auth = self.fixture.home / ".codex/auth.json"
+        auth.unlink()
+        rejected = self.fixture.invoke("--live", "--suite", "define-task", "--model", "private/path")
+        self.assertIn("cannot be represented", rejected.stderr)
+        path = self.fixture.repo / "rules/architecture.md"
+        path.write_text(path.read_text() + "\n")
+        dirty = self.fixture.invoke("--live", "--suite", "define-task")
+        self.assertIn("rules/architecture.md", dirty.stderr)
+        self.assertFalse((self.fixture.bin / "version-check").exists())
+        self.assertEqual([], self.fixture.calls())
+        self.assertFalse(self.fixture.published.exists())
+
+    def test_selected_publication_replays_and_regenerates_with_scoped_advice(self):
+        live = self.fixture.invoke("--live", "--suite", "define-task")
+        self.assertEqual(0, live.returncode, live.stderr)
+        raw, = [line.removeprefix("Raw runs: ") for line in live.stdout.splitlines() if line.startswith("Raw runs: ")]
+        original = self.fixture.published.read_bytes()
+        (self.fixture.bin / "codex").unlink()
+        replay = self.fixture.invoke("--collect", raw, "--publish")
+        self.assertEqual(0, replay.returncode, replay.stderr)
+        self.assertEqual(original, self.fixture.published.read_bytes())
+
+        all_results = self.fixture.invoke("results", "--show")
+        self.assertEqual(0, all_results.returncode, all_results.stderr)
+        scope, evidence = next(iter(json.loads(all_results.stdout).items()))
+        selected = self.fixture.invoke("results", "--show", scope)
+        self.assertEqual({scope: evidence}, json.loads(selected.stdout))
+        advice = self.fixture.base / "advice.json"
+        advice.write_text(json.dumps({scope: {"digest": evidence["digest"],
+                                             "text": "Failed answers leave the best setting unverified."}}))
+        result = self.fixture.invoke("results", "--advice", advice)
+        self.assertEqual(0, result.returncode, result.stderr)
+        page = self.fixture.latest.parent / "skills.md"
+        contents = page.read_bytes()
+        self.assertIn(b"best setting unverified", contents)
+        snapshot = self.fixture.published.read_bytes()
+        page.unlink()
+        result = self.fixture.invoke("results", "--render")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(contents, page.read_bytes())
+        self.assertEqual(snapshot, self.fixture.published.read_bytes())
+        advice.write_text(json.dumps({scope: {"digest": "0" * 64, "text": "Stale advice."}}))
+        self.assertNotEqual(0, self.fixture.invoke("results", "--advice", advice).returncode)
+        self.assertEqual(snapshot, self.fixture.published.read_bytes())
+
+        measured_input = self.fixture.repo / "rules/architecture.md"
+        measured_input.write_text(measured_input.read_text() + "\n")
+        self.fixture.commit()
+        rejected = self.fixture.invoke("--collect", raw, "--publish")
+        self.assertIn("Measured inputs changed", rejected.stderr)
+        self.assertNotEqual(0, rejected.returncode)
+        self.assertEqual(snapshot, self.fixture.published.read_bytes())
+
+    def test_workflow_preparation_and_import_use_offline_git_and_runner_status(self):
+        plan = self.fixture.invoke("workflow", "plan", "--variant", "control")
+        self.assertEqual(0, plan.returncode, plan.stderr)
+        self.assertEqual(["control"], [team["variant"] for team in json.loads(plan.stdout)["teams"]])
+        run = self.fixture.base / "workflow"
+        prepared = self.fixture.invoke("workflow", "prepare", "--variant", "control", "--run-id", "shuttle-cli", run)
+        self.assertEqual(0, prepared.returncode, prepared.stderr)
+        manifest_path = run / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        docker = self.fixture.bin / "docker"
+        docker.write_text(f"#!{sys.executable}\n" + DOCKER_STUB)
+        docker.chmod(0o700)
+        env = self.fixture.env | {
+            "PATH": self.fixture.env["PATH"] + os.pathsep + os.path.dirname(sys.executable) + os.pathsep + os.defpath,
+            "AI_RUNNER_WORKTREES": str(self.fixture.base / "worktrees"),
+            "AI_DELIVERY_VOLUME": "test-runner", "AI_DELIVERY_E2E_STATE": str(self.fixture.base / "runner.sqlite3"),
+        }
+        def command(*args):
+            result = subprocess.run([run / "runtime/ai-runner", "--json", *args], cwd=run / "project",
+                                    env=env, text=True, capture_output=True, timeout=30)
+            self.assertEqual(0, result.returncode, result.stderr)
+            return result.stdout
+
+        command("start", manifest["run"], (run / "brief.md").read_text().strip())
+        status = run / "status.json"
+        status.write_text(command("status", manifest["run"]))
+        evidence = run / "evidence.json"
+        binding = {key: manifest[key] for key in ("run", "task", "base", "configuration", "rubric")}
+        binding.update(head=manifest["base"], client="codex-cli-0.177.4")
+        evidence.write_text(json.dumps({"binding": binding, "state": "interrupted", "segments": [
+            {"id": "segment-one", "attempt": "first", "state": "interrupted"},
+        ]}))
+        args = ("workflow", "import", manifest_path, status, evidence)
+        checked = self.fixture.invoke(*args)
+        self.assertEqual(0, checked.returncode, checked.stderr)
+        self.assertFalse(self.fixture.published.exists())
+        published = self.fixture.invoke(*args, "--publish")
+        self.assertEqual(0, published.returncode, published.stderr)
+        self.assertIn("interrupted", published.stdout)
+        snapshot = self.fixture.published.read_bytes()
+        self.fixture.commit()
+        self.assertNotEqual(manifest["revision"], self.fixture.git("rev-parse", "HEAD"))
+        replayed = self.fixture.invoke(*args, "--publish")
+        self.assertEqual(0, replayed.returncode, replayed.stderr)
+        self.assertEqual(snapshot, self.fixture.published.read_bytes())
+
+        runtime_guide = self.fixture.repo / "documentation/delivery.md"
+        original_guide = runtime_guide.read_text()
+        runtime_guide.write_text(original_guide + "\n")
+        self.fixture.commit()
+        rejected = self.fixture.invoke(*args, "--publish")
+        self.assertIn("Measured workflow inputs changed", rejected.stderr)
+        self.assertNotEqual(0, rejected.returncode)
+        self.assertEqual(snapshot, self.fixture.published.read_bytes())
+        runtime_guide.write_text(original_guide)
+        self.fixture.commit()
+        binding["run"] = "wrong-run"
+        evidence.write_text(json.dumps({"binding": binding}))
+        self.assertNotEqual(0, self.fixture.invoke(*args, "--publish").returncode)
+        self.assertEqual(snapshot, self.fixture.published.read_bytes())
+        self.assertEqual([], self.fixture.calls())
+        self.assertFalse((self.fixture.bin / "version-check").exists())

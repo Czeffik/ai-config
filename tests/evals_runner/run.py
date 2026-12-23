@@ -15,7 +15,7 @@ from fact_checks import answer_key
 from fixtures import (
     CASES, DEFAULT_CONFIG, file_digest, fixture_sha256, prepare_settings, save_participant_inputs, trial_settings,
 )
-from evaluate import digest, measured_revision
+from decision_inputs import digest, measured_revision
 from grading import rubric
 from model_settings import selection
 from research_roles import child_assignments

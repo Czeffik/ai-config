@@ -12,7 +12,7 @@ import subprocess
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from uuid import uuid4
 
-import evaluate
+from decision_inputs import digest, measured_revision, protocol, trials
 from artifacts import MEASURED_PATHS, REPO, file_digest
 from fact_checks import parse_answer
 from participant import prepare, submission
@@ -38,14 +38,14 @@ def atomic_write(path, text):
 
 
 def save(path, data):
-    snapshot = {**data, "checkpoint_sha256": evaluate.digest(data)}
+    snapshot = {**data, "checkpoint_sha256": digest(data)}
     atomic_write(path, json.dumps(snapshot, indent=2) + "\n")
 
 
 def load(path, *, legacy=False):
     data = parse_answer(path.read_text())
     checksum = data.pop("checkpoint_sha256", None)
-    if (checksum is not None or not legacy or data.get("version") == 2) and evaluate.digest(data) != checksum:
+    if (checksum is not None or not legacy or data.get("version") == 2) and digest(data) != checksum:
         raise ValueError(f"Saved measurement changed in {path}")
     return data
 
@@ -79,7 +79,7 @@ def preview_inputs():
             entries.append([name, "link", str(path.readlink())])
         elif path.is_file():
             entries.append([name, "file", bool(path.stat().st_mode & S_IXUSR), file_digest(path)])
-    return evaluate.digest(entries)
+    return digest(entries)
 
 
 def recovery(context):
@@ -104,7 +104,7 @@ def check_revision(original, current):
 
 
 def revision(suite, publication=False):
-    return "local preview" if suite and not publication else evaluate.measured_revision()
+    return "local preview" if suite and not publication else measured_revision()
 
 
 def check_preview(context):
@@ -136,7 +136,7 @@ def resume_revision(root, selection):
 def check_active_inputs(selection, expected_revision):
     if selection["suite"] and not selection.get("publication"):
         check_preview(selection["context"])
-    elif evaluate.measured_revision() != expected_revision:
+    elif measured_revision() != expected_revision:
         raise ValueError(f"Revision changed during the comparison. {recovery(selection['context'])}")
 
 
@@ -144,7 +144,7 @@ def cell_header(selection, cases, model, effort):
     context = selection["context"]
     return {"revision": context["revision"], "client": context["client"], "model": model,
             "effort": effort, "suite": selection["suite"],
-            "protocol": evaluate.protocol(cases, model, effort, context["client"])}
+            "protocol": protocol(cases, model, effort, context["client"])}
 
 
 def verify_record(directory, record, trial, expected, batch):
@@ -157,8 +157,8 @@ def verify_record(directory, record, trial, expected, batch):
 
 
 def validate_context(root, selection, cases, revision, new_client):
-    inputs = fingerprints(evaluate.trials(cases))
-    catalog = evaluate.protocol(cases, "", "", "")
+    inputs = fingerprints(trials(cases))
+    catalog = protocol(cases, "", "", "")
     if new_client is not None:
         selection["context"] = {"revision": revision, "client": new_client, "inputs": inputs,
                                 "started": utc_now(), "catalog": catalog}
@@ -297,7 +297,7 @@ def inspect(root, selection, cases, revision, new_client=None):
     if last_cell > len(selection["models"]) * len(selection["efforts"]):
         raise ValueError("Unexpected cells outside the recorded grid")
     inputs = selection["context"]["inputs"]
-    trials = list(evaluate.trials(cases))
+    jobs = list(trials(cases))
     batches = []
     uncertain = []
     for cell, ((_, model), effort) in enumerate(settings(selection), 1):
@@ -313,10 +313,10 @@ def inspect(root, selection, cases, revision, new_client=None):
             batch = {**header, "records": []}
         verify_archives(path, batch, allow_pending=True)
         records = batch["records"]
-        if not isinstance(records, list) or len(records) > len(trials):
+        if not isinstance(records, list) or len(records) > len(jobs):
             raise ValueError(f"Invalid record count in {path}")
-        verify_started_slots(path, batch, len(trials), legacy=legacy)
-        records.extend([None] * (len(trials) - len(records)))
+        verify_started_slots(path, batch, len(jobs), legacy=legacy)
+        records.extend([None] * (len(jobs) - len(records)))
         if legacy:
             check_legacy_prefix(path, records, last_cell)
         for index, record in enumerate(records, 1):
@@ -324,7 +324,7 @@ def inspect(root, selection, cases, revision, new_client=None):
             if record is None:
                 if f"{index:03d}" in batch.get("reserved_slots", {}) or not directory.exists():
                     continue
-            elif verify_record(directory, record, trials[index - 1], inputs[index - 1], batch):
+            elif verify_record(directory, record, jobs[index - 1], inputs[index - 1], batch):
                 continue
             if legacy and (cell < last_cell or any(records[index:])):
                 raise ValueError(f"Unverified attempt before later legacy work in {directory}")

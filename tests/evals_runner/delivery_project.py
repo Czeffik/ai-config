@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 
 from artifacts import PROJECTS_DIR, REPO, SHUTTLE_FILES, copy_fixture, file_digest, fixture_file
-from evaluate import digest
+from decision_inputs import digest
 from fact_checks import parse_answer
 from runtime_inputs import copy_shared_inputs, copy_skill_inputs
 
