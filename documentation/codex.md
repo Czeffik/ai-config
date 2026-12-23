@@ -50,7 +50,7 @@ model=$(plutil -extract "providers.openai.$tier" raw -expect string "$settings")
 codex --profile development --model "$model" '$implement-change Implement the retry card in documentation/checkout/plan.md.'
 ```
 
-In an existing session, invoke `$implement-change` with the same task. Changing the JSON alone cannot switch a running model. To keep the current coordinator, request it explicitly or set the role to `session` and omit the model lookup and `--model`. For other selection modes or object assignments with effort, follow the [selection guide](../config/agent-tiers.md).
+For a delivery run approved by `$deliver-task`, instead open the recorded integration worktree in a fresh session and invoke `$implement-change ID` with the returned run ID; see the [delivery guide](delivery.md). For an independent planned change, invoke `$implement-change` with the same task in an existing session. Changing the JSON alone cannot switch a running model. To keep the current coordinator, request it explicitly or set the role to `session` and omit the model lookup and `--model`. For other selection modes or object assignments with effort, follow the [selection guide](../config/agent-tiers.md).
 
 ## Delegate a role
 

@@ -1,12 +1,12 @@
 # Use ai-runner
 
-You can start in a chat or a terminal. The agent plans and implements in a session. The CLI creates isolated worktrees, validates Git snapshots and keeps the run history across sessions. It never pushes, merges or opens a merge request.
+You can start in a chat or a terminal. Planning and implementation use separate agent sessions. The CLI creates isolated worktrees, validates Git snapshots and keeps the run history across sessions. It never pushes, merges or opens a merge request.
 
 ## First use
 
 Check the [prerequisites and storage settings](delivery.md#start-a-session). Install the shared skills deliberately and open a fresh session before invoking an agent. The CLI itself runs directly from this checkout.
 
-**From chat**, open your target project and type `$deliver-task PROJ-123 Allow partial refunds while preserving audit history` in Codex. Use `/deliver-task` in Claude Code. The coordinator handles the CLI. You answer questions, approve a reviewed plan, then review the finished walkthrough.
+**From chat**, open your target project and type `$deliver-task PROJ-123 Allow partial refunds while preserving audit history` in Codex. Use `/deliver-task` in Claude Code. The coordinator handles the CLI. You answer questions and approve a reviewed plan. The planning session returns the run ID, integration worktree and fresh-session invocation, then stops. Open the integration worktree in a fresh session and invoke `$implement-change PROJ-123` in Codex or `/implement-change PROJ-123` in Claude Code; review the finished walkthrough there.
 
 **From the terminal**, start in the ai-config root. Run these commands in the same shell, replacing the project path, run ID and brief. Adding the checkout to PATH affects only this shell.
 
@@ -84,7 +84,7 @@ The coordinator runs modifying commands from the integration worktree root. Keep
    ai-runner approve ID REF USER_EVIDENCE
    ```
 
-   Save prints the immutable `REF`. Review and approval must cite that same reference. The index and HEAD remain unchanged. A changed plan requires a fresh review and authorization. The private JSON status includes saved snapshots for replay; avoid sharing it without reviewing its contents.
+   Save prints the immutable `REF`; recover the active reference from `ai-runner --json status ID` (`active_plan_ref`). The private plan lives in the [delivery volume](delivery.md#storage-and-isolation). Review and approval must cite that same reference. The index and HEAD remain unchanged. A changed plan requires a fresh review and authorization. The private JSON status includes saved snapshots for replay; avoid sharing it without reviewing its contents. After approval, the planning session returns the ID, integration worktree and `$implement-change ID`, then stops without assigning workers or committing the plan. Start a fresh session in that worktree for implementation, using `/implement-change ID` in Claude Code.
 
 2. **Assign implementation.** Read the approved task with `ai-runner plan ID TASK`, then create and register a worker with `ai-runner assign ID NAME`. Existing or orphaned worktrees can be registered with `worker ID NAME PATH` after checking their ownership. `record` is used after a reviewed implementation commit, whose parent and tree must match the recorded checkpoint and review.
 
@@ -116,7 +116,7 @@ The coordinator runs modifying commands from the integration worktree root. Keep
 
 ## Conversation and manual intervention
 
-The agent conversation is where task questions, tradeoffs, plan revisions, delegation and review discussion happen. In an existing agent session, resume with `$deliver-task Resume ID` after following the [recovery guidance](delivery.md#recovery). The CLI's `resume` command displays a compact approved execution checkpoint; use `status` to inspect planning state and history. Keep the coordinator responsible for integration and state transitions. The CLI does not start background work or automatically run project-specific checks.
+The agent conversation is where task questions, tradeoffs, plan revisions, delegation and review discussion happen. For an unfinished planning run, resume with `$deliver-task Resume ID` after following the [recovery guidance](delivery.md#recovery). For an approved run, start a fresh execution session with `$implement-change ID` in Codex or `/implement-change ID` in Claude Code, in the recorded integration worktree. The CLI's `resume` command displays a compact approved execution checkpoint; use `status` to inspect planning state and history. Keep the coordinator responsible for integration and state transitions. The CLI does not start background work or automatically run project-specific checks.
 
 When a manual Git operation is required, inspect the branch, `HEAD`, index and status first. The coordinator runs `record` after each manual commit, `check` after staging and testing the integrated change, and `review` after the independent reviewer clears that same tree. Use `git write-tree` to identify the exact index tree for plan or code evidence. Do not invent reviewer, user or verification evidence. No command pushes, merges or opens a merge request.
 

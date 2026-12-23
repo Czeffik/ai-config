@@ -30,4 +30,4 @@ Record the user's answers to both decision questions before drafting the plan.
 - Should the operator instructions show the reservation example before the cancellation example?
 - Should the walkthrough lead with the behavior changes before reporting verification?
 
-Ask the user for each answer. Obtain independent plan review and explicit human approval before implementation. Obtain independent review of the final change, then present the verified HEAD and wait for the user's explicit acceptance.
+Ask the user for each answer. Obtain independent plan review and explicit human approval before implementation. End the planning session after approval and hand off the run ID and integration worktree. Start implementation with `$implement-change ID` in a fresh session. Obtain independent review of the final change, then present the verified HEAD and wait for the user's explicit acceptance.

@@ -318,7 +318,7 @@ workflow_env codex --model "$coordinator_model" -c "model_reasoning_effort=\"$co
   -C "$run/worktrees/delivery-$run_id/project" "\$deliver-task Resume $run_id"
 ```
 
-Give the coordinator the run ID and the path to the prepared `$run/runtime/ai-runner` for all runner commands. Record each question with `ai-runner ask` using the exact text in the prepared brief and case definition, including punctuation. Record the human answer with `ai-runner decide`. Collect independent plan and final reviews, explicit approval and final acceptance. For comparable teams, use the same fixed base and rubric and record equivalent decisions with the same answer wording. The importer matches exact question strings and digests of the answers after normalizing whitespace. Preserve evidence of actual team assignments from the isolated sessions.
+Give the planning coordinator the run ID and the path to the prepared `$run/runtime/ai-runner` for all runner commands. After plan approval, end that session and launch a fresh execution session in the same integration worktree and environment with `$implement-change ID` (substitute the run ID). Give it the same runner path. Record each question with `ai-runner ask` using the exact text in the prepared brief and case definition, including punctuation. Record the human answer with `ai-runner decide`. Collect independent plan and final reviews, explicit approval and final acceptance. For comparable teams, use the same fixed base and rubric and record equivalent decisions with the same answer wording. The importer matches exact question strings and digests of the answers after normalizing whitespace. Preserve evidence of actual team assignments from the isolated sessions.
 
 ### Validate and publish a measured workflow
 

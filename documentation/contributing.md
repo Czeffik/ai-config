@@ -25,10 +25,10 @@ Choose the skill for the result you want. Use `$name` in Codex or `/name` in Cla
 | Skill | Result | Invocation |
 | --- | --- | --- |
 | [define-task](../skills/define-task/SKILL.md) | An agreed plan for an initiative or selected services. See the [requirements](define-task-requirements.md) and [task-plan format](../skills/define-task/references/task-plan.md). | Explicit or automatic |
-| [deliver-task](../skills/deliver-task/SKILL.md) | A change carried from brief through approvals, implementation, review and a verified walkthrough. See the [delivery guide](delivery.md). | Explicit |
+| [deliver-task](../skills/deliver-task/SKILL.md) | A reviewed and approved delivery plan with a handoff to a fresh execution session. See the [delivery guide](delivery.md). | Explicit |
 | [design-test-cases](../skills/design-test-cases/SKILL.md) | Test scenarios mapped to acceptance criteria, with coverage gaps. | Explicit |
 | [explore-architecture](../skills/explore-architecture/SKILL.md) | A documented design with options, decisions and relevant diagrams. | Explicit |
-| [implement-change](../skills/implement-change/SKILL.md) | A verified implementation of an agreed card, stage or equivalent brief. See the [Codex launch example](codex.md#implement-a-planned-change). | Explicit or automatic |
+| [implement-change](../skills/implement-change/SKILL.md) | A verified implementation of an agreed card, stage or equivalent brief; `$implement-change ID` resumes an approved delivery run in a fresh session. See the [Codex launch example](codex.md#implement-a-planned-change). | Explicit or automatic |
 | [research-topic](../skills/research-topic/SKILL.md) | A cited answer that accounts for each question and identifies evidence gaps. | Explicit or automatic |
 | [review-change](../skills/review-change/SKILL.md) | Independent findings, evidence and gaps for a change or correction. | Explicit |
 | [verify-change](../skills/verify-change/SKILL.md) | Evidence, failures and gaps for each requested outcome of an existing change. | Explicit |
