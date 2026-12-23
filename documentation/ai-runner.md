@@ -116,7 +116,7 @@ The coordinator runs modifying commands from the integration worktree root. Keep
 
 ## Conversation and manual intervention
 
-The agent conversation is where task questions, tradeoffs, plan revisions, delegation and review discussion happen. In an existing agent session, resume with `$deliver-task Resume ID` after following the [recovery guidance](delivery.md#recovery). The CLI's `resume` command displays state and a prompt. Keep the coordinator responsible for integration and state transitions. The CLI does not start background work or automatically run project-specific checks.
+The agent conversation is where task questions, tradeoffs, plan revisions, delegation and review discussion happen. In an existing agent session, resume with `$deliver-task Resume ID` after following the [recovery guidance](delivery.md#recovery). The CLI's `resume` command displays a compact approved execution checkpoint; use `status` to inspect planning state and history. Keep the coordinator responsible for integration and state transitions. The CLI does not start background work or automatically run project-specific checks.
 
 When a manual Git operation is required, inspect the branch, `HEAD`, index and status first. The coordinator runs `record` after each manual commit, `check` after staging and testing the integrated change, and `review` after the independent reviewer clears that same tree. Use `git write-tree` to identify the exact index tree for plan or code evidence. Do not invent reviewer, user or verification evidence. No command pushes, merges or opens a merge request.
 

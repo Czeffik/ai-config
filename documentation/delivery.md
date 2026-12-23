@@ -1,6 +1,6 @@
 # Deliver a task in an agent session
 
-Use this workflow when you want to decide the business behavior and architecture, then review a tested local change. Paste the task, including relevant Jira text. The planning coordinator asks about tradeoffs and stops after recording your approval of the reviewed plan. It returns the run ID, integration worktree and a fresh-session invocation. The `$implement-change ID` handoff is temporarily blocked: verified run resumption is not yet available, and the skill stops without dispatching work. There is no Jira client, background model service, push, merge request or automatic merge.
+Use this workflow when you want to decide the business behavior and architecture, then review a tested local change. Paste the task, including relevant Jira text. The planning coordinator asks about tradeoffs and stops after recording your approval of the reviewed plan. It returns the run ID, integration worktree and a fresh-session invocation. The fresh `$implement-change ID` session verifies the approved checkpoint and Git state before assigning work. There is no Jira client, background model service, push, merge request or automatic merge.
 
 See the [CLI guide](ai-runner.md) for first use from a terminal, command syntax, decisions and troubleshooting.
 

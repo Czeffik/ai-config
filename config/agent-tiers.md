@@ -10,7 +10,7 @@ Follow `defaults.selection` for skill teams.
 - `recommended` uses the saved recommendation when the provider and scope match. A saved role entry takes the place of that role's configured entry and uses effective defaults for missing fields. Otherwise explain the gap and offer the configured team.
 - `ask` presents the configured team and any matching recommendation. Ask once for the whole run.
 
-For nested planning, implementation and review in `deliver-task`, use the resolved delivery team's assignments for both tier and effort. `skills.deliver-task.roles` and its provider overrides govern those roles throughout the run. Use the other skills' role maps for their standalone runs.
+For planning and review in `deliver-task`, and implementation and review resumed from a delivery run, use the resolved delivery team's assignments for both tier and effort. A fresh execution session keeps its selected session model; do not relaunch the planning coordinator. `skills.deliver-task.roles` and its provider overrides govern those roles throughout the run. Use the other skills' role maps for their standalone runs.
 
 ## Resolve tier and effort
 

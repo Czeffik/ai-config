@@ -111,7 +111,8 @@ class PipelineStateTests(unittest.TestCase):
 
             # When the dependent card is requested, then only its scoped data is returned.
             result = state.read_card(db, "R1", ref, "B")
-            self.assertEqual(dict(id="B", outcome="History", repository="root-a", head="h1", base="h0",
+            self.assertEqual(dict(id="B", ref=ref, depends_on=["A"], outcome="History", repository="root-a",
+                                  goal="Deliver", constraints=[], acceptance=["Works"], head="h1", base="h0",
                                   allowed_paths=["history"], checks=second["checks"],
                                   decisions=["Use records"], predecessor_evidence=["A/evidence"],
                                   interfaces=["refund API"]), result)

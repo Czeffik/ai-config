@@ -26,6 +26,6 @@ Use the [planning procedure](../define-task/SKILL.md) and [task cards](../define
 2. Show the plan, reference, tradeoffs and review result. Ask explicitly whether the user approves that version **and authorizes implementation**. Stop and wait. If the user rejects the plan, return to planning with `replan ID REASON`, revise it and repeat review and approval. Record `approve ID REF USER_EVIDENCE` only for actual authorization, checking status first if the user used the CLI. Approval leaves Git untouched. Return the run ID, integration worktree and `$implement-change ID` as the next invocation in a fresh session, then stop. Do not assign workers, commit the plan or launch execution in this session.
 3. New decisions or changed plan content require `replan ID REASON`, updated agreement, fresh review and explicit approval. Preserve earlier evidence and separate any pending code from planning changes. Never proceed on silence or infer approval from a ticket.
 
-For either handoff, tell the user that `$implement-change ID` is temporarily blocked until verified run resumption is available.
+The fresh session verifies the recorded run and Git state before assigning work.
 
 Finish when the approved plan has been recorded and the run ID, integration worktree and next invocation have been returned. If blocked, record available evidence and report the last checkpoint, missing decision or check, pending work and safe next action.

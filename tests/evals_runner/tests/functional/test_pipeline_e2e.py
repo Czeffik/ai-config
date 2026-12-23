@@ -113,7 +113,7 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         checkout = self.checkouts[ident]
         plan = dict(repository=str(checkout), base=self.git(checkout, "rev-parse", "HEAD"),
                     goal="Refunds with quotes: 'yes' and \"no\"\nSecond line" + suffix,
-                    constraints=[], acceptance=["Accept valid refunds"],
+                    constraints=["Preserve refund records"], acceptance=["Accept valid refunds"],
                     tasks=[dict(id="refund", depends_on=[], outcome="Implement refunds",
                                 allowed_paths=["refund.py"],
                                 checks=[dict(command="python test_refund.py", expected="Pass")])])
@@ -145,7 +145,7 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         self.assertEqual(0, launch.returncode, launch.stderr)
         self.assertEqual(["-C", str(self.checkouts[two]), "$deliver-task Resume " + two],
                          json.loads(launch.stdout.splitlines()[-1]))
-        self.assertEqual("Do not expand $(false)", self.command(two, "resume")["brief"])
+        self.assertEqual("Do not expand $(false)", self.command(two, "status")["brief"])
         # And both output modes flag the different base commits.
         self.assertFalse(self.command(one, "compare", two)["same_base"])
         comparison = subprocess.run([str(RUNNER), "compare", one, two], check=True, cwd=self.base,
@@ -167,7 +167,7 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         lock.mkdir()
         self.assertIn("lock", self.command(one, "ask", "Overlap", succeeds=False).stderr)
         self.assertTrue(lock.is_dir())
-        self.assertEqual(["init"], [e["action"] for e in self.command(one, "resume")["events"]])
+        self.assertEqual(["init"], [e["action"] for e in self.command(one, "status")["events"]])
         lock.rmdir()
 
         # When the user requests changes, the first review cannot authorize implementation.
@@ -192,6 +192,38 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         self.git(checkout, "worktree", "add", "-qb", f"codex/worker-{one}-refund", worker, base)
         registered = self.command(one, "worker", "refund", worker)
         self.assertEqual([{"name": "refund", "path": str(worker)}], registered["workers"])
+
+    def test_resume_approved_checkpoint_and_reject_invalid_dispatch(self):
+        # Given a saved plan, execution cannot start before approval or for an unknown run.
+        one = self.ids[0]
+        self.command(one, "start", "Resume fixture")
+        self.command(one, "resume", succeeds=False)
+        self.command("unknown", "resume", succeeds=False)
+        ref = self.stage_plan(one)
+        self.command(one, "plan-review", ref, "reviewer", "Reviewed")
+        self.command(one, "assign", "early", succeeds=False)
+        self.command(one, "approve", ref, "Approved")
+
+        # When a fresh session reads its checkpoint and selected projection.
+        checkpoint = self.command(one, "resume")
+        card = self.command(one, "plan", checkpoint["task"])
+        # Then it gets only the checkpoint and the approved selected task.
+        self.assertEqual(ref, checkpoint["ref"])
+        self.assertEqual("refund", card["id"])
+        self.assertEqual("Refunds with quotes: 'yes' and \"no\"\nSecond line", card["goal"])
+        self.assertEqual(["Preserve refund records"], card["constraints"])
+        self.assertEqual(["Accept valid refunds"], card["acceptance"])
+        self.assertNotIn("events", checkpoint)
+        self.assertNotIn("brief", checkpoint)
+        self.assertEqual(checkpoint["head"], card["head"])
+
+        # And neither a different worktree nor a stale HEAD can assign a worker.
+        wrong = subprocess.run([str(RUNNER), "--json", "assign", one, "wrong"],
+                               cwd=self.primary, env=self.environment, capture_output=True, text=True)
+        self.assertNotEqual(0, wrong.returncode)
+        checkout = self.checkouts[one]
+        self.git(checkout, "commit", "-qm", "Unrecorded commit", "--allow-empty")
+        self.command(one, "assign", "stale", succeeds=False)
 
     def test_isolated_runs_complete_review_correction_and_acceptance(self):
         # Given concurrent deliveries sharing one private state store and a dirty primary checkout.

@@ -329,7 +329,9 @@ def read_card(db, ident, ref, card_id):
     matches = [card for card in plan["tasks"] if card["id"] == card_id]
     require(len(matches) == 1, "Unknown or ambiguous task ID")
     card = matches[0]
-    return dict(id=card["id"], outcome=card["outcome"], repository=plan["repository"],
+    return dict(id=card["id"], ref=ref, depends_on=card["depends_on"],
+                outcome=card["outcome"], repository=plan["repository"], goal=plan["goal"],
+                constraints=plan["constraints"], acceptance=plan["acceptance"],
                 head=run["head"], base=plan["base"], allowed_paths=card["allowed_paths"],
                 checks=card["checks"], decisions=card.get("decisions", []),
                 predecessor_evidence=card.get("predecessor_evidence", []),
@@ -381,7 +383,18 @@ def execute(db, action, args, ctx, plan_input=None):
         updated = transition_saved_plan(saved_run(db, ident), action, [ref], dict(ctx, snapshot_plan=plan))
         db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(updated), ident))
         return ref
-    if action in {"status", "resume", "compare"}:
+    if action == "resume":
+        require(run is not None, "Unknown run. Check list and AI_DELIVERY_VOLUME.")
+        require(run.get("workflow_version") == 1, "Unsupported legacy run. Inspect status and recover with the original runner.")
+        ref = run.get("active_plan_ref")
+        require(run["state"] in {"IMPLEMENTING", "FIXING"} and ref
+                and ref == run.get("plan_ref") == run.get("reviewed_plan_ref"),
+                "Approved plan required before execution.")
+        plan = load_snapshot(db, ident, ref)
+        return dict(kind="resume", id=ident, root=run["root"], base=run["base"],
+                    head=run["head"], state=run["state"], ref=ref,
+                    task=plan["tasks"][0]["id"], workers=run["workers"])
+    if action in {"status", "compare"}:
         require(run is not None, "Unknown run. Check list and AI_DELIVERY_VOLUME.")
         events = history(db, ident)
         if action == "compare":
@@ -411,6 +424,14 @@ def display(result, as_json):
         return
     if isinstance(result, str):
         print(result)
+    elif result.get("kind") == "resume":
+        if as_json:
+            print(json.dumps(result))
+        else:
+            print(f"{result['id']}  {result['state']}  Task {result['task']}")
+            print(f"Worktree  {result['root']}\nBase      {result['base']}\nHEAD      {result['head']}\nPlan      {result['ref']}")
+            for worker in result["workers"]:
+                print(f"Worker    {worker['name']}  {worker['path']}")
     elif "comparison" in result:
         if as_json:
             print(json.dumps(result))

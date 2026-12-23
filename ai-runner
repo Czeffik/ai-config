@@ -16,7 +16,7 @@ Start in the target Git project. No model starts unless you pass --codex.
   start ID 'brief'       Create a delivery branch and worktree from HEAD
   list                   Show saved runs and their integration paths
   status ID              Show the checkpoint and next step (--json includes history)
-  resume ID              Print the location and prompt to continue in chat
+  resume ID              Show the compact approved execution checkpoint
   compare ID OTHER_ID    Compare recorded revisions, states and event counts
 
 From the integration worktree, record actual decisions and evidence.
