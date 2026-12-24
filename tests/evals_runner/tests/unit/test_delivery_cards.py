@@ -1,5 +1,7 @@
 import copy
 import importlib.util
+import json
+import sqlite3
 import unittest
 from pathlib import Path
 
@@ -55,6 +57,50 @@ class DeliveryCardTests(unittest.TestCase):
         for label, candidate in cases:
             with self.subTest(field=label, candidate=candidate), self.assertRaises(state.Rejected):
                 state.validate_plan(candidate, "/repo", "abc123")
+
+
+    def test_accepts_graph_with_later_predecessor_and_independent_card(self):
+        # Given history depends on refunds, listed later, and reporting is independent.
+        candidate = plan()
+        template = candidate["tasks"][0]
+        candidate["tasks"] = [
+            {**template, "id": "B", "outcome": "Record history", "depends_on": ["A"]},
+            {**template, "id": "A", "outcome": "Implement refunds", "depends_on": []},
+            {**template, "id": "C", "outcome": "Independent work", "depends_on": []},
+        ]
+        # When validated, then the graph is accepted without mutation.
+        original = copy.deepcopy(candidate)
+        state.validate_plan(candidate, "/repo", "abc123")
+        self.assertEqual(candidate, original)
+
+    def test_rejects_graph_errors_before_persisting_plan_or_approval(self):
+        # Given invalid dependency graphs and an empty planning run.
+        template = plan()["tasks"][0]
+        cases = [
+            ([('A', ['B']), ('B', ['A'])], ('A', 'B')),
+            ([('A', ['B']), ('B', ['C']), ('C', ['A'])], ('A', 'B', 'C')),
+            ([('A', ['missing'])], ('A', 'missing')),
+            ([('A', ['A'])], ('A',)),
+            ([('A', ['B', 'B']), ('B', [])], ('A', 'B')),
+            ([('A', []), ('A', [])], ('A',)),
+        ]
+        for graph, identifiers in cases:
+            with self.subTest(graph=graph), sqlite3.connect(":memory:") as db:
+                db.execute("CREATE TABLE runs (id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+                db.execute("CREATE TABLE events (id TEXT, payload TEXT NOT NULL)")
+                run = dict(id="R", root="/repo", base="abc123", head="abc123", state="PLANNING",
+                           snapshot_version=1, plan_revision=0, active_plan_ref=None)
+                db.execute("INSERT INTO runs VALUES (?, ?)", ("R", json.dumps(run)))
+                candidate = plan()
+                candidate["tasks"] = [{**template, "id": ident, "depends_on": deps} for ident, deps in graph]
+                # When saving, then the error names the affected tasks and no state is stored.
+                with self.assertRaises(state.Rejected) as rejected:
+                    state.save_snapshot(db, "R", "/repo", "abc123", candidate)
+                for ident in identifiers:
+                    self.assertIn(ident, str(rejected.exception))
+                self.assertEqual(state.saved_run(db, "R"), run)
+                self.assertEqual(state.history(db, "R"), [])
+                self.assertIsNone(db.execute("SELECT name FROM sqlite_master WHERE name='plan_snapshots'").fetchone())
 
 
 if __name__ == "__main__":

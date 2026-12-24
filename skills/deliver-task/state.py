@@ -52,8 +52,8 @@ def validate(action, args):
         require(value.strip(), f"{label} must not be blank")
 
 
-def validate_plan(plan, repository, base, *, one_card=True):
-    """Validate a one-card plan against its registered repository and base."""
+def validate_plan(plan, repository, base, *, one_card=False):
+    """Validate cards and their dependency graph against the registered context."""
     def text(value, field):
         require(isinstance(value, str) and bool(value.strip()), f"{field} must be nonblank text")
 
@@ -77,6 +77,34 @@ def validate_plan(plan, repository, base, *, one_card=True):
     require(not one_card or len(tasks) == 1, "Exactly one task is required")
     for card in tasks:
         validate_card(card, one_card=one_card)
+    cards = {}
+    for card in tasks:
+        ident = card["id"]
+        require(ident not in cards, f"Duplicate task ID: {ident}")
+        cards[ident] = card
+    for ident, card in cards.items():
+        seen = set()
+        for dependency in card["depends_on"]:
+            require(dependency not in seen, f"Task {ident} repeats predecessor {dependency}")
+            seen.add(dependency)
+            require(dependency != ident, f"Task {ident} depends on itself")
+            require(dependency in cards, f"Task {ident} has unknown predecessor {dependency}")
+
+    completed = set()
+    for ident in cards:
+        pending = [(ident, False)]
+        visiting = set()
+        while pending:
+            current, leaving = pending.pop()
+            if leaving:
+                visiting.remove(current)
+                completed.add(current)
+            elif current not in completed:
+                require(current not in visiting,
+                        f"Dependency cycle involving {current} and {', '.join(sorted(visiting))}")
+                visiting.add(current)
+                pending.append((current, True))
+                pending.extend((dependency, False) for dependency in cards[current]["depends_on"])
 
 
 def validate_card(card, *, one_card):
@@ -299,7 +327,7 @@ def save_snapshot(db, ident, root, head, plan):
         raise
 
 
-def load_snapshot(db, ident, ref, *, one_card=True):
+def load_snapshot(db, ident, ref, *, one_card=False):
     """Load only a verified snapshot owned by the requested run."""
     run = saved_run(db, ident)
     require(run is not None, "Unknown run")
