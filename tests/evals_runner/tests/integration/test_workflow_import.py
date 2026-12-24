@@ -323,6 +323,13 @@ class WorkflowImportTest(CommittedSource, unittest.TestCase):
         # then: its implicit registered claim is reconstructed
         self.assertIsInstance(self.import_files(status, self.evidence(status, interrupted=True)), Observation)
 
+        # when: the worker is released before any check
+        self.command("release-claim", "shortcut", "Stopped and inspected")
+        released = self.command("status")
+
+        # then: replay reconstructs the claim before releasing it
+        self.assertIsInstance(self.import_files(released, self.evidence(released, interrupted=True)), Observation)
+
     def test_replays_claim_registration_and_release_before_checks(self):
         # given: a saved plan and a registered exclusive assignment
         plan = dict(repository=str(self.checkout), base=self.initial["base"], goal="Deliver Shuttle",
@@ -371,6 +378,25 @@ class WorkflowImportTest(CommittedSource, unittest.TestCase):
                 receipts[-1]["target"] = status["plan_snapshots"][0]["ref"]
                 self.assertFalse(self.import_files(status, stale_receipt).verified)
 
+    def test_multi_card_snapshot_cannot_use_legacy_single_card_history(self):
+        # given: a completed legacy single-card history with a forged second card
+        status = self.saved_plan_status()
+        snapshot = status["plan_snapshots"][-1]
+        card = deepcopy(snapshot["plan"]["tasks"][0])
+        card.update(id="B", depends_on=["delivery"])
+        snapshot["plan"]["tasks"].append(card)
+        runner = runpy.run_path(str(self.run / "runtime/skills/deliver-task/state.py"))
+        old_ref = snapshot["ref"]
+        new_ref = runner["snapshot_reference"](status["id"], snapshot["revision"], snapshot["head"], snapshot["plan"])
+        status = json.loads(json.dumps(status).replace(old_ref, new_ref))
+        status["multi_card"] = True
+
+        # when: importing the forged history
+        result = self.import_files(status, self.evidence(status))
+
+        # then: multi-card transitions require transactional card evidence
+        self.assertIsInstance(result, Rejected)
+
     def test_replays_saved_plan_after_replanning_and_stashing_staged_work(self):
         # given: an approved plan and checked, staged implementation work
         for question in CASE["decisions"].values():
@@ -394,6 +420,7 @@ class WorkflowImportTest(CommittedSource, unittest.TestCase):
 
         # when: planning resumes after the staged work is put aside
         git(self.checkout, "stash", "push", "-m", "pending implementation")
+        self.command("fix", "Return checked work for replanning")
         self.command("release-claim", "worker", "Stopped and inspected worker")
         self.command("replan", "Revise plan")
         plan["goal"] = "Deliver revised Shuttle"

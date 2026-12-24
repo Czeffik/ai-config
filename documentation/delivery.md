@@ -6,7 +6,7 @@ See the [CLI guide](ai-runner.md) for first use from a terminal, command syntax,
 
 ## Start a session
 
-Use a Git project with an initial commit, a client that supports fresh agents, Bash, and a running local Docker engine with the trusted `python:3.12-slim` image. Inspect it with `docker image inspect python:3.12-slim`. If missing, obtain it deliberately with `docker pull python:3.12-slim` before starting. The state commands refuse to pull images. Git, Docker and project-specific checks need appropriate permissions. Missing permissions or unavailable required models block dependent steps.
+Use a Git project with an initial commit, a client that supports fresh agents, Bash, host Python 3, and a running local Docker engine with the trusted `python:3.12-slim` image. Inspect it with `docker image inspect python:3.12-slim`. If missing, obtain it deliberately with `docker pull python:3.12-slim` before starting. The state commands refuse to pull images. Git, Docker and project-specific checks need appropriate permissions. Missing permissions or unavailable required models block dependent steps.
 
 After the [shared installation](installation.md), start a new session in the project. Example request for Codex (use `/deliver-task` in Claude Code):
 
@@ -16,7 +16,7 @@ A ticket key alone is insufficient without access to the actual requirements. Ex
 
 ## Storage and isolation
 
-Each CLI call runs Python and its standard-library SQLite driver inside a short-lived network-disabled Docker container. This reuses the evaluation runtime and needs no additional host runtime, database server or packages. Bash observes the Git worktree on the host. Only the state program, its arguments and a named volume enter the container. SQLite stores the private saved plan, run state and event history at `/state/runs.sqlite3` inside the `ai-config-delivery` Docker volume (or the volume named by `AI_DELIVERY_VOLUME`). The plan is not a file in the project worktree. The volume survives container removal and Docker restarts on the same engine. It does not back up Git worktrees. Losing the volume, pruning it or resetting Docker can destroy the history.
+Each CLI call runs Python and its standard-library SQLite driver inside a short-lived network-disabled Docker container. This reuses the evaluation runtime and needs no database server or additional packages. Bash observes the Git worktree on the host; host Python 3 is also used when inferring a single card during assignment and for check and resume operations. Only the state program, its arguments and a named volume enter the container. SQLite stores the private saved plan, run state and event history at `/state/runs.sqlite3` inside the `ai-config-delivery` Docker volume (or the volume named by `AI_DELIVERY_VOLUME`). The plan is not a file in the project worktree. The volume survives container removal and Docker restarts on the same engine. It does not back up Git worktrees. Losing the volume, pruning it or resetting Docker can destroy the history.
 
 Use a trusted private Docker context. A named volume and file permissions do not isolate users who control the same daemon. Keep credentials, raw logs, sensitive ticket content and personal data out of arguments and evidence. Use short sanitized summaries and references. Records remain until you deliberately retire the volume. To separate projects or experiments, export `AI_DELIVERY_VOLUME` with a distinct volume name and reuse it on every call and resume. Protect the volume and the project worktrees together. No automatic cleanup runs.
 

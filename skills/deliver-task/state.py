@@ -126,7 +126,7 @@ def validate_card(card, *, one_card):
 
     require(isinstance(card, dict), "Task must be an object")
     ident = card.get("id")
-    require(isinstance(ident, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", ident),
+    require(isinstance(ident, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", ident),
             "Invalid task ID")
     text(card.get("outcome"), "outcome")
     texts(card.get("allowed_paths"), "allowed_paths")
@@ -555,6 +555,8 @@ def execute(db, action, args, ctx, plan_input=None):
             utc=datetime.now(timezone.utc).isoformat()))))
         return updated
     if action == "release-claim":
+        require(run["state"] not in {"CHECKED", "REVIEWED"},
+                "Fix checked or reviewed work before releasing a claim")
         name, evidence = args
         require(ctx["root"] == run["root"] and ctx["head"] == run["head"]
                 and ctx["head_tree"] == ctx["staged_tree"],
@@ -874,9 +876,9 @@ def display(result, as_json):
             if result["workers"]:
                 next_step = "Integrate assigned work, stage it and check the exact tree."
             elif not result["implemented"]:
-                next_step = f"Assign the first worker with ai-runner assign {result['id']} NAME."
+                next_step = f"Assign ready work with ai-runner assign {result['id']} NAME CARD."
             else:
-                next_step = "Verify the recorded implementation."
+                next_step = f"Resume {result['id']} to identify ready cards or verify when all cards are recorded."
         if as_json:
             print(json.dumps(dict(result, next=next_step)))
             return

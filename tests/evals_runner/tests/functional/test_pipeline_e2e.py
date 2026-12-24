@@ -120,6 +120,70 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
                                 checks=[dict(command="python test_refund.py", expected="Pass")])])
         return self.command(ident, "save-plan", input_text=json.dumps(plan))
 
+    def test_check_uses_text_mode_and_rejects_changed_worker_identity(self):
+        # Given a registered worker and the same changes staged for integration.
+        ident = self.ids[0]
+        self.command(ident, "start", "Refunds")
+        ref = self.stage_plan(ident)
+        self.command(ident, "plan-review", ref, "reviewer", "reviewed")
+        self.command(ident, "approve", ref, "approved")
+        checkout = self.checkouts[ident]
+        worker = Path(self.command(ident, "assign", "alice", "refund")["claims"][0]["path"])
+        for path in (worker, checkout):
+            (path / "refund.py").write_text("refund = True\n")
+        self.git(checkout, "add", "refund.py")
+        tree = self.git(checkout, "write-tree")
+
+        # When HEAD is detached or on a different branch at the same base, checking fails.
+        self.git(worker, "checkout", "--detach", "-q")
+        rejected = self.command(ident, "check", "refund", tree, "passed", succeeds=False)
+        self.assertIn("Detached worker", rejected.stderr)
+        self.git(worker, "checkout", "-qb", "wrong-worker")
+        rejected = self.command(ident, "check", "refund", tree, "passed", succeeds=False)
+        self.assertIn("Wrong worker branch", rejected.stderr)
+
+        # A worker commit also changes the claim base.
+        self.git(worker, "checkout", "-q", f"codex/worker-{ident}-alice")
+        self.git(worker, "commit", "--allow-empty", "-qm", "Unexpected worker commit")
+        rejected = self.command(ident, "check", "refund", tree, "passed", succeeds=False)
+        self.assertIn("Worker claim base changed", rejected.stderr)
+        self.git(worker, "reset", "--hard", "-q", "HEAD~1")
+
+        # Then the default text interface succeeds with the original identity.
+        result = subprocess.run([str(RUNNER), "check", ident, "refund", tree, "passed"],
+                                cwd=checkout, env=self.environment, capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn("JSONDecodeError", result.stderr)
+        # And checked evidence must be invalidated before a claim is released.
+        self.git(checkout, "reset", "-q", "HEAD", "--", "refund.py")
+        (checkout / "refund.py").unlink()
+        rejected = self.command(ident, "release-claim", "alice", "stopped", succeeds=False)
+        self.assertIn("Fix checked or reviewed work", rejected.stdout + rejected.stderr)
+        (checkout / "refund.py").write_text("refund = True\n")
+        self.git(checkout, "add", "refund.py")
+        self.command(ident, "review", "refund", tree, "reviewer", "reviewed")
+        self.git(checkout, "reset", "-q", "HEAD", "--", "refund.py")
+        (checkout / "refund.py").unlink()
+        rejected = self.command(ident, "release-claim", "alice", "stopped", succeeds=False)
+        self.assertIn("Fix checked or reviewed work", rejected.stdout + rejected.stderr)
+
+    def test_task_ids_match_cli_length_and_status_guides_card_assignment(self):
+        # Given a plan whose task ID exceeds the CLI identifier limit.
+        ident = self.ids[0]
+        self.command(ident, "start", "Refunds")
+        checkout = self.checkouts[ident]
+        card = dict(id="a" * 65, depends_on=[], outcome="Refunds", allowed_paths=["refund.py"],
+                    checks=[dict(command="test", expected="pass")])
+        plan = dict(repository=str(checkout), base=self.git(checkout, "rev-parse", "HEAD"),
+                    goal="Refunds", constraints=[], acceptance=["Works"], tasks=[card])
+        rejected = self.command(ident, "save-plan", input_text=json.dumps(plan), succeeds=False)
+        self.assertIn("Invalid task ID", rejected.stdout + rejected.stderr)
+        card["id"] = "a" * 64
+        ref = self.command(ident, "save-plan", input_text=json.dumps(plan))
+        self.command(ident, "plan-review", ref, "reviewer", "reviewed")
+        result = self.command(ident, "approve", ref, "approved")
+        self.assertIn("NAME CARD", result["next"])
+
     def test_multi_card_claims_are_atomic_and_interrupted_creation_is_recoverable(self):
         # Given an approved plan with a dependency and an independent card.
         ident = self.ids[0]

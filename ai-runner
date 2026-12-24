@@ -103,7 +103,7 @@ else
     if [ "$#" -eq 3 ]; then
         card=$3
     else
-        card=$("$adapter" plan "$id" | python3 -c 'import json,sys; p=json.load(sys.stdin); print(p["tasks"][0]["id"] if len(p["tasks"]) == 1 else "")')
+        card=$("$adapter" plan "$id" | python3 -I -B -S -c 'import json,sys; p=json.load(sys.stdin); print(p["tasks"][0]["id"] if len(p["tasks"]) == 1 else "")')
         [ -n "$card" ] || fail "Specify a card for a multi-card plan."
     fi
     identifier "$card"

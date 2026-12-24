@@ -133,8 +133,11 @@ def _replay_status(project, runtime, manifest, status):
                 active = any(claim["name"] == name and claim["path"] == path
                              for claim in status.get("claims", []))
                 following = next((item for item in status["events"][index + 1:]
-                                  if item["action"] in {"check", "record", "replan", "worker"}), None)
-                if active or following is not None and following["action"] == "check" and "worker_snapshot" in following:
+                                  if item["action"] in {"check", "record", "replan", "worker", "release-claim"}), None)
+                if (active or following is not None and (
+                    following["action"] == "check" and "worker_snapshot" in following
+                    or following["action"] == "release-claim" and following["args"][0] == name
+                )):
                     modern = True
             if "worker_snapshot" in event:
                 modern = True
@@ -146,6 +149,8 @@ def _replay_status(project, runtime, manifest, status):
                              and record["head"] == head, "Private plan snapshot missing or mismatched")
                     snapshot = record["plan"]
                     used_snapshots.add(event["ref"])
+                    if len(snapshot["tasks"]) > 1:
+                        modern = True
                 if modern:
                     worker = event.get("worker_snapshot")
                     if worker:

@@ -72,24 +72,37 @@ fi
 # Observe the selected worker without modifying its index or worktree.  Git
 # objects are shared by linked worktrees and the temporary index is disposable.
 if [ "$action" = check ]; then
-    status=$("$0" status "$id")
-    selected=$(printf '%s' "$status" | python3 -c '
-import json, sys
+    status=$(AI_DELIVERY_FORMAT=json "$0" status "$id")
+    selected=$(printf '%s' "$status" | python3 -I -B -S -c '
+import json, shlex, sys
 s = json.load(sys.stdin)
 args = sys.argv[1:]
 claims = s.get("claims", [])
 if len(args) == 3:
     claims = [c for c in claims if c["card"] == args[0]]
 if len(claims) == 1:
-    print(claims[0]["path"])
+    selected = claims[0] if claims[0].get("registered") else None
 elif not claims and len(s.get("workers", [])) == 1:
-    print(s["workers"][0]["path"])
+    selected = dict(s["workers"][0], head=s["head"])
+else:
+    selected = None
+if selected:
+    for key in ("path", "name", "head"):
+        print("selected_" + key + "=" + shlex.quote(selected[key]))
 ' "$@")
     [ -n "$selected" ] || fail "Select one registered worker claim."
-    worker_path=$(cd -- "$selected" && pwd -P)
-    [ "$(git -C "$worker_path" rev-parse --path-format=absolute --git-common-dir)" = "$common" ] || fail "Worker repository changed."
-    [ "$(git -C "$worker_path" rev-parse --show-toplevel)" = "$worker_path" ] || fail "Worker worktree changed."
+    eval "$selected"
+    worker_path=$(cd -- "$selected_path" && pwd -P)
+    [ "$worker_path" = "$selected_path" ] || fail "Worker worktree changed."
+    worker_common=$(git -C "$worker_path" rev-parse --path-format=absolute --git-common-dir)
+    worker_git=$(git -C "$worker_path" rev-parse --absolute-git-dir)
+    [ "$worker_common" = "$common" ] && [ "$worker_git" != "$common" ] &&
+        [ "$worker_git" != "$git_dir" ] && [ "$(git -C "$worker_path" rev-parse --show-toplevel)" = "$worker_path" ] ||
+        fail "Worker worktree changed."
+    branch=$(git -C "$worker_path" symbolic-ref --quiet HEAD) || fail "Detached worker."
+    [ "$branch" = "refs/heads/codex/worker-$id-$selected_name" ] || fail "Wrong worker branch."
     worker_head=$(git -C "$worker_path" rev-parse HEAD)
+    [ "$worker_head" = "$selected_head" ] || fail "Worker claim base changed."
     worker_base=$(git -C "$worker_path" rev-parse 'HEAD^{tree}')
     index=$(mktemp "${TMPDIR:-/tmp}/delivery-index.XXXXXXXX")
     rm -f "$index"
@@ -117,7 +130,7 @@ fi
 recovery=-
 if [ "$action" = resume ]; then
     checkpoint=$(AI_DELIVERY_FORMAT=json "$0" status "$id")
-    recovery=$(printf '%s' "$checkpoint" | python3 -c '
+    recovery=$(printf '%s' "$checkpoint" | python3 -I -B -S -c '
 import json, os, subprocess, sys
 s = json.load(sys.stdin)
 def git(path, *args):
