@@ -30,13 +30,15 @@ inspect_integration() {
     trap 'rmdir "$lock"' EXIT
     branch=$(git symbolic-ref --quiet HEAD) || fail "Detached HEAD. Use codex/delivery-$id."
     [ "$branch" = "refs/heads/codex/delivery-$id" ] || fail "Use branch codex/delivery-$id."
-    git diff --quiet --ignore-submodules=none || fail "Resolve unstaged changes before $action."
-    untracked=$(git ls-files --others --exclude-standard)
-    [ -z "$untracked" ] || fail "Resolve untracked files before $action."
     head=$(git rev-parse HEAD)
-    parents=$(git log -1 --format=%P)
-    head_tree=$(git rev-parse 'HEAD^{tree}')
-    staged_tree=$(git write-tree)
+    if [ "$action" != report-question ] && [ "$action" != resolve-question ]; then
+        git diff --quiet --ignore-submodules=none || fail "Resolve unstaged changes before $action."
+        untracked=$(git ls-files --others --exclude-standard)
+        [ -z "$untracked" ] || fail "Resolve untracked files before $action."
+        parents=$(git log -1 --format=%P)
+        head_tree=$(git rev-parse 'HEAD^{tree}')
+        staged_tree=$(git write-tree)
+    fi
 
 }
 

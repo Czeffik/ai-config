@@ -29,3 +29,5 @@ Use the [planning procedure](../define-task/SKILL.md) and [task cards](../define
 The fresh session verifies the recorded run and Git state before assigning work.
 
 Finish when the approved plan has been recorded and the run ID, integration worktree and next invocation have been returned. If blocked, record available evidence and report the last checkpoint, missing decision or check, pending work and safe next action.
+
+For execution questions, `ai-runner report-question ID QUESTION_ID DETAILS_JSON` records an open question without stopping independent cards. The JSON object contains nonblank `question`, `consequence`, `recommendation`, `attempt` and recoverable `output` strings, plus `affected_ids` naming every affected card. Dependencies wait automatically. Record an explicit answer with `ai-runner resolve-question ID QUESTION_ID ANSWER`; other open questions remain in place. Inspect status or resume after interruption. Elapsed time never resolves a question.

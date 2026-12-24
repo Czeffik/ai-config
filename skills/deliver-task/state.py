@@ -16,7 +16,7 @@ ARGUMENTS = {
     "list": "", "status": "", "resume": "", "compare": "OTHER_ID", "preflight": "", "eligible": "NAME",
     "init": "BRIEF", "ask": "QUESTION", "decide": "ANSWER", "save-plan": "",
     "plan-review": "REF REVIEWER EVIDENCE", "approve": "REF USER_EVIDENCE",
-    "record": "", "block": "CARD EVIDENCE", "unblock": "CARD EVIDENCE", "worker": "NAME PATH", "claim": "NAME CARD PATH", "register-claim": "NAME CARD PATH", "release-claim": "NAME EVIDENCE", "check": "TREE EVIDENCE",
+    "record": "", "report-question": "QUESTION_ID DETAILS_JSON", "resolve-question": "QUESTION_ID ANSWER", "block": "CARD EVIDENCE", "unblock": "CARD EVIDENCE", "worker": "NAME PATH", "claim": "NAME CARD PATH", "register-claim": "NAME CARD PATH", "release-claim": "NAME EVIDENCE", "check": "TREE EVIDENCE",
     "review": "TREE REVIEWER EVIDENCE", "fix": "REASON", "replan": "REASON",
     "verify": "HEAD EVIDENCE", "ready": "HEAD WALKTHROUGH", "accept": "HEAD USER_EVIDENCE",
 }
@@ -283,7 +283,7 @@ def replay_saved_plan_event(run, event, ctx, snapshot=None):
     their original arguments. The caller supplies the Git context for each event.
     """
     action = event["action"]
-    require(not (action in {"claim", "register-claim", "release-claim", "block", "unblock"}
+    require(not (action in {"claim", "register-claim", "release-claim", "block", "unblock", "report-question", "resolve-question"}
                  or action in {"check", "review", "record"} and
                  ("worker_snapshot" in event or "receipt" in event)),
             "Claim-bound events require transactional replay through execute")
@@ -424,6 +424,14 @@ def blocked_tasks(plan, blocks):
         blocked.update(descendants)
 
 
+def open_question_cards(run):
+    return {card for question in run.get("open_questions", []) for card in question["affected_ids"]}
+
+
+def all_blocked_cards(run):
+    return set(run.get("blocks", [])) | open_question_cards(run)
+
+
 def select_action(plan, run, *, verified_receipts, correction_targets=()):
     """Select one next step from an approved snapshot; never start a process.
 
@@ -451,7 +459,7 @@ def select_action(plan, run, *, verified_receipts, correction_targets=()):
         return {"action": "wait", "reason": "workflow state"}
 
     active = [claim["card"] for claim in run.get("claims", [])]
-    blocks = list(run.get("blocks", []))
+    blocks = list(all_blocked_cards(run))
     corrections = list(dict.fromkeys([*run.get("corrections", []), *correction_targets]))
     completed = set(verified_receipts)
     require(set(corrections) <= {card["id"] for card in plan["tasks"]},
@@ -530,7 +538,7 @@ def completed_cards(db, run, ref):
 
 
 def require_task_prerequisites(db, run, plan, card):
-    blocked = blocked_tasks(plan, [*run.get("blocks", []),
+    blocked = blocked_tasks(plan, [*all_blocked_cards(run),
                                    *(c for c in run.get("corrections", []) if c != card)])
     complete = set(completed_cards(db, run, run["active_plan_ref"])) - set(run.get("corrections", [])) - blocked
     task = next((task for task in plan["tasks"] if task["id"] == card), None)
@@ -587,6 +595,40 @@ def execute(db, action, args, ctx, plan_input=None):
         updated = transition_saved_plan(saved_run(db, ident), action, [ref], dict(ctx, snapshot_plan=plan))
         db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(updated), ident))
         return ref
+    if action in {"report-question", "resolve-question"}:
+        question_id, value = args
+        require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", question_id), "Invalid question ID")
+        ref = run.get("active_plan_ref")
+        require(ref and ref == run.get("plan_ref") == run.get("reviewed_plan_ref")
+                and run["state"] in {"IMPLEMENTING", "FIXING", "CHECKED", "REVIEWED"}
+                and ctx["root"] == run["root"] and ctx["head"] == run["head"],
+                "Question requires the current integration HEAD")
+        questions = list(run.get("open_questions", []))
+        existing = [q for q in questions if q["id"] == question_id]
+        if action == "report-question":
+            require(not existing, "Question ID already open")
+            details = json.loads(value)
+            require(isinstance(details, dict), "Question details must be an object")
+            for field in ("question", "consequence", "recommendation", "attempt", "output"):
+                require(isinstance(details.get(field), str) and details[field].strip(), f"{field} must be nonblank text")
+            affected = details.get("affected_ids")
+            plan = load_snapshot(db, ident, ref)
+            require(isinstance(affected, list) and bool(affected)
+                    and all(isinstance(card, str) and card in {c["id"] for c in plan["tasks"]} for card in affected)
+                    and len(affected) == len(set(affected)), "Name valid affected task IDs")
+            completed = set(completed_cards(db, run, ref))
+            require(run["state"] == "FIXING" or not completed.intersection(affected),
+                    "Fix a completed task before blocking it")
+            question = {field: details[field] for field in ("question", "consequence", "recommendation", "attempt", "output", "affected_ids")}
+            questions.append(dict(id=question_id, ref=ref, **question))
+        else:
+            require(len(existing) == 1, "Unknown open question")
+            questions = [q for q in questions if q["id"] != question_id]
+        updated = dict(run, open_questions=questions)
+        db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(updated), ident))
+        db.execute("INSERT INTO events VALUES (?,?)", (ident, json.dumps(dict(
+            action=action, args=args, ref=ref, head=run["head"], utc=datetime.now(timezone.utc).isoformat()))))
+        return updated
     if action in {"block", "unblock"}:
         card, evidence = args
         ref = run.get("active_plan_ref")
@@ -649,7 +691,7 @@ def execute(db, action, args, ctx, plan_input=None):
             completed = completed_cards(db, run, ref)
             correction = run["state"] == "FIXING" and card in completed
             active = [c["card"] for c in claims]
-            blocks = [*run.get("blocks", []),
+            blocks = [*all_blocked_cards(run),
                       *(c for c in run.get("corrections", []) if not (correction and c == card))]
             unavailable = blocked_tasks(plan, blocks) | set(active)
             if correction:
@@ -732,18 +774,18 @@ def execute(db, action, args, ctx, plan_input=None):
                     and (run["state"] != "FIXING" or any(e["action"] == "fix" for e in events)),
                     "Multi-card existing work is ambiguous; inspect and recover with the original runner")
             active = [c["card"] for c in run.get("claims", [])]
-            blocks = list(set(run.get("blocks", [])) | set(run.get("corrections", [])))
+            blocks = list(all_blocked_cards(run) | set(run.get("corrections", [])))
             unavailable = blocked_tasks(plan, blocks) | set(active)
             recorded = completed_cards(db, run, ref)
             readiness = ready_tasks(plan, active=active,
                                     blocked=blocks, verified_receipts=[c for c in recorded if c not in unavailable])
             return dict(kind="resume", id=ident, root=run["root"], base=run["base"],
                         head=run["head"], state=run["state"], ref=ref, claims=claims,
-                        recorded=recorded, recovery=recovery, **readiness)
+                        recorded=recorded, recovery=recovery, open_questions=run.get("open_questions", []), **readiness)
         return dict(kind="resume", id=ident, root=run["root"], base=run["base"],
                     head=run["head"], state=run["state"], ref=ref,
                     task=plan["tasks"][0]["id"], workers=run["workers"], claims=claims,
-                    recovery=recovery, implemented=run["implemented"])
+                    recovery=recovery, implemented=run["implemented"], open_questions=run.get("open_questions", []))
     if action in {"status", "compare"}:
         require(run is not None, "Unknown run. Check list and AI_DELIVERY_VOLUME.")
         events = history(db, ident)
@@ -765,7 +807,7 @@ def execute(db, action, args, ctx, plan_input=None):
         if action == "approve":
             ctx = dict(ctx, snapshot_plan=plan)
     if action == "replan":
-        require(not run.get("blocks") and not run.get("corrections"), "Resolve task blocks and corrections before replanning")
+        require(not all_blocked_cards(run) and not run.get("corrections"), "Resolve task blocks and corrections before replanning")
         require(not run.get("claims"), "Release active claims after stopping workers and inspecting worktrees before replanning")
     if action in {"eligible", "worker"}:
         require(not run.get("claims"), "Existing card claim requires claim registration")
@@ -813,7 +855,7 @@ def execute(db, action, args, ctx, plan_input=None):
                 "The current approved plan is required")
         require(not run.get("claims"), "Release or record every active claim before verification")
         plan = load_snapshot(db, ident, ref)
-        require(not run.get("blocks") and not run.get("corrections"),
+        require(not all_blocked_cards(run) and not run.get("corrections"),
                 "Resolve every task block and correction before verification")
         completed = set(completed_cards(db, run, ref))
         expected = {card["id"] for card in plan["tasks"]}
@@ -903,6 +945,8 @@ def display(result, as_json):
                     print(f"Worker    {worker['name']}  {worker['path']}")
                 if result["implemented"] and result["state"] == "IMPLEMENTING":
                     print("Next      Verify the recorded implementation.")
+            for question in result.get("open_questions", []):
+                print(f"Question  {question['id']}  {question['question']}  ({', '.join(question['affected_ids'])})")
             print("Recovery  " + result["recovery"]["next"])
             if result["recovery"].get("truncated"):
                 print("Observed  Some worker observations omitted; inspect their claims directly.")
