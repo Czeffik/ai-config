@@ -136,7 +136,7 @@ class ExecutionLoop(unittest.TestCase):
                         timeout_seconds=1, max_output_bytes=4096, max_actions=1,
                         notification_limit=2, max_corrections=1)
             drain(**args)
-            answer_question(db=db, ident="run", driver=git, question_id="refund",
+            answer_question(db=db, ident="run", driver=git, question_id="refund", generation=1,
                             answer="Change refund rule", disposition="requirement-change")
             waiting = drain(**args)
             self.assertEqual("revised plan requires review and authorization", waiting["reason"])
@@ -169,11 +169,11 @@ class ExecutionLoop(unittest.TestCase):
                 return original(db, action, *args, **kwargs)
             with mock.patch.object(state, "execute", side_effect=fail_replan):
                 with self.assertRaises(RuntimeError):
-                    answer_question(db=db, ident="run", driver=git, question_id="refund",
+                    answer_question(db=db, ident="run", driver=git, question_id="refund", generation=1,
                                     answer="Change rule", disposition="requirement-change")
             self.assertEqual("IMPLEMENTING", state.saved_run(db, "run")["state"])
             self.assertEqual("refund", state.saved_run(db, "run")["open_questions"][0]["id"])
-            answer_question(db=db, ident="run", driver=git, question_id="refund",
+            answer_question(db=db, ident="run", driver=git, question_id="refund", generation=1,
                             answer="Change rule", disposition="requirement-change")
             self.assertEqual("PLANNING", state.saved_run(db, "run")["state"])
             db.close()
@@ -187,17 +187,44 @@ class ExecutionLoop(unittest.TestCase):
                         timeout_seconds=1, max_output_bytes=4096, max_actions=1,
                         notification_limit=2, max_corrections=1)
             drain(**args)
-            answer_question(db=db, ident="run", driver=git, question_id="refund",
-                            answer="First clarification", disposition="clarification")
+            answer_question(db=db, ident="run", driver=git, question_id="refund", generation=1,
+                            answer="Refund approved", disposition="clarification")
             details = {"question": "Another question?", "consequence": "A waits", "recommendation": "Yes",
                        "attempt": "A-2", "output": "saved", "affected_ids": ["A"]}
             with db:
                 state.execute(db, "report-question", ["refund", json.dumps(details)], git.context())
-            answer_question(db=db, ident="run", driver=git, question_id="refund",
+            # A retry for the old generation must not resolve the new question.
+            answer_question(db=db, ident="run", driver=git, question_id="refund", generation=1,
+                            answer="Refund approved", disposition="clarification")
+            self.assertEqual("Another question?", state.saved_run(db, "run")["open_questions"][0]["question"])
+            answer_question(db=db, ident="run", driver=git, question_id="refund", generation=2,
                             answer="Second clarification", disposition="clarification")
             self.assertEqual(2, db.execute("SELECT COUNT(DISTINCT generation) FROM loop_decisions").fetchone()[0])
             self.assertEqual(1, drain(**args)["sessions_started"])
+            result = json.loads(db.execute("SELECT result FROM loop_attempts WHERE card='A' AND generation=2 AND role='implementer'").fetchone()[0])
+            self.assertEqual(["Refund approved", "Second clarification"],
+                             [d["answer"] for d in result["result"]["inputs"]["decisions"]])
             db.close()
+
+    def test_foreign_driver_is_rejected_before_answers_or_work(self):
+        for field in ("id", "root"):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as work:
+                db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+                git = FakeGit(work)
+                initialize(db, git)
+                args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                            timeout_seconds=1, max_output_bytes=4096, max_actions=1,
+                            notification_limit=2, max_corrections=1)
+                drain(**args)
+                before = list(db.iterdump())
+                original = git.context()
+                with mock.patch.object(git, "context", return_value=dict(original, **{field: "foreign"})):
+                    with self.assertRaises(ValueError):
+                        answer_question(db=db, ident="run", driver=git, question_id="refund", generation=1,
+                                        answer="Refund approved", disposition="clarification")
+                    self.assertEqual("stopped", drain(**args)["status"])
+                self.assertEqual(before, list(db.iterdump()))
+                db.close()
 
     def test_waiting_without_answer_does_not_restart_affected_work(self):
         with tempfile.TemporaryDirectory() as work:
@@ -287,10 +314,10 @@ class ExecutionLoop(unittest.TestCase):
                         timeout_seconds=1, max_output_bytes=4096, max_actions=10,
                         notification_limit=2, max_corrections=1)
             drain(**args)
-            answer_question(db=db, ident="run", driver=git, question_id="refund",
+            answer_question(db=db, ident="run", driver=git, question_id="refund", generation=1,
                             answer="Refund approved", disposition="clarification")
             drain(**args)
-            answer_question(db=db, ident="run", driver=git, question_id="refund",
+            answer_question(db=db, ident="run", driver=git, question_id="refund", generation=1,
                             answer="Refund approved", disposition="clarification")
             self.assertEqual(0, drain(**args)["sessions_started"])
             self.assertEqual(0, drain(**args)["sessions_started"])
@@ -323,7 +350,7 @@ class ExecutionLoop(unittest.TestCase):
                         timeout_seconds=1, max_output_bytes=4096, max_actions=10,
                         notification_limit=2, max_corrections=1)
             drain(**args)
-            answer_question(db=db, ident="run", driver=git, question_id="refund",
+            answer_question(db=db, ident="run", driver=git, question_id="refund", generation=1,
                             answer="Do not refund", disposition="requirement-change")
             result = drain(**args)
             run = state.saved_run(db, "run")
@@ -344,7 +371,7 @@ class ExecutionLoop(unittest.TestCase):
                         timeout_seconds=1, max_output_bytes=4096, max_actions=10,
                         notification_limit=2, max_corrections=1)
             drain(**args)
-            answer_question(db=db, ident="run", driver=git, question_id="refund",
+            answer_question(db=db, ident="run", driver=git, question_id="refund", generation=1,
                             answer="Refund approved", disposition="clarification")
             # When the next A review requests a correction.
             args["client"] = [sys.executable, str(STUB), "correction"]

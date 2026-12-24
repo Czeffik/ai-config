@@ -72,7 +72,7 @@ def resume(work):
     with sqlite3.connect(str(git.path / "run.sqlite")) as db:
         waiting = drain(db=db, **arguments(git))
         questions = state.saved_run(db, "run")["open_questions"]
-        answer_question(db=db, ident="run", driver=git, question_id="refund",
+        answer_question(db=db, ident="run", driver=git, question_id="refund", generation=1,
                         answer="Refund approved", disposition="clarification")
         finished = drain(db=db, **arguments(git))
         run = state.saved_run(db, "run")
@@ -140,6 +140,15 @@ class UnattendedDelivery(unittest.TestCase):
             self.assertEqual(observed["head"], git.git("rev-parse", "HEAD"))
             self.assertEqual("human acceptance", observed["final_wait"]["reason"])
             self.assertEqual(0, observed["final_wait"]["active_sessions"])
+            # A new commit invalidates the previously prepared handoff.
+            (git.repo / "unexpected").write_text("changed\n")
+            git.git("add", "unexpected")
+            git.git("commit", "-qm", "unrecorded change")
+            with sqlite3.connect(database) as db:
+                stale = drain(db=db, **arguments(git))
+            self.assertEqual("stopped", stale["status"])
+            self.assertEqual("inspect changed integration worktree or HEAD", stale["reason"])
+            self.assertEqual(0, stale["sessions_started"])
 
 
 if __name__ == "__main__":

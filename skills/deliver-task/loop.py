@@ -29,7 +29,7 @@ def required_inputs(db, run, card):
     receipts = {receipt["card"]: receipt for receipt in run.get("receipts", [])
                 if receipt.get("ref") == ref and receipt["card"] in verified}
     pending = {}
-    decisions = {}
+    decisions = []
     for event in state.history(db, run["id"]):
         if event.get("ref") != ref:
             continue
@@ -40,10 +40,10 @@ def required_inputs(db, run, card):
             ident, answer = event["args"]
             question = pending.pop(ident, None)
             if question and card["id"] in question["affected_ids"]:
-                decisions[ident] = {"id": ident, "question": question["question"],
+                decisions.append({"id": ident, "question": question["question"],
                                     "answer": answer, "output": question["output"],
-                                    "attempt": question["attempt"]}
-    return {"decisions": list(decisions.values()), "predecessors": [receipts[dep] for dep in card["depends_on"]]}
+                                    "attempt": question["attempt"]})
+    return {"decisions": decisions, "predecessors": [receipts[dep] for dep in card["depends_on"]]}
 
 
 def question_events(db, ident):
@@ -64,29 +64,45 @@ def decision_table(db):
     db.execute("CREATE TABLE IF NOT EXISTS loop_decisions (run_id TEXT, question_id TEXT, generation INTEGER, answer TEXT, disposition TEXT, PRIMARY KEY(run_id, question_id, generation))")
 
 
-def answer_question(*, db, ident, driver, question_id, answer, disposition):
-    """Atomically classify and resolve a question, including required replanning."""
+def check_driver(run, ident, driver):
+    """Reject a driver for another run or integration worktree before effects."""
+    context = driver.context()
+    if (context.get("id") != ident or run["id"] != ident
+            or context.get("root") != run["root"] or context.get("head") != run["head"]):
+        raise ValueError("Driver does not match the saved run and integration HEAD")
+    return context
+
+
+def answer_question(*, db, ident, driver, question_id, generation, answer, disposition):
+    """Resolve one question generation, numbered from 1 per ID in report order.
+
+    Callers must retain the generation they are answering across retries.
+    Repeating an earlier answer is harmless even if the ID has been reused.
+    """
+    if type(generation) is not int or generation < 1:
+        raise ValueError("An explicit positive question generation is required")
     if disposition not in {"clarification", "requirement-change"} or not answer.strip():
         raise ValueError("An answer and its explicit disposition are required")
     db.execute("BEGIN IMMEDIATE")
     try:
         decision_table(db)
         run = state.saved_run(db, ident)
+        context = check_driver(run, ident, driver)
         reports = [(rowid, json.loads(raw)) for rowid, raw in db.execute(
             "SELECT rowid, payload FROM events WHERE id=? ORDER BY rowid", (ident,))]
         reports = [(rowid, event) for rowid, event in reports if event["action"] == "report-question"
                    and event["args"][0] == question_id]
         if not reports:
             raise ValueError("No matching question")
-        generation = len(reports)
+        if generation > len(reports):
+            raise ValueError("No matching question generation")
         prior = db.execute("SELECT answer, disposition FROM loop_decisions WHERE run_id=? AND question_id=? AND generation=?", (ident, question_id, generation)).fetchone()
-        if not any(q["id"] == question_id for q in run.get("open_questions", [])):
+        if generation != len(reports) or not any(q["id"] == question_id for q in run.get("open_questions", [])):
             if prior == (answer, disposition):
                 db.commit()
                 return
             raise ValueError("No matching open question")
         db.execute("INSERT INTO loop_decisions VALUES (?,?,?,?,?)", (ident, question_id, generation, answer, disposition))
-        context = driver.context()
         state.execute(db, "resolve-question", [question_id, answer], context, begin=False)
         if disposition == "requirement-change":
             state.execute(db, "replan", ["Requirement changed: " + question_id], context, begin=False)
@@ -114,6 +130,11 @@ def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
             or not math.isfinite(timeout_seconds) or timeout_seconds <= 0
             or type(max_output_bytes) is not int or max_output_bytes <= 0):
         raise ValueError("Explicit positive session limits required")
+    try:
+        check_driver(state.saved_run(db, ident), ident, driver)
+    except ValueError:
+        return {"status": "stopped", "reason": "inspect changed integration worktree or HEAD",
+                "sessions_started": 0, "active_sessions": 0}
     decision_table(db)
     db.execute("CREATE TABLE IF NOT EXISTS loop_attempts (run_id TEXT, card TEXT, generation INTEGER, role TEXT, result TEXT, PRIMARY KEY(run_id, card, generation, role))")
     db.commit()
@@ -149,6 +170,10 @@ def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
 
     while count < max_actions:
         run = state.saved_run(db, ident)
+        try:
+            check_driver(run, ident, driver)
+        except ValueError:
+            return stopped("inspect changed integration worktree or HEAD")
         if not run.get("active_plan_ref") or run["state"] in {"PLANNING", "WAITING_FOR_DECISION", "WAITING_FOR_APPROVAL"}:
             return stopped("revised plan requires review and authorization")
         for (generation, question), resolution in question_events(db, ident):
@@ -165,6 +190,9 @@ def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
         receipts = state.completed_cards(db, run, run["active_plan_ref"])
         selected = state.select_action(plan, run, verified_receipts=receipts)
         if selected["action"] in {"wait", "finished"}:
+            context = driver.context()
+            if context["root"] != run["root"] or context["head"] != run["head"]:
+                return stopped("inspect changed integration worktree or HEAD")
             return {"status": selected["action"], "reason": selected.get("reason"),
                     "sessions_started": count, "active_sessions": 0}
         if selected["action"] != "claim":
