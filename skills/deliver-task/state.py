@@ -16,7 +16,7 @@ ARGUMENTS = {
     "list": "", "status": "", "resume": "", "compare": "OTHER_ID", "preflight": "", "eligible": "NAME",
     "init": "BRIEF", "ask": "QUESTION", "decide": "ANSWER", "save-plan": "",
     "plan-review": "REF REVIEWER EVIDENCE", "approve": "REF USER_EVIDENCE",
-    "record": "", "worker": "NAME PATH", "check": "TREE EVIDENCE",
+    "record": "", "worker": "NAME PATH", "claim": "NAME CARD PATH", "register-claim": "NAME CARD PATH", "release-claim": "NAME EVIDENCE", "check": "TREE EVIDENCE",
     "review": "TREE REVIEWER EVIDENCE", "fix": "REASON", "replan": "REASON",
     "verify": "HEAD EVIDENCE", "ready": "HEAD WALKTHROUGH", "accept": "HEAD USER_EVIDENCE",
 }
@@ -455,6 +455,55 @@ def execute(db, action, args, ctx, plan_input=None):
         updated = transition_saved_plan(saved_run(db, ident), action, [ref], dict(ctx, snapshot_plan=plan))
         db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(updated), ident))
         return ref
+    if action == "release-claim":
+        name, evidence = args
+        require(ctx["root"] == run["root"] and ctx["head"] == run["head"]
+                and ctx["head_tree"] == ctx["staged_tree"],
+                "Release requires the clean current integration HEAD")
+        claims = run.get("claims", [])
+        matches = [c for c in claims if c["name"] == name]
+        require(len(matches) == 1, "Unknown claim")
+        updated = dict(run, claims=[c for c in claims if c["name"] != name],
+                       workers=[w for w in run["workers"] if w["name"] != name])
+        db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(updated), ident))
+        db.execute("INSERT INTO events VALUES (?,?)", (ident, json.dumps(dict(
+            action=action, args=[name, evidence], claim=matches[0], head=run["head"],
+            utc=datetime.now(timezone.utc).isoformat()))))
+        return updated
+    if action in {"claim", "register-claim"}:
+        name, card, path = args
+        ref = run.get("active_plan_ref")
+        require(ref and ref == run.get("plan_ref") == run.get("reviewed_plan_ref"),
+                "Approved plan required")
+        plan = load_snapshot(db, ident, ref)
+        require(run["state"] in {"IMPLEMENTING", "FIXING"} and ctx["root"] == run["root"]
+                and ctx["head"] == run["head"] and ctx["head_tree"] == ctx["staged_tree"],
+                "Claim requires the clean current integration HEAD")
+        claims = run.get("claims", [])
+        if action == "claim":
+            require(run["state"] == "FIXING" or not run["implemented"],
+                    "Implementation already recorded. Verify it or explicitly request a fix.")
+            require(not run["workers"] or bool(claims), "Existing worker has no card claim")
+            require(not any(c["name"] == name or c["path"] == path for c in claims),
+                    "Worker name or path already claimed")
+            readiness = ready_tasks(plan, active=[c["card"] for c in claims],
+                                    blocked=[], verified_receipts=[])
+            require(card in readiness["ready"], "Card is unknown or not ready")
+            claim = dict(name=name, card=card, path=path, head=run["head"], ref=ref,
+                         registered=False)
+            updated = dict(run, claims=[*claims, claim])
+        else:
+            matches = [c for c in claims if c["name"] == name and c["card"] == card
+                       and c["path"] == path and c["head"] == run["head"] and c["ref"] == ref]
+            require(len(matches) == 1 and not matches[0]["registered"],
+                    "Unknown, stale or already registered claim")
+            updated = dict(run, claims=[dict(c, registered=True) if c is matches[0] else c
+                                        for c in claims],
+                           workers=[*run["workers"], dict(name=name, path=path)])
+        db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(updated), ident))
+        db.execute("INSERT INTO events VALUES (?,?)", (ident, json.dumps(dict(
+            action=action, args=args, head=run["head"], utc=datetime.now(timezone.utc).isoformat()))))
+        return updated if action == "register-claim" else run["head"]
     if action == "resume":
         require(run is not None, "Unknown run. Check list and AI_DELIVERY_VOLUME.")
         require(run.get("workflow_version") == 1, "Unsupported legacy run. Inspect status and recover with the original runner.")
@@ -465,12 +514,12 @@ def execute(db, action, args, ctx, plan_input=None):
         plan = load_snapshot(db, ident, ref)
         if len(plan["tasks"]) > 1:
             work_events = {"worker", "record", "fix"}
-            require(run["state"] == "IMPLEMENTING" and not run["workers"] and not run["implemented"]
+            require(run["state"] == "IMPLEMENTING" and not run["implemented"]
                     and not any(event["action"] in work_events for event in history(db, ident)),
                     "Multi-card resume requires verified task claims and receipts; existing work is ambiguous.")
-            readiness = ready_tasks(plan, active=[], blocked=[], verified_receipts=[])
+            readiness = ready_tasks(plan, active=[c["card"] for c in run.get("claims", [])], blocked=[], verified_receipts=[])
             return dict(kind="resume", id=ident, root=run["root"], base=run["base"],
-                        head=run["head"], state=run["state"], ref=ref, **readiness)
+                        head=run["head"], state=run["state"], ref=ref, claims=run.get("claims", []), **readiness)
         return dict(kind="resume", id=ident, root=run["root"], base=run["base"],
                     head=run["head"], state=run["state"], ref=ref,
                     task=plan["tasks"][0]["id"], workers=run["workers"],
@@ -493,7 +542,15 @@ def execute(db, action, args, ctx, plan_input=None):
         ref = run.get("active_plan_ref")
         require(ref, "No active saved plan")
         load_snapshot(db, ident, ref, one_card=action in {"eligible", "worker"})
+    if action == "replan":
+        require(not run.get("claims"), "Release active claims after stopping workers and inspecting worktrees before replanning")
+    if action in {"eligible", "worker"}:
+        require(not run.get("claims"), "Existing card claim requires claim registration")
     updated = transition_saved_plan(run, action, args, ctx)
+    if action == "record" and run.get("claims"):
+        plan = load_snapshot(db, ident, run["active_plan_ref"])
+        if len(plan["tasks"]) == 1:
+            updated["claims"] = []
     if action == "eligible":
         return updated["head"]
     event = dict(action=action, args=args, head=updated["head"], tree=updated["tree"],
@@ -516,6 +573,9 @@ def display(result, as_json):
             if "ready" in result:
                 print(f"{result['id']}  {result['state']}")
                 print(f"Worktree  {result['root']}\nBase      {result['base']}\nHEAD      {result['head']}\nPlan      {result['ref']}")
+                for claim in result["claims"]:
+                    print(f"Claim     {claim['card']}  {claim['name']}  {claim['path']}  "
+                          f"{'registered' if claim['registered'] else 'pending creation'}")
                 print("Ready     " + (", ".join(result["ready"]) or "none"))
                 print(f"Blocked   {'yes' if result['blocked'] else 'no'}")
                 print(f"Complete  {'yes' if result['complete'] else 'no'}")
@@ -561,6 +621,9 @@ def display(result, as_json):
         print(f"HEAD      {result['head']}\nTree      {result['tree']}")
         for worker in result["workers"]:
             print(f"Worker    {worker['name']}  {worker['path']}")
+        for claim in result.get("claims", []):
+            print(f"Claim     {claim['card']}  {claim['name']}  {claim['path']}  "
+                  f"{'registered' if claim['registered'] else 'pending creation'}")
         for field in ("question", "walkthrough"):
             if result.get(field):
                 print(result[field])

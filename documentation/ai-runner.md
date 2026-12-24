@@ -48,12 +48,18 @@ ai-runner status ID
 ai-runner resume ID
 ai-runner compare ID OTHER_ID
 ai-runner start ID BRIEF
-ai-runner assign ID NAME
+ai-runner assign ID NAME [CARD]
 ai-runner init ID BRIEF
 ai-runner worker ID NAME PATH
+ai-runner register-claim ID NAME CARD PATH
+ai-runner release-claim ID NAME EVIDENCE
 ```
 
 `list` shows saved runs. `status` shows a checkpoint. `resume` prints the compact approved execution checkpoint without launching a model. `start` creates a unique integration worktree on `codex/delivery-ID`. `assign` creates a unique worker worktree on `codex/worker-ID-NAME`. IDs and names must match `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`. The integration branch starts at the source HEAD, excluding local edits. Workers start at the clean, recorded integration HEAD. The default paths are `~/.codex/worktrees/delivery-ID/<repo>` and `~/.codex/worktrees/worker-ID-NAME/<repo>`. Set `AI_RUNNER_WORKTREES` to a separate absolute directory outside the project to change that parent. Keep IDs unique across the selected volume.
+
+`assign` reserves the card before creating its worktree. Supply `CARD` for a multi-card plan; a single card is inferred. `status` shows pending and registered claims. Replanning requires releasing every claim: stop the worker, inspect and preserve its worktree and changes, then run `ai-runner release-claim ID NAME EVIDENCE` from the integration root. The release and supplied evidence remain in the event history; it does not delete the worktree or branch.
+
+If creation was interrupted or Git failed, inspect `ai-runner --json status ID` and `git worktree list` first. Confirm the claim's name, card, path, plan reference and starting `head`, and inspect any existing branch and worktree. If no worktree or branch exists, from the integration root create the claimed worktree at the exact recorded head with `git worktree add -b codex/worker-ID-NAME PATH HEAD`, replacing all placeholders with the inspected values. If Git left a partial worktree or branch, resolve that state only after inspecting it; do not overwrite or delete work. Once the separate linked worktree is clean and its branch and HEAD match, run `ai-runner register-claim ID NAME CARD PATH`. Registration rejects a changed integration HEAD or plan and duplicate registration. If the work cannot safely be recovered, stop the worker and release the claim with evidence before replanning.
 
 Use `init` to register an orphaned run only after inspecting its existing worktree and confirming ownership. Use `worker` to register an existing worker worktree by path. Neither recovery operation creates or overwrites worktrees. Follow the [recovery guidance](delivery.md#recovery) before using them.
 
@@ -97,7 +103,7 @@ The coordinator runs modifying commands from the integration worktree root. Keep
 
    `check` requires a nonempty staged integrated change. `review` accepts only the checked tree and rejects worker self-review. If verification fails or review finds issues, send the findings for correction and repeat verification and review on the resulting tree.
 
-4. **Fix or replan when needed.** Use `fix` to send failed verification, reviewer findings or human feedback to the fixing step. Use `replan` when the agreed plan itself needs to change. Replan retains prior evidence. Obtain fresh plan review and approval before continuing with changed scope.
+4. **Fix or replan when needed.** Use `fix` to send failed verification, reviewer findings or human feedback to the fixing step. Release active claims after stopping and inspecting their workers before replanning. Use `replan` when the agreed plan itself needs to change. Replan retains prior evidence. Obtain fresh plan review and approval before continuing with changed scope.
 
    ```text
    ai-runner fix ID REASON

@@ -45,10 +45,12 @@ case "$action" in
     compare) identifier "${1:-}" ;;
     *) inspect_integration ;;
 esac
-if [ "$action" = eligible ] || [ "$action" = worker ]; then identifier "${1:-}"; fi
-if [ "$action" = worker ]; then
-    [ "$#" -eq 2 ] || fail "Expected worker ID NAME PATH."
-    worker_path=$(cd -- "$2" && pwd -P)
+if [ "$action" = eligible ] || [ "$action" = worker ] || [ "$action" = claim ] || [ "$action" = register-claim ] || [ "$action" = release-claim ]; then identifier "${1:-}"; fi
+if [ "$action" = claim ] || [ "$action" = register-claim ]; then identifier "${2:-}"; fi
+if [ "$action" = worker ] || [ "$action" = register-claim ]; then
+    if [ "$action" = register-claim ]; then worker_arg=$3; else worker_arg=$2; fi
+    [ "$#" -eq 2 ] || [ "$action" = register-claim ] || fail "Expected worker ID NAME PATH."
+    worker_path=$(cd -- "$worker_arg" && pwd -P)
     worker_root=$(git -C "$worker_path" rev-parse --show-toplevel)
     worker_common=$(git -C "$worker_path" rev-parse --path-format=absolute --git-common-dir)
     worker_git=$(git -C "$worker_path" rev-parse --absolute-git-dir)
@@ -60,7 +62,7 @@ if [ "$action" = worker ]; then
     [ "$(git -C "$worker_path" rev-parse HEAD)" = "$head" ] || fail "Worker must start at the integration HEAD."
     changes=$(git -C "$worker_path" status --porcelain --untracked-files=all --ignore-submodules=none)
     [ -z "$changes" ] || fail "Worker must start clean."
-    set -- "$1" "$worker_path"
+    if [ "$action" = register-claim ]; then set -- "$1" "$2" "$worker_path"; else set -- "$1" "$worker_path"; fi
 fi
 
 revision=unknown

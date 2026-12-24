@@ -26,7 +26,7 @@ From the integration worktree, record actual decisions and evidence.
   plan ID [TASK]                   Read the saved plan or approved task
   plan-review ID REF REVIEWER EVIDENCE
   approve ID REF USER_EVIDENCE    replan ID REASON
-  assign ID NAME                   Create an isolated worker at the recorded HEAD
+  assign ID NAME [CARD]            Claim a card and create an isolated worker
   check ID TREE EVIDENCE           fix ID REASON
   review ID TREE REVIEWER EVIDENCE
   record ID                        Validate a reviewed implementation commit
@@ -35,6 +35,8 @@ From the integration worktree, record actual decisions and evidence.
 
 Recovery only (inspect existing worktrees before registering them)
   init ID BRIEF                    worker ID NAME PATH
+  register-claim ID NAME CARD PATH  Register a previously claimed worktree
+  release-claim ID NAME EVIDENCE   Release after stopping and inspecting a worker
 
 Examples
   ai-runner models deliver-task --provider openai
@@ -73,17 +75,19 @@ case "$action" in
         command -v python3 >/dev/null || fail "The models preview needs Python 3.9 or later on PATH."
         exec python3 -B -E -S "$directory/config/preview.py" "$@" ;;
     start|assign) ;;
-    list|status|resume|compare|save-plan|plan|ask|decide|plan-review|approve|record|check|review|fix|replan|verify|ready|accept|init|worker)
+    list|status|resume|compare|save-plan|plan|ask|decide|plan-review|approve|record|check|review|fix|replan|verify|ready|accept|init|worker|register-claim|release-claim)
         exec "$adapter" "$action" "$@" ;;
     *) fail "Unknown command '$action'. See ai-runner --help." ;;
 esac
 
-[ "$#" -eq 2 ] || fail "Expected start ID 'brief' or assign ID NAME."
+[ "$#" -eq 2 ] || { [ "$action" = assign ] && [ "$#" -eq 3 ]; } || fail "Expected start ID 'brief' or assign ID NAME [CARD]."
 id=$1
 identifier "$id"
 repo=$(git rev-parse --show-toplevel) || fail "Start from a Git project."
 base=${AI_RUNNER_WORKTREES:-$HOME/.codex/worktrees}
 [[ "$base" = /* ]] || fail "AI_RUNNER_WORKTREES must be an absolute path."
+mkdir -p -- "$base"
+base=$(cd -- "$base" && pwd -P)
 if [ "$action" = start ]; then
     brief=$2
     [[ "$brief" =~ [^[:space:]] ]] || fail "Supply a nonempty brief."
@@ -94,7 +98,17 @@ else
     name=$2
     identifier "$name"
     key="worker-$id-$name"
-    if ! head=$("$adapter" eligible "$id" "$name"); then
+    if [ "$#" -eq 3 ]; then
+        card=$3
+    else
+        card=$("$adapter" plan "$id" | python3 -c 'import json,sys; p=json.load(sys.stdin); print(p["tasks"][0]["id"] if len(p["tasks"]) == 1 else "")')
+        [ -n "$card" ] || fail "Specify a card for a multi-card plan."
+    fi
+    identifier "$card"
+    [ ! -L "$base/$key" ] || fail "Worker parent is a symlink: $base/$key. Inspect it before assignment."
+    target="$base/$key/${repo##*/}"
+    [ ! -e "$target" ] && [ ! -L "$target" ] || fail "Path exists: $target. Inspect git worktree list and ai-runner status $id."
+    if ! head=$("$adapter" claim "$id" "$name" "$card" "$target"); then
         [ -z "$head" ] || printf '%s\n' "$head" >&2
         exit 1
     fi
@@ -109,6 +123,6 @@ if [ "$action" = start ]; then
         fail "Worktree preserved at $target. Check status and inspect before using init."
     if $launch; then exec codex -C "$target" "\$deliver-task Resume $id"; fi
 else
-    "$adapter" worker "$id" "$name" "$target" ||
-        fail "Worktree preserved at $target. Check status and inspect before using worker."
+    "$adapter" register-claim "$id" "$name" "$card" "$target" ||
+        fail "Worktree preserved at $target. Inspect claim and worktree before registering."
 fi

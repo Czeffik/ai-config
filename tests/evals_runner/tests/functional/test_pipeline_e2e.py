@@ -119,6 +119,124 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
                                 checks=[dict(command="python test_refund.py", expected="Pass")])])
         return self.command(ident, "save-plan", input_text=json.dumps(plan))
 
+    def test_multi_card_claims_are_atomic_and_interrupted_creation_is_recoverable(self):
+        # Given an approved plan with a dependency and an independent card.
+        ident = self.ids[0]
+        self.command(ident, "start", "Refunds")
+        checkout = self.checkouts[ident]
+        card = lambda ident, deps: dict(id=ident, depends_on=deps, outcome=ident,
+                                       allowed_paths=["shared.py"],
+                                       checks=[dict(command="test", expected="pass")])
+        plan = dict(repository=str(checkout), base=self.git(checkout, "rev-parse", "HEAD"),
+                    goal="Refunds", constraints=[], acceptance=["Works"],
+                    tasks=[card("A", []), card("B", ["A"]), card("C", [])])
+        ref = self.command(ident, "save-plan", input_text=json.dumps(plan))
+        self.command(ident, "plan-review", ref, "reviewer", "reviewed")
+        self.command(ident, "approve", ref, "approved")
+        rejected = self.command(ident, "assign", "early", "B", succeeds=False)
+        self.assertIn("Card is unknown or not ready", rejected.stderr)
+        self.assertFalse((self.base / "work trees" / ("worker-" + ident + "-early")).exists())
+        def assign(name):
+            return subprocess.run([str(RUNNER), "--json", "assign", ident, name, "A"],
+                                  cwd=checkout, env=self.environment, capture_output=True, text=True)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            attempts = list(pool.map(assign, ["one", "two"]))
+        self.assertEqual(1, sum(result.returncode == 0 for result in attempts))
+        self.command(ident, "assign", "independent", "C")
+        status = self.command(ident, "status")
+        self.assertEqual({"A", "C"}, {claim["card"] for claim in status["claims"]})
+        self.command(ident, "register-claim", "unknown", "A", checkout, succeeds=False)
+        winner = next(claim for claim in status["claims"] if claim["card"] == "A")
+        self.command(ident, "register-claim", winner["name"], "A", winner["path"], succeeds=False)
+
+    def test_interrupted_claim_remains_visible_and_can_be_registered(self):
+        # Given a claim persisted before a disposable Git worktree is created.
+        ident = self.ids[0]
+        self.command(ident, "start", "Refunds")
+        checkout = self.checkouts[ident]
+        card = dict(id="A", depends_on=[], outcome="Refunds", allowed_paths=["refund.py"],
+                    checks=[dict(command="test", expected="pass")])
+        plan = dict(repository=str(checkout), base=self.git(checkout, "rev-parse", "HEAD"),
+                    goal="Refunds", constraints=[], acceptance=["Works"], tasks=[card])
+        ref = self.command(ident, "save-plan", input_text=json.dumps(plan))
+        self.command(ident, "plan-review", ref, "reviewer", "reviewed")
+        self.command(ident, "approve", ref, "approved")
+        path = self.base / "work trees" / ("worker-" + ident + "-recover") / "primary"
+        branch = f"codex/worker-{ident}-recover"
+        self.git(checkout, "branch", branch)
+        self.command(ident, "assign", "recover", "A", succeeds=False)
+        self.assertFalse(self.command(ident, "status")["claims"][0]["registered"])
+        self.assertFalse(path.exists())
+        # The disposable branch is known to have no work; follow the documented recovery.
+        self.git(checkout, "branch", "-D", branch)
+        self.git(checkout, "worktree", "add", "-qb", branch, path,
+                 self.git(checkout, "rev-parse", "HEAD"))
+        self.git(checkout, "commit", "--allow-empty", "-qm", "Unrecorded change")
+        self.command(ident, "register-claim", "recover", "A", path, succeeds=False)
+        self.git(checkout, "reset", "--hard", "HEAD^")
+        self.command(ident, "register-claim", "recover", "A", path)
+        self.assertTrue(self.command(ident, "status")["claims"][0]["registered"])
+
+    def test_replan_requires_explicit_release_of_pending_and_registered_claims(self):
+        # Given an approved two-card plan with one registered and one pending claim.
+        ident = self.ids[0]
+        self.command(ident, "start", "Refunds")
+        checkout = self.checkouts[ident]
+        def card(name):
+            return dict(id=name, depends_on=[], outcome=name, allowed_paths=[name],
+                        checks=[dict(command="test", expected="pass")])
+        plan = dict(repository=str(checkout), base=self.git(checkout, "rev-parse", "HEAD"),
+                    goal="Refunds", constraints=[], acceptance=["Works"], tasks=[card("A"), card("C")])
+        ref = self.command(ident, "save-plan", input_text=json.dumps(plan))
+        self.command(ident, "plan-review", ref, "reviewer", "reviewed")
+        self.command(ident, "approve", ref, "approved")
+        self.command(ident, "assign", "registered", "A")
+        adapter = PROJECT / "skills" / "deliver-task" / "run.sh"
+        pending = self.base / "pending"
+        result = subprocess.run([str(adapter), "claim", ident, "pending", "C", str(pending)],
+                                cwd=checkout, env=self.environment, capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.command(ident, "replan", "changed scope", succeeds=False)
+        self.command(ident, "release-claim", "pending", "Stopped and inspected pending path")
+        self.command(ident, "replan", "changed scope", succeeds=False)
+        self.command(ident, "release-claim", "registered", "Stopped and inspected worker")
+        self.command(ident, "replan", "changed scope")
+        status = self.command(ident, "status")
+        self.assertEqual([], status["claims"])
+        self.assertEqual([], status["workers"])
+        self.assertEqual(2, sum(event["action"] == "release-claim" for event in status["events"]))
+        self.assertTrue((self.base / "work trees" / ("worker-" + ident + "-registered") / "primary").exists())
+        plan["tasks"] = [card("new")]
+        ref = self.command(ident, "save-plan", input_text=json.dumps(plan))
+        self.command(ident, "plan-review", ref, "reviewer", "reviewed")
+        self.command(ident, "approve", ref, "approved")
+        self.command(ident, "assign", "new-worker", "new")
+
+    def test_assignment_resolves_symlinked_worktree_base(self):
+        # Given a configured worktree root that is a symlink.
+        real = self.base / "real-worktrees"
+        real.mkdir()
+        link = self.base / "linked-worktrees"
+        link.symlink_to(real, target_is_directory=True)
+        self.environment["AI_RUNNER_WORKTREES"] = str(link)
+        ident = self.ids[0]
+        self.checkouts[ident] = real / ("delivery-" + ident) / "primary"
+        self.command(ident, "start", "Refunds")
+        ref = self.stage_plan(ident)
+        self.command(ident, "plan-review", ref, "reviewer", "reviewed")
+        self.command(ident, "approve", ref, "approved")
+        outside = self.base / "outside"
+        outside.mkdir()
+        (real / ("worker-" + ident + "-redirected")).symlink_to(outside, target_is_directory=True)
+        rejected = self.command(ident, "assign", "redirected", succeeds=False)
+        self.assertIn("Worker parent is a symlink", rejected.stderr)
+        self.assertEqual([], self.command(ident, "status").get("claims", []))
+        self.assertFalse((outside / "primary").exists())
+        self.command(ident, "assign", "worker")
+        claim = self.command(ident, "status")["claims"][0]
+        self.assertTrue(claim["registered"])
+        self.assertTrue(claim["path"].startswith(str(real) + "/"))
+
     def test_runner_source_path_with_comma_is_encoded_as_one_mount_field(self):
         # Given the adapter is installed under a path containing a comma and a quote.
         copy = self.base / 'runtime, "quoted"'
@@ -431,7 +549,7 @@ elif phase == "finish":
         # Then status/history distinguish both IDs and preserve the primary checkout's dirt.
         status = self.command(one, "status")
         self.assertEqual("ACCEPTED", status["state"])
-        self.assertEqual(["init", "ask", "decide", "save-plan", "plan-review", "approve", "worker",
+        self.assertEqual(["init", "ask", "decide", "save-plan", "plan-review", "approve", "claim", "register-claim",
                           "check", "fix", "check", "review", "record", "verify", "ready", "accept"],
                          [event["action"] for event in status["events"]])
         runs = self.command(two, "list")["runs"]

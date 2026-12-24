@@ -23,6 +23,30 @@ def context(**changes):
 
 
 class PipelineStateTests(unittest.TestCase):
+    def test_claim_follows_recorded_and_fixing_lifecycle(self):
+        # Given an approved plan whose implementation has already been recorded.
+        plan = dict(repository="root-a", base="h0", goal="Deliver", constraints=[],
+                    acceptance=["Works"], tasks=[dict(id="A", outcome="Done", allowed_paths=["src"],
+                    depends_on=[], checks=[dict(command="test", expected="pass")])])
+        with sqlite3.connect(":memory:") as db:
+            def execute(action, args, data=None):
+                result = state.execute(db, action, args, context(), data)
+                db.commit()
+                return result
+            execute("init", ["brief"])
+            ref = execute("save-plan", [], json.dumps(plan))
+            execute("plan-review", [ref, "reviewer", "reviewed"])
+            execute("approve", [ref, "approved"])
+            run = state.saved_run(db, "R1")
+            run["implemented"] = True
+            db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(run), "R1"))
+            db.commit()
+            with self.assertRaisesRegex(state.Rejected, "already recorded"):
+                state.execute(db, "claim", ["worker", "A", "/worker"], context())
+            db.rollback()
+            execute("fix", ["correction"])
+            self.assertEqual("h0", execute("claim", ["worker", "A", "/worker"]))
+
     def test_chat_prompt_only_points_to_supported_resume_phases(self):
         # Given representative workflow states, display only actionable chat commands.
         run = state.transition_saved_plan(None, "init", ["brief"], context())
