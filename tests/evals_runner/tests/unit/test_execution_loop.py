@@ -73,6 +73,8 @@ class FakeGit:
         return self.context()
 
     def check(self, card, result):
+        if self.git("diff", "--name-only") or self.git("ls-files", "--others", "--exclude-standard"):
+            raise ValueError("Integration worktree changed; inspect before checks")
         self.git("reset", "--hard", "-q", "HEAD")
         self.git("add", "-A", cwd=self.worker)
         patch = subprocess.run(["git", "diff", "--cached", "--binary"], cwd=self.worker,
@@ -405,6 +407,227 @@ class ExecutionLoop(unittest.TestCase):
             self.assertEqual(0, db.execute("SELECT COUNT(*) FROM fake_notifications").fetchone()[0])
             db.close()
 
+    def test_stale_marker_never_releases_new_claim_even_with_same_name_and_path(self):
+        for card_id in ("A", "C"):
+            with self.subTest(card=card_id), tempfile.TemporaryDirectory() as work:
+                db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+                git = FakeGit(work)
+                initialize(db, git)
+                args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                            timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                            notification_limit=3, max_corrections=1)
+                with mock.patch.object(state, "notify_question", side_effect=RuntimeError("interrupted")):
+                    with self.assertRaises(RuntimeError):
+                        drain(**args)
+                old = state.saved_run(db, "run")["claims"][0]
+                answer_question(db=db, ident="run", driver=git, question_id="refund", generation=1,
+                                answer="Refund approved", disposition="clarification")
+                with db:
+                    state.execute(db, "release-claim", [old["name"], "Manual recovery"], git.context())
+                path = old["path"] if card_id == "A" else str(Path(work) / "other-worker")
+                with db:
+                    state.execute(db, "claim", [old["name"], card_id, path], git.context())
+                with db:
+                    state.execute(db, "register-claim", [old["name"], card_id, path], git.context())
+                replacement = state.saved_run(db, "run")["claims"][0]
+                outcome = drain(**args)
+                self.assertEqual("inspect blocked worker and integration tree", outcome["reason"])
+                self.assertEqual(0, outcome["sessions_started"])
+                self.assertEqual([replacement], state.saved_run(db, "run")["claims"])
+                self.assertEqual(1, db.execute("SELECT COUNT(*) FROM loop_blockers").fetchone()[0])
+                db.close()
+
+    def test_original_claim_can_resume_cleanup_after_its_question_is_answered(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            ref = initialize(db, git)
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                        notification_limit=3, max_corrections=1)
+            with mock.patch.object(state, "notify_question", side_effect=RuntimeError("interrupted")):
+                with self.assertRaises(RuntimeError):
+                    drain(**args)
+            answer_question(db=db, ident="run", driver=git, question_id="refund", generation=1,
+                            answer="Refund approved", disposition="clarification")
+            result = drain(**args)
+            self.assertEqual("final verification requires manual action", result["reason"])
+            self.assertEqual({"A", "B", "C"}, set(state.completed_cards(db, state.saved_run(db, "run"), ref)))
+            self.assertEqual(0, db.execute("SELECT COUNT(*) FROM loop_blockers").fetchone()[0])
+            db.close()
+
+    def test_reused_question_id_does_not_authorize_old_marker(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            initialize(db, git)
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                        notification_limit=3, max_corrections=1)
+            with mock.patch.object(state, "notify_question", side_effect=RuntimeError("interrupted")):
+                with self.assertRaises(RuntimeError):
+                    drain(**args)
+            claim = state.saved_run(db, "run")["claims"][0]
+            answer_question(db=db, ident="run", driver=git, question_id="refund", generation=1,
+                            answer="Refund approved", disposition="clarification")
+            second = {"question": "A different policy?", "consequence": "Wait", "recommendation": "Yes",
+                      "attempt": "second", "output": "saved", "affected_ids": ["A"], "notification_limit": 3}
+            with db:
+                state.execute(db, "report-question", ["refund", json.dumps(second)], git.context())
+            outcome = drain(**args)
+            self.assertEqual("inspect blocked worker and integration tree", outcome["reason"])
+            self.assertEqual([claim], state.saved_run(db, "run")["claims"])
+            self.assertEqual("A different policy?", state.saved_run(db, "run")["open_questions"][0]["question"])
+            db.close()
+
+    def test_legacy_unbound_marker_is_not_used_for_automatic_cleanup(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            initialize(db, git)
+            with db:
+                db.execute("CREATE TABLE loop_blockers (run_id TEXT, claim TEXT, question_id TEXT, PRIMARY KEY(run_id, claim))")
+                db.execute("INSERT INTO loop_blockers VALUES (?,?,?)", ("run", "worker-A-1", "old"))
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                        notification_limit=3, max_corrections=1)
+            outcome = drain(**args)
+            self.assertEqual("inspect blocked worker and integration tree", outcome["reason"])
+            self.assertEqual("A", state.saved_run(db, "run")["claims"][0]["card"])
+            self.assertEqual([], state.saved_run(db, "run").get("open_questions", []))
+            db.close()
+
+    def test_unbound_interrupted_attempt_requires_manual_inspection(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            initialize(db, git)
+            original = state.execute
+            def interrupted(db, action, *args, **kwargs):
+                if action == "report-question":
+                    raise RuntimeError("interrupted")
+                return original(db, action, *args, **kwargs)
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                        notification_limit=3, max_corrections=1)
+            with mock.patch.object(state, "execute", side_effect=interrupted):
+                with self.assertRaises(RuntimeError):
+                    drain(**args)
+            with db:
+                db.execute("UPDATE loop_attempts SET claim_data=NULL, registration_rowid=NULL")
+            claim = state.saved_run(db, "run")["claims"][0]
+            result = drain(**args)
+            self.assertEqual("inspect existing claim", result["reason"])
+            self.assertEqual([claim], state.saved_run(db, "run")["claims"])
+            self.assertEqual([], state.saved_run(db, "run").get("open_questions", []))
+            db.close()
+
+    def test_manual_worker_never_reuses_old_loop_blocker_attempt(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            ref = initialize(db, git)
+            run = state.saved_run(db, "run")
+            plan = state.load_snapshot(db, "run", ref)
+            plan["tasks"] = [plan["tasks"][0]]
+            new_ref = state.snapshot_reference("run", 1, git.head, plan)
+            for key in ("active_plan_ref", "plan_ref", "reviewed_plan_ref"):
+                run[key] = new_ref
+            with db:
+                db.execute("UPDATE runs SET payload=? WHERE id='run'", (json.dumps(run),))
+                db.execute("UPDATE plan_snapshots SET ref=?, content=? WHERE id='run'", (new_ref, json.dumps(plan)))
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                        notification_limit=3, max_corrections=1)
+            self.assertEqual("wait", drain(**args)["status"])
+            answer_question(db=db, ident="run", driver=git, question_id="refund", generation=1,
+                            answer="Refund approved", disposition="clarification")
+            with db:
+                state.execute(db, "worker", ["manual", str(Path(work) / "manual")], git.context())
+            before = state.saved_run(db, "run")
+            outcome = drain(**args)
+            self.assertEqual("inspect existing claim", outcome["reason"])
+            self.assertEqual(0, outcome["sessions_started"])
+            self.assertEqual(before["claims"], state.saved_run(db, "run")["claims"])
+            self.assertEqual([], state.saved_run(db, "run").get("open_questions", []))
+            db.close()
+
+    def test_recovering_marker_retries_notification_only_once_per_drain(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            initialize(db, git)
+            original = state.notify_question
+            def receiver(*_args):
+                raise RuntimeError("receiver unavailable")
+            def notify(*args, **kwargs):
+                return original(*args, **kwargs, receiver=receiver)
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                        notification_limit=5, max_corrections=1)
+            # Interrupt after the initial blocker and before its claim can be released.
+            with mock.patch.object(state, "notify_question", side_effect=notify):
+                original_execute = state.execute
+                def interrupted(db, action, *args, **kwargs):
+                    if action == "release-claim":
+                        raise RuntimeError("interrupted")
+                    return original_execute(db, action, *args, **kwargs)
+                with mock.patch.object(state, "execute", side_effect=interrupted):
+                    with self.assertRaises(RuntimeError):
+                        drain(**args)
+                self.assertEqual(1, db.execute("SELECT COUNT(*) FROM notification_attempts").fetchone()[0])
+                self.assertEqual("wait", drain(**args)["status"])
+                self.assertEqual(2, db.execute("SELECT COUNT(*) FROM notification_attempts").fetchone()[0])
+            db.close()
+
+    def test_resumed_loop_preserves_unstaged_changes_before_checks(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            initialize(db, git)
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=1,
+                        notification_limit=3, max_corrections=1)
+            self.assertEqual("session limit", drain(**args)["reason"])
+            unexpected = git.repo / "base"
+            unexpected.write_text("user changes\n")
+            args["max_actions"] = 10
+            result = drain(**args)
+            self.assertEqual("inspect changed integration worktree or HEAD", result["reason"])
+            self.assertEqual("user changes\n", unexpected.read_text())
+            db.close()
+
+    def test_loop_does_not_reset_unexpected_staged_changes(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            initialize(db, git)
+            def actor(**kwargs):
+                Path(kwargs["working_directory"], "result-A").write_text("worker\n")
+                (git.repo / "unexpected").write_text("staged user data\n")
+                git.git("add", "unexpected")
+                return {"outcome": "diff", "result": {"evidence": "fake"}, "active_sessions": 0}
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                        notification_limit=3, max_corrections=1)
+            with mock.patch.object(LOOP["execution"], "execute_stub", side_effect=actor):
+                result = drain(**args)
+            self.assertEqual("inspect changed integration worktree or HEAD", result["reason"])
+            self.assertEqual("staged user data\n", (git.repo / "unexpected").read_text())
+            self.assertEqual("unexpected", git.git("diff", "--cached", "--name-only"))
+            db.close()
+
+    def test_integration_drivers_preserve_unexpected_unstaged_files(self):
+        for cls in (FakeGit, LOOP["DemoGit"]):
+            for filename in ("unexpected", "base"):
+                with self.subTest(driver=cls.__name__, file=filename), tempfile.TemporaryDirectory() as work:
+                    git = cls(work)
+                    unexpected = git.repo / filename
+                    unexpected.write_text("user data\n")
+                    with self.assertRaises(ValueError):
+                        git.check({"id": "C"}, {})
+                    self.assertEqual("user data\n", unexpected.read_text())
+
     def test_interrupted_blocker_cleanup_resumes_without_duplicate_question(self):
         with tempfile.TemporaryDirectory() as work:
             db = sqlite3.connect(str(Path(work) / "run.sqlite"))
@@ -593,6 +816,31 @@ class ExecutionLoop(unittest.TestCase):
                 drain(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
                       timeout_seconds=0, max_output_bytes=4096, max_actions=1, notification_limit=1, max_corrections=1)
             self.assertEqual([], state.saved_run(db, "run")["claims"])
+            db.close()
+
+    def test_staged_change_during_review_is_preserved_before_correction(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            initialize(db, git)
+            def actor(**kwargs):
+                if kwargs["role"] == "implementer":
+                    Path(kwargs["working_directory"], "result-A").write_text("worker\n")
+                    return {"outcome": "diff", "result": {"evidence": "fake"}, "active_sessions": 0}
+                (git.repo / "unexpected").write_text("staged user data\n")
+                git.git("add", "unexpected")
+                return {"outcome": "correction", "result": {"finding": "fix"}, "active_sessions": 0}
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                        notification_limit=3, max_corrections=1)
+            with mock.patch.object(LOOP["execution"], "execute_stub", side_effect=actor):
+                result = drain(**args)
+            self.assertEqual("inspect changed integration worktree or HEAD", result["reason"])
+            self.assertEqual(2, result["sessions_started"])
+            self.assertEqual("CHECKED", state.saved_run(db, "run")["state"])
+            self.assertNotIn("fix", [event["action"] for event in state.history(db, "run")])
+            self.assertEqual("staged user data\n", (git.repo / "unexpected").read_text())
+            self.assertIn("unexpected", git.git("diff", "--cached", "--name-only").splitlines())
             db.close()
 
     def test_review_correction_is_bounded_and_reviewed_again(self):

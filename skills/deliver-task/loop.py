@@ -139,6 +139,17 @@ def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
     decision_table(db)
     db.execute("CREATE TABLE IF NOT EXISTS loop_attempts (run_id TEXT, card TEXT, generation INTEGER, role TEXT, result TEXT, PRIMARY KEY(run_id, card, generation, role))")
     db.execute("CREATE TABLE IF NOT EXISTS loop_blockers (run_id TEXT, claim TEXT, question_id TEXT, PRIMARY KEY(run_id, claim))")
+    # Old unbound reservations are retained for inspection, never inferred to
+    # belong to a newer registration with the same name or card.
+    for table, columns in {
+        "loop_attempts": (("claim_data", "TEXT"), ("registration_rowid", "INTEGER")),
+        "loop_blockers": (("claim_data", "TEXT"), ("registration_rowid", "INTEGER"),
+                          ("report_rowid", "INTEGER"), ("question_generation", "TEXT")),
+    }.items():
+        existing = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+        for column, kind in columns:
+            if column not in existing:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
     db.commit()
     count = 0
     observations = [row[0] for row in db.execute("SELECT result FROM loop_attempts WHERE run_id=?", (ident,))]
@@ -150,6 +161,49 @@ def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
         with db:
             return state.execute(db, action, args, context)
 
+    def registration(claim):
+        """Bind to the latest registration for this name, including manual workers."""
+        run = state.saved_run(db, ident)
+        if claim not in run.get("claims", []) or not claim.get("registered"):
+            return None
+        registrations = []
+        for rowid, raw in db.execute("SELECT rowid, payload FROM events WHERE id=? ORDER BY rowid", (ident,)):
+            event = json.loads(raw)
+            if event["action"] in {"register-claim", "worker"} and event["args"][0] == claim["name"]:
+                registrations.append((rowid, event))
+        if not registrations:
+            return None
+        rowid, event = registrations[-1]
+        expected = ([claim["name"], claim["card"], claim["path"]]
+                    if event["action"] == "register-claim" else [claim["name"], claim["path"]])
+        return rowid if event["args"] == expected else None
+
+    def marker_valid(claim, marker):
+        question_id, claim_data, registered_at, reported_at, question_generation = marker
+        if not claim_data or not registered_at or not reported_at or not question_generation:
+            return False
+        if json.loads(claim_data) != claim or registration(claim) != registered_at or reported_at <= registered_at:
+            return False
+        rows = [(rowid, json.loads(raw)) for rowid, raw in db.execute(
+            "SELECT rowid, payload FROM events WHERE id=? AND rowid>=? ORDER BY rowid", (ident, reported_at))]
+        reports = [(rowid, event) for rowid, event in rows
+                   if event["action"] == "report-question" and event["args"][0] == question_id]
+        if len(reports) != 1 or reports[0][0] != reported_at:
+            return False
+        event = reports[0][1]
+        if event.get("ref") != claim["ref"] or claim["card"] not in json.loads(event["args"][1])["affected_ids"]:
+            return False
+        count_before = db.execute("SELECT COUNT(*) FROM events WHERE id=? AND rowid<?", (ident, reported_at)).fetchone()[0]
+        token = state.hashlib.sha256(json.dumps([ident, question_id, count_before]).encode()).hexdigest()
+        if token != question_generation:
+            return False
+        current = [q for q in state.saved_run(db, ident).get("open_questions", []) if q["id"] == question_id]
+        if current:
+            return current[0].get("generation") == question_generation
+        return any(event["action"] == "resolve-question" and event["args"][0] == question_id
+                   and event.get("ref") == claim["ref"]
+                   for _, event in rows)
+
     def invoke(card, role, inputs, workdir, attempt=0):
         key = role if attempt == 0 else f"{role}-{attempt}"
         nonlocal count, active_sessions
@@ -159,8 +213,13 @@ def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
             return None
         if count >= max_actions:
             return None
+        claim = next(c for c in state.saved_run(db, ident)["claims"] if c["card"] == card["id"])
+        registered_at = registration(claim)
+        if registered_at is None:
+            return None
         with db:
-            db.execute("INSERT INTO loop_attempts VALUES (?,?,?,?,?)", (ident, card["id"], generation, key, "uncertain"))
+            db.execute("INSERT INTO loop_attempts (run_id, card, generation, role, result, claim_data, registration_rowid) VALUES (?,?,?,?,?,?,?)",
+                       (ident, card["id"], generation, key, "uncertain", json.dumps(claim, sort_keys=True), registered_at))
         count += 1
         result = execution.execute_stub(client=client, card=card, required_inputs=inputs,
                                         working_directory=workdir, role=role,
@@ -179,38 +238,55 @@ def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
         """Persist the question before safely releasing its preserved worker."""
         if not isinstance(details, dict):
             return False
-        marker = db.execute("SELECT question_id FROM loop_blockers WHERE run_id=? AND claim=?", (ident, claim["name"])).fetchone()
+        marker = db.execute("SELECT question_id, claim_data, registration_rowid, report_rowid, question_generation FROM loop_blockers WHERE run_id=? AND claim=?", (ident, claim["name"])).fetchone()
         if marker is None:
+            registered_at = registration(claim)
+            if registered_at is None:
+                return False
             details = dict(details, notification_limit=notification_limit)
             if isinstance(details.get("affected_ids"), list) and claim["card"] not in details["affected_ids"]:
                 details["affected_ids"] = [*details["affected_ids"], claim["card"]]
             question_id = details.pop("id", claim["card"])
             with db:
-                state.execute(db, "report-question", [question_id, json.dumps(details)], driver.context())
-                db.execute("INSERT INTO loop_blockers VALUES (?,?,?)", (ident, claim["name"], question_id))
+                db.execute("BEGIN IMMEDIATE")
+                if registration(claim) != registered_at:
+                    return False
+                state.execute(db, "report-question", [question_id, json.dumps(details)], driver.context(), begin=False)
+                report_rowid = db.execute("SELECT MAX(rowid) FROM events WHERE id=?", (ident,)).fetchone()[0]
+                saved = state.saved_run(db, ident)
+                question = next(q for q in saved["open_questions"] if q["id"] == question_id)
+                db.execute("INSERT INTO loop_blockers (run_id, claim, question_id, claim_data, registration_rowid, report_rowid, question_generation) VALUES (?,?,?,?,?,?,?)",
+                           (ident, claim["name"], question_id, json.dumps(claim, sort_keys=True), registered_at,
+                            report_rowid, question["generation"]))
+            marker = (question_id, json.dumps(claim, sort_keys=True), registered_at, report_rowid, question["generation"])
         else:
             question_id = marker[0]
+        if not marker_valid(claim, marker):
+            return False
         run = state.saved_run(db, ident)
         question = next((q for q in run.get("open_questions", []) if q["id"] == question_id), None)
-        if question:
+        if question and question["generation"] not in notification_retries:
             notification_retries.add(question["generation"])
             try:
                 state.notify_question(db, ident, question_id, question["notification_limit"])
             except (sqlite3.Error, state.NotificationLimitReached):
                 db.rollback()
-        context = driver.context()
-        if context["staged_tree"] != context["head_tree"]:
-            if run["state"] not in {"CHECKED", "FIXING"} or context["staged_tree"] != run["tree"]:
-                return False
-            try:
-                context = driver.abandon(context["staged_tree"])
-            except ValueError:
-                return False
-        if context["head"] != run["head"] or context["staged_tree"] != context["head_tree"]:
-            return False
         with db:
+            # Keep the registration stable through Git cleanup and claim release.
             db.execute("BEGIN IMMEDIATE")
             current = state.saved_run(db, ident)
+            if not marker_valid(claim, marker):
+                return False
+            context = driver.context()
+            if context["staged_tree"] != context["head_tree"]:
+                if current["state"] not in {"CHECKED", "FIXING"} or context["staged_tree"] != current["tree"]:
+                    return False
+                try:
+                    context = driver.abandon(context["staged_tree"])
+                except ValueError:
+                    return False
+            if context["head"] != current["head"] or context["staged_tree"] != context["head_tree"]:
+                return False
             if current["state"] in {"CHECKED", "FIXING"}:
                 state.execute(db, "suspend-blocked-claim", [claim["name"], question_id], context, begin=False)
             state.execute(db, "release-claim", [claim["name"], "Fake actor stopped; output preserved"], context, begin=False)
@@ -246,15 +322,15 @@ def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
                     db.rollback()
         if run.get("claims"):
             claim = run["claims"][0]
-            marker = db.execute("SELECT question_id FROM loop_blockers WHERE run_id=? AND claim=?", (ident, claim["name"])).fetchone()
+            marker = db.execute("SELECT question_id, claim_data, registration_rowid, report_rowid, question_generation FROM loop_blockers WHERE run_id=? AND claim=?", (ident, claim["name"])).fetchone()
             if marker:
                 if suspend_blocker(claim, {}):
                     continue
                 return stopped("inspect blocked worker and integration tree")
             generation = sum(event["action"] == "claim" and event["args"][1] == claim["card"]
                              for event in state.history(db, ident))
-            row = db.execute("SELECT result FROM loop_attempts WHERE run_id=? AND card=? AND generation=? ORDER BY rowid DESC LIMIT 1",
-                             (ident, claim["card"], generation)).fetchone()
+            row = db.execute("SELECT result FROM loop_attempts WHERE run_id=? AND card=? AND generation=? AND claim_data=? AND registration_rowid=? ORDER BY rowid DESC LIMIT 1",
+                             (ident, claim["card"], generation, json.dumps(claim, sort_keys=True), registration(claim))).fetchone()
             if row and row[0] != "uncertain":
                 observation = json.loads(row[0])
                 if observation.get("outcome") == "blocker" and observation.get("active_sessions") == 0:
@@ -298,7 +374,15 @@ def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
             return stopped("unexpected implementation outcome")
         correction = 0
         while True:
-            ctx, evidence = driver.check(card, result)
+            current = state.saved_run(db, ident)
+            observed = driver.context()
+            if (observed["root"] != current["root"] or observed["head"] != current["head"]
+                    or observed["staged_tree"] != current["tree"]):
+                return stopped("inspect changed integration worktree or HEAD")
+            try:
+                ctx, evidence = driver.check(card, result)
+            except ValueError:
+                return stopped("inspect changed integration worktree or HEAD")
             transition("check", [card["id"], ctx["staged_tree"], evidence], ctx)
             if count >= max_actions:
                 return stopped("session limit")
@@ -319,7 +403,11 @@ def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
                 return stopped("review requires correction or correction limit reached")
             if count >= max_actions:
                 return stopped("session limit")
-            transition("fix", [json.dumps(result["result"])], driver.context())
+            after_review = driver.context()
+            if (after_review["root"] != ctx["root"] or after_review["head"] != ctx["head"]
+                    or after_review["staged_tree"] != ctx["staged_tree"]):
+                return stopped("inspect changed integration worktree or HEAD")
+            transition("fix", [json.dumps(result["result"])], after_review)
             correction += 1
             result = invoke(card, "implementer", dict(inputs, review=result["result"]), path, correction)
             if not result or result["outcome"] == "unknown":
@@ -405,6 +493,8 @@ class DemoGit:
         return self.context()
 
     def check(self, card, result):
+        if self.git("diff", "--name-only") or self.git("ls-files", "--others", "--exclude-standard"):
+            raise ValueError("Integration worktree changed; inspect before checks")
         self.git("reset", "--hard", "-q", "HEAD")
         self.git("add", "-A", cwd=self.worker)
         patch = self.subprocess.run(["git", "diff", "--cached", "--binary"], cwd=self.worker,
