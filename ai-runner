@@ -36,6 +36,8 @@ From the integration worktree, record actual decisions and evidence.
 Recovery only (inspect existing worktrees before registering them)
   init ID BRIEF                    worker ID NAME PATH
   register-claim ID NAME CARD PATH  Register a previously claimed worktree
+  block ID CARD EVIDENCE           Block a task and its successors
+  unblock ID CARD EVIDENCE         Remove a task block
   release-claim ID NAME EVIDENCE   Release after stopping and inspecting a worker
 
 Examples
@@ -75,7 +77,7 @@ case "$action" in
         command -v python3 >/dev/null || fail "The models preview needs Python 3.9 or later on PATH."
         exec python3 -B -E -S "$directory/config/preview.py" "$@" ;;
     start|assign) ;;
-    list|status|resume|compare|save-plan|plan|ask|decide|plan-review|approve|record|check|review|fix|replan|verify|ready|accept|init|worker|register-claim|release-claim)
+    list|status|resume|compare|save-plan|plan|ask|decide|plan-review|approve|record|check|review|fix|replan|verify|ready|accept|init|worker|register-claim|release-claim|block|unblock)
         exec "$adapter" "$action" "$@" ;;
     *) fail "Unknown command '$action'. See ai-runner --help." ;;
 esac

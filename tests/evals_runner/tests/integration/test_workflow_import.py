@@ -273,14 +273,29 @@ class WorkflowImportTest(CommittedSource, unittest.TestCase):
             git(self.checkout, "commit", "-qm", card_id)
             self.command("record")
 
-        # when: the complete two-card history is imported
+        # when: a completed card is blocked, unblocked and corrected
+        self.command("fix", "Correct A")
+        self.command("block", "A", "Waiting for decision")
+        self.command("unblock", "A", "Decision made")
+        correction = self.command("assign", "alice2", "A")
+        correction_path = Path(next(c["path"] for c in correction["claims"] if c["card"] == "A"))
+        (correction_path / "A").write_text("Corrected A")
+        (self.checkout / "A").write_text("Corrected A")
+        git(self.checkout, "add", "A")
+        tree = git(self.checkout, "write-tree")
+        self.command("check", "A", tree, "Correction checked")
+        self.command("review", "A", tree, "reviewer", "Correction reviewed")
+        git(self.checkout, "commit", "-qm", "Correct A")
+        self.command("record")
+
+        # then: the full multi-card block and correction history imports
         status = self.command("status")
         evidence = self.evidence(status, interrupted=True)
         self.assertIsInstance(self.import_files(status, evidence), Observation)
 
-        # then: changing C's recorded worker tree cannot validate the combined tree
+        # and: changing C's recorded worker tree cannot validate the combined tree
         forged = deepcopy(status)
-        check = [event for event in forged["events"] if event["action"] == "check"][-1]
+        check = [event for event in forged["events"] if event["action"] == "check" and event["args"][0] == "C"][-1]
         check["worker_snapshot"]["tree"] = check["worker_snapshot"]["base_tree"]
         self.assertIsInstance(self.import_files(forged, evidence), Rejected)
 

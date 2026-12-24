@@ -113,7 +113,7 @@ def _replay_status(project, runtime, manifest, status):
         head_tree = git(project, "rev-parse", head + "^{tree}")
         # A saved plan is accepted only with a clean index; its event records HEAD
         # but not the index tree. The preceding event can have a staged tree.
-        tree = head_tree if event["action"] in {"save-plan", "claim", "register-claim", "release-claim"} else event["tree"]
+        tree = head_tree if event["action"] in {"save-plan", "claim", "register-claim", "release-claim", "block", "unblock"} else event["tree"]
         _require(_revision(tree) and git(project, "cat-file", "-t", tree) == "tree",
                  "Status event requires an observed Git tree")
         if event["action"] == "init":
@@ -181,7 +181,7 @@ def _replay_status(project, runtime, manifest, status):
                     _require({k: v for k, v in generated.items() if k != "utc"}
                              == {k: v for k, v in event.items() if k != "utc"},
                              "Status history has mismatched event evidence")
-                elif event["action"] in {"claim", "register-claim", "release-claim"}:
+                elif event["action"] in {"claim", "register-claim", "release-claim", "block", "unblock"}:
                     runner["execute"](db, event["action"], event["args"], context)
                     db.commit()
                     checkpoint = runner["saved_run"](db, status["id"])
@@ -191,6 +191,8 @@ def _replay_status(project, runtime, manifest, status):
                              "Status history has mismatched claim evidence")
                 else:
                     previous = checkpoint
+                    if event["action"] == "approve":
+                        context["snapshot_plan"] = snapshot_by_ref[checkpoint["active_plan_ref"]]["plan"]
                     checkpoint = runner["replay_saved_plan_event"](checkpoint, event, context, snapshot)
                     if event["action"] == "record" and previous.get("claims"):
                         plan_record = snapshot_by_ref[previous["active_plan_ref"]]
@@ -207,7 +209,7 @@ def _replay_status(project, runtime, manifest, status):
                 checkpoint = runner["transition"](checkpoint, event["action"], event["args"], context)
         except runner["Rejected"] as error:
             raise ValueError("Invalid ai-runner status transition") from error
-        if event["action"] not in {"save-plan", "claim", "register-claim", "release-claim"}:
+        if event["action"] not in {"save-plan", "claim", "register-claim", "release-claim", "block", "unblock"}:
             _require(checkpoint["state"] == event["state"], "Status history has a mismatched checkpoint state")
     _require(used_snapshots == set(snapshot_by_ref), "Unused private plan snapshot")
     _require(checkpoint is not None and checkpoint == {key: value for key, value in status.items()

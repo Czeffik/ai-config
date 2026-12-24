@@ -47,6 +47,7 @@ case "$action" in
 esac
 if [ "$action" = eligible ] || [ "$action" = worker ] || [ "$action" = claim ] || [ "$action" = register-claim ] || [ "$action" = release-claim ]; then identifier "${1:-}"; fi
 if [ "$action" = claim ] || [ "$action" = register-claim ]; then identifier "${2:-}"; fi
+if [ "$action" = block ] || [ "$action" = unblock ]; then identifier "${1:-}"; fi
 if [ "$action" = worker ] || [ "$action" = register-claim ]; then
     if [ "$action" = register-claim ]; then worker_arg=$3; else worker_arg=$2; fi
     [ "$#" -eq 2 ] || [ "$action" = register-claim ] || fail "Expected worker ID NAME PATH."

@@ -16,7 +16,7 @@ ARGUMENTS = {
     "list": "", "status": "", "resume": "", "compare": "OTHER_ID", "preflight": "", "eligible": "NAME",
     "init": "BRIEF", "ask": "QUESTION", "decide": "ANSWER", "save-plan": "",
     "plan-review": "REF REVIEWER EVIDENCE", "approve": "REF USER_EVIDENCE",
-    "record": "", "worker": "NAME PATH", "claim": "NAME CARD PATH", "register-claim": "NAME CARD PATH", "release-claim": "NAME EVIDENCE", "check": "TREE EVIDENCE",
+    "record": "", "block": "CARD EVIDENCE", "unblock": "CARD EVIDENCE", "worker": "NAME PATH", "claim": "NAME CARD PATH", "register-claim": "NAME CARD PATH", "release-claim": "NAME EVIDENCE", "check": "TREE EVIDENCE",
     "review": "TREE REVIEWER EVIDENCE", "fix": "REASON", "replan": "REASON",
     "verify": "HEAD EVIDENCE", "ready": "HEAD WALKTHROUGH", "accept": "HEAD USER_EVIDENCE",
 }
@@ -215,7 +215,8 @@ def transition(run, action, args, ctx, *, saved_plan=False):
             require(clean and args[0] == run.get("plan_ref") == run.get("reviewed_plan_ref")
                     and run.get("plan_ref") == run.get("active_plan_ref")
                     and run.get("plan_ref"), "Plan differs from review or index is not clean.")
-            result.update(state="IMPLEMENTING", implemented=False)
+            result.update(state="IMPLEMENTING", implemented=False,
+                          multi_card=len(ctx.get("snapshot_plan", {}).get("tasks", [])) > 1 if ctx.get("snapshot_plan") else run.get("multi_card", False))
         else:
             require(tree == args[0] == run["tree"] and plan == run["plan_blob"],
                     "Plan differs from review. Replan before approval.")
@@ -230,7 +231,7 @@ def transition(run, action, args, ctx, *, saved_plan=False):
         require(state in {"IMPLEMENTING", "FIXING"},
                 "Finish reviewing and recording the implementation first." if saved_plan
                 else "Record the approved plan or finish review first.")
-        require(not saved_plan or state == "FIXING" or not run["implemented"],
+        require(not saved_plan or state == "FIXING" or not run["implemented"] or run.get("multi_card"),
                 "Implementation already recorded. Verify it or explicitly request a fix.")
         require(all(w["name"] != args[0] for w in run["workers"]), "Worker already assigned.")
         if action == "worker":
@@ -281,6 +282,10 @@ def replay_saved_plan_event(run, event, ctx, snapshot=None):
     their original arguments. The caller supplies the Git context for each event.
     """
     action = event["action"]
+    require(not (action in {"claim", "register-claim", "release-claim", "block", "unblock"}
+                 or action in {"check", "review", "record"} and
+                 ("worker_snapshot" in event or "receipt" in event)),
+            "Claim-bound events require transactional replay through execute")
     if action == "save-plan":
         revision = event["revision"]
         require(type(revision) is int and revision == run.get("plan_revision", 0) + 1,
@@ -386,7 +391,7 @@ def ready_tasks(plan, *, active, blocked, verified_receipts):
     cards = {card["id"]: card for card in plan["tasks"]}
     active, blocked, complete = set(active), set(blocked), set(verified_receipts)
     require(active | blocked | complete <= cards.keys(), "Unknown task evidence")
-    require(not (active & blocked or active & complete or blocked & complete),
+    require(not (active & complete or blocked & complete),
             "Conflicting task evidence")
     excluded = set(blocked)
     while True:
@@ -407,6 +412,72 @@ def ready_tasks(plan, *, active, blocked, verified_receipts):
     ready.sort(key=lambda ident: not cards[ident].get("defines_contract", False))
     return dict(ready=ready, complete=len(complete) == len(cards),
                 blocked=bool(excluded))
+
+
+def blocked_tasks(plan, blocks):
+    blocked = set(blocks)
+    while True:
+        descendants = {c["id"] for c in plan["tasks"] if set(c["depends_on"]) & blocked}
+        if descendants <= blocked:
+            return blocked
+        blocked.update(descendants)
+
+
+def completed_cards(db, run, ref):
+    """Verify stored receipts against the append-only delivery events."""
+    events = history(db, run["id"])
+    records = [e for e in events if e["action"] == "record"]
+    if records:
+        require(all(e.get("head") for e in records), "Multi-card existing work is ambiguous")
+        require(records[-1]["head"] == run["head"], "Recorded HEAD differs from history")
+        for previous, current in zip(records, records[1:]):
+            require(current["previous_head"] == previous["head"], "Broken recorded commit chain")
+    receipts = [r for r in run.get("receipts", []) if r.get("ref") == ref]
+    cards = []
+    for receipt in receipts:
+        matches = [(index, event) for index, event in enumerate(events)
+                   if event["action"] == "record" and event.get("receipt") == receipt]
+        require(len(matches) == 1, "Receipt missing from recorded history")
+        index, event = matches[0]
+        claim = event.get("claim", {})
+        require(receipt.get("plan_revision") == run["plan_revision"]
+                and receipt.get("card") == claim.get("card")
+                and receipt.get("ref") == claim.get("ref") == event.get("ref")
+                and receipt.get("commit") == event.get("head")
+                and receipt.get("tree") == event.get("tree")
+                and receipt.get("review") == event.get("review")
+                and receipt.get("worker_snapshot") == event.get("worker_snapshot")
+                and receipt.get("commit") and receipt.get("tree") and receipt.get("check")
+                and receipt.get("review", {}).get("reviewer")
+                and receipt.get("review", {}).get("evidence"), "Invalid recorded receipt")
+        checks = [e for e in events[:index] if e["action"] in {"check", "review", "record"}]
+        require(len(checks) >= 2 and checks[-2]["action"] == "check"
+                and checks[-1]["action"] == "review"
+                and checks[-2]["args"] == [receipt["card"], receipt["tree"], receipt["check"]]
+                and checks[-1]["args"] == [receipt["card"], receipt["tree"],
+                                           receipt["review"]["reviewer"], receipt["review"]["evidence"]]
+                and checks[-2].get("worker_snapshot") == receipt["worker_snapshot"]
+                and checks[-1].get("worker_snapshot") == receipt["worker_snapshot"],
+                "Receipt evidence does not match check and review")
+        cards.append(receipt["card"])
+    require(len(cards) == len(set(cards)), "Duplicate recorded receipt")
+    latest = {}
+    for event in records:
+        recorded = event.get("receipt")
+        if recorded and recorded.get("ref") == ref:
+            latest[recorded["card"]] = recorded
+    require({receipt["card"]: receipt for receipt in receipts} == latest,
+            "Recorded receipts differ from history")
+    return cards
+
+
+def require_task_prerequisites(db, run, plan, card):
+    blocked = blocked_tasks(plan, [*run.get("blocks", []),
+                                   *(c for c in run.get("corrections", []) if c != card)])
+    complete = set(completed_cards(db, run, run["active_plan_ref"])) - set(run.get("corrections", [])) - blocked
+    task = next((task for task in plan["tasks"] if task["id"] == card), None)
+    require(task is not None and card not in blocked and set(task["depends_on"]) <= complete,
+            "Resolve task blocks and record its prerequisites first")
 
 
 def history(db, ident):
@@ -458,6 +529,30 @@ def execute(db, action, args, ctx, plan_input=None):
         updated = transition_saved_plan(saved_run(db, ident), action, [ref], dict(ctx, snapshot_plan=plan))
         db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(updated), ident))
         return ref
+    if action in {"block", "unblock"}:
+        card, evidence = args
+        ref = run.get("active_plan_ref")
+        require(ref and ref == run.get("plan_ref") == run.get("reviewed_plan_ref")
+                and run["state"] in {"IMPLEMENTING", "FIXING"}
+                and ctx["root"] == run["root"] and ctx["head"] == run["head"]
+                and ctx["head_tree"] == ctx["staged_tree"], "Block requires the clean current integration HEAD")
+        plan = load_snapshot(db, ident, ref)
+        require(card in {c["id"] for c in plan["tasks"]}, "Unknown task")
+        blocks = run.get("blocks", [])
+        if action == "block":
+            require(card not in blocks, "Task already blocked")
+            require(card not in completed_cards(db, run, ref) or run["state"] == "FIXING",
+                    "Fix a completed task before blocking it")
+            blocks = [*blocks, card]
+        else:
+            require(card in blocks, "Task is not blocked")
+            blocks = [b for b in blocks if b != card]
+        updated = dict(run, blocks=blocks)
+        db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(updated), ident))
+        db.execute("INSERT INTO events VALUES (?,?)", (ident, json.dumps(dict(
+            action=action, args=[card, evidence], ref=ref, head=run["head"],
+            utc=datetime.now(timezone.utc).isoformat()))))
+        return updated
     if action == "release-claim":
         name, evidence = args
         require(ctx["root"] == run["root"] and ctx["head"] == run["head"]
@@ -483,18 +578,32 @@ def execute(db, action, args, ctx, plan_input=None):
                 and ctx["head"] == run["head"] and ctx["head_tree"] == ctx["staged_tree"],
                 "Claim requires the clean current integration HEAD")
         claims = run.get("claims", [])
+        require(len(plan["tasks"]) == 1 or not run["implemented"] or run.get("receipts"),
+                "Existing recorded work has no task receipt; inspect and recover with the original runner")
         if action == "claim":
-            require(run["state"] == "FIXING" or not run["implemented"],
+            require(run["state"] == "FIXING" or not run["implemented"] or len(plan["tasks"]) > 1,
                     "Implementation already recorded. Verify it or explicitly request a fix.")
             require(not run["workers"] or bool(claims), "Existing worker has no card claim")
             require(not any(c["name"] == name or c["path"] == path for c in claims),
                     "Worker name or path already claimed")
-            readiness = ready_tasks(plan, active=[c["card"] for c in claims],
-                                    blocked=[], verified_receipts=[])
+            completed = completed_cards(db, run, ref)
+            correction = run["state"] == "FIXING" and card in completed
+            active = [c["card"] for c in claims]
+            blocks = [*run.get("blocks", []),
+                      *(c for c in run.get("corrections", []) if not (correction and c == card))]
+            unavailable = blocked_tasks(plan, blocks) | set(active)
+            if correction:
+                unavailable.add(card)
+            readiness = ready_tasks(plan, active=active,
+                                    blocked=blocks,
+                                    verified_receipts=[c for c in completed if c not in unavailable])
             require(card in readiness["ready"], "Card is unknown or not ready")
             claim = dict(name=name, card=card, path=path, head=run["head"], ref=ref,
                          registered=False)
-            updated = dict(run, claims=[*claims, claim])
+            corrections = run.get("corrections", [])
+            if correction and card not in corrections:
+                corrections = [*corrections, card]
+            updated = dict(run, claims=[*claims, claim], corrections=corrections)
         else:
             matches = [c for c in claims if c["name"] == name and c["card"] == card
                        and c["path"] == path and c["head"] == ctx.get("worker_head", run["head"]) and c["ref"] == ref]
@@ -516,11 +625,19 @@ def execute(db, action, args, ctx, plan_input=None):
                 "Approved plan required before execution.")
         plan = load_snapshot(db, ident, ref)
         if len(plan["tasks"]) > 1:
-            work_events = {"worker", "record", "fix"}
-            require(run["state"] == "IMPLEMENTING" and not run["implemented"]
-                    and not any(event["action"] in work_events for event in history(db, ident)),
-                    "Multi-card resume requires verified task claims and receipts; existing work is ambiguous.")
-            readiness = ready_tasks(plan, active=[c["card"] for c in run.get("claims", [])], blocked=[], verified_receipts=[])
+            events = history(db, ident)
+            claims = run.get("claims", [])
+            require((not run["implemented"] or run.get("receipts"))
+                    and all(any(c["name"] == w["name"] and c["path"] == w["path"]
+                                    and c["registered"] for c in claims) for w in run["workers"])
+                    and (run["state"] != "FIXING" or any(e["action"] == "fix" for e in events)),
+                    "Multi-card existing work is ambiguous; inspect and recover with the original runner")
+            active = [c["card"] for c in run.get("claims", [])]
+            blocks = list(set(run.get("blocks", [])) | set(run.get("corrections", [])))
+            unavailable = blocked_tasks(plan, blocks) | set(active)
+            readiness = ready_tasks(plan, active=active,
+                                    blocked=blocks, verified_receipts=[c for c in completed_cards(db, run, ref)
+                                                                       if c not in unavailable])
             return dict(kind="resume", id=ident, root=run["root"], base=run["base"],
                         head=run["head"], state=run["state"], ref=ref, claims=run.get("claims", []), **readiness)
         return dict(kind="resume", id=ident, root=run["root"], base=run["base"],
@@ -544,8 +661,11 @@ def execute(db, action, args, ctx, plan_input=None):
     if action in {"plan-review", "approve", "eligible", "worker"}:
         ref = run.get("active_plan_ref")
         require(ref, "No active saved plan")
-        load_snapshot(db, ident, ref, one_card=action in {"eligible", "worker"})
+        plan = load_snapshot(db, ident, ref, one_card=action in {"eligible", "worker"})
+        if action == "approve":
+            ctx = dict(ctx, snapshot_plan=plan)
     if action == "replan":
+        require(not run.get("blocks") and not run.get("corrections"), "Resolve task blocks and corrections before replanning")
         require(not run.get("claims"), "Release active claims after stopping workers and inspecting worktrees before replanning")
     if action in {"eligible", "worker"}:
         require(not run.get("claims"), "Existing card claim requires claim registration")
@@ -574,6 +694,8 @@ def execute(db, action, args, ctx, plan_input=None):
         require(len(matches) == 1, "Expected one registered claim for this card")
         claim = matches[0]
         if action == "check":
+            plan = load_snapshot(db, ident, run["active_plan_ref"])
+            require_task_prerequisites(db, run, plan, card)
             require(ctx.get("worker_head") == claim["head"] and ctx.get("worker_tree") not in
                     {None, "-", ctx.get("worker_base")}, "Expected a nonempty worker snapshot at the claim base")
             expected_tree = ctx.get("merged_tree")
@@ -587,11 +709,20 @@ def execute(db, action, args, ctx, plan_input=None):
         transition_args = args[1:]
     if action == "verify":
         require(not run.get("claims"), "Release or record every active claim before verification")
+        plan = load_snapshot(db, ident, run["active_plan_ref"])
+        require(not run.get("blocks") and not run.get("corrections"),
+                "Resolve every task block and correction before verification")
+        require((len(plan["tasks"]) == 1 and run["implemented"] and not run.get("receipts"))
+                or ready_tasks(plan, active=[], blocked=[],
+                               verified_receipts=completed_cards(db, run, run["active_plan_ref"]))["complete"],
+                "Record every task before verification")
     if action == "record":
         claim = run.get("reviewed_claim")
+        plan = load_snapshot(db, ident, run["active_plan_ref"])
         require(claim is not None and claim in run.get("claims", [])
                 and run.get("checked_claim") == claim and run.get("checked_head") == run["head"],
                 "Expected a reviewed active claim")
+        require_task_prerequisites(db, run, plan, claim["card"])
     updated = transition_saved_plan(run, action, transition_args, ctx)
     if action == "worker":
         plan = load_snapshot(db, ident, run["active_plan_ref"], one_card=True)
@@ -599,11 +730,18 @@ def execute(db, action, args, ctx, plan_input=None):
                                   head=run["head"], ref=run["active_plan_ref"], registered=True)]
     if action == "check":
         updated.update(checked_claim=claim, checked_head=run["head"],
-                       worker_snapshot=dict(head=ctx["worker_head"], tree=ctx["worker_tree"], base_tree=ctx["worker_base"]), reviewed_claim=None)
+                       worker_snapshot=dict(head=ctx["worker_head"], tree=ctx["worker_tree"], base_tree=ctx["worker_base"]),
+                       check_evidence=args[2], reviewed_claim=None)
     elif action == "review":
         updated.update(reviewed_claim=claim, review_evidence=dict(reviewer=args[2], evidence=args[3]))
     elif action == "record":
-        updated.update(claims=[c for c in run["claims"] if c != claim],
+        receipt = dict(card=claim["card"], ref=claim["ref"], plan_revision=run["plan_revision"], commit=updated["head"],
+                       tree=updated["tree"], check=run["check_evidence"],
+                       review=run["review_evidence"], worker_snapshot=run["worker_snapshot"])
+        previous_receipts = [r for r in run.get("receipts", [])
+                             if (r["ref"], r["card"]) != (claim["ref"], claim["card"])]
+        updated.update(receipts=[*previous_receipts, receipt],
+                       corrections=[c for c in run.get("corrections", []) if c != claim["card"]], claims=[c for c in run["claims"] if c != claim],
                        workers=[w for w in run["workers"] if w["name"] != claim["name"]],
                        checked_claim=None, checked_head=None, reviewed_claim=None, review_evidence=None)
     if action == "eligible":
@@ -614,7 +752,7 @@ def execute(db, action, args, ctx, plan_input=None):
         event["worker_snapshot"] = updated.get("worker_snapshot")
     if action == "record":
         event.update(claim=claim, previous_head=run["head"], ref=claim["ref"],
-                     review=run["review_evidence"])
+                     review=run["review_evidence"], receipt=receipt)
     db.execute("INSERT INTO runs VALUES (?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
                (ident, json.dumps(updated)))
     db.execute("INSERT INTO events VALUES (?,?)", (ident, json.dumps(event)))

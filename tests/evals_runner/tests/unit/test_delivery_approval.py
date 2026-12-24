@@ -46,6 +46,12 @@ class SavedPlanApprovalTests(unittest.TestCase):
     def move(self, action, args, **changes):
         return state.transition_saved_plan(self.run, action, args, context(**changes))
 
+    def test_claim_bound_events_require_transactional_replay(self):
+        # Given modern evidence with a worker snapshot or receipt.
+        for action in ("check", "review", "record"):
+            with self.subTest(action=action), self.assertRaisesRegex(state.Rejected, "transactional replay"):
+                state.replay_saved_plan_event(self.run, dict(action=action, args=[], worker_snapshot={}), context())
+
     def test_save_review_approve_and_replay(self):
         # Given a persisted snapshot and its single revision.
         ref = self.save()

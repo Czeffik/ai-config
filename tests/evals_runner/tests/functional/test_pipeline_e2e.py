@@ -171,6 +171,17 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         chris = self.command(ident, "assign", "chris", "C")
         alice_path = Path(next(c["path"] for c in alice["claims"] if c["card"] == "A"))
         chris_path = Path(next(c["path"] for c in chris["claims"] if c["card"] == "C"))
+        self.command(ident, "block", "A", "Refund decision pending")
+        blocked = self.command(ident, "resume")
+        self.assertTrue(blocked["blocked"])
+        self.assertNotIn("B", blocked["ready"])
+        self.assertEqual({"A", "C"}, {claim["card"] for claim in blocked["claims"]})
+        (alice_path / "A").write_text("refunds\n")
+        (checkout / "A").write_text("refunds\n")
+        self.git(checkout, "add", "A")
+        self.command(ident, "check", "A", self.git(checkout, "write-tree"), "blocked", succeeds=False)
+        self.git(checkout, "reset", "--hard", "-q", "HEAD")
+        self.command(ident, "unblock", "A", "Refund decision settled")
         # When A is checked and reviewed, evidence for C and self-review are rejected.
         (chris_path / "C").write_text("independent\n")
         (checkout / "C").write_text("independent\n")
@@ -188,8 +199,34 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         self.command(ident, "review", "C", tree_a, "reviewer", "wrong card", succeeds=False)
         self.command(ident, "review", "A", tree_a, "alice", "self review", succeeds=False)
         self.command(ident, "review", "A", tree_a, "reviewer", "reviewed")
+        self.command(ident, "assign", "bob", "B", succeeds=False)
         self.git(checkout, "commit", "-qm", "Refunds")
+        (checkout / "untracked").write_text("interrupt record")
+        self.command(ident, "record", succeeds=False)
+        self.command(ident, "assign", "bob", "B", succeeds=False)
+        (checkout / "untracked").unlink()
         self.command(ident, "record")
+        first = self.command(ident, "resume")
+        self.assertIn("B", first["ready"])
+        self.assertEqual(first, self.command(ident, "resume"))
+        if self.volume is None:
+            with sqlite3.connect(self.state_root) as db:
+                original = db.execute("SELECT payload FROM runs WHERE id=?", (ident,)).fetchone()[0]
+                damaged = json.loads(original)
+                damaged["receipts"][0]["tree"] = "forged"
+                db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(damaged), ident))
+            self.command(ident, "resume", succeeds=False)
+            with sqlite3.connect(self.state_root) as db:
+                damaged = json.loads(original)
+                damaged["receipts"] = []
+                db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(damaged), ident))
+            self.command(ident, "resume", succeeds=False)
+            with sqlite3.connect(self.state_root) as db:
+                db.execute("UPDATE runs SET payload=? WHERE id=?", (original, ident))
+        bob = self.command(ident, "assign", "bob", "B")
+        claim_b = next(c for c in bob["claims"] if c["card"] == "B")
+        self.assertEqual(self.git(checkout, "rev-parse", "HEAD"), claim_b["head"])
+        self.command(ident, "release-claim", "bob", "Stopped before work")
         status = self.command(ident, "status")
         self.assertEqual(["C"], [claim["card"] for claim in status["claims"]])
         self.assertEqual(base, status["claims"][0]["head"])
@@ -197,6 +234,11 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         self.assertEqual(("A", base, tree_a, ref, "reviewer"),
                          (receipt["claim"]["card"], receipt["previous_head"], receipt["tree"],
                           receipt["ref"], receipt["review"]["reviewer"]))
+        self.assertEqual(("A", ref, 1, self.git(checkout, "rev-parse", "HEAD"),
+                          "refund tests passed", "reviewed"),
+                         (receipt["receipt"]["card"], receipt["receipt"]["ref"],
+                          receipt["receipt"]["plan_revision"], receipt["receipt"]["commit"],
+                          receipt["receipt"]["check"], receipt["receipt"]["review"]["evidence"]))
         self.command(ident, "record", succeeds=False)
         # Then C must be tested on the combined tree and reviewed under its own claim.
         (chris_path / "README.md").write_text("Conflict\nsecond\nthird\nfourth\nfifth\n")
@@ -224,6 +266,141 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         self.command(ident, "record")
         self.assertEqual([], self.command(ident, "status")["claims"])
         self.command(ident, "record", succeeds=False)
+        head_c = self.git(checkout, "rev-parse", "HEAD")
+        self.command(ident, "verify", head_c, "incomplete", succeeds=False)
+        bob = self.command(ident, "assign", "bob2", "B")
+        bob_path = Path(next(c["path"] for c in bob["claims"] if c["card"] == "B"))
+        (bob_path / "B").write_text("history\n")
+        (checkout / "B").write_text("history\n")
+        self.git(checkout, "add", "B")
+        tree_b = self.git(checkout, "write-tree")
+        self.command(ident, "check", "B", tree_b, "history tests passed")
+        self.command(ident, "review", "B", tree_b, "reviewer", "history reviewed")
+        self.git(checkout, "commit", "-qm", "History")
+        self.command(ident, "record")
+        head_b = self.git(checkout, "rev-parse", "HEAD")
+        self.assertTrue(self.command(ident, "resume")["complete"])
+        self.command(ident, "verify", head_b, "all tests passed")
+        self.command(ident, "ready", head_b, "Review all changes")
+        self.command(ident, "fix", "Correct refunds")
+        self.command(ident, "block", "A", "Waiting for decision")
+        blocked = self.command(ident, "resume")
+        self.assertTrue(blocked["blocked"])
+        self.assertNotIn("B", blocked["ready"])
+        self.command(ident, "unblock", "A", "Decision made")
+        correction = self.command(ident, "assign", "alice2", "A")
+        self.assertEqual(head_b, next(c["head"] for c in correction["claims"] if c["card"] == "A"))
+        self.assertFalse(self.command(ident, "resume")["complete"])
+        self.command(ident, "block", "A", "Correction paused")
+        self.assertTrue(self.command(ident, "resume")["blocked"])
+        self.command(ident, "unblock", "A", "Correction resumed")
+        self.command(ident, "release-claim", "alice2", "Stopped correction")
+        self.assertFalse(self.command(ident, "resume")["complete"])
+        retry = self.command(ident, "assign", "alice3", "A")
+        retry_path = Path(next(c["path"] for c in retry["claims"] if c["card"] == "A"))
+        (retry_path / "A").write_text("corrected refunds\n")
+        (checkout / "A").write_text("corrected refunds\n")
+        self.git(checkout, "add", "A")
+        correction_tree = self.git(checkout, "write-tree")
+        self.command(ident, "check", "A", correction_tree, "corrected tests passed")
+        self.command(ident, "review", "A", correction_tree, "reviewer", "correction reviewed")
+        self.git(checkout, "commit", "-qm", "Correct refunds")
+        self.command(ident, "record")
+        final_head = self.git(checkout, "rev-parse", "HEAD")
+        self.command(ident, "verify", final_head, "all tests passed")
+        self.command(ident, "ready", final_head, "Review corrected changes")
+        accepted = self.command(ident, "accept", final_head, "Accepted")
+        self.assertEqual(final_head, accepted["head"])
+
+    def test_correction_respects_ancestor_blocks_and_declared_conflicts(self):
+        ident = self.ids[0]
+        self.command(ident, "start", "Correct dependent work")
+        checkout = self.checkouts[ident]
+        def card(name, deps, conflicts=()):
+            return dict(id=name, depends_on=deps, outcome=name, allowed_paths=["shared"],
+                        edit_conflicts=list(conflicts), checks=[dict(command="test", expected="pass")])
+        plan = dict(repository=str(checkout), base=self.git(checkout, "rev-parse", "HEAD"),
+                    goal="Work", constraints=[], acceptance=["Works"],
+                    tasks=[card("X", []), card("A", ["X"], ["C"]), card("C", [])])
+        ref = self.command(ident, "save-plan", input_text=json.dumps(plan))
+        self.command(ident, "plan-review", ref, "reviewer", "Reviewed")
+        self.command(ident, "approve", ref, "Approved")
+        for name in ("X", "A"):
+            claim = self.command(ident, "assign", "worker" + name, name)["claims"][0]
+            (Path(claim["path"]) / name).write_text(name)
+            (checkout / name).write_text(name)
+            self.git(checkout, "add", name)
+            tree = self.git(checkout, "write-tree")
+            self.command(ident, "check", name, tree, "Checked")
+            self.command(ident, "review", name, tree, "reviewer", "Reviewed")
+            self.git(checkout, "commit", "-qm", name)
+            self.command(ident, "record")
+        self.command(ident, "assign", "chris", "C")
+        self.command(ident, "fix", "Correct A")
+        self.command(ident, "assign", "conflict", "A", succeeds=False)
+        self.command(ident, "release-claim", "chris", "Stopped and preserved")
+        self.command(ident, "block", "X", "Pending decision")
+        self.command(ident, "assign", "ancestor", "A", succeeds=False)
+        self.command(ident, "unblock", "X", "Resolved")
+        self.command(ident, "assign", "correction", "A")
+        self.command(ident, "assign", "conflict_again", "C", succeeds=False)
+
+    def test_successor_claim_waits_for_predecessor_correction(self):
+        ident = self.ids[0]
+        self.command(ident, "start", "Refunds and history")
+        checkout = self.checkouts[ident]
+        def card(name, deps):
+            return dict(id=name, depends_on=deps, outcome=name, allowed_paths=["shared"],
+                        checks=[dict(command="test", expected="pass")])
+        plan = dict(repository=str(checkout), base=self.git(checkout, "rev-parse", "HEAD"),
+                    goal="Work", constraints=[], acceptance=["Works"],
+                    tasks=[card("A", []), card("B", ["A"]), card("C", ["B"])])
+        ref = self.command(ident, "save-plan", input_text=json.dumps(plan))
+        self.command(ident, "plan-review", ref, "reviewer", "Reviewed")
+        self.command(ident, "approve", ref, "Approved")
+        alice = Path(self.command(ident, "assign", "alice", "A")["claims"][0]["path"])
+        for path in (alice, checkout):
+            (path / "A").write_text("refunds")
+        self.git(checkout, "add", "A")
+        tree = self.git(checkout, "write-tree")
+        self.command(ident, "check", "A", tree, "Checked")
+        self.command(ident, "review", "A", tree, "reviewer", "Reviewed")
+        self.git(checkout, "commit", "-qm", "A")
+        self.command(ident, "record")
+        bob = Path(self.command(ident, "assign", "bob", "B")["claims"][0]["path"])
+        self.command(ident, "fix", "Correct A")
+        claims = self.command(ident, "assign", "alice2", "A")["claims"]
+        correction = Path(next(c["path"] for c in claims if c["card"] == "A"))
+        for path in (bob, checkout):
+            (path / "B").write_text("history")
+        self.git(checkout, "add", "B")
+        self.command(ident, "check", "B", self.git(checkout, "write-tree"), "Blocked", succeeds=False)
+        self.git(checkout, "reset", "--hard", "-q", "HEAD")
+        for path in (correction, checkout):
+            (path / "A").write_text("corrected refunds")
+        self.git(checkout, "add", "A")
+        tree = self.git(checkout, "write-tree")
+        self.command(ident, "check", "A", tree, "Checked correction")
+        self.command(ident, "review", "A", tree, "reviewer", "Reviewed correction")
+        self.git(checkout, "commit", "-qm", "Correct A")
+        self.command(ident, "record")
+        (checkout / "B").write_text("history")
+        self.git(checkout, "add", "B")
+        tree = self.git(checkout, "write-tree")
+        self.command(ident, "check", "B", tree, "Checked history")
+        self.command(ident, "review", "B", tree, "reviewer", "Reviewed history")
+        self.git(checkout, "commit", "-qm", "History")
+        self.command(ident, "record")
+        chris = self.command(ident, "assign", "chris", "C")
+        chris_path = Path(next(c["path"] for c in chris["claims"] if c["card"] == "C"))
+        self.command(ident, "fix", "Correct A again")
+        self.command(ident, "assign", "alice3", "A")
+        for path in (chris_path, checkout):
+            (path / "C").write_text("downstream")
+        self.git(checkout, "add", "C")
+        self.command(ident, "check", "C", self.git(checkout, "write-tree"), "Blocked", succeeds=False)
+        self.git(checkout, "reset", "--hard", "-q", "HEAD")
+        self.assertFalse(self.command(ident, "resume")["complete"])
 
     def test_conflicting_worker_can_restart_after_recorded_card(self):
         # Given two workers modify the same tracked file from one base.
@@ -261,8 +438,6 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         self.command(ident, "release-claim", "chris", "preserved", succeeds=False)
         self.git(checkout, "stash", "push", "-qm", "Preserve attempted integration")
         self.command(ident, "release-claim", "chris", "Stopped and preserved worktree")
-        self.command(ident, "assign", "replacement", "C", succeeds=False)
-        self.command(ident, "fix", "Restart C against current HEAD")
         replacement = self.command(ident, "assign", "replacement", "C")
         claim = replacement["claims"][0]
         self.assertEqual(self.git(checkout, "rev-parse", "HEAD"), claim["head"])
