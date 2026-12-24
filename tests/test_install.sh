@@ -84,7 +84,7 @@ runtime_skill_files() {
             printf './references/%s\n' "${file##*/}"
         fi
     done
-    if [ "${source##*/}" = deliver-task ]; then printf '%s\n' './run.sh' './state.py'; fi
+    if [ "${source##*/}" = deliver-task ]; then printf '%s\n' './run.sh' './state.py' './execution.py'; fi
 }
 
 assert_agent() {
@@ -282,6 +282,7 @@ cp "$fixture/install/domain.sh" "$domain_dir/"
     assert_status 0 skill_member_is_publishable define-task references/task-plan.md
     assert_status 0 skill_member_is_publishable deliver-task run.sh
     assert_status 0 skill_member_is_publishable deliver-task state.py
+    assert_status 0 skill_member_is_publishable deliver-task execution.py
     assert_status 1 skill_member_is_publishable define-task run.sh
     assert_status 1 skill_member_is_publishable deliver-task other.py
     assert_status 1 skill_member_is_publishable define-task AGENTS.md
