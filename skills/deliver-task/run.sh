@@ -31,7 +31,7 @@ inspect_integration() {
     branch=$(git symbolic-ref --quiet HEAD) || fail "Detached HEAD. Use codex/delivery-$id."
     [ "$branch" = "refs/heads/codex/delivery-$id" ] || fail "Use branch codex/delivery-$id."
     head=$(git rev-parse HEAD)
-    if [ "$action" != report-question ] && [ "$action" != resolve-question ]; then
+    if [ "$action" != report-question ] && [ "$action" != resolve-question ] && [ "$action" != retry-question ]; then
         git diff --quiet --ignore-submodules=none || fail "Resolve unstaged changes before $action."
         untracked=$(git ls-files --others --exclude-standard)
         [ -z "$untracked" ] || fail "Resolve untracked files before $action."

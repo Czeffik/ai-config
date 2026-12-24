@@ -6,6 +6,7 @@ import os
 import re
 import sqlite3
 import sys
+import uuid
 from collections import Counter
 from contextlib import closing
 from datetime import datetime, timezone
@@ -16,7 +17,7 @@ ARGUMENTS = {
     "list": "", "status": "", "resume": "", "compare": "OTHER_ID", "preflight": "", "eligible": "NAME",
     "init": "BRIEF", "ask": "QUESTION", "decide": "ANSWER", "save-plan": "",
     "plan-review": "REF REVIEWER EVIDENCE", "approve": "REF USER_EVIDENCE",
-    "record": "", "report-question": "QUESTION_ID DETAILS_JSON", "resolve-question": "QUESTION_ID ANSWER", "block": "CARD EVIDENCE", "unblock": "CARD EVIDENCE", "worker": "NAME PATH", "claim": "NAME CARD PATH", "register-claim": "NAME CARD PATH", "release-claim": "NAME EVIDENCE", "check": "TREE EVIDENCE",
+    "record": "", "retry-question": "QUESTION_ID LIMIT", "report-question": "QUESTION_ID DETAILS_JSON", "resolve-question": "QUESTION_ID ANSWER", "block": "CARD EVIDENCE", "unblock": "CARD EVIDENCE", "worker": "NAME PATH", "claim": "NAME CARD PATH", "register-claim": "NAME CARD PATH", "release-claim": "NAME EVIDENCE", "check": "TREE EVIDENCE",
     "review": "TREE REVIEWER EVIDENCE", "fix": "REASON", "replan": "REASON",
     "verify": "HEAD EVIDENCE", "ready": "HEAD WALKTHROUGH", "accept": "HEAD USER_EVIDENCE",
 }
@@ -283,7 +284,7 @@ def replay_saved_plan_event(run, event, ctx, snapshot=None):
     their original arguments. The caller supplies the Git context for each event.
     """
     action = event["action"]
-    require(not (action in {"claim", "register-claim", "release-claim", "block", "unblock", "report-question", "resolve-question"}
+    require(not (action in {"claim", "register-claim", "release-claim", "block", "unblock", "report-question", "resolve-question", "retry-question"}
                  or action in {"check", "review", "record"} and
                  ("worker_snapshot" in event or "receipt" in event)),
             "Claim-bound events require transactional replay through execute")
@@ -574,6 +575,13 @@ def execute(db, action, args, ctx, plan_input=None):
     if action == "list":
         return {"runs": [json.loads(row[0]) for row in db.execute("SELECT payload FROM runs ORDER BY id")]}
     run = saved_run(db, ident)
+    if action == "resume" and run:
+        notification_tables(db)
+        questions = []
+        for question in run.get("open_questions", []):
+            generation = question.get("generation")
+            questions.append(dict(question, notification=notification_status(db, generation) if generation else "pending"))
+        run = dict(run, open_questions=questions)
     if action == "preflight":
         require(run is None, "Run ID already exists. Inspect status or choose another ID.")
         return None
@@ -595,7 +603,7 @@ def execute(db, action, args, ctx, plan_input=None):
         updated = transition_saved_plan(saved_run(db, ident), action, [ref], dict(ctx, snapshot_plan=plan))
         db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(updated), ident))
         return ref
-    if action in {"report-question", "resolve-question"}:
+    if action in {"report-question", "resolve-question", "retry-question"}:
         question_id, value = args
         require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", question_id), "Invalid question ID")
         ref = run.get("active_plan_ref")
@@ -620,10 +628,23 @@ def execute(db, action, args, ctx, plan_input=None):
             require(run["state"] == "FIXING" or not completed.intersection(affected),
                     "Fix a completed task before blocking it")
             question = {field: details[field] for field in ("question", "consequence", "recommendation", "attempt", "output", "affected_ids")}
-            questions.append(dict(id=question_id, ref=ref, **question))
-        else:
+            new_question = dict(id=question_id, ref=ref, **question)
+            if details.get("notification_limit") is not None:
+                new_question.update(generation=question_generation(db, ident, question_id),
+                                    notification_limit=details["notification_limit"])
+                notification_tables(db)
+                db.execute("INSERT INTO notification_generations VALUES (?,?,?,?,?)",
+                           (new_question["generation"], ident, question_id, json.dumps(new_question),
+                            new_question["notification_limit"]))
+            questions.append(new_question)
+        elif action == "resolve-question":
             require(len(existing) == 1, "Unknown open question")
             questions = [q for q in questions if q["id"] != question_id]
+        else:
+            require(len(existing) == 1, "Unknown open question")
+            if not existing[0].get("generation"):
+                existing[0]["generation"] = question_generation(db, ident, question_id)
+                existing[0]["notification_limit"] = int(value)
         updated = dict(run, open_questions=questions)
         db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(updated), ident))
         db.execute("INSERT INTO events VALUES (?,?)", (ident, json.dumps(dict(
@@ -795,6 +816,11 @@ def execute(db, action, args, ctx, plan_input=None):
             return dict(same_base=run["base"] == other["base"],
                         comparison=[summary(run, events), summary(other, history(db, args[0]))])
         result = dict(run, events=events)
+        if run.get("open_questions"):
+            notification_tables(db)
+            result["notification_summary"] = "; ".join(
+                f"{question['id']}: {notification_status(db, question.get('generation'))}"
+                for question in run["open_questions"])
         if action == "status" and run.get("plan_revision", 0):
             rows = db.execute("SELECT ref, revision, head, content FROM plan_snapshots WHERE id=? ORDER BY revision", (ident,))
             result["plan_snapshots"] = [dict(ref=ref, revision=revision, head=head, plan=json.loads(content)) for ref, revision, head, content in rows]
@@ -946,7 +972,7 @@ def display(result, as_json):
                 if result["implemented"] and result["state"] == "IMPLEMENTING":
                     print("Next      Verify the recorded implementation.")
             for question in result.get("open_questions", []):
-                print(f"Question  {question['id']}  {question['question']}  ({', '.join(question['affected_ids'])})")
+                print(f"Question  {question['id']}  {question['question']}  ({', '.join(question['affected_ids'])}); notification {question.get('notification', 'pending')}")
             print("Recovery  " + result["recovery"]["next"])
             if result["recovery"].get("truncated"):
                 print("Observed  Some worker observations omitted; inspect their claims directly.")
@@ -972,6 +998,7 @@ def display(result, as_json):
             for run in result["runs"]:
                 print(f"{run['id']:<20} {run['state']:<24} {run['head'][:10]}  {run['root']}")
     else:
+        summary = result.pop("notification_summary", None)
         next_step = NEXT[result["state"]]
         if result["state"] == "IMPLEMENTING":
             if result["workers"]:
@@ -980,6 +1007,8 @@ def display(result, as_json):
                 next_step = f"Assign ready work with ai-runner assign {result['id']} NAME CARD."
             else:
                 next_step = f"Resume {result['id']} to identify ready cards or verify when all cards are recorded."
+        if summary:
+            next_step += " Fake notifications: " + summary + "."
         if as_json:
             print(json.dumps(dict(result, next=next_step)))
             return
@@ -990,6 +1019,8 @@ def display(result, as_json):
         for claim in result.get("claims", []):
             print(f"Claim     {claim['card']}  {claim['name']}  {claim['path']}  "
                   f"{'registered' if claim['registered'] else 'pending creation'}")
+        for question in result.get("open_questions", []):
+            print(f"Question  {question['id']}  {question['question']}")
         for field in ("question", "walkthrough"):
             if result.get(field):
                 print(result[field])
@@ -997,6 +1028,102 @@ def display(result, as_json):
         if result["state"] in {"PLANNING", "WAITING_FOR_DECISION", "WAITING_FOR_APPROVAL", "IMPLEMENTING", "FIXING"}:
             command = "$implement-change" if result["state"] in {"IMPLEMENTING", "FIXING"} else "$deliver-task Resume"
             print(f"Chat      {command} {result['id']}")
+
+
+def question_generation(db, ident, question_id):
+    sequence = db.execute("SELECT COUNT(*) FROM events WHERE id=?", (ident,)).fetchone()[0]
+    return hashlib.sha256(json.dumps([ident, question_id, sequence]).encode()).hexdigest()
+
+
+def notification_tables(db):
+    db.execute("CREATE TABLE IF NOT EXISTS notification_generations "
+               "(generation TEXT PRIMARY KEY, run_id TEXT NOT NULL, question_id TEXT NOT NULL, "
+               "details TEXT NOT NULL, attempt_limit INTEGER NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS notification_attempts "
+               "(id TEXT PRIMARY KEY, generation TEXT NOT NULL, result TEXT NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS fake_notifications "
+               "(generation TEXT PRIMARY KEY, details TEXT NOT NULL)")
+
+
+def reserve_notification(db, ident, question_id, attempt_limit, generation_hint=None):
+    require(isinstance(attempt_limit, int) and not isinstance(attempt_limit, bool) and attempt_limit > 0,
+            "Notification limit must be a positive integer")
+    db.execute("BEGIN IMMEDIATE")
+    notification_tables(db)
+    run = saved_run(db, ident)
+    require(run is not None, "Unknown run")
+    matches = [q for q in run.get("open_questions", []) if q["id"] == question_id
+               and (generation_hint is None or q.get("generation") == generation_hint)]
+    if matches:
+        question = matches[0]
+    else:
+        row = db.execute("SELECT details FROM notification_generations WHERE generation=? AND run_id=? AND question_id=?",
+                         (generation_hint, ident, question_id)).fetchone()
+        require(row is not None, "Unknown open question")
+        question = json.loads(row[0])
+    stored_limit = question.get("notification_limit")
+    require(stored_limit is None or stored_limit == attempt_limit, "Notification limit cannot change for a generation")
+    if stored_limit is None:
+        question["notification_limit"] = attempt_limit
+    generation = question.get("generation")
+    if not generation:
+        generation = uuid.uuid4().hex
+        question["generation"] = generation
+    if matches:
+        db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(run), ident))
+    db.execute("INSERT OR IGNORE INTO notification_generations VALUES (?,?,?,?,?)",
+               (generation, ident, question_id, json.dumps(question), attempt_limit))
+    row = db.execute("SELECT attempt_limit FROM notification_generations WHERE generation=?", (generation,)).fetchone()
+    require(row[0] == attempt_limit, "Notification limit cannot change for a generation")
+    attempts = db.execute("SELECT result FROM notification_attempts WHERE generation=?", (generation,)).fetchall()
+    if any(row[0] == "delivered" for row in attempts):
+        db.commit()
+        return question, generation, None, "delivered"
+    require(len(attempts) < attempt_limit, "Notification attempt limit reached")
+    attempt = uuid.uuid4().hex
+    db.execute("INSERT INTO notification_attempts VALUES (?,?,?)", (attempt, generation, "uncertain"))
+    db.commit()
+    return question, generation, attempt, "uncertain"
+
+
+def fake_receive(db, generation, question):
+    db.execute("BEGIN IMMEDIATE")
+    db.execute("INSERT OR IGNORE INTO fake_notifications VALUES (?,?)", (generation, json.dumps(question)))
+    db.commit()
+
+
+def finish_notification(db, generation, attempt, result):
+    require(result in {"delivered", "failed"}, "Invalid notification result")
+    db.execute("BEGIN IMMEDIATE")
+    db.execute("UPDATE notification_attempts SET result=? WHERE id=? AND generation=? AND result='uncertain'",
+               (result, attempt, generation))
+    db.commit()
+
+
+def notification_status(db, generation):
+    attempts = [row[0] for row in db.execute(
+        "SELECT result FROM notification_attempts WHERE generation=?", (generation,))]
+    if "delivered" in attempts:
+        return "delivered"
+    if "uncertain" in attempts:
+        return "uncertain"
+    return "failed" if attempts else "pending"
+
+
+def notify_question(db, ident, question_id, limit, receiver=fake_receive, generation_hint=None):
+    question, generation, attempt, status = reserve_notification(db, ident, question_id, limit, generation_hint)
+    if attempt:
+        try:
+            receiver(db, generation, question)
+            result = "delivered"
+        except Exception:
+            db.rollback()
+            result = "failed"
+        finish_notification(db, generation, attempt, result)
+        status = notification_status(db, generation)
+    return {"question": question["question"], "consequence": question["consequence"],
+            "recommendation": question["recommendation"], "generation": generation,
+            "notification": status, "notice": "Fake receiver only; no human was notified."}
 
 
 def main(argv):
@@ -1011,8 +1138,34 @@ def main(argv):
                    worker_base=os.getenv("AI_DELIVERY_WORKER_BASE", "-"),
                    merged_tree=os.getenv("AI_DELIVERY_MERGED_TREE", "-"),
                    recovery=json.loads(os.getenv("AI_DELIVERY_RECOVERY", "{}")) if os.getenv("AI_DELIVERY_RECOVERY", "-") != "-" else {})
-        with closing(sqlite3.connect(STATE_PATH, timeout=10)) as db, db:
-            result = execute(db, action, args, ctx, sys.stdin.read() if action == "save-plan" else None)
+        limit = None
+        if action == "report-question":
+            details = json.loads(args[1])
+            limit = details.get("notification_limit") if isinstance(details, dict) else None
+        elif action == "retry-question":
+            limit = int(args[1])
+        if action in {"report-question", "retry-question"}:
+            require(isinstance(limit, int) and not isinstance(limit, bool) and limit > 0,
+                    "Supply a positive notification limit")
+        with closing(sqlite3.connect(STATE_PATH, timeout=10)) as db:
+            with db:
+                result = execute(db, action, args, ctx, sys.stdin.read() if action == "save-plan" else None)
+            if action in {"report-question", "retry-question"}:
+                question = next(q for q in result["open_questions"] if q["id"] == args[0])
+                try:
+                    result = notify_question(db, ident, args[0], limit, generation_hint=question.get("generation"))
+                except (Rejected, sqlite3.Error) as error:
+                    db.rollback()
+                    status = "pending"
+                    try:
+                        notification_tables(db)
+                        status = notification_status(db, question.get("generation"))
+                    except sqlite3.Error:
+                        db.rollback()
+                    result = {key: question[key] for key in ("question", "consequence", "recommendation")}
+                    result.update(notification=status, error=str(error), notice="Fake receiver only; no human was notified.")
+                print(json.dumps(result, ensure_ascii=False))
+                return 0
         if action == "plan":
             print(json.dumps(result, ensure_ascii=False))
         else:
