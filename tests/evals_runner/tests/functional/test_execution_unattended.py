@@ -97,7 +97,8 @@ class UnattendedDelivery(unittest.TestCase):
             git = FakeGit(work)
             base = git.head
             with sqlite3.connect(database) as db:
-                ref = initialize(db, git)
+                ref = initialize(db, git, {"A": ["refund.py"], "B": ["history.py", "history.json"],
+                                           "C": ["independent"]})
                 # When A asks a question and independent C finishes.
                 first = drain(db=db, **arguments(git))
                 saved = state.saved_run(db, "run")
@@ -135,7 +136,11 @@ class UnattendedDelivery(unittest.TestCase):
                 events = [json.loads(row[0]) for row in db.execute("SELECT payload FROM events ORDER BY rowid")]
                 self.assertEqual(1, sum(event["action"] == "report-question" for event in events))
                 self.assertEqual(3, len(saved["receipts"]))
-            self.assertEqual(3, len(git.git("rev-list", f"{base}..HEAD").splitlines()))
+            commits = git.git("rev-list", "--reverse", f"{base}..HEAD").splitlines()
+            self.assertEqual(3, len(commits))
+            self.assertEqual([["independent"], ["refund.py"], ["history.json", "history.py"]],
+                             [git.git("diff-tree", "--no-commit-id", "--name-only", "-r", commit).splitlines()
+                              for commit in commits])
             self.assertEqual("READY_FOR_HUMAN_REVIEW", observed["ready"]["state"])
             self.assertEqual(observed["head"], observed["ready"]["head"])
             self.assertEqual(observed["head"], git.git("rev-parse", "HEAD"))

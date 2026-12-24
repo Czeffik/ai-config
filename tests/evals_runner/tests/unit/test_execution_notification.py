@@ -71,6 +71,16 @@ class ExecutionNotification(unittest.TestCase):
             self.assertEqual(1, len(STATE["saved_run"](db, "run")["open_questions"]))
             self.assertEqual(1, db.execute("SELECT COUNT(*) FROM fake_notifications").fetchone()[0])
 
+    def test_missing_question_argument_returns_usage_error(self):
+        # Given either notification command with only a question ID.
+        for action in ("report-question", "retry-question"):
+            with self.subTest(action=action):
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    code = STATE["main"]([action, "run", "/repo", "head", "-", "tree", "tree", "-", "-", "refund"])
+                self.assertEqual(1, code)
+                self.assertIn("Expected " + action, json.loads(output.getvalue())["error"])
+
     def test_failure_retry_duplicate_and_restart(self):
         # Given a failed local receiver, the question survives and C remains eligible.
         def fail(*args):

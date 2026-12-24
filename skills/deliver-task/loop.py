@@ -338,7 +338,7 @@ def demo(*, timeout_seconds, max_output_bytes, max_actions, notification_limit, 
         head = ctx["head"]
         plan = {"repository": str(git.repo), "base": head, "goal": "local demo", "constraints": [],
                 "acceptance": ["fake work recorded"], "tasks": [
-                    {"id": card, "outcome": card, "allowed_paths": [card], "depends_on": deps,
+                    {"id": card, "outcome": card, "allowed_paths": ["result-" + card], "depends_on": deps,
                      "checks": [{"command": "local fake", "expected": "pass"}]}
                     for card, deps in [("A", []), ("B", ["A"]), ("C", [])]]}
         ref = state.snapshot_reference("demo", 1, head, plan)

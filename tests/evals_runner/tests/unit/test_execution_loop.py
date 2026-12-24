@@ -93,10 +93,11 @@ class FakeGit:
         return ctx
 
 
-def initialize(db, git, *, private_fields=False):
+def initialize(db, git, paths=None, *, private_fields=False):
+    paths = paths or {card: ["result-" + card] for card in ("A", "B", "C")}
     plan = {"repository": str(git.repo), "base": git.head, "goal": "refunds", "constraints": [],
             "acceptance": ["done"], "tasks": [
-                {"id": card, "outcome": card, "allowed_paths": [card], "depends_on": deps,
+                {"id": card, "outcome": card, "allowed_paths": paths[card], "depends_on": deps,
                  "checks": [{"command": "check", "expected": "pass"}]}
                 for card, deps in [("A", []), ("B", ["A"]), ("C", [])]]}
     if private_fields:
@@ -353,6 +354,7 @@ class ExecutionLoop(unittest.TestCase):
             self.assertEqual(["C"], state.completed_cards(db, run, ref))
             self.assertEqual(["C", "C"], git.checked)
             self.assertEqual("corrected output\n", (git.repo / "result-C").read_text())
+            self.assertEqual("result-C", git.git("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"))
             actions = [json.loads(row[0])["action"] for row in db.execute("SELECT payload FROM events")]
             self.assertEqual(1, actions.count("fix"))
             self.assertEqual(2, actions.count("check"))
@@ -377,6 +379,8 @@ class ExecutionLoop(unittest.TestCase):
             self.assertEqual(0, drain(**args)["sessions_started"])
             run = state.saved_run(db, "run")
             self.assertEqual({"A", "B", "C"}, set(state.completed_cards(db, run, ref)))
+            for receipt in run["receipts"]:
+                self.assertEqual("result-" + receipt["card"], git.git("diff-tree", "--no-commit-id", "--name-only", "-r", receipt["commit"]))
             self.assertEqual(1, git.checked.count("C"))
             actor_result = json.loads(db.execute("SELECT result FROM loop_attempts WHERE card='B' AND role='implementer'").fetchone()[0])
             predecessor = actor_result["result"]["inputs"]["predecessors"][0]

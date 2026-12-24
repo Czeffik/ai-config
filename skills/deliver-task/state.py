@@ -1143,6 +1143,7 @@ def main(argv):
                    worker_base=os.getenv("AI_DELIVERY_WORKER_BASE", "-"),
                    merged_tree=os.getenv("AI_DELIVERY_MERGED_TREE", "-"),
                    recovery=json.loads(os.getenv("AI_DELIVERY_RECOVERY", "{}")) if os.getenv("AI_DELIVERY_RECOVERY", "-") != "-" else {})
+        validate(action, args)
         limit = None
         if action == "report-question":
             details = json.loads(args[1])
