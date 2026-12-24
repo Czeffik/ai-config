@@ -19,7 +19,7 @@ fi
 volume=${AI_DELIVERY_VOLUME:-ai-config-delivery}
 [[ "$volume" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]+$ ]] || fail "Expected a named Docker volume."
 
-root=- head=- parents=- head_tree=- staged_tree=- plan_blob=- path_ok=-
+root=- head=- parents=- head_tree=- staged_tree=- plan_blob=- path_ok=- worker_head=- worker_tree=- worker_base=- merged_tree=-
 inspect_integration() {
     root=$(git rev-parse --show-toplevel)
     common=$(git rev-parse --path-format=absolute --git-common-dir)
@@ -59,10 +59,56 @@ if [ "$action" = worker ] || [ "$action" = register-claim ]; then
         fail "Use a separate linked worktree of this repository."
     branch=$(git -C "$worker_path" symbolic-ref --quiet HEAD) || fail "Detached worker."
     [ "$branch" = "refs/heads/codex/worker-$id-$1" ] || fail "Wrong worker branch."
-    [ "$(git -C "$worker_path" rev-parse HEAD)" = "$head" ] || fail "Worker must start at the integration HEAD."
+    worker_head=$(git -C "$worker_path" rev-parse HEAD)
+    if [ "$action" = worker ]; then
+        [ "$worker_head" = "$head" ] || fail "Worker must start at the integration HEAD."
+    fi
     changes=$(git -C "$worker_path" status --porcelain --untracked-files=all --ignore-submodules=none)
     [ -z "$changes" ] || fail "Worker must start clean."
     if [ "$action" = register-claim ]; then set -- "$1" "$2" "$worker_path"; else set -- "$1" "$worker_path"; fi
+fi
+
+# Observe the selected worker without modifying its index or worktree.  Git
+# objects are shared by linked worktrees and the temporary index is disposable.
+if [ "$action" = check ]; then
+    status=$("$0" status "$id")
+    selected=$(printf '%s' "$status" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+args = sys.argv[1:]
+claims = s.get("claims", [])
+if len(args) == 3:
+    claims = [c for c in claims if c["card"] == args[0]]
+if len(claims) == 1:
+    print(claims[0]["path"])
+elif not claims and len(s.get("workers", [])) == 1:
+    print(s["workers"][0]["path"])
+' "$@")
+    [ -n "$selected" ] || fail "Select one registered worker claim."
+    worker_path=$(cd -- "$selected" && pwd -P)
+    [ "$(git -C "$worker_path" rev-parse --path-format=absolute --git-common-dir)" = "$common" ] || fail "Worker repository changed."
+    [ "$(git -C "$worker_path" rev-parse --show-toplevel)" = "$worker_path" ] || fail "Worker worktree changed."
+    worker_head=$(git -C "$worker_path" rev-parse HEAD)
+    worker_base=$(git -C "$worker_path" rev-parse 'HEAD^{tree}')
+    index=$(mktemp "${TMPDIR:-/tmp}/delivery-index.XXXXXXXX")
+    rm -f "$index"
+    GIT_INDEX_FILE="$index" git -C "$worker_path" read-tree HEAD
+    GIT_INDEX_FILE="$index" git -C "$worker_path" add -A
+    worker_tree=$(GIT_INDEX_FILE="$index" git -C "$worker_path" write-tree)
+    rm -f "$index"
+    # Construct an ephemeral commit for the observed snapshot so Git can merge
+    # the worker's delta against the current integration commit using its base.
+    if [ "$worker_head" = "$head" ]; then
+        merged_tree=$worker_tree
+    else
+        snapshot=$(printf '%s\n' 'Delivery worker snapshot' | \
+            GIT_AUTHOR_NAME=delivery GIT_AUTHOR_EMAIL=delivery@invalid \
+            GIT_COMMITTER_NAME=delivery GIT_COMMITTER_EMAIL=delivery@invalid \
+            git commit-tree "$worker_tree" -p "$worker_head") || fail "Cannot construct worker snapshot commit."
+        if ! merged_tree=$(git merge-tree --write-tree --merge-base="$worker_head" "$head" "$snapshot" 2>/dev/null); then
+            fail "Cannot compute a clean worker merge. Resolve the conflict by restarting the claim from the current HEAD; Git must support merge-tree --write-tree --merge-base."
+        fi
+    fi
 fi
 
 revision=unknown
@@ -80,7 +126,9 @@ source_path=${source_path//\"/\"\"}
 mount_spec="type=bind,\"src=$source_path\",dst=/runner/state.py,readonly"
 
 docker run --pull=never -i --rm --network none --read-only \
-    -e "AI_CONFIG_REVISION=$revision" \
+    -e "AI_CONFIG_REVISION=$revision" -e "AI_DELIVERY_WORKER_HEAD=$worker_head" \
+    -e "AI_DELIVERY_WORKER_TREE=$worker_tree" -e "AI_DELIVERY_WORKER_BASE=$worker_base" \
+    -e "AI_DELIVERY_MERGED_TREE=$merged_tree" \
     -e "AI_DELIVERY_FORMAT=${AI_DELIVERY_FORMAT:-json}" \
     -v "$volume:/state" --mount "$mount_spec" python:3.12-slim python -B /runner/state.py \
     "$action" "$id" "$root" "$head" "$parents" "$head_tree" "$staged_tree" "$plan_blob" "$path_ok" "$@"

@@ -27,8 +27,8 @@ From the integration worktree, record actual decisions and evidence.
   plan-review ID REF REVIEWER EVIDENCE
   approve ID REF USER_EVIDENCE    replan ID REASON
   assign ID NAME [CARD]            Claim a card and create an isolated worker
-  check ID TREE EVIDENCE           fix ID REASON
-  review ID TREE REVIEWER EVIDENCE
+  check ID CARD TREE EVIDENCE           fix ID REASON
+  review ID CARD TREE REVIEWER EVIDENCE
   record ID                        Validate a reviewed implementation commit
   verify ID HEAD EVIDENCE          ready ID HEAD WALKTHROUGH
   accept ID HEAD USER_EVIDENCE

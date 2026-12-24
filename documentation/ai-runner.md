@@ -59,9 +59,13 @@ ai-runner release-claim ID NAME EVIDENCE
 
 `assign` reserves the card before creating its worktree. Supply `CARD` for a multi-card plan; a single card is inferred. `status` shows pending and registered claims. Replanning requires releasing every claim: stop the worker, inspect and preserve its worktree and changes, then run `ai-runner release-claim ID NAME EVIDENCE` from the integration root. The release and supplied evidence remain in the event history; it does not delete the worktree or branch.
 
+If a worker's changes conflict with work already recorded, stop the worker and preserve its worktree. Preserve and clear integration changes, for example with `git stash push -u`, so the index and worktree are clean; then release the old claim with evidence. Run `ai-runner fix ID REASON`, and assign the card to a fresh worker name at the current HEAD. Resolve the work there, integrate it, and repeat checks and independent review.
+
 If creation was interrupted or Git failed, inspect `ai-runner --json status ID` and `git worktree list` first. Confirm the claim's name, card, path, plan reference and starting `head`, and inspect any existing branch and worktree. If no worktree or branch exists, from the integration root create the claimed worktree at the exact recorded head with `git worktree add -b codex/worker-ID-NAME PATH HEAD`, replacing all placeholders with the inspected values. If Git left a partial worktree or branch, resolve that state only after inspecting it; do not overwrite or delete work. Once the separate linked worktree is clean and its branch and HEAD match, run `ai-runner register-claim ID NAME CARD PATH`. Registration rejects a changed integration HEAD or plan and duplicate registration. If the work cannot safely be recovered, stop the worker and release the claim with evidence before replanning.
 
 Use `init` to register an orphaned run only after inspecting its existing worktree and confirming ownership. Use `worker` to register an existing worker worktree by path. Neither recovery operation creates or overwrites worktrees. Follow the [recovery guidance](delivery.md#recovery) before using them.
+
+For an older saved single-card run with a persisted worker but no claim, a checkpoint already in `CHECKED` or `REVIEWED` needs fresh evidence. Inspect the worker and staged work, run `ai-runner fix ID REASON`, then repeat `check` and independent `review` before committing and recording. The check recovers the claim only when the persisted assignment is unambiguous and matches the current base. If the commit already exists, preserve it and inspect recovery options before changing state.
 
 ## Compare two runs
 
@@ -97,11 +101,11 @@ The coordinator runs modifying commands from the integration worktree root. Keep
 3. **Check and review the integrated code.** Once worker changes are integrated, run project verification and stage the intended integrated change. Record the exact staged tree and evidence, then obtain independent review of that checked tree:
 
    ```text
-   ai-runner check ID TREE EVIDENCE
-   ai-runner review ID TREE REVIEWER EVIDENCE
+   ai-runner check ID CARD TREE EVIDENCE
+   ai-runner review ID CARD TREE REVIEWER EVIDENCE
    ```
 
-   `check` requires a nonempty staged integrated change. `review` accepts only the checked tree and rejects worker self-review. If verification fails or review finds issues, send the findings for correction and repeat verification and review on the resulting tree.
+   `check` captures the selected worker’s uncommitted work in a temporary Git index and requires a nonempty snapshot at the claim’s starting commit. The staged tree must match the clean merge of that snapshot into the current integration HEAD. This requires Git with `merge-tree --write-tree --merge-base` when HEAD has advanced. Conflicts stop the check; release the claim and restart the work from the current HEAD. Snapshot identities are recorded with the check and review. `review` accepts only the checked tree and rejects worker self-review. If verification fails or review finds issues, send the findings for correction and repeat verification and review on the resulting tree.
 
 4. **Fix or replan when needed.** Use `fix` to send failed verification, reviewer findings or human feedback to the fixing step. Release active claims after stopping and inspecting their workers before replanning. Use `replan` when the agreed plan itself needs to change. Replan retains prior evidence. Obtain fresh plan review and approval before continuing with changed scope.
 

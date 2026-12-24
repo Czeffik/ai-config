@@ -425,6 +425,9 @@ def summary(run, events):
 def execute(db, action, args, ctx, plan_input=None):
     if action == "plan":
         require(len(args) <= 1, "Expected plan ID [TASK]")
+    elif action in {"check", "review"} and len(args) in {len(ARGUMENTS[action].split()), len(ARGUMENTS[action].split()) + 1}:
+        # Preserve the existing single-card interface; normalize its event below.
+        require(all(value.strip() for value in args), "Arguments must not be blank")
     else:
         validate(action, args)
     ident = ctx["id"]
@@ -494,7 +497,7 @@ def execute(db, action, args, ctx, plan_input=None):
             updated = dict(run, claims=[*claims, claim])
         else:
             matches = [c for c in claims if c["name"] == name and c["card"] == card
-                       and c["path"] == path and c["head"] == run["head"] and c["ref"] == ref]
+                       and c["path"] == path and c["head"] == ctx.get("worker_head", run["head"]) and c["ref"] == ref]
             require(len(matches) == 1 and not matches[0]["registered"],
                     "Unknown, stale or already registered claim")
             updated = dict(run, claims=[dict(c, registered=True) if c is matches[0] else c
@@ -546,15 +549,72 @@ def execute(db, action, args, ctx, plan_input=None):
         require(not run.get("claims"), "Release active claims after stopping workers and inspecting worktrees before replanning")
     if action in {"eligible", "worker"}:
         require(not run.get("claims"), "Existing card claim requires claim registration")
-    updated = transition_saved_plan(run, action, args, ctx)
-    if action == "record" and run.get("claims"):
-        plan = load_snapshot(db, ident, run["active_plan_ref"])
-        if len(plan["tasks"]) == 1:
-            updated["claims"] = []
+    # Older saved-plan runs assigned a single worker without a claim. Recognize
+    # only an unambiguous assignment backed by its persisted worker event.
+    if action == "check" and not run.get("claims") and len(run["workers"]) == 1:
+        plan = load_snapshot(db, ident, run["active_plan_ref"], one_card=True)
+        worker = run["workers"][0]
+        assignments = [e for e in history(db, ident) if e["action"] == "worker"
+                       and e["args"] == [worker["name"], worker["path"]]]
+        require(len(assignments) == 1 and assignments[0]["head"] == run["head"],
+                "Cannot safely recover the existing worker assignment")
+        run = dict(run, claims=[dict(name=worker["name"], path=worker["path"],
+                                     card=plan["tasks"][0]["id"], head=run["head"],
+                                     ref=run["active_plan_ref"], registered=True)])
+    transition_args = args
+    claim = None
+    if action in {"check", "review"}:
+        claims = run.get("claims", [])
+        if len(args) == len(ARGUMENTS[action].split()):
+            require(len(claims) == 1, "Specify the card for this evidence")
+            args = [claims[0]["card"], *args]
+        card = args[0]
+        matches = [c for c in claims if c["card"] == card and c["registered"]
+                   and c["ref"] == run.get("active_plan_ref")]
+        require(len(matches) == 1, "Expected one registered claim for this card")
+        claim = matches[0]
+        if action == "check":
+            require(ctx.get("worker_head") == claim["head"] and ctx.get("worker_tree") not in
+                    {None, "-", ctx.get("worker_base")}, "Expected a nonempty worker snapshot at the claim base")
+            expected_tree = ctx.get("merged_tree")
+            if claim["head"] == run["head"]:
+                expected_tree = ctx["worker_tree"]
+            require(expected_tree not in {None, "-"} and expected_tree == ctx["staged_tree"],
+                    "Staged tree differs from the clean merge of the selected worker snapshot")
+        if action == "review":
+            require(run.get("checked_claim") == claim and run.get("checked_head") == run["head"],
+                    "Check this card against the current HEAD first")
+        transition_args = args[1:]
+    if action == "verify":
+        require(not run.get("claims"), "Release or record every active claim before verification")
+    if action == "record":
+        claim = run.get("reviewed_claim")
+        require(claim is not None and claim in run.get("claims", [])
+                and run.get("checked_claim") == claim and run.get("checked_head") == run["head"],
+                "Expected a reviewed active claim")
+    updated = transition_saved_plan(run, action, transition_args, ctx)
+    if action == "worker":
+        plan = load_snapshot(db, ident, run["active_plan_ref"], one_card=True)
+        updated["claims"] = [dict(name=args[0], card=plan["tasks"][0]["id"], path=args[1],
+                                  head=run["head"], ref=run["active_plan_ref"], registered=True)]
+    if action == "check":
+        updated.update(checked_claim=claim, checked_head=run["head"],
+                       worker_snapshot=dict(head=ctx["worker_head"], tree=ctx["worker_tree"], base_tree=ctx["worker_base"]), reviewed_claim=None)
+    elif action == "review":
+        updated.update(reviewed_claim=claim, review_evidence=dict(reviewer=args[2], evidence=args[3]))
+    elif action == "record":
+        updated.update(claims=[c for c in run["claims"] if c != claim],
+                       workers=[w for w in run["workers"] if w["name"] != claim["name"]],
+                       checked_claim=None, checked_head=None, reviewed_claim=None, review_evidence=None)
     if action == "eligible":
         return updated["head"]
     event = dict(action=action, args=args, head=updated["head"], tree=updated["tree"],
                  state=updated["state"], utc=datetime.now(timezone.utc).isoformat())
+    if action in {"check", "review", "record"}:
+        event["worker_snapshot"] = updated.get("worker_snapshot")
+    if action == "record":
+        event.update(claim=claim, previous_head=run["head"], ref=claim["ref"],
+                     review=run["review_evidence"])
     db.execute("INSERT INTO runs VALUES (?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
                (ident, json.dumps(updated)))
     db.execute("INSERT INTO events VALUES (?,?)", (ident, json.dumps(event)))
@@ -639,7 +699,11 @@ def main(argv):
         action, ident, root, head, parents, head_tree, staged_tree, plan_blob, path_ok, *args = argv
         ctx = dict(id=ident, root=root, head=head, parents=parents, head_tree=head_tree,
                    staged_tree=staged_tree, plan_blob=plan_blob, path_ok=path_ok,
-                   config_revision=os.getenv("AI_CONFIG_REVISION", "unknown"))
+                   config_revision=os.getenv("AI_CONFIG_REVISION", "unknown"),
+                   worker_head=os.getenv("AI_DELIVERY_WORKER_HEAD", "-"),
+                   worker_tree=os.getenv("AI_DELIVERY_WORKER_TREE", "-"),
+                   worker_base=os.getenv("AI_DELIVERY_WORKER_BASE", "-"),
+                   merged_tree=os.getenv("AI_DELIVERY_MERGED_TREE", "-"))
         with closing(sqlite3.connect(STATE_PATH, timeout=10)) as db, db:
             result = execute(db, action, args, ctx, sys.stdin.read() if action == "save-plan" else None)
         if action == "plan":

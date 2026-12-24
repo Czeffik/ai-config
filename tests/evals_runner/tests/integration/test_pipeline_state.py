@@ -78,7 +78,7 @@ class PipelineStateTests(unittest.TestCase):
             execute("plan-review", [ref, "reviewer", "reviewed"], context())
             execute("approve", [ref, "approved"], context())
             execute("worker", ["worker", "path"], context())
-            staged = context(staged_tree="t1")
+            staged = context(staged_tree="t1", worker_head="h0", worker_tree="t1", worker_base="t0")
             execute("check", ["t1", "passed"], staged)
             execute("review", ["t1", "reviewer", "reviewed"], staged)
             committed = context(head="h1", parents="h0", head_tree="t1", staged_tree="t1")

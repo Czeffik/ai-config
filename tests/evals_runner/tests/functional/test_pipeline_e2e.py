@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -149,6 +150,124 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         winner = next(claim for claim in status["claims"] if claim["card"] == "A")
         self.command(ident, "register-claim", winner["name"], "A", winner["path"], succeeds=False)
 
+    def test_each_parallel_claim_requires_fresh_check_and_own_review(self):
+        # Given two workers started from the same integration commit.
+        (self.primary / "README.md").write_text("first\nsecond\nthird\nfourth\nfifth\n")
+        self.git(self.primary, "add", "README.md")
+        self.git(self.primary, "commit", "--amend", "-qm", "Initial fixture")
+        ident = self.ids[0]
+        self.command(ident, "start", "Refunds and independent work")
+        checkout = self.checkouts[ident]
+        base = self.git(checkout, "rev-parse", "HEAD")
+        def card(name, deps):
+            return dict(id=name, depends_on=deps, outcome=name, allowed_paths=[name],
+                        checks=[dict(command="test", expected="pass")])
+        plan = dict(repository=str(checkout), base=base, goal="Refunds", constraints=[],
+                    acceptance=["Works"], tasks=[card("A", []), card("B", ["A"]), card("C", [])])
+        ref = self.command(ident, "save-plan", input_text=json.dumps(plan))
+        self.command(ident, "plan-review", ref, "planner", "reviewed")
+        self.command(ident, "approve", ref, "approved")
+        alice = self.command(ident, "assign", "alice", "A")
+        chris = self.command(ident, "assign", "chris", "C")
+        alice_path = Path(next(c["path"] for c in alice["claims"] if c["card"] == "A"))
+        chris_path = Path(next(c["path"] for c in chris["claims"] if c["card"] == "C"))
+        # When A is checked and reviewed, evidence for C and self-review are rejected.
+        (chris_path / "C").write_text("independent\n")
+        (checkout / "C").write_text("independent\n")
+        self.git(checkout, "add", "C")
+        wrong_tree = self.git(checkout, "write-tree")
+        self.command(ident, "check", "A", wrong_tree, "wrong worker", succeeds=False)
+        self.git(checkout, "reset", "--hard", "-q", "HEAD")
+        (alice_path / "A").write_text("refunds\n")
+        (checkout / "A").write_text("refunds\n")
+        (alice_path / "README.md").write_text("Alice\nsecond\nthird\nfourth\nfifth\n")
+        (checkout / "README.md").write_text("Alice\nsecond\nthird\nfourth\nfifth\n")
+        self.git(checkout, "add", "A", "README.md")
+        tree_a = self.git(checkout, "write-tree")
+        self.command(ident, "check", "A", tree_a, "refund tests passed")
+        self.command(ident, "review", "C", tree_a, "reviewer", "wrong card", succeeds=False)
+        self.command(ident, "review", "A", tree_a, "alice", "self review", succeeds=False)
+        self.command(ident, "review", "A", tree_a, "reviewer", "reviewed")
+        self.git(checkout, "commit", "-qm", "Refunds")
+        self.command(ident, "record")
+        status = self.command(ident, "status")
+        self.assertEqual(["C"], [claim["card"] for claim in status["claims"]])
+        self.assertEqual(base, status["claims"][0]["head"])
+        receipt = [event for event in status["events"] if event["action"] == "record"][-1]
+        self.assertEqual(("A", base, tree_a, ref, "reviewer"),
+                         (receipt["claim"]["card"], receipt["previous_head"], receipt["tree"],
+                          receipt["ref"], receipt["review"]["reviewer"]))
+        self.command(ident, "record", succeeds=False)
+        # Then C must be tested on the combined tree and reviewed under its own claim.
+        (chris_path / "README.md").write_text("Conflict\nsecond\nthird\nfourth\nfifth\n")
+        (checkout / "C").write_text("independent\n")
+        self.git(checkout, "add", "C")
+        conflict = self.command(ident, "check", "C", self.git(checkout, "write-tree"), "conflict", succeeds=False)
+        self.assertIn("Cannot compute a clean worker merge", conflict.stderr)
+        (chris_path / "README.md").write_text("first\nsecond\nthird\nfourth\nChris\n")
+        (checkout / "unrelated").write_text("unrelated\n")
+        self.git(checkout, "add", "unrelated")
+        unrelated = self.command(ident, "check", "C", self.git(checkout, "write-tree"), "unrelated", succeeds=False)
+        self.assertIn("differs from the clean merge", unrelated.stdout + unrelated.stderr)
+        self.git(checkout, "reset", "-q", "HEAD", "unrelated")
+        (checkout / "unrelated").unlink()
+        (chris_path / "C").write_text("independent\n")
+        (checkout / "C").write_text("independent\n")
+        (checkout / "README.md").write_text("Alice\nsecond\nthird\nfourth\nChris\n")
+        self.git(checkout, "add", "C", "README.md")
+        tree_c = self.git(checkout, "write-tree")
+        self.command(ident, "check", "C", tree_a, "stale", succeeds=False)
+        self.command(ident, "review", "C", tree_c, "reviewer", "unchecked", succeeds=False)
+        self.command(ident, "check", "C", tree_c, "combined tests passed")
+        self.command(ident, "review", "C", tree_c, "reviewer", "reviewed combined tree")
+        self.git(checkout, "commit", "-qm", "Independent work")
+        self.command(ident, "record")
+        self.assertEqual([], self.command(ident, "status")["claims"])
+        self.command(ident, "record", succeeds=False)
+
+    def test_conflicting_worker_can_restart_after_recorded_card(self):
+        # Given two workers modify the same tracked file from one base.
+        ident = self.ids[0]
+        self.command(ident, "start", "Conflicting work")
+        checkout = self.checkouts[ident]
+        base = self.git(checkout, "rev-parse", "HEAD")
+        def card(name):
+            return dict(id=name, depends_on=[], outcome=name, allowed_paths=["README.md"],
+                        checks=[dict(command="test", expected="pass")])
+        plan = dict(repository=str(checkout), base=base, goal="Work", constraints=[],
+                    acceptance=["Works"], tasks=[card("A"), card("C")])
+        ref = self.command(ident, "save-plan", input_text=json.dumps(plan))
+        self.command(ident, "plan-review", ref, "planner", "reviewed")
+        self.command(ident, "approve", ref, "approved")
+        alice = Path(self.command(ident, "assign", "alice", "A")["claims"][0]["path"])
+        claims = self.command(ident, "assign", "chris", "C")["claims"]
+        chris = Path(next(c["path"] for c in claims if c["card"] == "C"))
+        (alice / "README.md").write_text("A\n")
+        (chris / "README.md").write_text("C\n")
+        (checkout / "README.md").write_text("A\n")
+        self.git(checkout, "add", "README.md")
+        tree = self.git(checkout, "write-tree")
+        self.command(ident, "check", "A", tree, "passed")
+        self.command(ident, "review", "A", tree, "reviewer", "reviewed")
+        self.git(checkout, "commit", "-qm", "Record A")
+        self.command(ident, "record")
+        # When C conflicts, preserve its work, unstage and release its claim.
+        (checkout / "README.md").write_text("combined\n")
+        self.git(checkout, "add", "README.md")
+        tree = self.git(checkout, "write-tree")
+        self.command(ident, "check", "C", tree, "passed", succeeds=False)
+        self.command(ident, "release-claim", "chris", "preserved", succeeds=False)
+        self.git(checkout, "reset", "-q", "HEAD", "--", "README.md")
+        self.command(ident, "release-claim", "chris", "preserved", succeeds=False)
+        self.git(checkout, "stash", "push", "-qm", "Preserve attempted integration")
+        self.command(ident, "release-claim", "chris", "Stopped and preserved worktree")
+        self.command(ident, "assign", "replacement", "C", succeeds=False)
+        self.command(ident, "fix", "Restart C against current HEAD")
+        replacement = self.command(ident, "assign", "replacement", "C")
+        claim = replacement["claims"][0]
+        self.assertEqual(self.git(checkout, "rev-parse", "HEAD"), claim["head"])
+        self.assertEqual("C\n", (chris / "README.md").read_text())
+
     def test_interrupted_claim_remains_visible_and_can_be_registered(self):
         # Given a claim persisted before a disposable Git worktree is created.
         ident = self.ids[0]
@@ -176,6 +295,87 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         self.git(checkout, "reset", "--hard", "HEAD^")
         self.command(ident, "register-claim", "recover", "A", path)
         self.assertTrue(self.command(ident, "status")["claims"][0]["registered"])
+
+    def test_pending_claim_registers_at_original_base_after_another_card_records(self):
+        # Given A is assigned and C has a persisted claim without a worktree.
+        ident = self.ids[0]
+        self.command(ident, "start", "Parallel work")
+        checkout = self.checkouts[ident]
+        base = self.git(checkout, "rev-parse", "HEAD")
+        def card(name):
+            return dict(id=name, depends_on=[], outcome=name, allowed_paths=[name],
+                        checks=[dict(command="test", expected="pass")])
+        plan = dict(repository=str(checkout), base=base, goal="Parallel work", constraints=[],
+                    acceptance=["Works"], tasks=[card("A"), card("C")])
+        ref = self.command(ident, "save-plan", input_text=json.dumps(plan))
+        self.command(ident, "plan-review", ref, "planner", "reviewed")
+        self.command(ident, "approve", ref, "approved")
+        assigned = self.command(ident, "assign", "alice", "A")
+        alice = Path(assigned["claims"][0]["path"])
+        pending = self.base / "pending-worker"
+        adapter = PROJECT / "skills" / "deliver-task" / "run.sh"
+        result = subprocess.run([str(adapter), "claim", ident, "chris", "C", str(pending)],
+                                cwd=checkout, env=self.environment, capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+        # When A is checked, reviewed and recorded, C still prevents verification.
+        (alice / "A").write_text("refunds\n")
+        (checkout / "A").write_text("refunds\n")
+        self.git(checkout, "add", "A")
+        tree = self.git(checkout, "write-tree")
+        self.command(ident, "check", "A", tree, "passed")
+        self.command(ident, "review", "A", tree, "reviewer", "reviewed")
+        self.git(checkout, "commit", "-qm", "Record A")
+        self.command(ident, "record")
+        self.command(ident, "verify", self.git(checkout, "rev-parse", "HEAD"), "passed", succeeds=False)
+
+        # Then the original base is accepted, but a worker at the new HEAD is rejected.
+        branch = f"codex/worker-{ident}-chris"
+        self.git(checkout, "worktree", "add", "-qb", branch, pending, "HEAD")
+        self.command(ident, "register-claim", "chris", "C", pending, succeeds=False)
+        self.git(pending, "reset", "--hard", base)
+        registered = self.command(ident, "register-claim", "chris", "C", pending)
+        self.assertEqual((base, True), (registered["claims"][0]["head"], registered["claims"][0]["registered"]))
+        self.command(ident, "verify", self.git(checkout, "rev-parse", "HEAD"), "passed", succeeds=False)
+
+    def test_legacy_single_card_worker_is_recovered_from_persisted_assignment(self):
+        # Given a persisted worker event predating claim storage.
+        if self.volume:
+            self.skipTest("Legacy fixture requires direct access to the disposable state database")
+        ident = self.ids[0]
+        self.command(ident, "start", "Legacy worker")
+        checkout = self.checkouts[ident]
+        ref = self.stage_plan(ident)
+        self.command(ident, "plan-review", ref, "planner", "reviewed")
+        self.command(ident, "approve", ref, "approved")
+        worker = self.base / "legacy-worker"
+        self.git(checkout, "worktree", "add", "-qb", f"codex/worker-{ident}-legacy", worker, "HEAD")
+        self.command(ident, "worker", "legacy", worker)
+        with sqlite3.connect(self.state_root) as db:
+            run = json.loads(db.execute("SELECT payload FROM runs WHERE id=?", (ident,)).fetchone()[0])
+            run.pop("claims")
+            db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(run), ident))
+
+        # When its work is checked, the assignment becomes a registered claim.
+        (worker / "refund.py").write_text("refund = True\n")
+        (checkout / "refund.py").write_text("refund = True\n")
+        self.git(checkout, "add", "refund.py")
+        tree = self.git(checkout, "write-tree")
+        # Both older checked and reviewed checkpoints can restart evidence collection.
+        for state in ("CHECKED", "REVIEWED"):
+            with sqlite3.connect(self.state_root) as db:
+                run = json.loads(db.execute("SELECT payload FROM runs WHERE id=?", (ident,)).fetchone()[0])
+                run["state"] = state
+                db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(run), ident))
+            self.command(ident, "fix", "Refresh legacy check and review")
+        checked = self.command(ident, "check", tree, "passed")
+        self.assertEqual(("refund", "legacy", True),
+                         (checked["claims"][0]["card"], checked["claims"][0]["name"],
+                          checked["claims"][0]["registered"]))
+        self.command(ident, "review", tree, "reviewer", "reviewed")
+        self.git(checkout, "commit", "-qm", "Legacy work")
+        self.command(ident, "record")
+        self.assertEqual([], self.command(ident, "status")["claims"])
 
     def test_replan_requires_explicit_release_of_pending_and_registered_claims(self):
         # Given an approved two-card plan with one registered and one pending claim.
@@ -403,7 +603,7 @@ elif phase == "code-review":
     status = json.loads(command("status"))
     assert status["active_plan_ref"] == ref and status["tree"] == tree
     check = [event for event in status["events"] if event["action"] == "check"][-1]
-    assert check["args"] == [tree, "Greeting check passed on staged tree"]
+    assert check["args"] == ["greeting", tree, "Greeting check passed on staged tree"]
     assert git("write-tree") == tree
     assert git("show", ":greeting.py") == "def greet(name):\n    return f'Hello, {name}!'"
     command("review", tree, "independent-reviewer", "Reviewed staged greeting and check evidence")
@@ -447,7 +647,7 @@ elif phase == "finish":
         self.assertEqual(head, status["head"])
         events = {event["action"]: event for event in status["events"]}
         self.assertEqual("plan-reviewer", events["plan-review"]["args"][1])
-        self.assertEqual("independent-reviewer", events["review"]["args"][1])
+        self.assertEqual("independent-reviewer", events["review"]["args"][2])
         for action in ("verify", "ready", "accept"):
             self.assertEqual(head, events[action]["args"][0])
 

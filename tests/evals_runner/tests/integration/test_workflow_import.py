@@ -7,6 +7,7 @@ import os
 import runpy
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -90,6 +91,9 @@ class WorkflowImportTest(CommittedSource, unittest.TestCase):
 
     def record_delivery(self, *, ready_only):
 
+        worker = Path(self.command("status")["workers"][-1]["path"])
+        for name in ("shuttle.py", "README.md"):
+            shutil.copyfile(self.checkout / name, worker / name)
         git(self.checkout, "add", ".")
         tree = git(self.checkout, "write-tree")
         self.command("check", tree, "Scripted check")
@@ -137,7 +141,8 @@ class WorkflowImportTest(CommittedSource, unittest.TestCase):
                 receipt.update(kind="decision", point=next(points), target=digest(event["args"][0]), source="human")
             else:
                 kind, source = gates[action]
-                receipt.update(kind=kind, source=source, target=event["args"][0])
+                receipt.update(kind=kind, source=source,
+                               target=event["args"][-3] if action == "review" else event["args"][0])
             receipts.append(receipt)
         bundle.update(receipts=receipts, assessment={"binding": binding, "id": "assessment",
                                                      "grader_hash": self.manifest["grader_hash"],
@@ -159,7 +164,7 @@ class WorkflowImportTest(CommittedSource, unittest.TestCase):
         self.evidence_path.write_text(json.dumps(evidence))
         return import_workflow(self.run / "manifest.json", self.status_path, self.evidence_path)
 
-    def saved_plan_status(self):
+    def saved_plan_status(self, *, stop_after_record=False):
         runner = runpy.run_path(str(self.run / "runtime/skills/deliver-task/state.py"))
         status = deepcopy(self.initial)
         events = status.pop("events")
@@ -213,11 +218,113 @@ class WorkflowImportTest(CommittedSource, unittest.TestCase):
         apply("review", [tree, "reviewer", "Scripted review"])
         git(self.checkout, "commit", "-qm", "Record the scripted change")
         apply("record")
+        if stop_after_record:
+            return checkpoint | {"events": events, "plan_snapshots": snapshots}
         head = git(self.checkout, "rev-parse", "HEAD")
         apply("verify", [head, "Scripted verification"])
         apply("ready", [head, "Scripted walkthrough"])
         apply("accept", [head, "Scripted acceptance"])
         return checkpoint | {"events": events, "plan_snapshots": snapshots}
+
+    def test_replays_legacy_record_followed_by_card_bound_correction(self):
+        # given: a recorded implementation from the pre-card-evidence runner
+        old = self.saved_plan_status(stop_after_record=True)
+        with sqlite3.connect(self.env["AI_DELIVERY_E2E_STATE"]) as db:
+            checkpoint = {key: value for key, value in old.items() if key not in {"events", "plan_snapshots"}}
+            db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(checkpoint), old["id"]))
+            db.execute("DELETE FROM events WHERE id=?", (old["id"],))
+            db.executemany("INSERT INTO events VALUES (?, ?)",
+                           [(old["id"], json.dumps(event)) for event in old["events"]])
+            db.execute("CREATE TABLE IF NOT EXISTS plan_snapshots (id TEXT, revision INTEGER, head TEXT, ref TEXT, content TEXT)")
+            db.executemany("INSERT INTO plan_snapshots VALUES (?, ?, ?, ?, ?)",
+                           [(old["id"], item["revision"], item["head"], item["ref"], json.dumps(item["plan"]))
+                            for item in old["plan_snapshots"]])
+        self.command("fix", "Correct the delivery")
+        self.command("assign", "correction")
+        (self.checkout / "README.md").write_text("Correction.\n")
+
+        # when: the correction is checked and reviewed with card-bound evidence
+        status = self.record_delivery(ready_only=False)
+
+        # then: the full history, including the legacy prefix, imports
+        self.assertIsInstance(self.import_files(status, self.evidence(status)), Observation)
+
+    def test_imports_parallel_cards_after_clean_merge_and_rejects_tampering(self):
+        # given: two cards assigned from the same integration base
+        def card(ident):
+            return dict(id=ident, outcome=ident, allowed_paths=[ident], depends_on=[],
+                        checks=[dict(command="test", expected="pass")])
+        plan = dict(repository=str(self.checkout), base=self.initial["base"], goal="Deliver Shuttle",
+                    constraints=[], acceptance=["Bookings work"], tasks=[card("A"), card("C")])
+        ref = self.command("save-plan", input_text=json.dumps(plan))
+        self.command("plan-review", ref, "reviewer", "Review")
+        self.command("approve", ref, "Approval")
+        self.command("assign", "alice", "A")
+        self.command("assign", "chris", "C")
+        claims = self.command("status")["claims"]
+        paths = {claim["card"]: Path(claim["path"]) for claim in claims}
+        for card_id in ("A", "C"):
+            (paths[card_id] / card_id).write_text(card_id)
+            (self.checkout / card_id).write_text(card_id)
+            git(self.checkout, "add", card_id)
+            tree = git(self.checkout, "write-tree")
+            self.command("check", card_id, tree, "Checked")
+            self.command("review", card_id, tree, "reviewer", "Reviewed")
+            git(self.checkout, "commit", "-qm", card_id)
+            self.command("record")
+
+        # when: the complete two-card history is imported
+        status = self.command("status")
+        evidence = self.evidence(status, interrupted=True)
+        self.assertIsInstance(self.import_files(status, evidence), Observation)
+
+        # then: changing C's recorded worker tree cannot validate the combined tree
+        forged = deepcopy(status)
+        check = [event for event in forged["events"] if event["action"] == "check"][-1]
+        check["worker_snapshot"]["tree"] = check["worker_snapshot"]["base_tree"]
+        self.assertIsInstance(self.import_files(forged, evidence), Rejected)
+
+    def test_replays_unchecked_single_worker_shortcut(self):
+        # given: a current single-card assignment through the worker shortcut
+        plan = dict(repository=str(self.checkout), base=self.initial["base"], goal="Deliver Shuttle",
+                    constraints=[], acceptance=["Bookings work"], tasks=[dict(
+                        id="delivery", outcome="Implement bookings", allowed_paths=["shuttle.py"],
+                        depends_on=[], checks=[dict(command="test", expected="pass")])])
+        ref = self.command("save-plan", input_text=json.dumps(plan))
+        self.command("plan-review", ref, "reviewer", "Review")
+        self.command("approve", ref, "Approval")
+        worker = self.run.parent / "shortcut-worker"
+        git(self.checkout, "worktree", "add", "-qb", f"codex/worker-{self.manifest['run']}-shortcut", str(worker))
+        self.command("worker", "shortcut", str(worker))
+
+        # when: the unchecked checkpoint is imported
+        status = self.command("status")
+
+        # then: its implicit registered claim is reconstructed
+        self.assertIsInstance(self.import_files(status, self.evidence(status, interrupted=True)), Observation)
+
+    def test_replays_claim_registration_and_release_before_checks(self):
+        # given: a saved plan and a registered exclusive assignment
+        plan = dict(repository=str(self.checkout), base=self.initial["base"], goal="Deliver Shuttle",
+                    constraints=[], acceptance=["Bookings work"], tasks=[dict(
+                        id="delivery", outcome="Implement bookings", allowed_paths=["shuttle.py"],
+                        depends_on=[], checks=[dict(command="test", expected="pass")])])
+        ref = self.command("save-plan", input_text=json.dumps(plan))
+        self.command("plan-review", ref, "reviewer", "Review")
+        self.command("approve", ref, "Approval")
+        self.command("assign", "worker")
+        claimed = self.command("status")
+        self.assertIsInstance(self.import_files(claimed, self.evidence(claimed, interrupted=True)), Observation)
+
+        # when: the operator releases the inspected worker
+        self.command("release-claim", "worker", "Stopped and inspected")
+        released = self.command("status")
+
+        # then: the released claim remains verifiable in the history
+        self.assertIsInstance(self.import_files(released, self.evidence(released, interrupted=True)), Observation)
+        forged = deepcopy(released)
+        next(event for event in forged["events"] if event["action"] == "release-claim")["claim"]["card"] = "other"
+        self.assertIsInstance(self.import_files(forged, self.evidence(forged, interrupted=True)), Rejected)
 
     def test_saved_plan_replay_binds_snapshot_review_and_approval(self):
         status = self.saved_plan_status()
@@ -261,15 +368,19 @@ class WorkflowImportTest(CommittedSource, unittest.TestCase):
         shutil.copyfile(PROJECT_DIR / "reference.py", self.checkout / "shuttle.py")
         git(self.checkout, "add", ".")
         tree = git(self.checkout, "write-tree")
+        worker = Path(self.command("status")["workers"][-1]["path"])
+        shutil.copyfile(self.checkout / "shuttle.py", worker / "shuttle.py")
         self.command("check", tree, "First check")
 
         # when: planning resumes after the staged work is put aside
-        self.command("replan", "Revise plan")
         git(self.checkout, "stash", "push", "-m", "pending implementation")
+        self.command("release-claim", "worker", "Stopped and inspected worker")
+        self.command("replan", "Revise plan")
         plan["goal"] = "Deliver revised Shuttle"
         revised = self.command("save-plan", input_text=json.dumps(plan))
         self.command("plan-review", revised, "reviewer", "Revised review")
         self.command("approve", revised, "Revised approval")
+        self.command("assign", "revised-worker")
         git(self.checkout, "stash", "pop", "--index")
         status = self.record_delivery(ready_only=False)
 
@@ -325,6 +436,20 @@ class WorkflowImportTest(CommittedSource, unittest.TestCase):
         self.assertNotIn("private-", repr(result))
         self.assertEqual(result, self.import_files(status, evidence))
 
+        for action, field, value in (("check", "card", "another-card"),
+                                     ("review", "card", "another-card"),
+                                     ("check", "snapshot", status["base"])):
+            with self.subTest(action=action, field=field):
+                forged = deepcopy(status)
+                event = next(item for item in forged["events"] if item["action"] == action)
+                if field == "card":
+                    event["args"][0] = value
+                else:
+                    event["worker_snapshot"]["head"] = value
+                    event["worker_snapshot"]["tree"] = "0" * 40
+                self.assertIsInstance(self.import_files(forged, evidence), Rejected)
+
+        self.import_files(status, evidence)
         selected = json.loads(self.evidence_path.read_text())
         approval = self.run / selected["receipts"][3]["file"]
         approval.write_bytes(approval.read_bytes() + b"\n")

@@ -4,9 +4,11 @@ from datetime import date, datetime
 from decimal import Decimal, DecimalException
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import runpy
+import sqlite3
 import subprocess
 import tempfile
 
@@ -94,8 +96,15 @@ def _replay_status(project, runtime, manifest, status):
     used_snapshots = set()
     plan = f'documentation/tasks/{status["id"]}/plan.md'
     checkpoint = None
+    modern = False
+    db = sqlite3.connect(":memory:") if saved_plan else None
+    if db is not None:
+        db.execute("CREATE TABLE runs (id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+        db.execute("CREATE TABLE events (id TEXT, payload TEXT NOT NULL)")
+        db.execute("CREATE TABLE plan_snapshots (id TEXT, revision INTEGER, head TEXT, ref TEXT, content TEXT)")
+        db.commit()
     prior_utc = None
-    for event in status["events"]:
+    for index, event in enumerate(status["events"]):
         utc = datetime.fromisoformat(event["utc"])
         _require(utc.tzinfo is not None and (prior_utc is None or utc >= prior_utc),
                  "Status history has invalid event chronology")
@@ -104,7 +113,7 @@ def _replay_status(project, runtime, manifest, status):
         head_tree = git(project, "rev-parse", head + "^{tree}")
         # A saved plan is accepted only with a clean index; its event records HEAD
         # but not the index tree. The preceding event can have a staged tree.
-        tree = head_tree if event["action"] == "save-plan" else event["tree"]
+        tree = head_tree if event["action"] in {"save-plan", "claim", "register-claim", "release-claim"} else event["tree"]
         _require(_revision(tree) and git(project, "cat-file", "-t", tree) == "tree",
                  "Status event requires an observed Git tree")
         if event["action"] == "init":
@@ -119,6 +128,16 @@ def _replay_status(project, runtime, manifest, status):
                        head_tree=head_tree, staged_tree=tree, plan_blob=plan_blob,
                        path_ok="yes" if paths == plan else "no", config_revision=manifest["runtime_revision"])
         try:
+            if event["action"] == "worker" and not modern:
+                name, path = event["args"]
+                active = any(claim["name"] == name and claim["path"] == path
+                             for claim in status.get("claims", []))
+                following = next((item for item in status["events"][index + 1:]
+                                  if item["action"] in {"check", "record", "replan", "worker"}), None)
+                if active or following is not None and following["action"] == "check" and "worker_snapshot" in following:
+                    modern = True
+            if "worker_snapshot" in event:
+                modern = True
             if saved_plan:
                 snapshot = None
                 if event["action"] == "save-plan":
@@ -127,15 +146,72 @@ def _replay_status(project, runtime, manifest, status):
                              and record["head"] == head, "Private plan snapshot missing or mismatched")
                     snapshot = record["plan"]
                     used_snapshots.add(event["ref"])
-                checkpoint = runner["replay_saved_plan_event"](checkpoint, event, context, snapshot)
+                if modern:
+                    worker = event.get("worker_snapshot")
+                    if worker:
+                        worker_head = _commit(project, worker["head"])
+                        _require(git(project, "rev-parse", worker_head + "^{tree}") == worker["base_tree"]
+                                 and _revision(worker["tree"])
+                                 and git(project, "cat-file", "-t", worker["tree"]) == "tree",
+                                 "Invalid worker snapshot")
+                        context.update(worker_head=worker_head, worker_tree=worker["tree"],
+                                       worker_base=worker["base_tree"])
+                        if event["action"] == "check":
+                            if worker_head == head:
+                                context["merged_tree"] = worker["tree"]
+                            else:
+                                env = os.environ | {"GIT_AUTHOR_NAME": "delivery", "GIT_AUTHOR_EMAIL": "delivery@invalid",
+                                                    "GIT_COMMITTER_NAME": "delivery", "GIT_COMMITTER_EMAIL": "delivery@invalid"}
+                                snapshot_commit = subprocess.run(
+                                    ["git", "commit-tree", worker["tree"], "-p", worker_head], cwd=project,
+                                    input="Delivery worker snapshot\n", text=True, capture_output=True,
+                                    env=env, check=True).stdout.strip()
+                                context["merged_tree"] = git(project, "merge-tree", "--write-tree",
+                                                             "--merge-base=" + worker_head, head, snapshot_commit)
+                    elif event["action"] == "register-claim":
+                        matches = [claim for claim in checkpoint.get("claims", [])
+                                   if claim["name"] == event["args"][0]]
+                        _require(len(matches) == 1, "Missing registered claim")
+                        context["worker_head"] = matches[0]["head"]
+                    runner["execute"](db, event["action"], event.get("args", []), context,
+                                      json.dumps(snapshot) if snapshot is not None else None)
+                    db.commit()
+                    checkpoint = runner["saved_run"](db, status["id"])
+                    generated = runner["history"](db, status["id"])[-1]
+                    _require({k: v for k, v in generated.items() if k != "utc"}
+                             == {k: v for k, v in event.items() if k != "utc"},
+                             "Status history has mismatched event evidence")
+                elif event["action"] in {"claim", "register-claim", "release-claim"}:
+                    runner["execute"](db, event["action"], event["args"], context)
+                    db.commit()
+                    checkpoint = runner["saved_run"](db, status["id"])
+                    generated = runner["history"](db, status["id"])[-1]
+                    _require({k: v for k, v in generated.items() if k != "utc"}
+                             == {k: v for k, v in event.items() if k != "utc"},
+                             "Status history has mismatched claim evidence")
+                else:
+                    previous = checkpoint
+                    checkpoint = runner["replay_saved_plan_event"](checkpoint, event, context, snapshot)
+                    if event["action"] == "record" and previous.get("claims"):
+                        plan_record = snapshot_by_ref[previous["active_plan_ref"]]
+                        if len(plan_record["plan"]["tasks"]) == 1:
+                            checkpoint["claims"] = []
+                    db.execute("INSERT OR REPLACE INTO runs VALUES (?, ?)",
+                               (status["id"], json.dumps(checkpoint)))
+                    db.execute("INSERT INTO events VALUES (?, ?)", (status["id"], json.dumps(event)))
+                    if snapshot is not None:
+                        db.execute("INSERT INTO plan_snapshots VALUES (?, ?, ?, ?, ?)",
+                                   (status["id"], event["revision"], head, event["ref"], json.dumps(snapshot)))
+                    db.commit()
             else:
                 checkpoint = runner["transition"](checkpoint, event["action"], event["args"], context)
         except runner["Rejected"] as error:
             raise ValueError("Invalid ai-runner status transition") from error
-        if event["action"] != "save-plan":
+        if event["action"] not in {"save-plan", "claim", "register-claim", "release-claim"}:
             _require(checkpoint["state"] == event["state"], "Status history has a mismatched checkpoint state")
     _require(used_snapshots == set(snapshot_by_ref), "Unused private plan snapshot")
-    _require(checkpoint is not None and all(status.get(key) == value for key, value in checkpoint.items()),
+    _require(checkpoint is not None and checkpoint == {key: value for key, value in status.items()
+                                                        if key not in {"events", "plan_snapshots", "next"}},
              "Status history does not match the selected checkpoint")
 
 
@@ -165,8 +241,8 @@ def _workflow_events(status, final_tree, state):
             gates = []
         elif action == "fix":
             gates = [gate for gate in gates if gate.kind != "final-review"]
-        elif action == "review" and args[0] == final_tree and state == "complete":
-            gates.append(score.Gate("final-review", args[0], ref))
+        elif action == "review" and args[-3] == final_tree and state == "complete":
+            gates.append(score.Gate("final-review", args[-3], ref))
         elif action == "accept":
             gates.append(score.Gate("acceptance", args[0], ref))
     return tuple(gates), tuple(decisions.values())
