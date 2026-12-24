@@ -250,7 +250,8 @@ def transition(run, action, args, ctx, *, saved_plan=False):
                           "READY_FOR_HUMAN_REVIEW"}, "No implementation to fix.")
         result.update(state="FIXING", walkthrough=None)
     elif action == "verify":
-        require(state == "IMPLEMENTING" and run["implemented"] and not run["workers"],
+        require(state in {"IMPLEMENTING", "VERIFIED", "READY_FOR_HUMAN_REVIEW"}
+                and run["implemented"] and not run["workers"],
                 "Record every reviewed implementation commit before final verification.")
         require(head == args[0], "Verify the current HEAD.")
         result.update(state="VERIFIED")
@@ -747,15 +748,28 @@ def execute(db, action, args, ctx, plan_input=None):
             require(run.get("checked_claim") == claim and run.get("checked_head") == run["head"],
                     "Check this card against the current HEAD first")
         transition_args = args[1:]
-    if action == "verify":
+    if action in {"verify", "ready", "accept"}:
+        ref = run.get("active_plan_ref")
+        require(ref and ref == run.get("plan_ref") == run.get("reviewed_plan_ref"),
+                "The current approved plan is required")
         require(not run.get("claims"), "Release or record every active claim before verification")
-        plan = load_snapshot(db, ident, run["active_plan_ref"])
+        plan = load_snapshot(db, ident, ref)
         require(not run.get("blocks") and not run.get("corrections"),
                 "Resolve every task block and correction before verification")
-        require((len(plan["tasks"]) == 1 and run["implemented"] and not run.get("receipts"))
-                or ready_tasks(plan, active=[], blocked=[],
-                               verified_receipts=completed_cards(db, run, run["active_plan_ref"]))["complete"],
-                "Record every task before verification")
+        completed = set(completed_cards(db, run, ref))
+        expected = {card["id"] for card in plan["tasks"]}
+        require(not completed - expected, "Receipt belongs to an unknown task")
+        missing = sorted(expected - completed)
+        require(not missing, "Record every task before verification: " + ", ".join(missing))
+        events = history(db, ident)
+        if action in {"ready", "accept"}:
+            require(any(e["action"] == "verify" and e.get("ref") == ref
+                        and e.get("head") == run["head"] and e["args"][0] == run["head"]
+                        for e in events), "Verify this plan and HEAD first")
+        if action == "accept":
+            require(any(e["action"] == "ready" and e.get("ref") == ref
+                        and e.get("head") == run["head"] and e["args"][0] == run["head"]
+                        for e in events), "Prepare the handoff for this plan and HEAD first")
     if action == "record":
         claim = run.get("reviewed_claim")
         plan = load_snapshot(db, ident, run["active_plan_ref"])
@@ -788,6 +802,8 @@ def execute(db, action, args, ctx, plan_input=None):
         return updated["head"]
     event = dict(action=action, args=args, head=updated["head"], tree=updated["tree"],
                  state=updated["state"], utc=datetime.now(timezone.utc).isoformat())
+    if action in {"verify", "ready", "accept"}:
+        event["ref"] = run["active_plan_ref"]
     if action in {"check", "review", "record"}:
         event["worker_snapshot"] = updated.get("worker_snapshot")
     if action == "record":

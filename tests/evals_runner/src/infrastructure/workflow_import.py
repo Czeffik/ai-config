@@ -178,6 +178,11 @@ def _replay_status(project, runtime, manifest, status):
                     db.commit()
                     checkpoint = runner["saved_run"](db, status["id"])
                     generated = runner["history"](db, status["id"])[-1]
+                    # Earlier modern runners did not persist the plan reference on
+                    # handoff events. Execute already validates the active plan,
+                    # complete receipts and HEAD; retain its binding for replay.
+                    if event["action"] in {"verify", "ready", "accept"} and "ref" not in event:
+                        generated = {k: v for k, v in generated.items() if k != "ref"}
                     _require({k: v for k, v in generated.items() if k != "utc"}
                              == {k: v for k, v in event.items() if k != "utc"},
                              "Status history has mismatched event evidence")

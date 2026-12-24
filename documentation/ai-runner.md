@@ -65,7 +65,7 @@ If creation was interrupted or Git failed, inspect `ai-runner --json status ID` 
 
 Use `init` to register an orphaned run only after inspecting its existing worktree and confirming ownership. Use `worker` to register an existing worker worktree by path. Neither recovery operation creates or overwrites worktrees. Follow the [recovery guidance](delivery.md#recovery) before using them.
 
-For an older saved single-card run with a persisted worker but no claim, a checkpoint already in `CHECKED` or `REVIEWED` needs fresh evidence. Inspect the worker and staged work, run `ai-runner fix ID REASON`, then repeat `check` and independent `review` before committing and recording. The check recovers the claim only when the persisted assignment is unambiguous and matches the current base. If the commit already exists, preserve it and inspect recovery options before changing state.
+For an older saved single-card run with a persisted worker but no claim, a checkpoint already in `CHECKED` or `REVIEWED` needs fresh evidence. Inspect the worker and staged work, run `ai-runner fix ID REASON`, then repeat `check` and independent `review` before committing and recording. The check recovers the claim only when the persisted assignment is unambiguous and matches the current base. If the implementation was already recorded without a card receipt, preserve that commit and run `fix ID REASON`. Assign the card, make and integrate a nonempty correction, run its checks and independent review, then commit and record it to create a receipt. Run the integrated checks, verify the new HEAD and obtain a fresh handoff and acceptance. A previously accepted run is closed; start a new run for further work.
 
 ## Compare two runs
 
@@ -122,7 +122,7 @@ The coordinator runs modifying commands from the integration worktree root. Keep
    ai-runner accept ID HEAD USER_EVIDENCE
    ```
 
-   `verify` requires a clean worktree at the implementation record. `ready` captures the walkthrough for review. `accept` records the user's decision for the same `HEAD`. Only record a decision the user actually made.
+   `verify` requires a clean worktree, a reviewed receipt for every card in the approved plan, no active claims or unresolved blocks, and evidence of the integrated checks at the recorded `HEAD`. `ready` captures the walkthrough for that plan and commit. `accept` records the user's decision for the same plan and `HEAD`. Only record a decision the user actually made. If a run created by an older runner is already verified or awaiting review but its handoff events lack a plan reference, rerun the integrated checks and `verify` at the current HEAD, then prepare a new walkthrough with `ready`. Obtain acceptance of that handoff before `accept`.
 
 ## Conversation and manual intervention
 

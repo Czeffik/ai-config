@@ -176,24 +176,24 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         self.assertTrue(blocked["blocked"])
         self.assertNotIn("B", blocked["ready"])
         self.assertEqual({"A", "C"}, {claim["card"] for claim in blocked["claims"]})
-        (alice_path / "A").write_text("refunds\n")
+        (alice_path / "A").write_text("def refund(balance, amount):\n    return balance - amount\n")
         resumed = self.command(ident, "resume")
         self.assertEqual("diff present; writer status unknown", next(c for c in resumed["claims"] if c["card"] == "A")["recovery"])
         self.assertEqual({"A", "C"}, {c["card"] for c in resumed["claims"]})
-        (checkout / "A").write_text("refunds\n")
+        (checkout / "A").write_text("def refund(balance, amount):\n    return balance - amount\n")
         self.git(checkout, "add", "A")
         self.command(ident, "check", "A", self.git(checkout, "write-tree"), "blocked", succeeds=False)
         self.git(checkout, "reset", "--hard", "-q", "HEAD")
         self.command(ident, "unblock", "A", "Refund decision settled")
         # When A is checked and reviewed, evidence for C and self-review are rejected.
-        (chris_path / "C").write_text("independent\n")
-        (checkout / "C").write_text("independent\n")
+        (chris_path / "C").write_text("def independent():\n    return True\n")
+        (checkout / "C").write_text("def independent():\n    return True\n")
         self.git(checkout, "add", "C")
         wrong_tree = self.git(checkout, "write-tree")
         self.command(ident, "check", "A", wrong_tree, "wrong worker", succeeds=False)
         self.git(checkout, "reset", "--hard", "-q", "HEAD")
-        (alice_path / "A").write_text("refunds\n")
-        (checkout / "A").write_text("refunds\n")
+        (alice_path / "A").write_text("def refund(balance, amount):\n    return balance - amount\n")
+        (checkout / "A").write_text("def refund(balance, amount):\n    return balance - amount\n")
         (alice_path / "README.md").write_text("Alice\nsecond\nthird\nfourth\nfifth\n")
         (checkout / "README.md").write_text("Alice\nsecond\nthird\nfourth\nfifth\n")
         self.git(checkout, "add", "A", "README.md")
@@ -250,7 +250,7 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         self.command(ident, "record", succeeds=False)
         # Then C must be tested on the combined tree and reviewed under its own claim.
         (chris_path / "README.md").write_text("Conflict\nsecond\nthird\nfourth\nfifth\n")
-        (checkout / "C").write_text("independent\n")
+        (checkout / "C").write_text("def independent():\n    return True\n")
         self.git(checkout, "add", "C")
         conflict = self.command(ident, "check", "C", self.git(checkout, "write-tree"), "conflict", succeeds=False)
         self.assertIn("Cannot compute a clean worker merge", conflict.stderr)
@@ -261,8 +261,8 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         self.assertIn("differs from the clean merge", unrelated.stdout + unrelated.stderr)
         self.git(checkout, "reset", "-q", "HEAD", "unrelated")
         (checkout / "unrelated").unlink()
-        (chris_path / "C").write_text("independent\n")
-        (checkout / "C").write_text("independent\n")
+        (chris_path / "C").write_text("def independent():\n    return True\n")
+        (checkout / "C").write_text("def independent():\n    return True\n")
         (checkout / "README.md").write_text("Alice\nsecond\nthird\nfourth\nChris\n")
         self.git(checkout, "add", "C", "README.md")
         tree_c = self.git(checkout, "write-tree")
@@ -275,11 +275,14 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         self.assertEqual([], self.command(ident, "status")["claims"])
         self.command(ident, "record", succeeds=False)
         head_c = self.git(checkout, "rev-parse", "HEAD")
-        self.command(ident, "verify", head_c, "incomplete", succeeds=False)
+        rejected = self.command(ident, "verify", head_c, "incomplete", succeeds=False)
+        self.assertIn("B", rejected.stdout + rejected.stderr)
+        self.command(ident, "ready", head_c, "partial delivery", succeeds=False)
+        self.command(ident, "accept", head_c, "partial delivery", succeeds=False)
         bob = self.command(ident, "assign", "bob2", "B")
         bob_path = Path(next(c["path"] for c in bob["claims"] if c["card"] == "B"))
-        (bob_path / "B").write_text("history\n")
-        (checkout / "B").write_text("history\n")
+        (bob_path / "B").write_text("def record(history, amount):\n    history.append(amount)\n")
+        (checkout / "B").write_text("def record(history, amount):\n    history.append(amount)\n")
         self.git(checkout, "add", "B")
         tree_b = self.git(checkout, "write-tree")
         self.command(ident, "check", "B", tree_b, "history tests passed")
@@ -288,8 +291,60 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         self.command(ident, "record")
         head_b = self.git(checkout, "rev-parse", "HEAD")
         self.assertTrue(self.command(ident, "resume")["complete"])
+        # Exercise the integrated refund, history and independent outputs together.
+        subprocess.run([sys.executable, "-B", "-c",
+                        "import runpy; "
+                        "refund = runpy.run_path('A')['refund']; "
+                        "record = runpy.run_path('B')['record']; "
+                        "independent = runpy.run_path('C')['independent']; "
+                        "history = []; balance = refund(10, 4); record(history, 4); "
+                        "assert (balance, history, independent()) == (6, [4], True)"],
+                       cwd=checkout, check=True)
+        if self.volume is None:
+            with sqlite3.connect(self.state_root) as db:
+                original = db.execute("SELECT payload FROM runs WHERE id=?", (ident,)).fetchone()[0]
+                damaged = json.loads(original)
+                damaged["receipts"][0]["ref"] = "another-plan"
+                db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(damaged), ident))
+            self.command(ident, "verify", head_b, "other plan", succeeds=False)
+            with sqlite3.connect(self.state_root) as db:
+                damaged = json.loads(original)
+                damaged["receipts"][0]["commit"] = head_c
+                db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(damaged), ident))
+            self.command(ident, "verify", head_b, "other commit", succeeds=False)
+            with sqlite3.connect(self.state_root) as db:
+                db.execute("UPDATE runs SET payload=? WHERE id=?", (original, ident))
+        self.command(ident, "verify", head_c, "stale commit", succeeds=False)
         self.command(ident, "verify", head_b, "all tests passed")
+        if self.volume is None:
+            with sqlite3.connect(self.state_root) as db:
+                rows = db.execute("SELECT rowid, payload FROM events WHERE id=?", (ident,)).fetchall()
+                rowid, original_event = next((rowid, payload) for rowid, payload in reversed(rows)
+                                             if json.loads(payload)["action"] == "verify")
+                damaged = json.loads(original_event)
+                damaged["ref"] = "another-plan"
+                db.execute("UPDATE events SET payload=? WHERE rowid=?", (json.dumps(damaged), rowid))
+            self.command(ident, "ready", head_b, "wrong plan", succeeds=False)
+            with sqlite3.connect(self.state_root) as db:
+                legacy = json.loads(original_event)
+                legacy.pop("ref")
+                db.execute("UPDATE events SET payload=? WHERE rowid=?", (json.dumps(legacy), rowid))
+            self.command(ident, "ready", head_b, "legacy verification", succeeds=False)
+            self.command(ident, "verify", head_b, "integrated checks rerun")
+        self.command(ident, "ready", head_c, "stale commit", succeeds=False)
         self.command(ident, "ready", head_b, "Review all changes")
+        if self.volume is None:
+            with sqlite3.connect(self.state_root) as db:
+                rows = db.execute("SELECT rowid, payload FROM events WHERE id=?", (ident,)).fetchall()
+                rowid, payload = next((rowid, payload) for rowid, payload in reversed(rows)
+                                      if json.loads(payload)["action"] == "ready")
+                legacy = json.loads(payload)
+                legacy.pop("ref")
+                db.execute("UPDATE events SET payload=? WHERE rowid=?", (json.dumps(legacy), rowid))
+            self.command(ident, "accept", head_b, "legacy handoff", succeeds=False)
+            self.command(ident, "verify", head_b, "integrated checks rerun again")
+            self.command(ident, "ready", head_b, "Review refreshed handoff")
+        self.command(ident, "accept", head_c, "stale commit", succeeds=False)
         self.command(ident, "fix", "Correct refunds")
         self.command(ident, "block", "A", "Waiting for decision")
         blocked = self.command(ident, "resume")

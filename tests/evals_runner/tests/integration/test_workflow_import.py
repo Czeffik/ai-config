@@ -164,7 +164,7 @@ class WorkflowImportTest(CommittedSource, unittest.TestCase):
         self.evidence_path.write_text(json.dumps(evidence))
         return import_workflow(self.run / "manifest.json", self.status_path, self.evidence_path)
 
-    def saved_plan_status(self, *, stop_after_record=False):
+    def saved_plan_status(self, *, stop_after_record=False, stop_after_ready=False):
         runner = runpy.run_path(str(self.run / "runtime/skills/deliver-task/state.py"))
         status = deepcopy(self.initial)
         events = status.pop("events")
@@ -223,12 +223,14 @@ class WorkflowImportTest(CommittedSource, unittest.TestCase):
         head = git(self.checkout, "rev-parse", "HEAD")
         apply("verify", [head, "Scripted verification"])
         apply("ready", [head, "Scripted walkthrough"])
+        if stop_after_ready:
+            return checkpoint | {"events": events, "plan_snapshots": snapshots}
         apply("accept", [head, "Scripted acceptance"])
         return checkpoint | {"events": events, "plan_snapshots": snapshots}
 
     def test_replays_legacy_record_followed_by_card_bound_correction(self):
-        # given: a recorded implementation from the pre-card-evidence runner
-        old = self.saved_plan_status(stop_after_record=True)
+        # given: a ready implementation from the pre-card-evidence runner, without a receipt
+        old = self.saved_plan_status(stop_after_ready=True)
         with sqlite3.connect(self.env["AI_DELIVERY_E2E_STATE"]) as db:
             checkpoint = {key: value for key, value in old.items() if key not in {"events", "plan_snapshots"}}
             db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(checkpoint), old["id"]))
@@ -239,14 +241,17 @@ class WorkflowImportTest(CommittedSource, unittest.TestCase):
             db.executemany("INSERT INTO plan_snapshots VALUES (?, ?, ?, ?, ?)",
                            [(old["id"], item["revision"], item["head"], item["ref"], json.dumps(item["plan"]))
                             for item in old["plan_snapshots"]])
-        self.command("fix", "Correct the delivery")
+        with self.assertRaises(AssertionError):
+            self.command("verify", old["head"], "Cannot reuse old review")
+        self.command("fix", "Refresh missing card evidence")
         self.command("assign", "correction")
         (self.checkout / "README.md").write_text("Correction.\n")
 
         # when: the correction is checked and reviewed with card-bound evidence
         status = self.record_delivery(ready_only=False)
 
-        # then: the full history, including the legacy prefix, imports
+        # then: a new reviewed receipt binds the card, and the full history imports
+        self.assertEqual(["delivery"], [receipt["card"] for receipt in status["receipts"]])
         self.assertIsInstance(self.import_files(status, self.evidence(status)), Observation)
 
     def test_imports_parallel_cards_after_clean_merge_and_rejects_tampering(self):
@@ -436,6 +441,16 @@ class WorkflowImportTest(CommittedSource, unittest.TestCase):
         # then: replay requires the version-one saved-plan transitions
         self.assertIsInstance(self.import_files(status, evidence), Rejected)
 
+    def test_imports_legacy_ready_checkpoint_without_handoff_references(self):
+        # Given a prior modern runner's ready checkpoint.
+        status = self.complete(ready_only=True)
+        for event in status["events"]:
+            if event["action"] in {"verify", "ready"}:
+                event.pop("ref")
+        # When imported, replay validates the plan, receipts and HEAD at each gate.
+        # Then the original checkpoint remains importable without inventing evidence.
+        self.assertIsInstance(self.import_files(status, self.evidence(status)), Observation)
+
     def test_complete_status_needs_separate_independent_review_and_human_acceptance(self):
         status = self.complete()
         evidence = self.evidence(status)
@@ -463,6 +478,21 @@ class WorkflowImportTest(CommittedSource, unittest.TestCase):
                     event["worker_snapshot"]["head"] = value
                     event["worker_snapshot"]["tree"] = "0" * 40
                 self.assertIsInstance(self.import_files(forged, evidence), Rejected)
+
+        # Earlier modern histories omitted the plan reference from handoff events.
+        legacy = deepcopy(status)
+        for event in legacy["events"]:
+            if event["action"] in {"verify", "ready", "accept"}:
+                event.pop("ref")
+        self.assertIsInstance(self.import_files(legacy, self.evidence(legacy)), Observation)
+
+        for action in ("verify", "ready", "accept"):
+            for field, value in (("ref", "another-plan"), ("head", status["base"])):
+                with self.subTest(action=action, field=field):
+                    forged = deepcopy(status)
+                    event = next(item for item in forged["events"] if item["action"] == action)
+                    event[field] = value
+                    self.assertIsInstance(self.import_files(forged, evidence), Rejected)
 
         self.import_files(status, evidence)
         selected = json.loads(self.evidence_path.read_text())
