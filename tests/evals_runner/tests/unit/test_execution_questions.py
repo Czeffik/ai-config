@@ -14,6 +14,44 @@ STATE = runpy.run_path(str(Path(__file__).resolve().parents[4] / "skills/deliver
 
 
 class ExecutionQuestions(unittest.TestCase):
+    def test_assignment_rechecks_blocks_and_questions(self):
+        # Given a claim made before an ancestor is blocked, or a legacy single-card assignment.
+        for action in ("worker", "register-claim"):
+            for block_kind in ("block", "question"):
+                with self.subTest(action=action, block_kind=block_kind):
+                    cards = [("A", [])] if action == "worker" else [("A", []), ("B", ["A"])]
+                    plan = {"repository": "/repo", "base": "base", "goal": "goal", "constraints": [],
+                            "acceptance": ["done"], "tasks": [
+                                {"id": card, "outcome": card, "allowed_paths": [card], "depends_on": deps,
+                                 "checks": [{"command": "check", "expected": "pass"}]}
+                                for card, deps in cards]}
+                    ref = STATE["snapshot_reference"]("run", 1, "head", plan)
+                    target = cards[-1][0]
+                    claim = {"name": "worker", "card": target, "path": "/worker", "head": "head",
+                             "ref": ref, "registered": False}
+                    run = {"id": "run", "root": "/repo", "base": "base", "head": "head",
+                           "state": "IMPLEMENTING", "workflow_version": 1, "snapshot_version": 1,
+                           "plan_revision": 1, "active_plan_ref": ref, "plan_ref": ref,
+                           "reviewed_plan_ref": ref, "claims": [claim] if action == "register-claim" else [],
+                           "workers": [], "implemented": False, "blocks": ["A"] if block_kind == "block" else [],
+                           "open_questions": [{"affected_ids": ["A"]}] if block_kind == "question" else [],
+                           "corrections": [], "receipts": []}
+                    ctx = {"id": "run", "root": "/repo", "head": "head", "head_tree": "tree", "staged_tree": "tree"}
+                    db = sqlite3.connect(":memory:")
+                    db.execute("CREATE TABLE runs (id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+                    db.execute("CREATE TABLE events (id TEXT, payload TEXT NOT NULL)")
+                    db.execute("CREATE TABLE plan_snapshots (id TEXT, revision INTEGER, head TEXT, ref TEXT, content TEXT)")
+                    db.execute("INSERT INTO runs VALUES (?,?)", ("run", json.dumps(run)))
+                    db.execute("INSERT INTO plan_snapshots VALUES (?,?,?,?,?)", ("run", 1, "head", ref, json.dumps(plan)))
+                    db.commit()
+                    args = ["worker", "/worker"] if action == "worker" else ["worker", target, "/worker"]
+                    # When assignment is attempted, then it is rejected without changing state or history.
+                    with self.assertRaisesRegex(STATE["Rejected"], "Resolve task blocks"):
+                        STATE["execute"](db, action, args, ctx)
+                    self.assertEqual(run, STATE["saved_run"](db, "run"))
+                    self.assertEqual([], list(db.execute("SELECT payload FROM events")))
+                    db.close()
+
     def test_questions_pause_only_affected_branches_and_survive_restart(self):
         # Given an approved plan with A -> B and independent C.
         with tempfile.TemporaryDirectory() as directory:

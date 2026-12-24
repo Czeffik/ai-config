@@ -733,6 +733,8 @@ def execute(db, action, args, ctx, plan_input=None, *, begin=True):
                        and c["path"] == path and c["head"] == ctx.get("worker_head", run["head"]) and c["ref"] == ref]
             require(len(matches) == 1 and not matches[0]["registered"],
                     "Unknown, stale or already registered claim")
+            require(card not in blocked_tasks(plan, all_blocked_cards(run)),
+                    "Resolve task blocks before registering its claim")
             updated = dict(run, claims=[dict(c, registered=True) if c is matches[0] else c
                                         for c in claims],
                            workers=[*run["workers"], dict(name=name, path=path)])
@@ -838,6 +840,8 @@ def execute(db, action, args, ctx, plan_input=None, *, begin=True):
         require(not run.get("claims"), "Release active claims after stopping workers and inspecting worktrees before replanning")
     if action in {"eligible", "worker"}:
         require(not run.get("claims"), "Existing card claim requires claim registration")
+        require(plan["tasks"][0]["id"] not in blocked_tasks(plan, all_blocked_cards(run)),
+                "Resolve task blocks before assigning a worker")
     # Older saved-plan runs assigned a single worker without a claim. Recognize
     # only an unambiguous assignment backed by its persisted worker event.
     if action == "check" and not run.get("claims") and len(run["workers"]) == 1:
