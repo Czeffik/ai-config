@@ -1,9 +1,11 @@
 import copy
 import importlib.util
+import io
 import json
 import sqlite3
 import unittest
 from pathlib import Path
+from contextlib import redirect_stdout
 
 SCRIPT = Path(__file__).parents[4] / "skills" / "deliver-task" / "state.py"
 SPEC = importlib.util.spec_from_file_location("delivery_state", SCRIPT)
@@ -101,6 +103,108 @@ class DeliveryCardTests(unittest.TestCase):
                 self.assertEqual(state.saved_run(db, "R"), run)
                 self.assertEqual(state.history(db, "R"), [])
                 self.assertIsNone(db.execute("SELECT name FROM sqlite_master WHERE name='plan_snapshots'").fetchone())
+
+
+class ReadinessTests(unittest.TestCase):
+    def graph(self):
+        candidate = plan()
+        template = candidate["tasks"][0]
+        candidate["tasks"] = [
+            {**template, "id": "A", "outcome": "Implement refunds", "depends_on": []},
+            {**template, "id": "B", "outcome": "Record history", "depends_on": ["A"]},
+            {**template, "id": "C", "outcome": "Independent work", "depends_on": []},
+        ]
+        return candidate
+
+    def test_receipt_releases_successor_while_independent_work_is_active(self):
+        graph = self.graph()
+        self.assertEqual(state.ready_tasks(graph, active=[], blocked=[], verified_receipts=[])["ready"], ["A", "C"])
+        self.assertEqual(state.ready_tasks(graph, active=["A"], blocked=[], verified_receipts=[])["ready"], ["C"])
+        self.assertEqual(state.ready_tasks(graph, active=["C"], blocked=[], verified_receipts=["A"])["ready"], ["B"])
+
+    def test_blocks_exclude_descendants_and_differ_from_completion(self):
+        graph = self.graph()
+        result = state.ready_tasks(graph, active=[], blocked=["A"], verified_receipts=[])
+        self.assertEqual(result["ready"], ["C"])
+        result = state.ready_tasks(graph, active=[], blocked=["A", "C"], verified_receipts=[])
+        self.assertEqual(result, {"ready": [], "complete": False, "blocked": True})
+        result = state.ready_tasks(graph, active=[], blocked=[], verified_receipts=["A", "B", "C"])
+        self.assertEqual(result, {"ready": [], "complete": True, "blocked": False})
+
+    def test_explicit_conflicts_and_contract_priority(self):
+        graph = self.graph()
+        graph["tasks"][0]["edit_conflicts"] = ["C"]
+        graph["tasks"][2]["defines_contract"] = True
+        state.validate_plan(graph, "/repo", "abc123")
+        self.assertEqual(state.ready_tasks(graph, active=[], blocked=[], verified_receipts=[])["ready"], ["C", "A"])
+        self.assertEqual(state.ready_tasks(graph, active=["A"], blocked=[], verified_receipts=[])["ready"], [])
+        self.assertEqual(state.ready_tasks(graph, active=["C"], blocked=[], verified_receipts=[])["ready"], [])
+
+
+class ResumeBoundaryTests(unittest.TestCase):
+    def resume(self, candidate, *, workers, implemented, run_state="IMPLEMENTING", action="resume", args=None, prior_action=None):
+        with sqlite3.connect(":memory:") as db:
+            db.execute("CREATE TABLE runs (id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+            db.execute("CREATE TABLE events (id TEXT, payload TEXT NOT NULL)")
+            run = dict(id="R", root="/repo", base="abc123", head="abc123", state="PLANNING",
+                       snapshot_version=1, workflow_version=1, plan_revision=0, active_plan_ref=None,
+                       workers=workers, implemented=implemented)
+            db.execute("INSERT INTO runs VALUES (?, ?)", ("R", json.dumps(run)))
+            ref = state.save_snapshot(db, "R", "/repo", "abc123", candidate)
+            run = state.saved_run(db, "R")
+            run.update(state=run_state, plan_ref=ref, reviewed_plan_ref=ref)
+            db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(run), "R"))
+            if prior_action:
+                db.execute("INSERT INTO events VALUES (?, ?)", ("R", json.dumps({"action": prior_action})))
+            db.commit()
+            return state.execute(db, action, args or [], {"id": "R", "root": "/repo", "head": "abc123",
+                                                     "head_tree": "tree", "staged_tree": "tree",
+                                                     "plan_blob": "-"})
+
+    def test_single_card_resume_preserves_persisted_worker_and_recorded_state(self):
+        worker = {"name": "worker", "path": "/worktree"}
+        result = self.resume(plan(), workers=[worker], implemented=False)
+        self.assertEqual(result["task"], "C11")
+        self.assertEqual(result["workers"], [worker])
+        self.assertFalse(result["implemented"])
+        result = self.resume(plan(), workers=[], implemented=True)
+        self.assertTrue(result["implemented"])
+        self.assertEqual(result["workers"], [])
+
+    def test_fresh_multi_card_resume_and_single_card_projection(self):
+        candidate = ReadinessTests().graph()
+        result = self.resume(candidate, workers=[], implemented=False)
+        self.assertEqual(result["ready"], ["A", "C"])
+        self.assertFalse(result["blocked"])
+        self.assertFalse(result["complete"])
+        for as_json in (False, True):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                state.display(result, as_json)
+            if as_json:
+                self.assertEqual(json.loads(output.getvalue())["ready"], ["A", "C"])
+            else:
+                self.assertIn("Ready     A, C", output.getvalue())
+                self.assertIn("Blocked   no", output.getvalue())
+                self.assertIn("Complete  no", output.getvalue())
+        card = self.resume(candidate, workers=[], implemented=False, action="plan", args=["B"])
+        self.assertEqual(card["id"], "B")
+        self.assertEqual(card["depends_on"], ["A"])
+        self.assertNotIn("tasks", card)
+
+    def test_ambiguous_multi_card_resume_and_unbound_claims_are_rejected(self):
+        candidate = ReadinessTests().graph()
+        cases = [([{"name": "worker", "path": "/worktree"}], False, "IMPLEMENTING"),
+                 ([], True, "IMPLEMENTING"), ([], False, "FIXING")]
+        for workers, implemented, run_state in cases:
+            with self.subTest(workers=workers, implemented=implemented, run_state=run_state):
+                with self.assertRaisesRegex(state.Rejected, "existing work is ambiguous"):
+                    self.resume(candidate, workers=workers, implemented=implemented, run_state=run_state)
+        with self.assertRaisesRegex(state.Rejected, "existing work is ambiguous"):
+            self.resume(candidate, workers=[], implemented=False, prior_action="record")
+        for action, args in [("eligible", ["worker"]), ("worker", ["worker", "/worktree"])]:
+            with self.subTest(action=action), self.assertRaises(state.Rejected):
+                self.resume(candidate, workers=[], implemented=False, action=action, args=args)
 
 
 if __name__ == "__main__":

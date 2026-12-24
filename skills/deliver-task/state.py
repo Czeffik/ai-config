@@ -83,6 +83,14 @@ def validate_plan(plan, repository, base, *, one_card=False):
         require(ident not in cards, f"Duplicate task ID: {ident}")
         cards[ident] = card
     for ident, card in cards.items():
+        conflicts = card.get("edit_conflicts", [])
+        require(isinstance(conflicts, list), "edit_conflicts must be a list")
+        for conflict in conflicts:
+            require(isinstance(conflict, str) and conflict in cards and conflict != ident,
+                    f"Task {ident} has an invalid edit conflict")
+        require(len(conflicts) == len(set(conflicts)), f"Task {ident} repeats an edit conflict")
+        require(type(card.get("defines_contract", False)) is bool,
+                "defines_contract must be a boolean")
         seen = set()
         for dependency in card["depends_on"]:
             require(dependency not in seen, f"Task {ident} repeats predecessor {dependency}")
@@ -369,6 +377,38 @@ def read_card(db, ident, ref, card_id):
                 predecessor_evidence=card.get("predecessor_evidence", []),
                 interfaces=card.get("interfaces", []))
 
+def ready_tasks(plan, *, active, blocked, verified_receipts):
+    """Compute readiness from claims, blocks and independently verified receipts.
+
+    Callers must verify receipt ownership, active plan and recorded commit before
+    supplying a task ID. This calculation never treats reported work as a receipt.
+    """
+    cards = {card["id"]: card for card in plan["tasks"]}
+    active, blocked, complete = set(active), set(blocked), set(verified_receipts)
+    require(active | blocked | complete <= cards.keys(), "Unknown task evidence")
+    require(not (active & blocked or active & complete or blocked & complete),
+            "Conflicting task evidence")
+    excluded = set(blocked)
+    while True:
+        descendants = {ident for ident, card in cards.items()
+                       if any(dep in excluded for dep in card["depends_on"])}
+        if descendants <= excluded:
+            break
+        excluded.update(descendants)
+    ready = []
+    for ident, card in cards.items():
+        conflicts = set(card.get("edit_conflicts", []))
+        if (ident in active or ident in complete or ident in excluded
+                or not set(card["depends_on"]) <= complete
+                or any(other in conflicts or ident in cards[other].get("edit_conflicts", [])
+                       for other in active)):
+            continue
+        ready.append(ident)
+    ready.sort(key=lambda ident: not cards[ident].get("defines_contract", False))
+    return dict(ready=ready, complete=len(complete) == len(cards),
+                blocked=bool(excluded))
+
+
 def history(db, ident):
     events = db.execute("SELECT payload FROM events WHERE id=? ORDER BY rowid", (ident,))
     return [json.loads(row[0]) for row in events]
@@ -423,6 +463,14 @@ def execute(db, action, args, ctx, plan_input=None):
                 and ref == run.get("plan_ref") == run.get("reviewed_plan_ref"),
                 "Approved plan required before execution.")
         plan = load_snapshot(db, ident, ref)
+        if len(plan["tasks"]) > 1:
+            work_events = {"worker", "record", "fix"}
+            require(run["state"] == "IMPLEMENTING" and not run["workers"] and not run["implemented"]
+                    and not any(event["action"] in work_events for event in history(db, ident)),
+                    "Multi-card resume requires verified task claims and receipts; existing work is ambiguous.")
+            readiness = ready_tasks(plan, active=[], blocked=[], verified_receipts=[])
+            return dict(kind="resume", id=ident, root=run["root"], base=run["base"],
+                        head=run["head"], state=run["state"], ref=ref, **readiness)
         return dict(kind="resume", id=ident, root=run["root"], base=run["base"],
                     head=run["head"], state=run["state"], ref=ref,
                     task=plan["tasks"][0]["id"], workers=run["workers"],
@@ -444,7 +492,7 @@ def execute(db, action, args, ctx, plan_input=None):
     if action in {"plan-review", "approve", "eligible", "worker"}:
         ref = run.get("active_plan_ref")
         require(ref, "No active saved plan")
-        load_snapshot(db, ident, ref)
+        load_snapshot(db, ident, ref, one_card=action in {"eligible", "worker"})
     updated = transition_saved_plan(run, action, args, ctx)
     if action == "eligible":
         return updated["head"]
@@ -465,12 +513,19 @@ def display(result, as_json):
         if as_json:
             print(json.dumps(result))
         else:
-            print(f"{result['id']}  {result['state']}  Task {result['task']}")
-            print(f"Worktree  {result['root']}\nBase      {result['base']}\nHEAD      {result['head']}\nPlan      {result['ref']}")
-            for worker in result["workers"]:
-                print(f"Worker    {worker['name']}  {worker['path']}")
-            if result["implemented"] and result["state"] == "IMPLEMENTING":
-                print("Next      Verify the recorded implementation.")
+            if "ready" in result:
+                print(f"{result['id']}  {result['state']}")
+                print(f"Worktree  {result['root']}\nBase      {result['base']}\nHEAD      {result['head']}\nPlan      {result['ref']}")
+                print("Ready     " + (", ".join(result["ready"]) or "none"))
+                print(f"Blocked   {'yes' if result['blocked'] else 'no'}")
+                print(f"Complete  {'yes' if result['complete'] else 'no'}")
+            else:
+                print(f"{result['id']}  {result['state']}  Task {result['task']}")
+                print(f"Worktree  {result['root']}\nBase      {result['base']}\nHEAD      {result['head']}\nPlan      {result['ref']}")
+                for worker in result["workers"]:
+                    print(f"Worker    {worker['name']}  {worker['path']}")
+                if result["implemented"] and result["state"] == "IMPLEMENTING":
+                    print("Next      Verify the recorded implementation.")
     elif "comparison" in result:
         if as_json:
             print(json.dumps(result))
