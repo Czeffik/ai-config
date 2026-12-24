@@ -1,0 +1,285 @@
+"""Bounded local delivery loop using the saved state and fake subprocess adapter.
+
+The caller provides a local Git-observation driver. No model or human-facing
+notification is launched here. Interrupted effects require manual recovery.
+"""
+import importlib.util
+import json
+import math
+from pathlib import Path
+
+
+def _module(name):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+state = _module("state")
+execution = _module("execution")
+
+
+def required_inputs(db, run, card):
+    """Collect resolved questions and verified direct predecessor receipts."""
+    ref = run["active_plan_ref"]
+    verified = set(state.completed_cards(db, run, ref))
+    if not set(card["depends_on"]) <= verified:
+        raise ValueError("Missing verified predecessor receipt")
+    receipts = {receipt["card"]: receipt for receipt in run.get("receipts", [])
+                if receipt.get("ref") == ref and receipt["card"] in verified}
+    pending = {}
+    decisions = {}
+    for event in state.history(db, run["id"]):
+        if event.get("ref") != ref:
+            continue
+        if event["action"] == "report-question":
+            ident, raw = event["args"]
+            pending[ident] = json.loads(raw)
+        elif event["action"] == "resolve-question":
+            ident, answer = event["args"]
+            question = pending.pop(ident, None)
+            if question and card["id"] in question["affected_ids"]:
+                decisions[ident] = {"id": ident, "question": question["question"],
+                                    "answer": answer, "output": question["output"],
+                                    "attempt": question["attempt"]}
+    return {"decisions": list(decisions.values()), "predecessors": [receipts[dep] for dep in card["depends_on"]]}
+
+
+def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
+          max_actions, notification_limit, max_corrections):
+    """Drain approved work with fake actors and explicit per-call limits.
+
+    Driver methods observe or perform local Git operations and return the context
+    expected by state.execute. Every state transition and session reservation is
+    committed before the next effect. An interrupted or uncertain attempt stops
+    for recovery, never silently repeats. Human approval and acceptance stay manual.
+    """
+    for value in (max_actions, notification_limit):
+        if type(value) is not int or value <= 0:
+            raise ValueError("Explicit positive action and notification limits required")
+    if type(max_corrections) is not int or max_corrections < 0:
+        raise ValueError("An explicit nonnegative correction limit is required")
+    if (isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float))
+            or not math.isfinite(timeout_seconds) or timeout_seconds <= 0
+            or type(max_output_bytes) is not int or max_output_bytes <= 0):
+        raise ValueError("Explicit positive session limits required")
+    db.execute("CREATE TABLE IF NOT EXISTS loop_attempts (run_id TEXT, card TEXT, generation INTEGER, role TEXT, result TEXT, PRIMARY KEY(run_id, card, generation, role))")
+    db.commit()
+    count = 0
+
+    def transition(action, args, context):
+        with db:
+            return state.execute(db, action, args, context)
+
+    def invoke(card, role, inputs, workdir, attempt=0):
+        key = role if attempt == 0 else f"{role}-{attempt}"
+        nonlocal count
+        previous = db.execute("SELECT result FROM loop_attempts WHERE run_id=? AND card=? AND generation=? AND role=?",
+                              (ident, card["id"], generation, key)).fetchone()
+        if previous:
+            return None
+        if count >= max_actions:
+            return None
+        with db:
+            db.execute("INSERT INTO loop_attempts VALUES (?,?,?,?,?)", (ident, card["id"], generation, key, "uncertain"))
+        count += 1
+        result = execution.execute_stub(client=client, card=card, required_inputs=inputs,
+                                        working_directory=workdir, role=role,
+                                        timeout_seconds=timeout_seconds, max_output_bytes=max_output_bytes)
+        with db:
+            db.execute("UPDATE loop_attempts SET result=? WHERE run_id=? AND card=? AND generation=? AND role=?",
+                       (json.dumps(result), ident, card["id"], generation, key))
+        return result
+
+    def stopped(reason):
+        return {"status": "stopped", "reason": reason, "sessions_started": count,
+                "active_sessions": 0}
+
+    while count < max_actions:
+        run = state.saved_run(db, ident)
+        if run.get("claims"):
+            return stopped("inspect existing claim")
+        plan = state.load_snapshot(db, ident, run["active_plan_ref"])
+        receipts = state.completed_cards(db, run, run["active_plan_ref"])
+        selected = state.select_action(plan, run, verified_receipts=receipts)
+        if selected["action"] in {"wait", "finished"}:
+            return {"status": selected["action"], "reason": selected.get("reason"),
+                    "sessions_started": count, "active_sessions": 0}
+        if selected["action"] != "claim":
+            return stopped("inspect existing workflow state")
+        card = next(card for card in plan["tasks"] if card["id"] == selected["card"])
+        generation = 1 + sum(event["action"] == "claim" and event["args"][1] == card["id"]
+                             for event in state.history(db, ident))
+        name, path = driver.assignment(card, generation)
+        ctx = driver.context()
+        transition("claim", [name, card["id"], str(path)], ctx)
+        ctx = driver.register(name, card, path)
+        transition("register-claim", [name, card["id"], str(path)], ctx)
+        inputs = required_inputs(db, run, card)
+        result = invoke(card, "implementer", inputs, path)
+        if not result or result["outcome"] == "unknown":
+            return stopped("implementation outcome uncertain")
+        if result["outcome"] == "blocker":
+            details = result["result"]
+            if not isinstance(details, dict):
+                return stopped("invalid blocker")
+            details = dict(details, notification_limit=notification_limit)
+            question_id = details.pop("id", card["id"])
+            transition("report-question", [question_id, json.dumps(details)], driver.context())
+            state.notify_question(db, ident, question_id, notification_limit)
+            transition("release-claim", [name, "Fake actor stopped; output preserved"], driver.context())
+            continue
+        if result["outcome"] not in {"diff", "correction"}:
+            return stopped("unexpected implementation outcome")
+        correction = 0
+        while True:
+            ctx, evidence = driver.check(card, result)
+            transition("check", [card["id"], ctx["staged_tree"], evidence], ctx)
+            result = invoke(card, "reviewer", {"tree": ctx["staged_tree"]}, path, correction)
+            if not result or result["outcome"] == "unknown":
+                return stopped("review outcome uncertain")
+            if result["outcome"] == "review":
+                break
+            if result["outcome"] != "correction" or correction >= max_corrections:
+                return stopped("review requires correction or correction limit reached")
+            transition("fix", [json.dumps(result["result"])], driver.context())
+            correction += 1
+            result = invoke(card, "implementer", dict(inputs, review=result["result"]), path, correction)
+            if not result or result["outcome"] != "correction":
+                return stopped("correction outcome uncertain")
+        reviewer, evidence = driver.review(card, result)
+        transition("review", [card["id"], ctx["staged_tree"], reviewer, evidence], driver.context())
+        transition("record", [], driver.record(card))
+    return stopped("session limit")
+
+
+def demo_actor():
+    """The only actor exposed by the demo entry point; it runs locally."""
+    import sys
+    request = json.load(sys.stdin)
+    card, role = request["card"]["id"], request["role"]
+    if role == "reviewer":
+        outcome, result = "review", {"evidence": "independent local fake review"}
+    elif card == "A":
+        outcome, result = "blocker", {"id": "refund", "question": "Refund policy?",
+            "consequence": "A and B wait", "recommendation": "Refund", "attempt": "A-1",
+            "output": "preserved local output", "affected_ids": ["A"]}
+    else:
+        Path(request["working_directory"], "result-" + card).write_text("local fake output\n")
+        outcome, result = "diff", {"evidence": "local fake diff"}
+    print(json.dumps({"outcome": outcome, "result": result, "model": None, "cost": None}))
+
+
+class DemoGit:
+    """Observe and integrate local fake changes in a disposable repository."""
+    def __init__(self, path):
+        import subprocess
+        self.subprocess = subprocess
+        self.path = Path(path)
+        self.repo = self.path / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q")
+        self.git("config", "user.name", "Local demo")
+        self.git("config", "user.email", "demo@invalid")
+        (self.repo / "base").write_text("base\n")
+        self.git("add", "base")
+        self.git("commit", "-qm", "base")
+        self.worker = None
+
+    def git(self, *args, cwd=None):
+        return self.subprocess.run(["git", *args], cwd=cwd or self.repo, check=True,
+                                   capture_output=True, text=True).stdout.strip()
+
+    def context(self):
+        ctx = dict(id="demo", root=str(self.repo), head=self.git("rev-parse", "HEAD"),
+                   head_tree=self.git("rev-parse", "HEAD^{tree}"), staged_tree=self.git("write-tree"),
+                   parents="-", plan_blob="-", path_ok="yes")
+        if self.worker:
+            ctx.update(worker_head=self.git("rev-parse", "HEAD", cwd=self.worker),
+                       worker_base=self.git("rev-parse", "HEAD^{tree}", cwd=self.worker),
+                       worker_tree=self.git("write-tree", cwd=self.worker), merged_tree=ctx["staged_tree"])
+        return ctx
+
+    def assignment(self, card, generation):
+        path = self.path / ("worker-" + card["id"] + "-" + str(generation))
+        return path.name, path
+
+    def register(self, name, card, path):
+        self.git("worktree", "add", "-qb", name, str(path))
+        self.worker = path
+        return self.context()
+
+    def check(self, card, result):
+        self.git("reset", "--hard", "-q", "HEAD")
+        self.git("add", "-A", cwd=self.worker)
+        patch = self.subprocess.run(["git", "diff", "--cached", "--binary"], cwd=self.worker,
+                                    check=True, capture_output=True).stdout
+        self.subprocess.run(["git", "apply", "--index"], cwd=self.repo, input=patch, check=True)
+        return self.context(), "local fake checks pass"
+
+    def review(self, card, result):
+        return "independent-local-fake-reviewer", result["result"]["evidence"]
+
+    def record(self, card):
+        parent = self.git("rev-parse", "HEAD")
+        self.git("commit", "-qm", "integrate " + card["id"])
+        ctx = dict(self.context(), parents=parent)
+        self.worker = None
+        return ctx
+
+
+def demo(*, timeout_seconds, max_output_bytes, max_actions, notification_limit, max_corrections):
+    """Run the A/B/C example in disposable storage with local fake actors only."""
+    import sqlite3
+    import sys
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="delivery-demo-") as directory:
+        git = DemoGit(directory)
+        ctx = git.context()
+        head = ctx["head"]
+        plan = {"repository": str(git.repo), "base": head, "goal": "local demo", "constraints": [],
+                "acceptance": ["fake work recorded"], "tasks": [
+                    {"id": card, "outcome": card, "allowed_paths": [card], "depends_on": deps,
+                     "checks": [{"command": "local fake", "expected": "pass"}]}
+                    for card, deps in [("A", []), ("B", ["A"]), ("C", [])]]}
+        ref = state.snapshot_reference("demo", 1, head, plan)
+        run = {"id": "demo", "root": str(git.repo), "base": head, "head": head, "tree": ctx["head_tree"],
+               "state": "IMPLEMENTING", "workflow_version": 1, "snapshot_version": 1,
+               "plan_revision": 1, "active_plan_ref": ref, "plan_ref": ref, "reviewed_plan_ref": ref,
+               "claims": [], "workers": [], "implemented": False, "blocks": [], "corrections": [], "receipts": []}
+        with sqlite3.connect(str(Path(directory) / "runs.sqlite")) as db:
+            db.execute("CREATE TABLE runs (id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+            db.execute("CREATE TABLE events (id TEXT, payload TEXT NOT NULL)")
+            db.execute("CREATE TABLE plan_snapshots (id TEXT, revision INTEGER, head TEXT, ref TEXT, content TEXT)")
+            db.execute("INSERT INTO runs VALUES (?,?)", ("demo", json.dumps(run)))
+            db.execute("INSERT INTO plan_snapshots VALUES (?,?,?,?,?)", ("demo", 1, head, ref, json.dumps(plan)))
+            db.commit()
+            result = drain(db=db, ident="demo", driver=git, client=[sys.executable, str(Path(__file__).resolve()), "--actor"],
+                           timeout_seconds=timeout_seconds, max_output_bytes=max_output_bytes, max_actions=max_actions,
+                           notification_limit=notification_limit, max_corrections=max_corrections)
+            saved = state.saved_run(db, "demo")
+            result.update(recorded=state.completed_cards(db, saved, ref),
+                          questions=[q["question"] for q in saved.get("open_questions", [])],
+                          notice="Disposable local demo; no human notification or model sessions.")
+            return result
+
+
+def main():
+    import argparse
+    import sys
+    if sys.argv[1:] == ["--actor"]:
+        demo_actor()
+        return
+    parser = argparse.ArgumentParser(description="Run a disposable local fake delivery demo")
+    parser.add_argument("--timeout-seconds", type=float, required=True)
+    parser.add_argument("--max-output-bytes", type=int, required=True)
+    parser.add_argument("--max-actions", type=int, required=True)
+    parser.add_argument("--notification-limit", type=int, required=True)
+    parser.add_argument("--max-corrections", type=int, required=True)
+    args = parser.parse_args()
+    print(json.dumps(demo(**vars(args))))
+
+
+if __name__ == "__main__":
+    main()

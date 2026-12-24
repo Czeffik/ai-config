@@ -32,7 +32,7 @@ Use `--home PATH` to choose another user directory. The Codex instruction and co
 | `~/.agents/skills/NAME` and `~/.claude/skills/NAME` | Runtime files for each implemented [skill](contributing.md#skills). |
 | `~/.ai/config/models.json` and `~/.ai/config/agent-tiers.md` | [Model settings](../config/models.json) and [selection guide](../config/agent-tiers.md), selected by `all` or `rule review`. |
 
-Both clients receive links to `agents/openai.yaml`, immediate Markdown files under `references/` except `AGENTS.md`, and the delivery skill's `run.sh` and `state.py`. Claude Code also receives a link to `SKILL.md`.
+Both clients receive links to `agents/openai.yaml`, immediate Markdown files under `references/` except `AGENTS.md`, and the delivery skill's `run.sh`, `state.py`, `execution.py` and `loop.py`. Claude Code also receives a link to `SKILL.md`.
 
 Codex scans a regular `SKILL.md` containing the source YAML frontmatter and instructions to load the live procedure. The adjacent `SKILL.md.ai-config` records the absolute source path on line one and the SHA-256 digest of the installed file on line two. Use a checkout path without newlines. Keep rules, skills and config together so relative references and `ai-runner` resolve from the source directory. Procedure edits are live. After changing frontmatter, run an update to refresh Codex discovery.
 

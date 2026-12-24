@@ -1,0 +1,253 @@
+"""Exercise the local loop through saved state and bounded fake subprocesses."""
+import json
+import runpy
+import sqlite3
+import sys
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+LOOP = runpy.run_path(str(ROOT / "skills/deliver-task/loop.py"))
+state = LOOP["state"]
+drain = LOOP["drain"]
+STUB = ROOT / "tests/evals_runner/tests/fixtures/execution_loop_stub.py"
+
+
+class FakeGit:
+    """Use disposable real Git repositories with local fake actors."""
+    def __init__(self, path):
+        self.path = Path(path)
+        self.repo = self.path / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q")
+        self.git("config", "user.name", "Test")
+        self.git("config", "user.email", "test@example.test")
+        (self.repo / "base").write_text("base\n")
+        self.git("add", "base")
+        self.git("commit", "-qm", "base")
+        self.head = self.git("rev-parse", "HEAD")
+        self.tree = self.git("rev-parse", "HEAD^{tree}")
+        self.checked = []
+        self.reviews = []
+        self.worker = None
+
+    def git(self, *args, cwd=None):
+        return subprocess.run(["git", *args], cwd=cwd or self.repo, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def context(self):
+        head = self.git("rev-parse", "HEAD")
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        staged = self.git("write-tree")
+        ctx = dict(id="run", root=str(self.repo), head=head, head_tree=tree, staged_tree=staged,
+                   parents="-", plan_blob="-", path_ok="yes")
+        if self.worker:
+            ctx.update(worker_head=self.git("rev-parse", "HEAD", cwd=self.worker),
+                       worker_base=self.git("rev-parse", "HEAD^{tree}", cwd=self.worker),
+                       worker_tree=self.git("write-tree", cwd=self.worker), merged_tree=staged)
+        return ctx
+
+    def assignment(self, card, generation):
+        path = self.path / ("worker-" + card["id"] + "-" + str(generation))
+        return path.name, path
+
+    def register(self, name, card, path):
+        self.git("worktree", "add", "-qb", name, str(path))
+        self.worker = path
+        return self.context()
+
+    def check(self, card, result):
+        self.git("reset", "--hard", "-q", "HEAD")
+        self.git("add", "-A", cwd=self.worker)
+        patch = subprocess.run(["git", "diff", "--cached", "--binary"], cwd=self.worker,
+                               check=True, capture_output=True).stdout
+        subprocess.run(["git", "apply", "--index"], cwd=self.repo, input=patch, check=True)
+        self.checked.append(card["id"])
+        return self.context(), "local fake checks pass"
+
+    def review(self, card, result):
+        self.reviews.append(card["id"])
+        return "independent-fake-reviewer", result["result"]["evidence"]
+
+    def record(self, card):
+        parent = self.git("rev-parse", "HEAD")
+        self.git("commit", "-qm", "integrate " + card["id"])
+        ctx = dict(self.context(), parents=parent)
+        self.worker = None
+        return ctx
+
+
+def initialize(db, git):
+    plan = {"repository": str(git.repo), "base": git.head, "goal": "refunds", "constraints": [],
+            "acceptance": ["done"], "tasks": [
+                {"id": card, "outcome": card, "allowed_paths": [card], "depends_on": deps,
+                 "checks": [{"command": "check", "expected": "pass"}]}
+                for card, deps in [("A", []), ("B", ["A"]), ("C", [])]]}
+    ref = state.snapshot_reference("run", 1, git.head, plan)
+    run = {"id": "run", "root": str(git.repo), "base": git.head, "head": git.head, "tree": git.tree,
+           "state": "IMPLEMENTING", "workflow_version": 1, "snapshot_version": 1,
+           "plan_revision": 1, "active_plan_ref": ref, "plan_ref": ref,
+           "reviewed_plan_ref": ref, "claims": [], "workers": [], "implemented": False,
+           "blocks": [], "corrections": [], "receipts": []}
+    db.execute("CREATE TABLE runs (id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+    db.execute("CREATE TABLE events (id TEXT, payload TEXT NOT NULL)")
+    db.execute("CREATE TABLE plan_snapshots (id TEXT, revision INTEGER, head TEXT, ref TEXT, content TEXT)")
+    db.execute("INSERT INTO runs VALUES (?,?)", ("run", json.dumps(run)))
+    db.execute("INSERT INTO plan_snapshots VALUES (?,?,?,?,?)", ("run", 1, git.head, ref, json.dumps(plan)))
+    db.commit()
+    return ref
+
+
+class ExecutionLoop(unittest.TestCase):
+    def test_one_start_drains_independent_card_then_waits(self):
+        # Given an approved plan and a real SQLite state with A, B and C.
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            ref = initialize(db, git)
+            # When fake subprocesses run within explicit limits.
+            result = drain(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                           timeout_seconds=1, max_output_bytes=4096, max_actions=10, notification_limit=2, max_corrections=1)
+            # Then A's question is durable and C has checked independent review and receipt.
+            run = state.saved_run(db, "run")
+            self.assertEqual(["A"], run["open_questions"][0]["affected_ids"])
+            self.assertEqual(["C"], state.completed_cards(db, run, ref))
+            self.assertEqual(["C"], git.checked)
+            self.assertEqual(["C"], git.reviews)
+            self.assertEqual([], run["claims"])
+            self.assertEqual([("A", "implementer"), ("C", "implementer"), ("C", "reviewer")],
+                             db.execute("SELECT card, role FROM loop_attempts ORDER BY rowid").fetchall())
+            self.assertEqual("delivered", state.notification_status(db, run["open_questions"][0]["generation"]))
+            self.assertEqual({"status": "wait", "reason": "no ready work", "sessions_started": 3,
+                              "active_sessions": 0}, result)
+            db.close()
+
+    def test_unknown_actor_result_preserves_claim_and_does_not_restart(self):
+        # Given an actor that fails after its reservation is recorded.
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            initialize(db, git)
+            args = dict(db=db, ident="run", driver=git,
+                        client=[sys.executable, str(ROOT / "tests/evals_runner/tests/fixtures/execution_stub.py"), "crash"],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=5, notification_limit=2, max_corrections=1)
+            # When the loop stops and is started again.
+            first = drain(**args)
+            second = drain(**args)
+            # Then the reservation and claim survive and no second actor is launched.
+            self.assertEqual("implementation outcome uncertain", first["reason"])
+            self.assertEqual(0, second["sessions_started"])
+            self.assertEqual(1, db.execute("SELECT COUNT(*) FROM loop_attempts").fetchone()[0])
+            self.assertEqual("A", state.saved_run(db, "run")["claims"][0]["card"])
+            db.close()
+
+    def test_invalid_limits_are_rejected_before_claim(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            initialize(db, git)
+            with self.assertRaises(ValueError):
+                drain(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                      timeout_seconds=0, max_output_bytes=4096, max_actions=1, notification_limit=1, max_corrections=1)
+            self.assertEqual([], state.saved_run(db, "run")["claims"])
+            db.close()
+
+    def test_review_correction_is_bounded_and_reviewed_again(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            ref = initialize(db, git)
+            result = drain(db=db, ident="run", driver=git,
+                           client=[sys.executable, str(STUB), "correction"],
+                           timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                           notification_limit=2, max_corrections=1)
+            run = state.saved_run(db, "run")
+            self.assertEqual("wait", result["status"])
+            self.assertEqual(["C"], state.completed_cards(db, run, ref))
+            self.assertEqual(["C", "C"], git.checked)
+            self.assertEqual("corrected output\n", (git.repo / "result-C").read_text())
+            actions = [json.loads(row[0])["action"] for row in db.execute("SELECT payload FROM events")]
+            self.assertEqual(1, actions.count("fix"))
+            self.assertEqual(2, actions.count("check"))
+            self.assertEqual(1, actions.count("review"))
+            db.close()
+
+    def test_new_generation_can_resume_after_answer_without_repeating_c(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            ref = initialize(db, git)
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                        notification_limit=2, max_corrections=1)
+            drain(**args)
+            with db:
+                state.execute(db, "resolve-question", ["refund", "Refund approved"], git.context())
+            drain(**args)
+            run = state.saved_run(db, "run")
+            self.assertEqual({"A", "B", "C"}, set(state.completed_cards(db, run, ref)))
+            self.assertEqual(1, git.checked.count("C"))
+            actor_result = json.loads(db.execute("SELECT result FROM loop_attempts WHERE card='B' AND role='implementer'").fetchone()[0])
+            predecessor = actor_result["result"]["inputs"]["predecessors"][0]
+            self.assertEqual(next(receipt for receipt in run["receipts"] if receipt["card"] == "A"), predecessor)
+            self.assertEqual([(1,), (2,)], db.execute("SELECT generation FROM loop_attempts WHERE card='A' AND role='implementer' ORDER BY generation").fetchall())
+            db.close()
+
+    def test_demo_entry_point_uses_disposable_local_actors(self):
+        result = subprocess.run([sys.executable, str(ROOT / "skills/deliver-task/loop.py"),
+                                 "--timeout-seconds", "2", "--max-output-bytes", "4096",
+                                 "--max-actions", "10", "--notification-limit", "2",
+                                 "--max-corrections", "1"], check=True, capture_output=True, text=True)
+        summary = json.loads(result.stdout)
+        self.assertEqual("wait", summary["status"])
+        self.assertEqual(["C"], summary["recorded"])
+        self.assertEqual(["Refund policy?"], summary["questions"])
+        self.assertEqual(0, summary["active_sessions"])
+
+    def test_incompatible_answer_does_not_authorize_refund_or_dependent_card(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            ref = initialize(db, git)
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                        notification_limit=2, max_corrections=1)
+            drain(**args)
+            with db:
+                state.execute(db, "resolve-question", ["refund", "Do not refund"], git.context())
+            result = drain(**args)
+            run = state.saved_run(db, "run")
+            self.assertEqual("wait", result["status"])
+            self.assertEqual(["C"], state.completed_cards(db, run, ref))
+            self.assertEqual(["A"], run["open_questions"][0]["affected_ids"])
+            self.assertEqual(1, git.checked.count("C"))
+            self.assertEqual(0, db.execute("SELECT COUNT(*) FROM loop_attempts WHERE card='B'").fetchone()[0])
+            db.close()
+
+    def test_refund_correction_keeps_resolved_decision_and_review(self):
+        # Given A's question was answered after independent C completed.
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            ref = initialize(db, git)
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                        notification_limit=2, max_corrections=1)
+            drain(**args)
+            with db:
+                state.execute(db, "resolve-question", ["refund", "Refund approved"], git.context())
+            # When the next A review requests a correction.
+            args["client"] = [sys.executable, str(STUB), "correction"]
+            drain(**args)
+            # Then the correction receives the decision, recoverable output, and review.
+            observation = json.loads(db.execute("SELECT result FROM loop_attempts WHERE card='A' AND generation=2 AND role='implementer-1'").fetchone()[0])
+            inputs = observation["result"]["inputs"]
+            self.assertEqual([{"id": "refund", "question": "Refund policy?", "answer": "Refund approved",
+                               "output": "preserved A output", "attempt": "A-1"}], inputs["decisions"])
+            self.assertEqual([], inputs["predecessors"])
+            self.assertEqual({"finding": "revise the local output"}, inputs["review"])
+            self.assertEqual({"A", "B", "C"}, set(state.completed_cards(db, state.saved_run(db, "run"), ref)))
+            self.assertEqual(1, git.checked.count("C"))
+            db.close()

@@ -101,7 +101,7 @@ skill_member_is_publishable() {
     case "$2" in
         references/AGENTS.md|references/*/*) return 1 ;;
         SKILL.md|agents/openai.yaml|references/*.md) return 0 ;;
-        run.sh|state.py|execution.py) [ "$1" = deliver-task ] ;;
+        run.sh|state.py|execution.py|loop.py) [ "$1" = deliver-task ] ;;
         *) return 1 ;;
     esac
 }

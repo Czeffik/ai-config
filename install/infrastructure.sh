@@ -65,7 +65,7 @@ discover_codex_files() { print_paths "$1"/*"$2"; }
 # Consult the runtime allowlist after discovering files within a single folder.
 discover_skill_members() {
     case "$2" in
-        '') print_paths "$1/SKILL.md" "$1/run.sh" "$1/state.py" "$1/execution.py" ;;
+        '') print_paths "$1/SKILL.md" "$1/run.sh" "$1/state.py" "$1/execution.py" "$1/loop.py" ;;
         agents) print_paths "$1/agents/openai.yaml" ;;
         references) print_paths "$1"/references/*.md ;;
     esac
