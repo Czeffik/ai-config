@@ -424,6 +424,63 @@ def blocked_tasks(plan, blocks):
         blocked.update(descendants)
 
 
+def select_action(plan, run, *, verified_receipts, correction_targets=()):
+    """Select one next step from an approved snapshot; never start a process.
+
+    Receipt IDs must already be verified against the approved plan and history.
+    Correction targets are explicitly supplied decisions, not inferred from fix.
+    A claim must be persisted atomically before a caller starts a worker; repeating
+    this read-only decision does not itself reserve work or authorize a launch.
+    Ties follow ready_tasks: contract owners first, then approved plan order.
+    """
+    ref = run.get("active_plan_ref")
+    require(ref and ref == run.get("plan_ref") == run.get("reviewed_plan_ref"),
+            "Approved plan required")
+    state = run["state"]
+    if state == "ACCEPTED":
+        return {"action": "finished"}
+    if state == "CHECKED":
+        return {"action": "review"}
+    if state == "REVIEWED":
+        return {"action": "record"}
+    if state == "VERIFIED":
+        return {"action": "ready"}
+    if state == "READY_FOR_HUMAN_REVIEW":
+        return {"action": "wait", "reason": "human acceptance"}
+    if state not in {"IMPLEMENTING", "FIXING"}:
+        return {"action": "wait", "reason": "workflow state"}
+
+    active = [claim["card"] for claim in run.get("claims", [])]
+    blocks = list(run.get("blocks", []))
+    corrections = list(dict.fromkeys([*run.get("corrections", []), *correction_targets]))
+    completed = set(verified_receipts)
+    require(set(corrections) <= {card["id"] for card in plan["tasks"]},
+            "Unknown correction target")
+    if corrections and state != "FIXING":
+        return {"action": "wait", "reason": "correction requires fixing"}
+    if state == "FIXING" and not corrections:
+        return {"action": "wait", "reason": "correction target"}
+    # A correction is selected under the same rules as claim: its own old
+    # receipt is ignored, but other corrections still block their descendants.
+    for card in corrections:
+        other_blocks = blocks + [item for item in corrections if item != card]
+        unavailable = blocked_tasks(plan, other_blocks) | set(active) | {card}
+        ready = ready_tasks(plan, active=active, blocked=other_blocks,
+                            verified_receipts=completed - unavailable)
+        if card in ready["ready"]:
+            return {"action": "claim", "card": card}
+
+    all_blocks = blocks + corrections
+    unavailable = blocked_tasks(plan, all_blocks) | set(active)
+    ready = ready_tasks(plan, active=active, blocked=all_blocks,
+                        verified_receipts=completed - unavailable)
+    if ready["ready"]:
+        return {"action": "claim", "card": ready["ready"][0]}
+    if ready["complete"] and not active and not all_blocks:
+        return {"action": "verify"}
+    return {"action": "wait", "reason": "no ready work"}
+
+
 def completed_cards(db, run, ref):
     """Verify stored receipts against the append-only delivery events."""
     events = history(db, run["id"])
