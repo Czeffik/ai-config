@@ -13,3 +13,6 @@ Use the guidance for the area you change.
 - [Config](config/AGENTS.md) for shared model settings.
 - [Installer](install/AGENTS.md) for install, update and removal.
 - [Documentation](documentation/AGENTS.md) for contributor and user guides.
+- [Runner](ai-runner/AGENTS.md) for the optional application.
+
+The optional TypeScript runner design and local package checks are described in [runner design](documentation/runner-design.md). The legacy launcher remains in `bin/ai-runner`.
