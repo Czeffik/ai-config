@@ -197,7 +197,7 @@ def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
                     "sessions_started": count, "active_sessions": 0}
         if selected["action"] != "claim":
             return stopped("inspect existing workflow state")
-        card = next(card for card in plan["tasks"] if card["id"] == selected["card"])
+        card = state.read_card(db, ident, run["active_plan_ref"], selected["card"])
         generation = 1 + sum(event["action"] == "claim" and event["args"][1] == card["id"]
                              for event in state.history(db, ident))
         name, path = driver.assignment(card, generation)
@@ -225,7 +225,8 @@ def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
         while True:
             ctx, evidence = driver.check(card, result)
             transition("check", [card["id"], ctx["staged_tree"], evidence], ctx)
-            result = invoke(card, "reviewer", {"tree": ctx["staged_tree"]}, path, correction)
+            result = invoke(card, "reviewer", dict(inputs, tree=ctx["staged_tree"], check=evidence),
+                            path, correction)
             if not result or result["outcome"] == "unknown":
                 return stopped("review outcome uncertain")
             if result["outcome"] == "review":

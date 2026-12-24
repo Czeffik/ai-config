@@ -93,12 +93,16 @@ class FakeGit:
         return ctx
 
 
-def initialize(db, git):
+def initialize(db, git, *, private_fields=False):
     plan = {"repository": str(git.repo), "base": git.head, "goal": "refunds", "constraints": [],
             "acceptance": ["done"], "tasks": [
                 {"id": card, "outcome": card, "allowed_paths": [card], "depends_on": deps,
                  "checks": [{"command": "check", "expected": "pass"}]}
                 for card, deps in [("A", []), ("B", ["A"]), ("C", [])]]}
+    if private_fields:
+        plan["constraints"] = ["Keep the ledger private"]
+        plan["tasks"][0]["private_log"] = "secret card log"
+        plan["tasks"][1]["private_log"] = "secret sibling log"
     ref = state.snapshot_reference("run", 1, git.head, plan)
     run = {"id": "run", "root": str(git.repo), "base": git.head, "head": git.head, "tree": git.tree,
            "state": "IMPLEMENTING", "workflow_version": 1, "snapshot_version": 1,
@@ -136,6 +140,44 @@ class ExecutionLoop(unittest.TestCase):
             self.assertEqual("delivered", state.notification_status(db, run["open_questions"][0]["generation"]))
             self.assertEqual({"status": "wait", "reason": "no ready work", "sessions_started": 3,
                               "active_sessions": 0}, result)
+            db.close()
+
+    def test_sessions_receive_projected_card_and_review_evidence(self):
+        # Given private card fields, a resolved decision and a dependent task.
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            ref = initialize(db, git, private_fields=True)
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                        notification_limit=2, max_corrections=1)
+            requests = []
+            execute = drain.__globals__["execution"].execute_stub
+
+            def capture(**kwargs):
+                requests.append(kwargs)
+                return execute(**kwargs)
+
+            # When the loop runs the blocked task, resolves it and completes its dependent.
+            with mock.patch.object(drain.__globals__["execution"], "execute_stub", side_effect=capture):
+                drain(**args)
+                answer_question(db=db, ident="run", driver=git, question_id="refund", generation=1,
+                                answer="Refund approved", disposition="clarification")
+                drain(**args)
+
+            # Then both roles receive only the projection, with their relevant evidence.
+            for request in requests:
+                self.assertEqual(ref, request["card"]["ref"])
+                self.assertEqual(["Keep the ledger private"], request["card"]["constraints"])
+                self.assertNotIn("secret", json.dumps({"card": request["card"], "inputs": request["required_inputs"]}))
+                self.assertNotIn("private_log", request["card"])
+            review_a = next(r for r in requests if r["card"]["id"] == "A" and r["role"] == "reviewer")
+            review_b = next(r for r in requests if r["card"]["id"] == "B" and r["role"] == "reviewer")
+            self.assertEqual("Refund approved", review_a["required_inputs"]["decisions"][0]["answer"])
+            self.assertEqual("A", review_b["required_inputs"]["predecessors"][0]["card"])
+            for request in (review_a, review_b):
+                self.assertTrue(request["required_inputs"]["tree"])
+                self.assertEqual("local fake checks pass", request["required_inputs"]["check"])
             db.close()
 
     def test_changed_requirement_runs_after_reviewed_revised_plan(self):
