@@ -9,6 +9,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 STATE = runpy.run_path(str(Path(__file__).resolve().parents[4] / "skills/deliver-task/state.py"))
 
@@ -80,6 +81,22 @@ class ExecutionNotification(unittest.TestCase):
                     code = STATE["main"]([action, "run", "/repo", "head", "-", "tree", "tree", "-", "-", "refund"])
                 self.assertEqual(1, code)
                 self.assertIn("Expected " + action, json.loads(output.getvalue())["error"])
+
+    def test_entry_forwards_public_plan_check_and_review_variants(self):
+        entry = STATE["main"]
+        cases = [("plan", []), ("plan", ["A"]),
+                 ("check", ["tree", "evidence"]), ("check", ["A", "tree", "evidence"]),
+                 ("review", ["tree", "reviewer", "evidence"]),
+                 ("review", ["A", "tree", "reviewer", "evidence"])]
+        for action, args in cases:
+            with self.subTest(action=action, args=args), tempfile.TemporaryDirectory() as directory:
+                output = io.StringIO()
+                with mock.patch.dict(entry.__globals__, STATE_PATH=Path(directory) / "db.sqlite"), \
+                     mock.patch.dict(entry.__globals__, execute=mock.Mock(return_value={}), display=mock.Mock()), \
+                     contextlib.redirect_stdout(output):
+                    code = entry([action, "run", "/repo", "head", "-", "tree", "tree", "-", "-", *args])
+                    self.assertEqual(0, code)
+                    self.assertEqual(args, entry.__globals__["execute"].call_args.args[2])
 
     def test_failure_retry_duplicate_and_restart(self):
         # Given a failed local receiver, the question survives and C remains eligible.
