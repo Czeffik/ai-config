@@ -45,7 +45,7 @@ class Fixture:
         for name in ("config", "skills", "rules", "tests/evals", "tests/evals_runner"):
             shutil.copytree(REPO / name, self.repo / name,
                             ignore=shutil.ignore_patterns("__pycache__", "results", "latest.md", "latest.json", "skills.md"))
-        for name in ("AGENTS.md", ".gitignore", "ai-runner", "documentation/delivery.md",
+        for name in ("AGENTS.md", ".gitignore", "bin/ai-runner", "documentation/delivery.md",
                      "documentation/ai-runner.md"):
             path = self.repo / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -530,7 +530,7 @@ class EvaluationCLI(unittest.TestCase):
             "AI_DELIVERY_VOLUME": "test-runner", "AI_DELIVERY_E2E_STATE": str(self.fixture.base / "runner.sqlite3"),
         }
         def command(*args):
-            result = subprocess.run([run / "runtime/ai-runner", "--json", *args], cwd=run / "project",
+            result = subprocess.run([run / "runtime/bin/ai-runner", "--json", *args], cwd=run / "project",
                                     env=env, text=True, capture_output=True, timeout=30)
             self.assertEqual(0, result.returncode, result.stderr)
             return result.stdout

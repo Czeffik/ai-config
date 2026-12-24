@@ -63,8 +63,10 @@ failing event insert. Its rollback is an observed legacy result, not a claim
 about the new store. The original E scenarios and historical evaluation rubrics
 are unchanged.
 
-The approved delivery deliberately changes storage to private host-local SQLite,
-the launcher location and automation. Those differences require explicit tests
+The launcher now lives at `bin/ai-runner`; the historical root-level path is an
+intentional difference. Workflow recovery detects this input change and directs
+the operator to the original committed evaluation source. The approved delivery
+also changes storage to private host-local SQLite and automation. Those differences require explicit tests
 and must not be reported as parity regressions merely because legacy output or
 storage differs. Legacy check and review strings are observations, not trusted
 receipts for the new runner. Before implementing each later behavior, add its

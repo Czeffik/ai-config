@@ -315,7 +315,7 @@ done
 
 start_case install_all
 # Given: the checkout has runtime and maintainer files side by side.
-cp -R "$repo/documentation" "$repo/ai-runner" "$fixture/"
+cp -R "$repo/documentation" "$repo/bin" "$fixture/"
 for directory in "$fixture/rules" "$fixture/config" "$fixture/skills"; do
     printf '# Maintainer guidance\n' >"$directory/AGENTS.md"
 done
@@ -385,7 +385,7 @@ claude_source=$(source_file "$user_dir/.claude/skills/deliver-task/SKILL.md")
 for source in "$codex_source" "$claude_source"; do
     runner_root=$(cd -- "$(dirname -- "$source")/../.." && pwd -P)
     [ "$runner_root" = "$fixture" ]
-    (cd -- "$user_dir" && "$runner_root/ai-runner" --help) | grep -q 'ai-runner start PROJ-123'
+    (cd -- "$user_dir" && "$runner_root/bin/ai-runner" --help) | grep -q 'ai-runner start PROJ-123'
 done
 # And: the published skills expose their explicit Codex discovery policies.
 for name in define-task implement-change research-topic; do

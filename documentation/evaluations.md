@@ -312,20 +312,20 @@ workflow_env() {
 }
 
 (cd "$run/project" &&
-  workflow_env "$run/runtime/ai-runner" start "$run_id" "$(cat "$run/brief.md")")
+  workflow_env "$run/runtime/bin/ai-runner" start "$run_id" "$(cat "$run/brief.md")")
 
 workflow_env codex --model "$coordinator_model" -c "model_reasoning_effort=\"$coordinator_effort\"" \
   -C "$run/worktrees/delivery-$run_id/project" "\$deliver-task Resume $run_id"
 ```
 
-Give the planning coordinator the run ID and the path to the prepared `$run/runtime/ai-runner` for all runner commands. After plan approval, end that session and launch a fresh execution session in the same integration worktree and environment with `$implement-change ID` (substitute the run ID). Give it the same runner path. Record each question with `ai-runner ask` using the exact text in the prepared brief and case definition, including punctuation. Record the human answer with `ai-runner decide`. Collect independent plan and final reviews, explicit approval and final acceptance. For comparable teams, use the same fixed base and rubric and record equivalent decisions with the same answer wording. The importer matches exact question strings and digests of the answers after normalizing whitespace. Preserve evidence of actual team assignments from the isolated sessions.
+Give the planning coordinator the run ID and the path to the prepared `$run/runtime/bin/ai-runner` for all runner commands. After plan approval, end that session and launch a fresh execution session in the same integration worktree and environment with `$implement-change ID` (substitute the run ID). Give it the same runner path. Record each question with `ai-runner ask` using the exact text in the prepared brief and case definition, including punctuation. Record the human answer with `ai-runner decide`. Collect independent plan and final reviews, explicit approval and final acceptance. For comparable teams, use the same fixed base and rubric and record equivalent decisions with the same answer wording. The importer matches exact question strings and digests of the answers after normalizing whitespace. Preserve evidence of actual team assignments from the isolated sessions.
 
 ### Validate and publish a measured workflow
 
 Export the status from the prepared project under the same runtime and Docker settings that the run used. Save the private evidence bundle beside its independently supplied artifacts.
 
 ```bash
-(cd "$run/project" && workflow_env "$run/runtime/ai-runner" --json status "$run_id") > "$run/status.json"
+(cd "$run/project" && workflow_env "$run/runtime/bin/ai-runner" --json status "$run_id") > "$run/status.json"
 uv run "$evaluator" workflow import "$run/manifest.json" "$run/status.json" "$run/evidence.json"
 uv run "$evaluator" workflow import "$run/manifest.json" "$run/status.json" "$run/evidence.json" --publish
 ```

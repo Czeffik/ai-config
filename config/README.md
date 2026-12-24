@@ -36,8 +36,8 @@ From the ai-config root, run these commands with Python 3.9 or later. This previ
 
 ```bash
 python3 -m json.tool config/models.json > /dev/null
-./ai-runner models deliver-task --provider openai
-./ai-runner models deliver-task --provider anthropic
+./bin/ai-runner models deliver-task --provider openai
+./bin/ai-runner models deliver-task --provider anthropic
 ```
 
 Associate [models.schema.json](models.schema.json) with `config/models.json` in an editor that supports JSON Schema Draft 2020-12 for completion and structural checks. Use the preview to check tier references and client effort combinations for the roles you changed.

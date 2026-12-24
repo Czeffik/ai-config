@@ -45,7 +45,8 @@ def _commit(directory, message):
 
 def source_revision(expected=None):
     revision = git(REPO, "rev-parse", "HEAD")
-    paths = (*MEASURED_PATHS, "ai-runner", "documentation/delivery.md", "documentation/ai-runner.md")
+    paths = (*MEASURED_PATHS, "ai-runner", "bin/ai-runner", "documentation/delivery.md", "documentation/ai-runner.md",
+             ":(exclude)ai-runner/**")
     if git(REPO, "status", "--porcelain", "--untracked-files=all", "--", *paths):
         raise ValueError("Workflow evaluation requires committed measurement inputs")
     if expected is None:
@@ -101,7 +102,7 @@ def _runtime(destination, config):
     copy_shared_inputs(REPO, destination)
     for manifest in sorted((REPO / "skills").glob("*/SKILL.md")):
         copy_skill_inputs(REPO, destination, manifest.parent.name)
-    copy_fixture(REPO, destination, ("ai-runner", "config/model_selection.py", "config/preview.py",
+    copy_fixture(REPO, destination, ("bin/ai-runner", "config/model_selection.py", "config/preview.py",
                                      "documentation/delivery.md", "documentation/ai-runner.md"), overlay=True)
     (destination / "config/models.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     return _commit(destination, "Prepare isolated delivery runtime")

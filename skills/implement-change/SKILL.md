@@ -9,7 +9,7 @@ The coordinator owns execution, integration, review and commits. Resolve links f
 
 ## Validate and prepare execution
 
-For `$implement-change ID`, resolve the runner from the real directory of this skill as `../../ai-runner`. Keep the model already selected for this execution session; do not launch or substitute the planning coordinator. Read `"$runner" --json resume ID` and inspect `status` and Git when its recovery checkpoint identifies an uncertain state. Never reinterpret an ID as a brief. Restore an unanswered question and wait for its answer.
+For `$implement-change ID`, resolve the runner from the real directory of this skill as `../../bin/ai-runner`. Keep the model already selected for this execution session; do not launch or substitute the planning coordinator. Read `"$runner" --json resume ID` and inspect `status` and Git when its recovery checkpoint identifies an uncertain state. Never reinterpret an ID as a brief. Restore an unanswered question and wait for its answer.
 
 For a reviewed commit awaiting its receipt, verify the recorded integration root, branch `codex/delivery-ID`, clean Git state and that HEAD is one direct child of the recorded HEAD with exactly the reviewed tree. If every check passes, run `record ID` once and read `resume ID` again. Never create or amend a replacement commit. For an interrupted claim, inspect its exact path, branch and starting HEAD before using the documented registration procedure. Preserve orphaned paths and edits. A diff or elapsed time does not establish that its writer stopped; confirm ownership before integrating it. Keep independent assignments moving when only one claim is uncertain.
 

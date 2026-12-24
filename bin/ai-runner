@@ -73,7 +73,7 @@ if $launch; then
     command -v codex >/dev/null || fail "Codex CLI is missing. Omit --codex to start in chat."
 fi
 
-directory=$(cd -- "$(dirname -- "$0")" && pwd -P)
+directory=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 adapter="$directory/skills/deliver-task/run.sh"
 case "$action" in
     models)

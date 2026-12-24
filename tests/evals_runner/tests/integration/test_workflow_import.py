@@ -67,7 +67,7 @@ class WorkflowImportTest(CommittedSource, unittest.TestCase):
 
     def command(self, action, *args, input_text=None):
         cwd = self.run / "project" if action in ("start", "status") else self.checkout
-        proc = subprocess.run([self.run / "runtime/ai-runner", "--json", action, self.manifest["run"], *args],
+        proc = subprocess.run([self.run / "runtime/bin/ai-runner", "--json", action, self.manifest["run"], *args],
                               cwd=cwd, env=self.env, text=True, capture_output=True, timeout=30, input=input_text)
         self.assertEqual(0, proc.returncode, proc.stderr)
         return proc.stdout.strip() if action == "save-plan" else json.loads(proc.stdout)

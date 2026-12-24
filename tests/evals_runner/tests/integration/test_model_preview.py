@@ -21,7 +21,8 @@ class ModelPreviewTest(unittest.TestCase):
         config = self.checkout / "config"
         config.mkdir(parents=True)
         self.settings = config / "models.json"
-        shutil.copy2(REPO / "ai-runner", self.checkout / "ai-runner")
+        (self.checkout / "bin").mkdir()
+        shutil.copy2(REPO / "bin/ai-runner", self.checkout / "bin/ai-runner")
         shutil.copy2(REPO / "config/models.json", self.settings)
         for name in ("preview.py", "model_selection.py"):
             shutil.copy2(REPO / "config" / name, config / name)
@@ -51,7 +52,7 @@ class ModelPreviewTest(unittest.TestCase):
 
     def run_preview(self, skill="deliver-task", provider="openai", json_output=True):
         before = self.snapshot()
-        command = [str(self.checkout / "ai-runner")]
+        command = [str(self.checkout / "bin/ai-runner")]
         if json_output:
             command.append("--json")
         result = subprocess.run(
@@ -66,6 +67,20 @@ class ModelPreviewTest(unittest.TestCase):
         result = self.run_preview(**kwargs)
         self.assertEqual(0, result.returncode, result.stderr)
         return json.loads(result.stdout)
+
+    def test_relocated_launcher_matches_legacy_model_observations(self):
+        # Given the pinned legacy observations and a relocated fixture launcher.
+        baseline = json.loads((REPO / "tests/runner-contract/models.json").read_text())
+        for scenario in baseline["scenarios"]:
+            with self.subTest(scenario=scenario["name"]):
+                # When running the same command outside the checkout.
+                result = subprocess.run([str(self.checkout / "bin/ai-runner"), *scenario["arguments"]],
+                                        input=scenario["stdin"], cwd=self.cwd, env=self.env,
+                                        capture_output=True, text=True, timeout=5)
+                # Then its result matches the recorded compatible output.
+                self.assertEqual((scenario["exit_code"], scenario["stdout"], scenario["stderr"]),
+                                 (result.returncode, result.stdout, result.stderr))
+                self.assertFalse(self.invocations.exists())
 
     def test_openai_configured_delivery_from_an_unrelated_directory(self):
         # Given the shipped delivery settings in a checkout with spaces.

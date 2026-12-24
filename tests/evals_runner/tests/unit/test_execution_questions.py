@@ -136,14 +136,15 @@ class ExecutionQuestions(unittest.TestCase):
         # Given the public entry point and a recording adapter.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            shutil.copy(Path(__file__).resolve().parents[4] / "ai-runner", root / "ai-runner")
+            (root / "bin").mkdir()
+            shutil.copy(Path(__file__).resolve().parents[4] / "bin/ai-runner", root / "bin/ai-runner")
             adapter = root / "skills/deliver-task/run.sh"
             adapter.parent.mkdir(parents=True)
             adapter.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n')
             adapter.chmod(0o755)
             for action, value in (("report-question", "{}"), ("resolve-question", "answer")):
                 # When routing either question command, then all arguments reach the adapter.
-                result = subprocess.run([str(root / "ai-runner"), action, "run", "q", value],
+                result = subprocess.run([str(root / "bin/ai-runner"), action, "run", "q", value],
                                         check=True, capture_output=True, text=True)
                 self.assertEqual([action, "run", "q", value], result.stdout.splitlines())
 
@@ -178,7 +179,7 @@ class ExecutionQuestions(unittest.TestCase):
             docker.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n')
             docker.chmod(0o755)
             env["PATH"] = str(bin_dir) + os.pathsep + env["PATH"]
-            runner = Path(__file__).resolve().parents[4] / "ai-runner"
+            runner = Path(__file__).resolve().parents[4] / "bin/ai-runner"
             # When the public entry point records a question, then the adapter
             # reaches its storage boundary and leaves the index and worktree intact.
             result = subprocess.run([str(runner), "report-question", "run", "q", "{}"],

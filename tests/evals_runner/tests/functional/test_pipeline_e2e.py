@@ -14,7 +14,7 @@ import uuid
 
 
 PROJECT = Path(__file__).resolve().parents[4]
-RUNNER = PROJECT / "ai-runner"
+RUNNER = PROJECT / "bin/ai-runner"
 DOCKER_STUB = r'''import csv
 import os
 import sys
@@ -119,6 +119,63 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
                                 allowed_paths=["refund.py"],
                                 checks=[dict(command="python test_refund.py", expected="Pass")])])
         return self.command(ident, "save-plan", input_text=json.dumps(plan))
+
+    def test_registration_fingerprints_relocated_launcher_but_not_future_package(self):
+        # Given a committed disposable configuration and a future application package.
+        config = self.base / "config checkout"
+        (config / "bin").mkdir(parents=True)
+        shutil.copy2(RUNNER, config / "bin/ai-runner")
+        shutil.copytree(PROJECT / "skills/deliver-task", config / "skills/deliver-task")
+        (config / "ai-runner").mkdir()
+        (config / "ai-runner/package.json").write_text("{}\n")
+        self.git(config, "init", "-q", "-b", "main")
+        self.git(config, "config", "user.name", "E2E Fixture")
+        self.git(config, "config", "user.email", "e2e@example.invalid")
+        self.git(config, "add", ".")
+        self.git(config, "commit", "-qm", "Configuration")
+        revision = self.git(config, "rev-parse", "HEAD")
+        runner = config / "bin/ai-runner"
+        launcher = runner.read_text()
+
+        for index, (entry, change, expected) in enumerate((
+                ("start", "clean", revision),
+                ("init", "unstaged launcher", revision + "+unverified"),
+                ("start", "staged launcher", revision + "+unverified"),
+                ("init", "future package", revision),
+                ("start", "future untracked", revision),
+                ("adapter", "dirty skill", revision + "+unverified"))):
+            with self.subTest(entry=entry, change=change):
+                self.git(config, "reset", "--hard", "-q", "HEAD")
+                untracked = config / "ai-runner/new.txt"
+                if untracked.exists():
+                    untracked.unlink()
+                # When registering through either public entry with a changed input.
+                if "launcher" in change:
+                    runner.write_text(launcher + "\n# modified\n")
+                    if change.startswith("staged"):
+                        self.git(config, "add", "bin/ai-runner")
+                elif change == "future package":
+                    (config / "ai-runner/package.json").write_text("changed\n")
+                elif change == "future untracked":
+                    (config / "ai-runner/new.txt").write_text("future\n")
+                elif change == "dirty skill":
+                    (config / "skills/deliver-task/state.py").write_text(
+                        (config / "skills/deliver-task/state.py").read_text() + "\n# changed\n")
+                ident = f"fingerprint-{index}"
+                if entry == "start":
+                    cwd = self.primary
+                    args = ["start", ident, "Fixture"]
+                else:
+                    cwd = self.base / f"integration-{index}"
+                    self.git(self.primary, "worktree", "add", "-qb", f"codex/delivery-{ident}", cwd)
+                    args = ["init", ident, "Fixture"]
+                command = ([str(config / "skills/deliver-task/run.sh"), *args] if entry == "adapter"
+                           else [str(runner), "--json", *args])
+                result = subprocess.run(command, cwd=cwd,
+                                        env=self.environment, capture_output=True, text=True, timeout=30)
+                self.assertEqual(0, result.returncode, result.stderr)
+                # Then registration records the correct configuration revision.
+                self.assertEqual(expected, json.loads(result.stdout)["config_revision"])
 
     def test_check_uses_text_mode_and_rejects_changed_worker_identity(self):
         # Given a registered worker and the same changes staged for integration.
@@ -821,10 +878,11 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         # Given the adapter is installed under a path containing a comma and a quote.
         copy = self.base / 'runtime, "quoted"'
         copy.mkdir()
-        shutil.copy2(RUNNER, copy / "ai-runner")
+        (copy / "bin").mkdir()
+        shutil.copy2(RUNNER, copy / "bin/ai-runner")
         shutil.copytree(PROJECT / "skills" / "deliver-task", copy / "skills" / "deliver-task")
         # When the real CLI starts a disposable run, the Docker double parses CSV mount fields.
-        result = subprocess.run([str(copy / "ai-runner"), "--json", "start", self.ids[0], "Fixture"],
+        result = subprocess.run([str(copy / "bin/ai-runner"), "--json", "start", self.ids[0], "Fixture"],
                                 cwd=self.primary, env=self.environment, capture_output=True, text=True, timeout=30)
         # Then the bound source is found and the run is initialized.
         self.assertEqual(0, result.returncode, result.stderr + result.stdout)

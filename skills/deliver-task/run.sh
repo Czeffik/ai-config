@@ -182,7 +182,7 @@ revision=unknown
 if [ "$action" = init ]; then
     config=$(cd -- "$(dirname "$0")/../.." && pwd -P)
     if [ -e "$config/.git" ] && commit=$(git -C "$config" rev-parse --verify HEAD 2>/dev/null); then
-        changes=$(git --no-optional-locks -C "$config" status --porcelain -- ai-runner config rules skills) || changes=unknown
+        changes=$(git --no-optional-locks -C "$config" status --porcelain -- bin/ai-runner config rules skills) || changes=unknown
         revision=$commit
         if [ -n "$changes" ]; then revision="$commit+unverified"; fi
     fi

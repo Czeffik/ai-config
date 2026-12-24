@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from infrastructure.workflow_prepare import MEASURED_PATHS, REPO, _commit, git, prepare_workflow, preview_workflow
+from infrastructure.workflow_prepare import MEASURED_PATHS, REPO, _commit, git, prepare_workflow, preview_workflow, source_revision
 
 
 class CommittedSource:
@@ -16,7 +16,7 @@ class CommittedSource:
         temporary = tempfile.TemporaryDirectory(prefix="workflow-source-")
         cls.addClassCleanup(temporary.cleanup)
         cls.source = Path(temporary.name).resolve()
-        for name in (*MEASURED_PATHS, ".gitignore", "ai-runner", "documentation/delivery.md",
+        for name in (*MEASURED_PATHS, ".gitignore", "bin/ai-runner", "documentation/delivery.md",
                      "documentation/ai-runner.md"):
             original, path = REPO / name, cls.source / name
             if original.is_dir():
@@ -64,6 +64,26 @@ class WorkflowPreparationTest(CommittedSource, unittest.TestCase):
             self.assertEqual(control.resolve() / "runtime/skills/deliver-task/SKILL.md", discovery.resolve())
             with self.assertRaises(FileExistsError):
                 prepare_workflow(control, "control", "shuttle-one")
+
+    def test_legacy_launcher_revision_requires_original_source_for_recovery(self):
+        # Given a committed source with the old launcher layout.
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary)
+            (source / "ai-runner").write_text("legacy launcher\n")
+            previous = _commit(source, "Legacy launcher")
+            (source / "bin").mkdir()
+            (source / "ai-runner").rename(source / "bin/ai-runner")
+            (source / "ai-runner").mkdir()
+            (source / "ai-runner/package.json").write_text("{}\n")
+            git(source, "add", "--all")
+            git(source, "commit", "--quiet", "--no-gpg-sign", "-m", "Move launcher")
+            with patch("infrastructure.workflow_prepare.REPO", source):
+                # New application files are outside the historical runtime inventory.
+                (source / "ai-runner/package.json").write_text("changed\n")
+                self.assertEqual(git(source, "rev-parse", "HEAD"), source_revision())
+                # When validating the old revision after the move, then recovery is explicit.
+                with self.assertRaisesRegex(ValueError, "Use the original committed evaluation source revision"):
+                    source_revision(previous)
 
     def test_prepare_rejects_dirty_source_before_creating_a_run(self):
         config = self.source / "config/models.json"

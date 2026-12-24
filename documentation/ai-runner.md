@@ -4,14 +4,16 @@ You can start in a chat or a terminal. Planning and implementation use separate 
 
 ## First use
 
+The launcher moved from `./ai-runner` to `./bin/ai-runner`. Update scripts and add the checkout’s `bin` directory to `PATH`. Keep the original checkout and launcher for runs started before this move.
+
 Check the [prerequisites and storage settings](delivery.md#start-a-session). Install the shared skills deliberately and open a fresh session before invoking an agent. The CLI itself runs directly from this checkout.
 
 **From chat**, open your target project and type `$deliver-task PROJ-123 Allow partial refunds while preserving audit history` in Codex. Use `/deliver-task` in Claude Code. The coordinator handles the CLI. You answer questions and approve a reviewed plan. The planning session returns the run ID, integration worktree and fresh-session invocation, then stops. Open the integration worktree in a fresh session and invoke `$implement-change PROJ-123` in Codex or `/implement-change PROJ-123` in Claude Code; review the finished walkthrough there.
 
-**From the terminal**, start in the ai-config root. Run these commands in the same shell, replacing the project path, run ID and brief. Adding the checkout to PATH affects only this shell.
+**From the terminal**, start in the ai-config root. Run these commands in the same shell, replacing the project path, run ID and brief. Adding its `bin` directory to PATH affects only this shell.
 
 ```bash
-export PATH="$PWD:$PATH"
+export PATH="$PWD/bin:$PATH"
 ai-runner --help
 cd /path/to/your/project
 ai-runner start PROJ-123 'Allow partial refunds while preserving audit history'
@@ -25,11 +27,11 @@ Use `ai-runner --json status PROJ-123` to see the full event history, including 
 
 ## Preview configured models
 
-Before a delivery, inspect the model and effort settings for every role. The preview requires Python 3.9 or later on `PATH`. From the ai-config checkout, run either command below. From another directory, use the absolute path to `ai-runner`.
+Before a delivery, inspect the model and effort settings for every role. The preview requires Python 3.9 or later on `PATH`. From the ai-config checkout, run either command below. From another directory, use the absolute path to `bin/ai-runner`.
 
 ```bash
-./ai-runner models deliver-task --provider openai
-./ai-runner --json models deliver-task --provider anthropic
+./bin/ai-runner models deliver-task --provider openai
+./bin/ai-runner --json models deliver-task --provider anthropic
 ```
 
 Choose `openai` for Codex or `anthropic` for Claude Code. The preview reads the checkout's settings offline and reports each role's tier, model, effort and configuration sources. A client default leaves effort to the client. A `session` model comes from the current session, and an `inherit` model comes from the coordinator. Where the model depends on the active session, the preview shows it as unresolved. Use the walkthrough to verify assignments observed during a run.
