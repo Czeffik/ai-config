@@ -304,6 +304,32 @@ class WorkflowImportTest(CommittedSource, unittest.TestCase):
         check["worker_snapshot"]["tree"] = check["worker_snapshot"]["base_tree"]
         self.assertIsInstance(self.import_files(forged, evidence), Rejected)
 
+    def test_replays_question_reporting_resolution_and_retry_for_single_and_multiple_cards(self):
+        for cards in (("A",), ("A", "B", "C")):
+            with self.subTest(cards=cards):
+                plan = dict(repository=str(self.checkout), base=self.initial["base"], goal="Deliver Shuttle",
+                            constraints=[], acceptance=["Bookings work"], tasks=[dict(
+                                id=card, outcome=f"Implement {card}", allowed_paths=[f"{card}.py"],
+                                depends_on=[], checks=[dict(command="test", expected="pass")]) for card in cards])
+                ref = self.command("save-plan", input_text=json.dumps(plan))
+                self.command("plan-review", ref, "reviewer", "Review")
+                self.command("approve", ref, "Approval")
+                details = dict(question="Which rule?", consequence="Cannot proceed", recommendation="Use A",
+                               attempt="Checked evidence", output="No answer", affected_ids=["A"],
+                               notification_limit=2)
+                self.command("report-question", "q", json.dumps(details))
+                self.command("retry-question", "q", "2")
+                status = self.command("status")
+                self.assertIsInstance(self.import_files(status, self.evidence(status, interrupted=True)), Observation)
+                forged = deepcopy(status)
+                next(event for event in forged["events"] if event["action"] == "retry-question")["ref"] = "forged"
+                self.assertIsInstance(self.import_files(forged, self.evidence(forged, interrupted=True)), Rejected)
+                self.command("resolve-question", "q", "Use A")
+                status = self.command("status")
+                self.assertIsInstance(self.import_files(status, self.evidence(status, interrupted=True)), Observation)
+                if len(cards) == 1:
+                    self.command("replan", "Add independent cards")
+
     def test_replays_unchecked_single_worker_shortcut(self):
         # given: a current single-card assignment through the worker shortcut
         plan = dict(repository=str(self.checkout), base=self.initial["base"], goal="Deliver Shuttle",

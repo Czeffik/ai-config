@@ -103,6 +103,8 @@ def _replay_status(project, runtime, manifest, status):
         db.execute("CREATE TABLE events (id TEXT, payload TEXT NOT NULL)")
         db.execute("CREATE TABLE plan_snapshots (id TEXT, revision INTEGER, head TEXT, ref TEXT, content TEXT)")
         db.commit()
+    transactional_actions = {"claim", "register-claim", "release-claim", "block", "unblock",
+                             "report-question", "resolve-question", "retry-question"}
     prior_utc = None
     for index, event in enumerate(status["events"]):
         utc = datetime.fromisoformat(event["utc"])
@@ -113,7 +115,7 @@ def _replay_status(project, runtime, manifest, status):
         head_tree = git(project, "rev-parse", head + "^{tree}")
         # A saved plan is accepted only with a clean index; its event records HEAD
         # but not the index tree. The preceding event can have a staged tree.
-        tree = head_tree if event["action"] in {"save-plan", "claim", "register-claim", "release-claim", "block", "unblock"} else event["tree"]
+        tree = head_tree if event["action"] in {"save-plan", *transactional_actions} else event["tree"]
         _require(_revision(tree) and git(project, "cat-file", "-t", tree) == "tree",
                  "Status event requires an observed Git tree")
         if event["action"] == "init":
@@ -191,7 +193,7 @@ def _replay_status(project, runtime, manifest, status):
                     _require({k: v for k, v in generated.items() if k != "utc"}
                              == {k: v for k, v in event.items() if k != "utc"},
                              "Status history has mismatched event evidence")
-                elif event["action"] in {"claim", "register-claim", "release-claim", "block", "unblock"}:
+                elif event["action"] in transactional_actions:
                     runner["execute"](db, event["action"], event["args"], context)
                     db.commit()
                     checkpoint = runner["saved_run"](db, status["id"])
@@ -219,7 +221,7 @@ def _replay_status(project, runtime, manifest, status):
                 checkpoint = runner["transition"](checkpoint, event["action"], event["args"], context)
         except runner["Rejected"] as error:
             raise ValueError("Invalid ai-runner status transition") from error
-        if event["action"] not in {"save-plan", "claim", "register-claim", "release-claim", "block", "unblock"}:
+        if event["action"] not in {"save-plan", *transactional_actions}:
             _require(checkpoint["state"] == event["state"], "Status history has a mismatched checkpoint state")
     _require(used_snapshots == set(snapshot_by_ref), "Unused private plan snapshot")
     _require(checkpoint is not None and checkpoint == {key: value for key, value in status.items()
