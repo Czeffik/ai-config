@@ -1,5 +1,6 @@
 """Exercise the local loop through saved state and bounded fake subprocesses."""
 import json
+import os
 import runpy
 import sqlite3
 import sys
@@ -19,11 +20,22 @@ STUB = ROOT / "tests/evals_runner/tests/fixtures/execution_loop_stub.py"
 
 class FakeGit:
     """Use disposable real Git repositories with local fake actors."""
+    @staticmethod
+    def isolated_environment():
+        env = {key: value for key, value in os.environ.items()
+               if not key.upper().startswith("GIT_")}
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+                   GIT_CONFIG_SYSTEM=os.devnull, GIT_ATTR_NOSYSTEM="1")
+        return env
+
     def __init__(self, path):
         self.path = Path(path)
+        self.env = self.isolated_environment()
         self.repo = self.path / "repo"
         self.repo.mkdir()
-        self.git("init", "-q")
+        template = self.path / "empty-template"
+        template.mkdir()
+        self.git("init", "-q", "--template", str(template))
         self.git("config", "user.name", "Test")
         self.git("config", "user.email", "test@example.test")
         (self.repo / "base").write_text("base\n")
@@ -37,7 +49,7 @@ class FakeGit:
 
     def git(self, *args, cwd=None):
         return subprocess.run(["git", *args], cwd=cwd or self.repo, check=True,
-                              capture_output=True, text=True).stdout.strip()
+                              capture_output=True, text=True, env=self.env).stdout.strip()
 
     def context(self):
         head = self.git("rev-parse", "HEAD")
@@ -64,8 +76,8 @@ class FakeGit:
         self.git("reset", "--hard", "-q", "HEAD")
         self.git("add", "-A", cwd=self.worker)
         patch = subprocess.run(["git", "diff", "--cached", "--binary"], cwd=self.worker,
-                               check=True, capture_output=True).stdout
-        subprocess.run(["git", "apply", "--index"], cwd=self.repo, input=patch, check=True)
+                               check=True, capture_output=True, env=self.env).stdout
+        subprocess.run(["git", "apply", "--index"], cwd=self.repo, input=patch, check=True, env=self.env)
         self.checked.append(card["id"])
         return self.context(), "local fake checks pass"
 
@@ -340,6 +352,65 @@ class ExecutionLoop(unittest.TestCase):
         self.assertEqual(["C"], summary["recorded"])
         self.assertEqual(["Refund policy?"], summary["questions"])
         self.assertEqual(0, summary["active_sessions"])
+
+    def test_demo_ignores_inherited_git_environment(self):
+        # Given another repository with staged and unstaged work and a separate index.
+        with tempfile.TemporaryDirectory() as work:
+            foreign = FakeGit(work)
+            tracked = foreign.repo / "base"
+            tracked.write_text("staged work\n")
+            foreign.git("add", "base")
+            tracked.write_text("unstaged work\n")
+            alternate_index = Path(work) / "alternate-index"
+            alternate_index.write_bytes((foreign.repo / ".git/index").read_bytes())
+            files = [tracked, foreign.repo / ".git/index", foreign.repo / ".git/config", alternate_index]
+            before = {path: path.read_bytes() for path in files}
+            head = foreign.git("rev-parse", "HEAD")
+            env = dict(os.environ, GIT_DIR=str(foreign.repo / ".git"),
+                       GIT_WORK_TREE=str(foreign.repo), GIT_INDEX_FILE=str(alternate_index),
+                       GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.bare", GIT_CONFIG_VALUE_0="true",
+                       GIT_OBJECT_DIRECTORY=str(foreign.repo / ".git/objects"),
+                       GIT_COMMON_DIR=str(foreign.repo / ".git"))
+            # When the complete demo runs under that inherited environment.
+            result = subprocess.run([sys.executable, str(ROOT / "skills/deliver-task/loop.py"),
+                                     "--timeout-seconds", "2", "--max-output-bytes", "4096",
+                                     "--max-actions", "10", "--notification-limit", "2",
+                                     "--max-corrections", "1"], env=env, check=True,
+                                    capture_output=True, text=True)
+            # Then it completes its own work without changing the foreign repository.
+            self.assertEqual(["C"], json.loads(result.stdout)["recorded"])
+            self.assertEqual(head, foreign.git("rev-parse", "HEAD"))
+            self.assertEqual(before, {path: path.read_bytes() for path in files})
+
+    @unittest.skipIf(os.environ.get("EXECUTION_ISOLATION_NESTED") == "1", "avoid recursive suite")
+    def test_execution_suite_preserves_foreign_repository(self):
+        # Given another repository with staged and unstaged changes.
+        with tempfile.TemporaryDirectory() as work:
+            foreign = FakeGit(work)
+            tracked = foreign.repo / "base"
+            tracked.write_text("staged work\n")
+            foreign.git("add", "base")
+            tracked.write_text("unstaged work\n")
+            alternate_index = Path(work) / "alternate-index"
+            alternate_index.write_bytes((foreign.repo / ".git/index").read_bytes())
+            files = [tracked, foreign.repo / ".git/index", foreign.repo / ".git/config", alternate_index]
+            before = {path: path.read_bytes() for path in files}
+            head = foreign.git("rev-parse", "HEAD")
+            env = dict(os.environ, GIT_DIR=str(foreign.repo / ".git"),
+                       GIT_WORK_TREE=str(foreign.repo), GIT_INDEX_FILE=str(alternate_index),
+                       GIT_COMMON_DIR=str(foreign.repo / ".git"),
+                       GIT_OBJECT_DIRECTORY=str(foreign.repo / ".git/objects"),
+                       GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.bare", GIT_CONFIG_VALUE_0="true",
+                       EXECUTION_ISOLATION_NESTED="1")
+            # When the complete execution suite inherits the foreign repository settings.
+            result = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s",
+                                     "tests/evals_runner", "-p", "test_execution*.py"],
+                                    cwd=ROOT, env=env, capture_output=True, text=True)
+            # Then the suite passes and all foreign state remains unchanged.
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn("Ran ", result.stderr)
+            self.assertEqual(head, foreign.git("rev-parse", "HEAD"))
+            self.assertEqual(before, {path: path.read_bytes() for path in files})
 
     def test_incompatible_answer_does_not_authorize_refund_or_dependent_card(self):
         with tempfile.TemporaryDirectory() as work:

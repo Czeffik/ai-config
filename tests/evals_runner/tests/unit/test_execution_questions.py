@@ -1,6 +1,7 @@
 """Persist independent execution questions through a SQLite restart."""
 
 import json
+import os
 import runpy
 import sqlite3
 import shutil
@@ -153,9 +154,15 @@ class ExecutionQuestions(unittest.TestCase):
             repo, worktree, bin_dir = root / "repo", root / "integration", root / "bin"
             repo.mkdir()
             bin_dir.mkdir()
+            env = {key: value for key, value in os.environ.items()
+                   if not key.upper().startswith("GIT_")}
+            env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+                       GIT_CONFIG_SYSTEM=os.devnull, GIT_ATTR_NOSYSTEM="1")
             def git(*args, cwd=repo):
-                return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
-            git("init", "-q")
+                return subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True, text=True).stdout.strip()
+            template = root / "empty-template"
+            template.mkdir()
+            git("init", "-q", "--template", str(template))
             git("config", "user.name", "Test")
             git("config", "user.email", "test@example.test")
             (repo / "file").write_text("base\n")
@@ -170,8 +177,7 @@ class ExecutionQuestions(unittest.TestCase):
             docker = bin_dir / "docker"
             docker.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n')
             docker.chmod(0o755)
-            import os
-            env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"])
+            env["PATH"] = str(bin_dir) + os.pathsep + env["PATH"]
             runner = Path(__file__).resolve().parents[4] / "ai-runner"
             # When the public entry point records a question, then the adapter
             # reaches its storage boundary and leaves the index and worktree intact.

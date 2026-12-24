@@ -263,12 +263,19 @@ def demo_actor():
 class DemoGit:
     """Observe and integrate local fake changes in a disposable repository."""
     def __init__(self, path):
+        import os
         import subprocess
         self.subprocess = subprocess
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.upper().startswith("GIT_")}
+        self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+                        GIT_CONFIG_SYSTEM=os.devnull, GIT_ATTR_NOSYSTEM="1")
         self.path = Path(path)
         self.repo = self.path / "repo"
         self.repo.mkdir()
-        self.git("init", "-q")
+        template = self.path / "empty-template"
+        template.mkdir()
+        self.git("init", "-q", "--template", str(template))
         self.git("config", "user.name", "Local demo")
         self.git("config", "user.email", "demo@invalid")
         (self.repo / "base").write_text("base\n")
@@ -278,7 +285,7 @@ class DemoGit:
 
     def git(self, *args, cwd=None):
         return self.subprocess.run(["git", *args], cwd=cwd or self.repo, check=True,
-                                   capture_output=True, text=True).stdout.strip()
+                                   capture_output=True, text=True, env=self.env).stdout.strip()
 
     def context(self):
         ctx = dict(id="demo", root=str(self.repo), head=self.git("rev-parse", "HEAD"),
@@ -303,8 +310,9 @@ class DemoGit:
         self.git("reset", "--hard", "-q", "HEAD")
         self.git("add", "-A", cwd=self.worker)
         patch = self.subprocess.run(["git", "diff", "--cached", "--binary"], cwd=self.worker,
-                                    check=True, capture_output=True).stdout
-        self.subprocess.run(["git", "apply", "--index"], cwd=self.repo, input=patch, check=True)
+                                    check=True, capture_output=True, env=self.env).stdout
+        self.subprocess.run(["git", "apply", "--index"], cwd=self.repo, input=patch, check=True,
+                            env=self.env)
         return self.context(), "local fake checks pass"
 
     def review(self, card, result):

@@ -65,6 +65,7 @@ def resume(work):
     """Reconstruct the Git observer and reconnect to durable state in a new process."""
     git = FakeGit.__new__(FakeGit)
     git.path = Path(work)
+    git.env = git.isolated_environment()
     git.repo = git.path / "repo"
     git.worker = None
     git.checked = []
