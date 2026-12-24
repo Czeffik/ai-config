@@ -39,3 +39,20 @@ The CLI checks transition order and Git identities. Review, approval, check resu
 ## Evaluate the workflow
 
 Run the scripted checks or plan a separate live rehearsal using the [evaluation guide](evaluations.md#evaluate-the-delivery-workflow). The installed skill runs Python inside Docker.
+
+For a disposable local rehearsal of a blocked refund, independent work, restart,
+clarification and final handoff, run from the checkout root:
+
+```bash
+uv run python -m unittest discover -s tests/evals_runner -p 'test_execution*.py'
+```
+
+The functional scenario uses temporary Git worktrees, SQLite and bounded local
+scripted actors. It checks the preserved question, launch counts, reviewed
+receipts, three integrated commits and one verified HEAD awaiting human review.
+The checks, reviews, clarification and walkthrough are simulated evidence: they
+are not user acceptance or proof of cost savings. No model sessions or human
+notifications are started. The temporary state is deleted after the test; any
+failure remains visible in the test output. The loop's explicit per-call limits
+are set in the scenario, and interrupted or uncertain real work still requires
+manual inspection as described above.
