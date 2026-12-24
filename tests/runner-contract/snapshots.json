@@ -1,0 +1,102 @@
+[
+  {
+    "name": "single-unicode-numbers",
+    "inputs": [
+      "fixture",
+      1,
+      "0123456789abcdef",
+      {
+        "repository": "/fixture/project",
+        "base": "0123456789abcdef",
+        "goal": "Zażółć 日本語",
+        "constraints": [],
+        "acceptance": [
+          "done"
+        ],
+        "metadata": {
+          "10": 10,
+          "2": 2,
+          "01": -0.0,
+          "é": 1.25,
+          "z": 1e-07
+        },
+        "tasks": [
+          {
+            "id": "A",
+            "depends_on": [],
+            "outcome": "Done",
+            "allowed_paths": [
+              "a"
+            ],
+            "checks": [
+              {
+                "command": "test",
+                "expected": "pass"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "canonical_utf8": "[\"fixture\",1,\"0123456789abcdef\",{\"acceptance\":[\"done\"],\"base\":\"0123456789abcdef\",\"constraints\":[],\"goal\":\"Zażółć 日本語\",\"metadata\":{\"01\":-0.0,\"10\":10,\"2\":2,\"z\":1e-07,\"é\":1.25},\"repository\":\"/fixture/project\",\"tasks\":[{\"allowed_paths\":[\"a\"],\"checks\":[{\"command\":\"test\",\"expected\":\"pass\"}],\"depends_on\":[],\"id\":\"A\",\"outcome\":\"Done\"}]}]",
+    "reference": "a1eb0dfafc85e35a4d2529131b4d9ca4b6be9c4434d16f7bf28a432bac40899f"
+  },
+  {
+    "name": "multi-unicode-numbers",
+    "inputs": [
+      "fixture",
+      1,
+      "0123456789abcdef",
+      {
+        "repository": "/fixture/project",
+        "base": "0123456789abcdef",
+        "goal": "Zażółć 日本語",
+        "constraints": [],
+        "acceptance": [
+          "done"
+        ],
+        "metadata": {
+          "10": 10,
+          "2": 2,
+          "01": -0.0,
+          "é": 1.25,
+          "z": 1e-07
+        },
+        "tasks": [
+          {
+            "id": "A",
+            "depends_on": [],
+            "outcome": "Done",
+            "allowed_paths": [
+              "a"
+            ],
+            "checks": [
+              {
+                "command": "test",
+                "expected": "pass"
+              }
+            ]
+          },
+          {
+            "id": "B",
+            "depends_on": [
+              "A"
+            ],
+            "outcome": "Done",
+            "allowed_paths": [
+              "b"
+            ],
+            "checks": [
+              {
+                "command": "test",
+                "expected": "pass"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "canonical_utf8": "[\"fixture\",1,\"0123456789abcdef\",{\"acceptance\":[\"done\"],\"base\":\"0123456789abcdef\",\"constraints\":[],\"goal\":\"Zażółć 日本語\",\"metadata\":{\"01\":-0.0,\"10\":10,\"2\":2,\"z\":1e-07,\"é\":1.25},\"repository\":\"/fixture/project\",\"tasks\":[{\"allowed_paths\":[\"a\"],\"checks\":[{\"command\":\"test\",\"expected\":\"pass\"}],\"depends_on\":[],\"id\":\"A\",\"outcome\":\"Done\"},{\"allowed_paths\":[\"b\"],\"checks\":[{\"command\":\"test\",\"expected\":\"pass\"}],\"depends_on\":[\"A\"],\"id\":\"B\",\"outcome\":\"Done\"}]}]",
+    "reference": "e57848c4b05ac6cd9b919a2b8a07adec972e17dba8283df6bb9335ed5523d532"
+  }
+]

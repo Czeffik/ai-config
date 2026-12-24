@@ -1,0 +1,59 @@
+{
+  "revision": "86a64f09254a415a2f90b835dcef5b4f2af6acbe",
+  "scenarios": [
+    {
+      "name": "models-openai",
+      "inputs": {},
+      "arguments": [
+        "--json",
+        "models",
+        "deliver-task",
+        "--provider",
+        "openai"
+      ],
+      "stdin": "",
+      "exit_code": 0,
+      "stdout": "{\n  \"skill\": \"deliver-task\",\n  \"provider\": \"openai\",\n  \"client\": \"codex\",\n  \"mode\": \"configured\",\n  \"status\": \"configured\",\n  \"roles\": [\n    {\n      \"role\": \"coordinator\",\n      \"tier\": \"frontier\",\n      \"model\": \"gpt-6.3-astra\",\n      \"effort\": null,\n      \"tier_source\": \"defaults.coordinator\",\n      \"effort_source\": \"client default\",\n      \"model_state\": \"model\",\n      \"portable_effort\": null,\n      \"model_source\": \"providers.openai.frontier\"\n    },\n    {\n      \"role\": \"planner\",\n      \"tier\": \"advanced\",\n      \"model\": \"gpt-6.2-sol\",\n      \"effort\": \"high\",\n      \"tier_source\": \"defaults.worker.tier\",\n      \"effort_source\": \"defaults.worker.effort\",\n      \"model_state\": \"model\",\n      \"portable_effort\": \"high\",\n      \"model_source\": \"providers.openai.advanced\"\n    },\n    {\n      \"role\": \"implementer\",\n      \"tier\": \"advanced\",\n      \"model\": \"gpt-6.2-sol\",\n      \"effort\": \"high\",\n      \"tier_source\": \"defaults.worker.tier\",\n      \"effort_source\": \"defaults.worker.effort\",\n      \"model_state\": \"model\",\n      \"portable_effort\": \"high\",\n      \"model_source\": \"providers.openai.advanced\"\n    },\n    {\n      \"role\": \"reviewer\",\n      \"tier\": \"advanced\",\n      \"model\": \"gpt-6.2-sol\",\n      \"effort\": \"high\",\n      \"tier_source\": \"defaults.reviewer.tier\",\n      \"effort_source\": \"defaults.reviewer.effort\",\n      \"model_state\": \"model\",\n      \"portable_effort\": \"high\",\n      \"model_source\": \"providers.openai.advanced\"\n    }\n  ]\n}\n",
+      "stderr": "",
+      "ordered_events": [],
+      "state": null,
+      "candidate_tree": null,
+      "allowed_effects": []
+    },
+    {
+      "name": "models-anthropic",
+      "inputs": {},
+      "arguments": [
+        "--json",
+        "models",
+        "deliver-task",
+        "--provider",
+        "anthropic"
+      ],
+      "stdin": "",
+      "exit_code": 0,
+      "stdout": "{\n  \"skill\": \"deliver-task\",\n  \"provider\": \"anthropic\",\n  \"client\": \"claude\",\n  \"mode\": \"configured\",\n  \"status\": \"configured\",\n  \"roles\": [\n    {\n      \"role\": \"coordinator\",\n      \"tier\": \"session\",\n      \"model\": null,\n      \"effort\": null,\n      \"tier_source\": \"provider_overrides.anthropic.defaults.coordinator\",\n      \"effort_source\": \"client default\",\n      \"model_state\": \"session\",\n      \"portable_effort\": null,\n      \"model_source\": \"active session\"\n    },\n    {\n      \"role\": \"planner\",\n      \"tier\": \"inherit\",\n      \"model\": null,\n      \"effort\": null,\n      \"tier_source\": \"provider_overrides.anthropic.defaults.worker.tier\",\n      \"effort_source\": \"provider_overrides.anthropic.defaults.worker.effort\",\n      \"model_state\": \"inherit\",\n      \"portable_effort\": \"default\",\n      \"model_source\": \"coordinator\"\n    },\n    {\n      \"role\": \"implementer\",\n      \"tier\": \"lightweight\",\n      \"model\": \"claude-haiku-5-5\",\n      \"effort\": null,\n      \"tier_source\": \"provider_overrides.anthropic.roles.deliver-task.implementer\",\n      \"effort_source\": \"provider_overrides.anthropic.defaults.worker.effort\",\n      \"model_state\": \"model\",\n      \"portable_effort\": \"default\",\n      \"model_source\": \"providers.anthropic.lightweight\"\n    },\n    {\n      \"role\": \"reviewer\",\n      \"tier\": \"standard\",\n      \"model\": \"claude-sonnet-5-5\",\n      \"effort\": null,\n      \"tier_source\": \"provider_overrides.anthropic.defaults.reviewer.tier\",\n      \"effort_source\": \"provider_overrides.anthropic.defaults.reviewer.effort\",\n      \"model_state\": \"model\",\n      \"portable_effort\": \"default\",\n      \"model_source\": \"providers.anthropic.standard\"\n    }\n  ]\n}\n",
+      "stderr": "",
+      "ordered_events": [],
+      "state": null,
+      "candidate_tree": null,
+      "allowed_effects": []
+    },
+    {
+      "name": "unknown-command",
+      "inputs": {},
+      "arguments": [
+        "--json",
+        "not-a-command"
+      ],
+      "stdin": "",
+      "exit_code": 2,
+      "stdout": "",
+      "stderr": "ai-runner: Unknown command 'not-a-command'. See ai-runner --help.\n",
+      "ordered_events": [],
+      "state": null,
+      "candidate_tree": null,
+      "allowed_effects": []
+    }
+  ]
+}

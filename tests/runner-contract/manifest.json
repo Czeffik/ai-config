@@ -1,0 +1,71 @@
+{
+  "revision": "86a64f09254a415a2f90b835dcef5b4f2af6acbe",
+  "source": "Public legacy CLI and scripted E scenarios",
+  "capture_environment": {
+    "python": "3.9.6",
+    "git": "2.54.0 (Apple Git-157)",
+    "clock": "UTC; observed timestamps normalized"
+  },
+  "normalization": "Synthetic root, UTC timestamps and opaque object IDs; canonical references preserved separately",
+  "allowed_effects": [
+    "Temporary home and synthetic Git repositories, branches and linked worktrees",
+    "Temporary SQLite databases and notification records",
+    "Files written to the explicit observation directory"
+  ],
+  "excluded_effects": [
+    "Real runs or Docker volumes",
+    "Model calls or credentials"
+  ],
+  "fixtures": [
+    {
+      "file": "models.json",
+      "sha256": "4a11170266a321f0a0ce28ddb0bddde92c732d09a8663a2c3e9fcada42209cc5",
+      "purpose": "Provider previews and rejected command",
+      "scenarios": [
+        "models-openai",
+        "models-anthropic",
+        "unknown-command"
+      ]
+    },
+    {
+      "file": "workflows.json",
+      "sha256": "d9cf3238925a9bc48d49ceec7d24930b0ec0461f6555df41f73dc9ecd4412c35",
+      "purpose": "Planning, authorization, claims, checks, reviews, corrections, blockers, restart, handoff and acceptance",
+      "scenarios": [
+        "test_resume_approved_checkpoint_and_reject_invalid_dispatch",
+        "test_multi_card_claims_are_atomic_and_interrupted_creation_is_recoverable",
+        "test_each_parallel_claim_requires_fresh_check_and_own_review",
+        "test_correction_respects_ancestor_blocks_and_declared_conflicts",
+        "test_conflicting_worker_can_restart_after_recorded_card",
+        "test_restart_preserves_unregistered_worktree_while_independent_card_completes",
+        "test_interrupted_claim_remains_visible_and_can_be_registered",
+        "test_isolated_runs_complete_review_correction_and_acceptance"
+      ]
+    },
+    {
+      "file": "questions.json",
+      "sha256": "27efd4ad450c5fd935bf24b5793391de9e2513f351d2b7592a4f5ddf6154b94a",
+      "purpose": "Question reporting, retry, resolution and reused generation",
+      "scenarios": [
+        "question-generations"
+      ]
+    },
+    {
+      "file": "snapshots.json",
+      "sha256": "492564f58d3c769814ea4d197ed9281bae6f421f64e99a9644698b3a151b1008",
+      "purpose": "Single and multiple card canonical reference bytes",
+      "scenarios": [
+        "single-unicode-numbers",
+        "multi-unicode-numbers"
+      ]
+    },
+    {
+      "file": "interruption.json",
+      "sha256": "5d3777dbb2b72dc75b4dbcaca3ee15a38e23b8e9c4f73458b1c9b20165550cc1",
+      "purpose": "Failed event insertion rolls back the planning snapshot and event",
+      "scenarios": [
+        "snapshot-event-insert-interrupted"
+      ]
+    }
+  ]
+}

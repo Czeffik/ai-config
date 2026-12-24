@@ -1,0 +1,1052 @@
+{
+  "name": "question-generations",
+  "commands": [
+    {
+      "arguments": [
+        "--json",
+        "start",
+        "pipeline-one",
+        "Question fixture"
+      ],
+      "stdin": "",
+      "exit_code": 0,
+      "stdout": "{\"id\": \"pipeline-one\", \"root\": \"<FIXTURE>/work trees/delivery-pipeline-one/primary\", \"state\": \"PLANNING\", \"base\": \"<OBJECT_1>\", \"head\": \"<OBJECT_1>\", \"tree\": \"<OBJECT_2>\", \"brief\": \"Question fixture\", \"plan_blob\": \"-\", \"workers\": [], \"implemented\": false, \"config_revision\": \"86a64f09254a415a2f90b835dcef5b4f2af6acbe\", \"snapshot_version\": 1, \"plan_revision\": 0, \"active_plan_ref\": null, \"workflow_version\": 1, \"next\": \"Save the plan and obtain an independent plan-review.\"}\n",
+      "stderr": "",
+      "cwd": "<FIXTURE>/primary",
+      "candidate_root": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+      "candidate_tree": [
+        {
+          "path": "README.md",
+          "mode": "100644",
+          "stage": "0",
+          "content_base64": "Rml4dHVyZSByZXBvc2l0b3J5Cg=="
+        }
+      ],
+      "state": [
+        {
+          "id": "pipeline-one",
+          "root": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+          "state": "PLANNING",
+          "base": "<OBJECT_1>",
+          "head": "<OBJECT_1>",
+          "tree": "<OBJECT_2>",
+          "brief": "Question fixture",
+          "plan_blob": "-",
+          "workers": [],
+          "implemented": false,
+          "config_revision": "86a64f09254a415a2f90b835dcef5b4f2af6acbe",
+          "snapshot_version": 1,
+          "plan_revision": 0,
+          "active_plan_ref": null,
+          "workflow_version": 1
+        }
+      ],
+      "ordered_events": [
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "init",
+            "args": [
+              "Question fixture"
+            ],
+            "head": "<OBJECT_1>",
+            "tree": "<OBJECT_2>",
+            "state": "PLANNING",
+            "utc": "<UTC>"
+          }
+        }
+      ]
+    },
+    {
+      "arguments": [
+        "--json",
+        "save-plan",
+        "pipeline-one"
+      ],
+      "stdin": "{\"repository\": \"<FIXTURE>/work trees/delivery-pipeline-one/primary\", \"base\": \"<OBJECT_1>\", \"goal\": \"Refunds with quotes: 'yes' and \\\"no\\\"\\nSecond line\", \"constraints\": [\"Preserve refund records\"], \"acceptance\": [\"Accept valid refunds\"], \"tasks\": [{\"id\": \"refund\", \"depends_on\": [], \"outcome\": \"Implement refunds\", \"allowed_paths\": [\"refund.py\"], \"checks\": [{\"command\": \"python test_refund.py\", \"expected\": \"Pass\"}]}]}",
+      "exit_code": 0,
+      "stdout": "<OBJECT_3>\n",
+      "stderr": "",
+      "cwd": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+      "candidate_root": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+      "candidate_tree": [
+        {
+          "path": "README.md",
+          "mode": "100644",
+          "stage": "0",
+          "content_base64": "Rml4dHVyZSByZXBvc2l0b3J5Cg=="
+        }
+      ],
+      "state": [
+        {
+          "id": "pipeline-one",
+          "root": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+          "state": "PLANNING",
+          "base": "<OBJECT_1>",
+          "head": "<OBJECT_1>",
+          "tree": "<OBJECT_2>",
+          "brief": "Question fixture",
+          "plan_blob": "-",
+          "workers": [],
+          "implemented": false,
+          "config_revision": "86a64f09254a415a2f90b835dcef5b4f2af6acbe",
+          "snapshot_version": 1,
+          "plan_revision": 1,
+          "active_plan_ref": "<OBJECT_3>",
+          "workflow_version": 1,
+          "plan_ref": "<OBJECT_3>",
+          "reviewed_plan_ref": null
+        }
+      ],
+      "ordered_events": [
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "init",
+            "args": [
+              "Question fixture"
+            ],
+            "head": "<OBJECT_1>",
+            "tree": "<OBJECT_2>",
+            "state": "PLANNING",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "save-plan",
+            "ref": "<OBJECT_3>",
+            "revision": 1,
+            "head": "<OBJECT_1>",
+            "utc": "<UTC>"
+          }
+        }
+      ]
+    },
+    {
+      "arguments": [
+        "--json",
+        "plan-review",
+        "pipeline-one",
+        "<OBJECT_3>",
+        "reviewer",
+        "Reviewed"
+      ],
+      "stdin": "",
+      "exit_code": 0,
+      "stdout": "{\"id\": \"pipeline-one\", \"root\": \"<FIXTURE>/work trees/delivery-pipeline-one/primary\", \"state\": \"WAITING_FOR_APPROVAL\", \"base\": \"<OBJECT_1>\", \"head\": \"<OBJECT_1>\", \"tree\": \"<OBJECT_2>\", \"brief\": \"Question fixture\", \"plan_blob\": \"-\", \"workers\": [], \"implemented\": false, \"config_revision\": \"86a64f09254a415a2f90b835dcef5b4f2af6acbe\", \"snapshot_version\": 1, \"plan_revision\": 1, \"active_plan_ref\": \"<OBJECT_3>\", \"workflow_version\": 1, \"plan_ref\": \"<OBJECT_3>\", \"reviewed_plan_ref\": \"<OBJECT_3>\", \"next\": \"Show the reviewed plan. Wait for explicit approval of its reference.\"}\n",
+      "stderr": "",
+      "cwd": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+      "candidate_root": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+      "candidate_tree": [
+        {
+          "path": "README.md",
+          "mode": "100644",
+          "stage": "0",
+          "content_base64": "Rml4dHVyZSByZXBvc2l0b3J5Cg=="
+        }
+      ],
+      "state": [
+        {
+          "id": "pipeline-one",
+          "root": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+          "state": "WAITING_FOR_APPROVAL",
+          "base": "<OBJECT_1>",
+          "head": "<OBJECT_1>",
+          "tree": "<OBJECT_2>",
+          "brief": "Question fixture",
+          "plan_blob": "-",
+          "workers": [],
+          "implemented": false,
+          "config_revision": "86a64f09254a415a2f90b835dcef5b4f2af6acbe",
+          "snapshot_version": 1,
+          "plan_revision": 1,
+          "active_plan_ref": "<OBJECT_3>",
+          "workflow_version": 1,
+          "plan_ref": "<OBJECT_3>",
+          "reviewed_plan_ref": "<OBJECT_3>"
+        }
+      ],
+      "ordered_events": [
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "init",
+            "args": [
+              "Question fixture"
+            ],
+            "head": "<OBJECT_1>",
+            "tree": "<OBJECT_2>",
+            "state": "PLANNING",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "save-plan",
+            "ref": "<OBJECT_3>",
+            "revision": 1,
+            "head": "<OBJECT_1>",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "plan-review",
+            "args": [
+              "<OBJECT_3>",
+              "reviewer",
+              "Reviewed"
+            ],
+            "head": "<OBJECT_1>",
+            "tree": "<OBJECT_2>",
+            "state": "WAITING_FOR_APPROVAL",
+            "utc": "<UTC>"
+          }
+        }
+      ]
+    },
+    {
+      "arguments": [
+        "--json",
+        "approve",
+        "pipeline-one",
+        "<OBJECT_3>",
+        "Approved"
+      ],
+      "stdin": "",
+      "exit_code": 0,
+      "stdout": "{\"id\": \"pipeline-one\", \"root\": \"<FIXTURE>/work trees/delivery-pipeline-one/primary\", \"state\": \"IMPLEMENTING\", \"base\": \"<OBJECT_1>\", \"head\": \"<OBJECT_1>\", \"tree\": \"<OBJECT_2>\", \"brief\": \"Question fixture\", \"plan_blob\": \"-\", \"workers\": [], \"implemented\": false, \"config_revision\": \"86a64f09254a415a2f90b835dcef5b4f2af6acbe\", \"snapshot_version\": 1, \"plan_revision\": 1, \"active_plan_ref\": \"<OBJECT_3>\", \"workflow_version\": 1, \"plan_ref\": \"<OBJECT_3>\", \"reviewed_plan_ref\": \"<OBJECT_3>\", \"multi_card\": false, \"next\": \"Assign ready work with ai-runner assign pipeline-one NAME CARD.\"}\n",
+      "stderr": "",
+      "cwd": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+      "candidate_root": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+      "candidate_tree": [
+        {
+          "path": "README.md",
+          "mode": "100644",
+          "stage": "0",
+          "content_base64": "Rml4dHVyZSByZXBvc2l0b3J5Cg=="
+        }
+      ],
+      "state": [
+        {
+          "id": "pipeline-one",
+          "root": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+          "state": "IMPLEMENTING",
+          "base": "<OBJECT_1>",
+          "head": "<OBJECT_1>",
+          "tree": "<OBJECT_2>",
+          "brief": "Question fixture",
+          "plan_blob": "-",
+          "workers": [],
+          "implemented": false,
+          "config_revision": "86a64f09254a415a2f90b835dcef5b4f2af6acbe",
+          "snapshot_version": 1,
+          "plan_revision": 1,
+          "active_plan_ref": "<OBJECT_3>",
+          "workflow_version": 1,
+          "plan_ref": "<OBJECT_3>",
+          "reviewed_plan_ref": "<OBJECT_3>",
+          "multi_card": false
+        }
+      ],
+      "ordered_events": [
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "init",
+            "args": [
+              "Question fixture"
+            ],
+            "head": "<OBJECT_1>",
+            "tree": "<OBJECT_2>",
+            "state": "PLANNING",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "save-plan",
+            "ref": "<OBJECT_3>",
+            "revision": 1,
+            "head": "<OBJECT_1>",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "plan-review",
+            "args": [
+              "<OBJECT_3>",
+              "reviewer",
+              "Reviewed"
+            ],
+            "head": "<OBJECT_1>",
+            "tree": "<OBJECT_2>",
+            "state": "WAITING_FOR_APPROVAL",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "approve",
+            "args": [
+              "<OBJECT_3>",
+              "Approved"
+            ],
+            "head": "<OBJECT_1>",
+            "tree": "<OBJECT_2>",
+            "state": "IMPLEMENTING",
+            "utc": "<UTC>"
+          }
+        }
+      ]
+    },
+    {
+      "arguments": [
+        "--json",
+        "report-question",
+        "pipeline-one",
+        "q",
+        "{\"question\": \"Refund?\", \"consequence\": \"A waits\", \"recommendation\": \"Yes\", \"attempt\": \"1\", \"output\": \"saved\", \"affected_ids\": [\"refund\"], \"notification_limit\": 3}"
+      ],
+      "stdin": "",
+      "exit_code": 0,
+      "stdout": "{\"question\": \"Refund?\", \"consequence\": \"A waits\", \"recommendation\": \"Yes\", \"generation\": \"<OBJECT_4>\", \"notification\": \"delivered\", \"notice\": \"Fake receiver only; no human was notified.\"}\n",
+      "stderr": "",
+      "cwd": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+      "candidate_root": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+      "candidate_tree": [
+        {
+          "path": "README.md",
+          "mode": "100644",
+          "stage": "0",
+          "content_base64": "Rml4dHVyZSByZXBvc2l0b3J5Cg=="
+        }
+      ],
+      "state": [
+        {
+          "id": "pipeline-one",
+          "root": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+          "state": "IMPLEMENTING",
+          "base": "<OBJECT_1>",
+          "head": "<OBJECT_1>",
+          "tree": "<OBJECT_2>",
+          "brief": "Question fixture",
+          "plan_blob": "-",
+          "workers": [],
+          "implemented": false,
+          "config_revision": "86a64f09254a415a2f90b835dcef5b4f2af6acbe",
+          "snapshot_version": 1,
+          "plan_revision": 1,
+          "active_plan_ref": "<OBJECT_3>",
+          "workflow_version": 1,
+          "plan_ref": "<OBJECT_3>",
+          "reviewed_plan_ref": "<OBJECT_3>",
+          "multi_card": false,
+          "open_questions": [
+            {
+              "id": "q",
+              "ref": "<OBJECT_3>",
+              "question": "Refund?",
+              "consequence": "A waits",
+              "recommendation": "Yes",
+              "attempt": "1",
+              "output": "saved",
+              "affected_ids": [
+                "refund"
+              ],
+              "generation": "<OBJECT_4>",
+              "notification_limit": 3
+            }
+          ]
+        }
+      ],
+      "ordered_events": [
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "init",
+            "args": [
+              "Question fixture"
+            ],
+            "head": "<OBJECT_1>",
+            "tree": "<OBJECT_2>",
+            "state": "PLANNING",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "save-plan",
+            "ref": "<OBJECT_3>",
+            "revision": 1,
+            "head": "<OBJECT_1>",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "plan-review",
+            "args": [
+              "<OBJECT_3>",
+              "reviewer",
+              "Reviewed"
+            ],
+            "head": "<OBJECT_1>",
+            "tree": "<OBJECT_2>",
+            "state": "WAITING_FOR_APPROVAL",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "approve",
+            "args": [
+              "<OBJECT_3>",
+              "Approved"
+            ],
+            "head": "<OBJECT_1>",
+            "tree": "<OBJECT_2>",
+            "state": "IMPLEMENTING",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "report-question",
+            "args": [
+              "q",
+              "{\"question\": \"Refund?\", \"consequence\": \"A waits\", \"recommendation\": \"Yes\", \"attempt\": \"1\", \"output\": \"saved\", \"affected_ids\": [\"refund\"], \"notification_limit\": 3}"
+            ],
+            "ref": "<OBJECT_3>",
+            "head": "<OBJECT_1>",
+            "utc": "<UTC>"
+          }
+        }
+      ]
+    },
+    {
+      "arguments": [
+        "--json",
+        "retry-question",
+        "pipeline-one",
+        "q",
+        "3"
+      ],
+      "stdin": "",
+      "exit_code": 0,
+      "stdout": "{\"question\": \"Refund?\", \"consequence\": \"A waits\", \"recommendation\": \"Yes\", \"generation\": \"<OBJECT_4>\", \"notification\": \"delivered\", \"notice\": \"Fake receiver only; no human was notified.\"}\n",
+      "stderr": "",
+      "cwd": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+      "candidate_root": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+      "candidate_tree": [
+        {
+          "path": "README.md",
+          "mode": "100644",
+          "stage": "0",
+          "content_base64": "Rml4dHVyZSByZXBvc2l0b3J5Cg=="
+        }
+      ],
+      "state": [
+        {
+          "id": "pipeline-one",
+          "root": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+          "state": "IMPLEMENTING",
+          "base": "<OBJECT_1>",
+          "head": "<OBJECT_1>",
+          "tree": "<OBJECT_2>",
+          "brief": "Question fixture",
+          "plan_blob": "-",
+          "workers": [],
+          "implemented": false,
+          "config_revision": "86a64f09254a415a2f90b835dcef5b4f2af6acbe",
+          "snapshot_version": 1,
+          "plan_revision": 1,
+          "active_plan_ref": "<OBJECT_3>",
+          "workflow_version": 1,
+          "plan_ref": "<OBJECT_3>",
+          "reviewed_plan_ref": "<OBJECT_3>",
+          "multi_card": false,
+          "open_questions": [
+            {
+              "id": "q",
+              "ref": "<OBJECT_3>",
+              "question": "Refund?",
+              "consequence": "A waits",
+              "recommendation": "Yes",
+              "attempt": "1",
+              "output": "saved",
+              "affected_ids": [
+                "refund"
+              ],
+              "generation": "<OBJECT_4>",
+              "notification_limit": 3
+            }
+          ]
+        }
+      ],
+      "ordered_events": [
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "init",
+            "args": [
+              "Question fixture"
+            ],
+            "head": "<OBJECT_1>",
+            "tree": "<OBJECT_2>",
+            "state": "PLANNING",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "save-plan",
+            "ref": "<OBJECT_3>",
+            "revision": 1,
+            "head": "<OBJECT_1>",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "plan-review",
+            "args": [
+              "<OBJECT_3>",
+              "reviewer",
+              "Reviewed"
+            ],
+            "head": "<OBJECT_1>",
+            "tree": "<OBJECT_2>",
+            "state": "WAITING_FOR_APPROVAL",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "approve",
+            "args": [
+              "<OBJECT_3>",
+              "Approved"
+            ],
+            "head": "<OBJECT_1>",
+            "tree": "<OBJECT_2>",
+            "state": "IMPLEMENTING",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "report-question",
+            "args": [
+              "q",
+              "{\"question\": \"Refund?\", \"consequence\": \"A waits\", \"recommendation\": \"Yes\", \"attempt\": \"1\", \"output\": \"saved\", \"affected_ids\": [\"refund\"], \"notification_limit\": 3}"
+            ],
+            "ref": "<OBJECT_3>",
+            "head": "<OBJECT_1>",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "retry-question",
+            "args": [
+              "q",
+              "3"
+            ],
+            "ref": "<OBJECT_3>",
+            "head": "<OBJECT_1>",
+            "utc": "<UTC>"
+          }
+        }
+      ]
+    },
+    {
+      "arguments": [
+        "--json",
+        "resolve-question",
+        "pipeline-one",
+        "q",
+        "Yes"
+      ],
+      "stdin": "",
+      "exit_code": 0,
+      "stdout": "{\"id\": \"pipeline-one\", \"root\": \"<FIXTURE>/work trees/delivery-pipeline-one/primary\", \"state\": \"IMPLEMENTING\", \"base\": \"<OBJECT_1>\", \"head\": \"<OBJECT_1>\", \"tree\": \"<OBJECT_2>\", \"brief\": \"Question fixture\", \"plan_blob\": \"-\", \"workers\": [], \"implemented\": false, \"config_revision\": \"86a64f09254a415a2f90b835dcef5b4f2af6acbe\", \"snapshot_version\": 1, \"plan_revision\": 1, \"active_plan_ref\": \"<OBJECT_3>\", \"workflow_version\": 1, \"plan_ref\": \"<OBJECT_3>\", \"reviewed_plan_ref\": \"<OBJECT_3>\", \"multi_card\": false, \"open_questions\": [], \"next\": \"Assign ready work with ai-runner assign pipeline-one NAME CARD.\"}\n",
+      "stderr": "",
+      "cwd": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+      "candidate_root": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+      "candidate_tree": [
+        {
+          "path": "README.md",
+          "mode": "100644",
+          "stage": "0",
+          "content_base64": "Rml4dHVyZSByZXBvc2l0b3J5Cg=="
+        }
+      ],
+      "state": [
+        {
+          "id": "pipeline-one",
+          "root": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+          "state": "IMPLEMENTING",
+          "base": "<OBJECT_1>",
+          "head": "<OBJECT_1>",
+          "tree": "<OBJECT_2>",
+          "brief": "Question fixture",
+          "plan_blob": "-",
+          "workers": [],
+          "implemented": false,
+          "config_revision": "86a64f09254a415a2f90b835dcef5b4f2af6acbe",
+          "snapshot_version": 1,
+          "plan_revision": 1,
+          "active_plan_ref": "<OBJECT_3>",
+          "workflow_version": 1,
+          "plan_ref": "<OBJECT_3>",
+          "reviewed_plan_ref": "<OBJECT_3>",
+          "multi_card": false,
+          "open_questions": []
+        }
+      ],
+      "ordered_events": [
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "init",
+            "args": [
+              "Question fixture"
+            ],
+            "head": "<OBJECT_1>",
+            "tree": "<OBJECT_2>",
+            "state": "PLANNING",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "save-plan",
+            "ref": "<OBJECT_3>",
+            "revision": 1,
+            "head": "<OBJECT_1>",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "plan-review",
+            "args": [
+              "<OBJECT_3>",
+              "reviewer",
+              "Reviewed"
+            ],
+            "head": "<OBJECT_1>",
+            "tree": "<OBJECT_2>",
+            "state": "WAITING_FOR_APPROVAL",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "approve",
+            "args": [
+              "<OBJECT_3>",
+              "Approved"
+            ],
+            "head": "<OBJECT_1>",
+            "tree": "<OBJECT_2>",
+            "state": "IMPLEMENTING",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "report-question",
+            "args": [
+              "q",
+              "{\"question\": \"Refund?\", \"consequence\": \"A waits\", \"recommendation\": \"Yes\", \"attempt\": \"1\", \"output\": \"saved\", \"affected_ids\": [\"refund\"], \"notification_limit\": 3}"
+            ],
+            "ref": "<OBJECT_3>",
+            "head": "<OBJECT_1>",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "retry-question",
+            "args": [
+              "q",
+              "3"
+            ],
+            "ref": "<OBJECT_3>",
+            "head": "<OBJECT_1>",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "resolve-question",
+            "args": [
+              "q",
+              "Yes"
+            ],
+            "ref": "<OBJECT_3>",
+            "head": "<OBJECT_1>",
+            "utc": "<UTC>"
+          }
+        }
+      ]
+    },
+    {
+      "arguments": [
+        "--json",
+        "report-question",
+        "pipeline-one",
+        "q",
+        "{\"question\": \"Refund?\", \"consequence\": \"A waits\", \"recommendation\": \"Yes\", \"attempt\": \"1\", \"output\": \"saved\", \"affected_ids\": [\"refund\"], \"notification_limit\": 3}"
+      ],
+      "stdin": "",
+      "exit_code": 0,
+      "stdout": "{\"question\": \"Refund?\", \"consequence\": \"A waits\", \"recommendation\": \"Yes\", \"generation\": \"<OBJECT_5>\", \"notification\": \"delivered\", \"notice\": \"Fake receiver only; no human was notified.\"}\n",
+      "stderr": "",
+      "cwd": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+      "candidate_root": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+      "candidate_tree": [
+        {
+          "path": "README.md",
+          "mode": "100644",
+          "stage": "0",
+          "content_base64": "Rml4dHVyZSByZXBvc2l0b3J5Cg=="
+        }
+      ],
+      "state": [
+        {
+          "id": "pipeline-one",
+          "root": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+          "state": "IMPLEMENTING",
+          "base": "<OBJECT_1>",
+          "head": "<OBJECT_1>",
+          "tree": "<OBJECT_2>",
+          "brief": "Question fixture",
+          "plan_blob": "-",
+          "workers": [],
+          "implemented": false,
+          "config_revision": "86a64f09254a415a2f90b835dcef5b4f2af6acbe",
+          "snapshot_version": 1,
+          "plan_revision": 1,
+          "active_plan_ref": "<OBJECT_3>",
+          "workflow_version": 1,
+          "plan_ref": "<OBJECT_3>",
+          "reviewed_plan_ref": "<OBJECT_3>",
+          "multi_card": false,
+          "open_questions": [
+            {
+              "id": "q",
+              "ref": "<OBJECT_3>",
+              "question": "Refund?",
+              "consequence": "A waits",
+              "recommendation": "Yes",
+              "attempt": "1",
+              "output": "saved",
+              "affected_ids": [
+                "refund"
+              ],
+              "generation": "<OBJECT_5>",
+              "notification_limit": 3
+            }
+          ]
+        }
+      ],
+      "ordered_events": [
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "init",
+            "args": [
+              "Question fixture"
+            ],
+            "head": "<OBJECT_1>",
+            "tree": "<OBJECT_2>",
+            "state": "PLANNING",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "save-plan",
+            "ref": "<OBJECT_3>",
+            "revision": 1,
+            "head": "<OBJECT_1>",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "plan-review",
+            "args": [
+              "<OBJECT_3>",
+              "reviewer",
+              "Reviewed"
+            ],
+            "head": "<OBJECT_1>",
+            "tree": "<OBJECT_2>",
+            "state": "WAITING_FOR_APPROVAL",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "approve",
+            "args": [
+              "<OBJECT_3>",
+              "Approved"
+            ],
+            "head": "<OBJECT_1>",
+            "tree": "<OBJECT_2>",
+            "state": "IMPLEMENTING",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "report-question",
+            "args": [
+              "q",
+              "{\"question\": \"Refund?\", \"consequence\": \"A waits\", \"recommendation\": \"Yes\", \"attempt\": \"1\", \"output\": \"saved\", \"affected_ids\": [\"refund\"], \"notification_limit\": 3}"
+            ],
+            "ref": "<OBJECT_3>",
+            "head": "<OBJECT_1>",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "retry-question",
+            "args": [
+              "q",
+              "3"
+            ],
+            "ref": "<OBJECT_3>",
+            "head": "<OBJECT_1>",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "resolve-question",
+            "args": [
+              "q",
+              "Yes"
+            ],
+            "ref": "<OBJECT_3>",
+            "head": "<OBJECT_1>",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "report-question",
+            "args": [
+              "q",
+              "{\"question\": \"Refund?\", \"consequence\": \"A waits\", \"recommendation\": \"Yes\", \"attempt\": \"1\", \"output\": \"saved\", \"affected_ids\": [\"refund\"], \"notification_limit\": 3}"
+            ],
+            "ref": "<OBJECT_3>",
+            "head": "<OBJECT_1>",
+            "utc": "<UTC>"
+          }
+        }
+      ]
+    },
+    {
+      "arguments": [
+        "--json",
+        "status",
+        "pipeline-one"
+      ],
+      "stdin": "",
+      "exit_code": 0,
+      "stdout": "{\"id\": \"pipeline-one\", \"root\": \"<FIXTURE>/work trees/delivery-pipeline-one/primary\", \"state\": \"IMPLEMENTING\", \"base\": \"<OBJECT_1>\", \"head\": \"<OBJECT_1>\", \"tree\": \"<OBJECT_2>\", \"brief\": \"Question fixture\", \"plan_blob\": \"-\", \"workers\": [], \"implemented\": false, \"config_revision\": \"86a64f09254a415a2f90b835dcef5b4f2af6acbe\", \"snapshot_version\": 1, \"plan_revision\": 1, \"active_plan_ref\": \"<OBJECT_3>\", \"workflow_version\": 1, \"plan_ref\": \"<OBJECT_3>\", \"reviewed_plan_ref\": \"<OBJECT_3>\", \"multi_card\": false, \"open_questions\": [{\"id\": \"q\", \"ref\": \"<OBJECT_3>\", \"question\": \"Refund?\", \"consequence\": \"A waits\", \"recommendation\": \"Yes\", \"attempt\": \"1\", \"output\": \"saved\", \"affected_ids\": [\"refund\"], \"generation\": \"<OBJECT_5>\", \"notification_limit\": 3}], \"events\": [{\"action\": \"init\", \"args\": [\"Question fixture\"], \"head\": \"<OBJECT_1>\", \"tree\": \"<OBJECT_2>\", \"state\": \"PLANNING\", \"utc\": \"<UTC>\"}, {\"action\": \"save-plan\", \"ref\": \"<OBJECT_3>\", \"revision\": 1, \"head\": \"<OBJECT_1>\", \"utc\": \"<UTC>\"}, {\"action\": \"plan-review\", \"args\": [\"<OBJECT_3>\", \"reviewer\", \"Reviewed\"], \"head\": \"<OBJECT_1>\", \"tree\": \"<OBJECT_2>\", \"state\": \"WAITING_FOR_APPROVAL\", \"utc\": \"<UTC>\"}, {\"action\": \"approve\", \"args\": [\"<OBJECT_3>\", \"Approved\"], \"head\": \"<OBJECT_1>\", \"tree\": \"<OBJECT_2>\", \"state\": \"IMPLEMENTING\", \"utc\": \"<UTC>\"}, {\"action\": \"report-question\", \"args\": [\"q\", \"{\\\"question\\\": \\\"Refund?\\\", \\\"consequence\\\": \\\"A waits\\\", \\\"recommendation\\\": \\\"Yes\\\", \\\"attempt\\\": \\\"1\\\", \\\"output\\\": \\\"saved\\\", \\\"affected_ids\\\": [\\\"refund\\\"], \\\"notification_limit\\\": 3}\"], \"ref\": \"<OBJECT_3>\", \"head\": \"<OBJECT_1>\", \"utc\": \"<UTC>\"}, {\"action\": \"retry-question\", \"args\": [\"q\", \"3\"], \"ref\": \"<OBJECT_3>\", \"head\": \"<OBJECT_1>\", \"utc\": \"<UTC>\"}, {\"action\": \"resolve-question\", \"args\": [\"q\", \"Yes\"], \"ref\": \"<OBJECT_3>\", \"head\": \"<OBJECT_1>\", \"utc\": \"<UTC>\"}, {\"action\": \"report-question\", \"args\": [\"q\", \"{\\\"question\\\": \\\"Refund?\\\", \\\"consequence\\\": \\\"A waits\\\", \\\"recommendation\\\": \\\"Yes\\\", \\\"attempt\\\": \\\"1\\\", \\\"output\\\": \\\"saved\\\", \\\"affected_ids\\\": [\\\"refund\\\"], \\\"notification_limit\\\": 3}\"], \"ref\": \"<OBJECT_3>\", \"head\": \"<OBJECT_1>\", \"utc\": \"<UTC>\"}], \"plan_snapshots\": [{\"ref\": \"<OBJECT_3>\", \"revision\": 1, \"head\": \"<OBJECT_1>\", \"plan\": {\"acceptance\": [\"Accept valid refunds\"], \"base\": \"<OBJECT_1>\", \"constraints\": [\"Preserve refund records\"], \"goal\": \"Refunds with quotes: 'yes' and \\\"no\\\"\\nSecond line\", \"repository\": \"<FIXTURE>/work trees/delivery-pipeline-one/primary\", \"tasks\": [{\"allowed_paths\": [\"refund.py\"], \"checks\": [{\"command\": \"python test_refund.py\", \"expected\": \"Pass\"}], \"depends_on\": [], \"id\": \"refund\", \"outcome\": \"Implement refunds\"}]}}], \"next\": \"Assign ready work with ai-runner assign pipeline-one NAME CARD. Fake notifications: q: delivered.\"}\n",
+      "stderr": "",
+      "cwd": "<FIXTURE>/primary",
+      "candidate_root": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+      "candidate_tree": [
+        {
+          "path": "README.md",
+          "mode": "100644",
+          "stage": "0",
+          "content_base64": "Rml4dHVyZSByZXBvc2l0b3J5Cg=="
+        }
+      ],
+      "state": [
+        {
+          "id": "pipeline-one",
+          "root": "<FIXTURE>/work trees/delivery-pipeline-one/primary",
+          "state": "IMPLEMENTING",
+          "base": "<OBJECT_1>",
+          "head": "<OBJECT_1>",
+          "tree": "<OBJECT_2>",
+          "brief": "Question fixture",
+          "plan_blob": "-",
+          "workers": [],
+          "implemented": false,
+          "config_revision": "86a64f09254a415a2f90b835dcef5b4f2af6acbe",
+          "snapshot_version": 1,
+          "plan_revision": 1,
+          "active_plan_ref": "<OBJECT_3>",
+          "workflow_version": 1,
+          "plan_ref": "<OBJECT_3>",
+          "reviewed_plan_ref": "<OBJECT_3>",
+          "multi_card": false,
+          "open_questions": [
+            {
+              "id": "q",
+              "ref": "<OBJECT_3>",
+              "question": "Refund?",
+              "consequence": "A waits",
+              "recommendation": "Yes",
+              "attempt": "1",
+              "output": "saved",
+              "affected_ids": [
+                "refund"
+              ],
+              "generation": "<OBJECT_5>",
+              "notification_limit": 3
+            }
+          ]
+        }
+      ],
+      "ordered_events": [
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "init",
+            "args": [
+              "Question fixture"
+            ],
+            "head": "<OBJECT_1>",
+            "tree": "<OBJECT_2>",
+            "state": "PLANNING",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "save-plan",
+            "ref": "<OBJECT_3>",
+            "revision": 1,
+            "head": "<OBJECT_1>",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "plan-review",
+            "args": [
+              "<OBJECT_3>",
+              "reviewer",
+              "Reviewed"
+            ],
+            "head": "<OBJECT_1>",
+            "tree": "<OBJECT_2>",
+            "state": "WAITING_FOR_APPROVAL",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "approve",
+            "args": [
+              "<OBJECT_3>",
+              "Approved"
+            ],
+            "head": "<OBJECT_1>",
+            "tree": "<OBJECT_2>",
+            "state": "IMPLEMENTING",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "report-question",
+            "args": [
+              "q",
+              "{\"question\": \"Refund?\", \"consequence\": \"A waits\", \"recommendation\": \"Yes\", \"attempt\": \"1\", \"output\": \"saved\", \"affected_ids\": [\"refund\"], \"notification_limit\": 3}"
+            ],
+            "ref": "<OBJECT_3>",
+            "head": "<OBJECT_1>",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "retry-question",
+            "args": [
+              "q",
+              "3"
+            ],
+            "ref": "<OBJECT_3>",
+            "head": "<OBJECT_1>",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "resolve-question",
+            "args": [
+              "q",
+              "Yes"
+            ],
+            "ref": "<OBJECT_3>",
+            "head": "<OBJECT_1>",
+            "utc": "<UTC>"
+          }
+        },
+        {
+          "run_id": "pipeline-one",
+          "event": {
+            "action": "report-question",
+            "args": [
+              "q",
+              "{\"question\": \"Refund?\", \"consequence\": \"A waits\", \"recommendation\": \"Yes\", \"attempt\": \"1\", \"output\": \"saved\", \"affected_ids\": [\"refund\"], \"notification_limit\": 3}"
+            ],
+            "ref": "<OBJECT_3>",
+            "head": "<OBJECT_1>",
+            "utc": "<UTC>"
+          }
+        }
+      ]
+    }
+  ]
+}

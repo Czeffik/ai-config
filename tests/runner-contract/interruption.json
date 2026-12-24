@@ -1,0 +1,103 @@
+{
+  "name": "snapshot-event-insert-interrupted",
+  "inputs": {
+    "plan": {
+      "repository": "root-a",
+      "base": "h0",
+      "goal": "Deliver",
+      "constraints": [],
+      "acceptance": [
+        "Works"
+      ],
+      "tasks": [
+        {
+          "id": "T1",
+          "outcome": "Done",
+          "allowed_paths": [
+            "src"
+          ],
+          "depends_on": [],
+          "checks": [
+            {
+              "command": "test",
+              "expected": "pass"
+            }
+          ]
+        }
+      ]
+    },
+    "context": {
+      "id": "R1",
+      "root": "root-a",
+      "head": "h0",
+      "parents": "",
+      "head_tree": "t0",
+      "staged_tree": "t0",
+      "plan_blob": "-",
+      "path_ok": "no"
+    }
+  },
+  "error": {
+    "type": "IntegrityError",
+    "message": "rejected"
+  },
+  "state_before": {
+    "id": "R1",
+    "root": "root-a",
+    "state": "PLANNING",
+    "base": "h0",
+    "head": "h0",
+    "tree": "t0",
+    "brief": "brief",
+    "plan_blob": "-",
+    "workers": [],
+    "implemented": false,
+    "config_revision": "unknown",
+    "snapshot_version": 1,
+    "plan_revision": 0,
+    "active_plan_ref": null,
+    "workflow_version": 1
+  },
+  "state_after": {
+    "id": "R1",
+    "root": "root-a",
+    "state": "PLANNING",
+    "base": "h0",
+    "head": "h0",
+    "tree": "t0",
+    "brief": "brief",
+    "plan_blob": "-",
+    "workers": [],
+    "implemented": false,
+    "config_revision": "unknown",
+    "snapshot_version": 1,
+    "plan_revision": 0,
+    "active_plan_ref": null,
+    "workflow_version": 1
+  },
+  "events_before": [
+    {
+      "action": "init",
+      "args": [
+        "brief"
+      ],
+      "head": "h0",
+      "tree": "t0",
+      "state": "PLANNING",
+      "utc": "<UTC>"
+    }
+  ],
+  "events_after": [
+    {
+      "action": "init",
+      "args": [
+        "brief"
+      ],
+      "head": "h0",
+      "tree": "t0",
+      "state": "PLANNING",
+      "utc": "<UTC>"
+    }
+  ],
+  "snapshot_table_exists": false
+}
