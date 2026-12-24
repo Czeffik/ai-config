@@ -113,7 +113,7 @@ class UnattendedDelivery(unittest.TestCase):
             observed = json.loads(result.stdout)
             self.assertEqual((0, 0), (observed["waiting"]["sessions_started"], observed["waiting"]["active_sessions"]))
             self.assertEqual(["Refund policy?"], [q["question"] for q in observed["questions"]])
-            self.assertEqual(("stopped", "inspect existing workflow state", 4, 0),
+            self.assertEqual(("stopped", "final verification requires manual action", 4, 0),
                              tuple(observed["finished"][key] for key in ("status", "reason", "sessions_started", "active_sessions")))
             self.assertEqual(["A", "B"], observed["checked"])
             self.assertEqual(["A", "B"], observed["reviews"])

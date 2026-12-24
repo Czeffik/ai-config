@@ -25,7 +25,7 @@ def execute_stub(*, client, card, required_inputs, working_directory, role,
                           "working_directory": str(working_directory), "role": role}).encode()
     started = datetime.now(timezone.utc).isoformat()
     observation = {"started_at": started, "model": None, "cost": None,
-                   "result": None, "outcome": "unknown"}
+                   "result": None, "outcome": "unknown", "active_sessions": None}
     try:
         with subprocess.Popen(client, cwd=working_directory, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -92,5 +92,13 @@ def execute_stub(*, client, card, required_inputs, working_directory, role,
                 except ProcessLookupError:
                     pass
                 process.wait()
+                # The leader has been reaped. Verify the entire process group
+                # disappeared before claiming that no session remains.
+                try:
+                    os.killpg(process.pid, 0)
+                except ProcessLookupError:
+                    observation["active_sessions"] = 0
+                except PermissionError:
+                    pass
     except OSError:
         return observation

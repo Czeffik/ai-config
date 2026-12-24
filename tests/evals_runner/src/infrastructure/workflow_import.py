@@ -103,7 +103,7 @@ def _replay_status(project, runtime, manifest, status):
         db.execute("CREATE TABLE events (id TEXT, payload TEXT NOT NULL)")
         db.execute("CREATE TABLE plan_snapshots (id TEXT, revision INTEGER, head TEXT, ref TEXT, content TEXT)")
         db.commit()
-    transactional_actions = {"claim", "register-claim", "release-claim", "block", "unblock",
+    transactional_actions = {"claim", "register-claim", "release-claim", "suspend-blocked-claim", "block", "unblock",
                              "report-question", "resolve-question", "retry-question"}
     prior_utc = None
     for index, event in enumerate(status["events"]):

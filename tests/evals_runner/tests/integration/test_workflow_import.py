@@ -356,6 +356,61 @@ class WorkflowImportTest(CommittedSource, unittest.TestCase):
         # then: replay reconstructs the claim before releasing it
         self.assertIsInstance(self.import_files(released, self.evidence(released, interrupted=True)), Observation)
 
+    def test_imports_suspended_blocker_and_independent_card_and_rejects_tampering(self):
+        def card(ident):
+            return dict(id=ident, outcome=ident, allowed_paths=[ident], depends_on=[],
+                        checks=[dict(command="test", expected="pass")])
+        plan = dict(repository=str(self.checkout), base=self.initial["base"], goal="Deliver Shuttle",
+                    constraints=[], acceptance=["Bookings work"], tasks=[card("A"), card("C")])
+        ref = self.command("save-plan", input_text=json.dumps(plan))
+        self.command("plan-review", ref, "reviewer", "Review")
+        self.command("approve", ref, "Approval")
+        assignment = self.command("assign", "alice", "A")
+        worker = Path(assignment["claims"][0]["path"])
+        (worker / "A").write_text("preserved worker output")
+        (self.checkout / "A").write_text("preserved worker output")
+        git(self.checkout, "add", "A")
+        tree = git(self.checkout, "write-tree")
+        self.command("check", "A", tree, "Checked")
+        details = dict(question="Which rule?", consequence="Cannot proceed", recommendation="Use A",
+                       attempt="Review", output="Saved worktree", affected_ids=["A"], notification_limit=1)
+        self.command("report-question", "q", json.dumps(details))
+        git(self.checkout, "reset", "--hard", "HEAD")
+        head = git(self.checkout, "rev-parse", "HEAD")
+        head_tree = git(self.checkout, "rev-parse", "HEAD^{tree}")
+        runner = runpy.run_path(str(self.run / "runtime/skills/deliver-task/state.py"))
+        context = dict(id=self.manifest["run"], root=str(self.checkout), head=head,
+                       head_tree=head_tree, staged_tree=head_tree, parents="-", plan_blob="-", path_ok="yes")
+        with sqlite3.connect(self.env["AI_DELIVERY_E2E_STATE"]) as db:
+            for args, attempt_context in ((["alice", "missing"], context),
+                                          (["unknown", "q"], context),
+                                          (["alice", "q"], dict(context, staged_tree=tree))):
+                with self.assertRaises(runner["Rejected"]):
+                    runner["execute"](db, "suspend-blocked-claim", args, attempt_context)
+                db.rollback()
+            with db:
+                runner["execute"](db, "suspend-blocked-claim", ["alice", "q"], context)
+        self.command("release-claim", "alice", "Stopped and preserved")
+        self.assertEqual("preserved worker output", (worker / "A").read_text())
+        assignment = self.command("assign", "chris", "C")
+        worker_c = Path(assignment["claims"][0]["path"])
+        (worker_c / "C").write_text("independent")
+        (self.checkout / "C").write_text("independent")
+        git(self.checkout, "add", "C")
+        tree_c = git(self.checkout, "write-tree")
+        self.command("check", "C", tree_c, "Checked")
+        self.command("review", "C", tree_c, "reviewer", "Reviewed")
+        git(self.checkout, "commit", "-qm", "C")
+        self.command("record")
+        status = self.command("status")
+        evidence = self.evidence(status, interrupted=True)
+        self.assertIsInstance(self.import_files(status, evidence), Observation)
+        for field in ("claim", "previous_state", "ref"):
+            forged = deepcopy(status)
+            event = next(e for e in forged["events"] if e["action"] == "suspend-blocked-claim")
+            event[field] = "forged"
+            self.assertIsInstance(self.import_files(forged, evidence), Rejected)
+
     def test_replays_claim_registration_and_release_before_checks(self):
         # given: a saved plan and a registered exclusive assignment
         plan = dict(repository=str(self.checkout), base=self.initial["base"], goal="Deliver Shuttle",

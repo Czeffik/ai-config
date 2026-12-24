@@ -19,6 +19,7 @@ ARGUMENTS = {
     "plan-review": "REF REVIEWER EVIDENCE", "approve": "REF USER_EVIDENCE",
     "record": "", "retry-question": "QUESTION_ID LIMIT", "report-question": "QUESTION_ID DETAILS_JSON", "resolve-question": "QUESTION_ID ANSWER", "block": "CARD EVIDENCE", "unblock": "CARD EVIDENCE", "worker": "NAME PATH", "claim": "NAME CARD PATH", "register-claim": "NAME CARD PATH", "release-claim": "NAME EVIDENCE", "check": "TREE EVIDENCE",
     "review": "TREE REVIEWER EVIDENCE", "fix": "REASON", "replan": "REASON",
+    "suspend-blocked-claim": "NAME QUESTION_ID",
     "verify": "HEAD EVIDENCE", "ready": "HEAD WALKTHROUGH", "accept": "HEAD USER_EVIDENCE",
 }
 NEXT = {
@@ -37,6 +38,10 @@ NEXT = {
 
 
 class Rejected(Exception):
+    pass
+
+
+class NotificationLimitReached(Rejected):
     pass
 
 
@@ -284,7 +289,7 @@ def replay_saved_plan_event(run, event, ctx, snapshot=None):
     their original arguments. The caller supplies the Git context for each event.
     """
     action = event["action"]
-    require(not (action in {"claim", "register-claim", "release-claim", "block", "unblock", "report-question", "resolve-question", "retry-question"}
+    require(not (action in {"claim", "register-claim", "release-claim", "suspend-blocked-claim", "block", "unblock", "report-question", "resolve-question", "retry-question"}
                  or action in {"check", "review", "record"} and
                  ("worker_snapshot" in event or "receipt" in event)),
             "Claim-bound events require transactional replay through execute")
@@ -674,6 +679,38 @@ def execute(db, action, args, ctx, plan_input=None, *, begin=True):
         db.execute("INSERT INTO events VALUES (?,?)", (ident, json.dumps(dict(
             action=action, args=[card, evidence], ref=ref, head=run["head"],
             utc=datetime.now(timezone.utc).isoformat()))))
+        return updated
+    if action == "suspend-blocked-claim":
+        name, question_id = args
+        require(run["state"] in {"CHECKED", "FIXING"}, "No checked or correcting work to suspend")
+        require(ctx["root"] == run["root"] and ctx["head"] == run["head"]
+                and ctx["head_tree"] == ctx["staged_tree"],
+                "Suspension requires the clean current integration HEAD")
+        matches = [claim for claim in run.get("claims", []) if claim["name"] == name and claim["registered"]]
+        require(len(matches) == 1, "Expected one registered claim")
+        claim = matches[0]
+        require(claim["ref"] == run.get("active_plan_ref"), "Claim belongs to another plan")
+        if run["state"] == "CHECKED":
+            require(run.get("checked_claim") == claim and run.get("checked_head") == run["head"],
+                    "Checked work belongs to another claim")
+        events = history(db, ident)
+        registrations = [index for index, event in enumerate(events)
+                         if (event["action"] == "register-claim" and event["args"] == [name, claim["card"], claim["path"]])
+                         or (event["action"] == "worker" and event["args"] == [name, claim["path"]])]
+        require(registrations, "Claim registration evidence is missing")
+        reports = [event for event in events[registrations[-1] + 1:]
+                   if event["action"] == "report-question" and event.get("ref") == claim["ref"]
+                   and event["args"][0] == question_id]
+        require(reports and claim["card"] in json.loads(reports[-1]["args"][1])["affected_ids"],
+                "The question must block this claim")
+        updated = dict(run, state="FIXING" if run.get("corrections") else "IMPLEMENTING",
+                       tree=ctx["head_tree"], checked_claim=None, checked_head=None,
+                       reviewed_claim=None, review_evidence=None)
+        db.execute("UPDATE runs SET payload=? WHERE id=?", (json.dumps(updated), ident))
+        event = dict(action=action, args=args, ref=claim["ref"], head=run["head"], tree=ctx["head_tree"],
+                     claim=claim, previous_state=run["state"], state=updated["state"],
+                     utc=datetime.now(timezone.utc).isoformat())
+        db.execute("INSERT INTO events VALUES (?,?)", (ident, json.dumps(event)))
         return updated
     if action == "release-claim":
         require(run["state"] not in {"CHECKED", "REVIEWED"},
@@ -1084,7 +1121,8 @@ def reserve_notification(db, ident, question_id, attempt_limit, generation_hint=
     if any(row[0] == "delivered" for row in attempts):
         db.commit()
         return question, generation, None, "delivered"
-    require(len(attempts) < attempt_limit, "Notification attempt limit reached")
+    if len(attempts) >= attempt_limit:
+        raise NotificationLimitReached("Notification attempt limit reached")
     attempt = uuid.uuid4().hex
     db.execute("INSERT INTO notification_attempts VALUES (?,?,?)", (attempt, generation, "uncertain"))
     db.commit()

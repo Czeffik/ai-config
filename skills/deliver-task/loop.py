@@ -6,6 +6,7 @@ notification is launched here. Interrupted effects require manual recovery.
 import importlib.util
 import json
 import math
+import sqlite3
 from pathlib import Path
 
 
@@ -134,11 +135,16 @@ def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
         check_driver(state.saved_run(db, ident), ident, driver)
     except ValueError:
         return {"status": "stopped", "reason": "inspect changed integration worktree or HEAD",
-                "sessions_started": 0, "active_sessions": 0}
+                "sessions_started": 0, "active_sessions": None}
     decision_table(db)
     db.execute("CREATE TABLE IF NOT EXISTS loop_attempts (run_id TEXT, card TEXT, generation INTEGER, role TEXT, result TEXT, PRIMARY KEY(run_id, card, generation, role))")
+    db.execute("CREATE TABLE IF NOT EXISTS loop_blockers (run_id TEXT, claim TEXT, question_id TEXT, PRIMARY KEY(run_id, claim))")
     db.commit()
     count = 0
+    observations = [row[0] for row in db.execute("SELECT result FROM loop_attempts WHERE run_id=?", (ident,))]
+    unobserved_prior = any(item == "uncertain" or json.loads(item).get("active_sessions") != 0
+                           for item in observations)
+    active_sessions = 0 if observations and not unobserved_prior else None
 
     def transition(action, args, context):
         with db:
@@ -146,7 +152,7 @@ def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
 
     def invoke(card, role, inputs, workdir, attempt=0):
         key = role if attempt == 0 else f"{role}-{attempt}"
-        nonlocal count
+        nonlocal count, active_sessions
         previous = db.execute("SELECT result FROM loop_attempts WHERE run_id=? AND card=? AND generation=? AND role=?",
                               (ident, card["id"], generation, key)).fetchone()
         if previous:
@@ -159,6 +165,7 @@ def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
         result = execution.execute_stub(client=client, card=card, required_inputs=inputs,
                                         working_directory=workdir, role=role,
                                         timeout_seconds=timeout_seconds, max_output_bytes=max_output_bytes)
+        active_sessions = 0 if result.get("active_sessions") == 0 and not unobserved_prior else None
         with db:
             db.execute("UPDATE loop_attempts SET result=? WHERE run_id=? AND card=? AND generation=? AND role=?",
                        (json.dumps(result), ident, card["id"], generation, key))
@@ -166,8 +173,51 @@ def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
 
     def stopped(reason):
         return {"status": "stopped", "reason": reason, "sessions_started": count,
-                "active_sessions": 0}
+                "active_sessions": active_sessions}
 
+    def suspend_blocker(claim, details):
+        """Persist the question before safely releasing its preserved worker."""
+        if not isinstance(details, dict):
+            return False
+        marker = db.execute("SELECT question_id FROM loop_blockers WHERE run_id=? AND claim=?", (ident, claim["name"])).fetchone()
+        if marker is None:
+            details = dict(details, notification_limit=notification_limit)
+            if isinstance(details.get("affected_ids"), list) and claim["card"] not in details["affected_ids"]:
+                details["affected_ids"] = [*details["affected_ids"], claim["card"]]
+            question_id = details.pop("id", claim["card"])
+            with db:
+                state.execute(db, "report-question", [question_id, json.dumps(details)], driver.context())
+                db.execute("INSERT INTO loop_blockers VALUES (?,?,?)", (ident, claim["name"], question_id))
+        else:
+            question_id = marker[0]
+        run = state.saved_run(db, ident)
+        question = next((q for q in run.get("open_questions", []) if q["id"] == question_id), None)
+        if question:
+            notification_retries.add(question["generation"])
+            try:
+                state.notify_question(db, ident, question_id, question["notification_limit"])
+            except (sqlite3.Error, state.NotificationLimitReached):
+                db.rollback()
+        context = driver.context()
+        if context["staged_tree"] != context["head_tree"]:
+            if run["state"] not in {"CHECKED", "FIXING"} or context["staged_tree"] != run["tree"]:
+                return False
+            try:
+                context = driver.abandon(context["staged_tree"])
+            except ValueError:
+                return False
+        if context["head"] != run["head"] or context["staged_tree"] != context["head_tree"]:
+            return False
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            current = state.saved_run(db, ident)
+            if current["state"] in {"CHECKED", "FIXING"}:
+                state.execute(db, "suspend-blocked-claim", [claim["name"], question_id], context, begin=False)
+            state.execute(db, "release-claim", [claim["name"], "Fake actor stopped; output preserved"], context, begin=False)
+            db.execute("DELETE FROM loop_blockers WHERE run_id=? AND claim=?", (ident, claim["name"]))
+        return True
+
+    notification_retries = set()
     while count < max_actions:
         run = state.saved_run(db, ident)
         try:
@@ -184,7 +234,33 @@ def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
                 return stopped("decision requires classification or revised plan inspection")
         if any(receipt.get("ref") != run.get("active_plan_ref") for receipt in run.get("receipts", [])):
             return stopped("inspect applicability of earlier receipts")
+        # Retry each open notification at most once per drain. Reservations and
+        # receiver deduplication make a prior interrupted delivery safe to retry.
+        for question in run.get("open_questions", []):
+            token = question.get("generation")
+            if token and token not in notification_retries:
+                notification_retries.add(token)
+                try:
+                    state.notify_question(db, ident, question["id"], question["notification_limit"])
+                except (sqlite3.Error, state.NotificationLimitReached):
+                    db.rollback()
         if run.get("claims"):
+            claim = run["claims"][0]
+            marker = db.execute("SELECT question_id FROM loop_blockers WHERE run_id=? AND claim=?", (ident, claim["name"])).fetchone()
+            if marker:
+                if suspend_blocker(claim, {}):
+                    continue
+                return stopped("inspect blocked worker and integration tree")
+            generation = sum(event["action"] == "claim" and event["args"][1] == claim["card"]
+                             for event in state.history(db, ident))
+            row = db.execute("SELECT result FROM loop_attempts WHERE run_id=? AND card=? AND generation=? ORDER BY rowid DESC LIMIT 1",
+                             (ident, claim["card"], generation)).fetchone()
+            if row and row[0] != "uncertain":
+                observation = json.loads(row[0])
+                if observation.get("outcome") == "blocker" and observation.get("active_sessions") == 0:
+                    if suspend_blocker(claim, observation["result"]):
+                        continue
+                    return stopped("inspect blocked worker and integration tree")
             return stopped("inspect existing claim")
         plan = state.load_snapshot(db, ident, run["active_plan_ref"])
         receipts = state.completed_cards(db, run, run["active_plan_ref"])
@@ -194,7 +270,9 @@ def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
             if context["root"] != run["root"] or context["head"] != run["head"]:
                 return stopped("inspect changed integration worktree or HEAD")
             return {"status": selected["action"], "reason": selected.get("reason"),
-                    "sessions_started": count, "active_sessions": 0}
+                    "sessions_started": count, "active_sessions": active_sessions}
+        if selected["action"] == "verify":
+            return stopped("final verification requires manual action")
         if selected["action"] != "claim":
             return stopped("inspect existing workflow state")
         card = state.read_card(db, ident, run["active_plan_ref"], selected["card"])
@@ -209,15 +287,12 @@ def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
         result = invoke(card, "implementer", inputs, path)
         if not result or result["outcome"] == "unknown":
             return stopped("implementation outcome uncertain")
+        if result.get("active_sessions") != 0:
+            return stopped("inspect actor process group")
         if result["outcome"] == "blocker":
-            details = result["result"]
-            if not isinstance(details, dict):
-                return stopped("invalid blocker")
-            details = dict(details, notification_limit=notification_limit)
-            question_id = details.pop("id", card["id"])
-            transition("report-question", [question_id, json.dumps(details)], driver.context())
-            state.notify_question(db, ident, question_id, notification_limit)
-            transition("release-claim", [name, "Fake actor stopped; output preserved"], driver.context())
+            claim = next(c for c in state.saved_run(db, ident)["claims"] if c["name"] == name)
+            if not suspend_blocker(claim, result["result"]):
+                return stopped("inspect blocked worker and integration tree")
             continue
         if result["outcome"] not in {"diff", "correction"}:
             return stopped("unexpected implementation outcome")
@@ -225,19 +300,41 @@ def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
         while True:
             ctx, evidence = driver.check(card, result)
             transition("check", [card["id"], ctx["staged_tree"], evidence], ctx)
+            if count >= max_actions:
+                return stopped("session limit")
             result = invoke(card, "reviewer", dict(inputs, tree=ctx["staged_tree"], check=evidence),
                             path, correction)
             if not result or result["outcome"] == "unknown":
                 return stopped("review outcome uncertain")
+            if result.get("active_sessions") != 0:
+                return stopped("inspect actor process group")
+            if result["outcome"] == "blocker":
+                claim = next(c for c in state.saved_run(db, ident)["claims"] if c["name"] == name)
+                if not suspend_blocker(claim, result["result"]):
+                    return stopped("inspect blocked worker and integration tree")
+                break
             if result["outcome"] == "review":
                 break
             if result["outcome"] != "correction" or correction >= max_corrections:
                 return stopped("review requires correction or correction limit reached")
+            if count >= max_actions:
+                return stopped("session limit")
             transition("fix", [json.dumps(result["result"])], driver.context())
             correction += 1
             result = invoke(card, "implementer", dict(inputs, review=result["result"]), path, correction)
-            if not result or result["outcome"] != "correction":
+            if not result or result["outcome"] == "unknown":
                 return stopped("correction outcome uncertain")
+            if result.get("active_sessions") != 0:
+                return stopped("inspect actor process group")
+            if result["outcome"] == "blocker":
+                claim = next(c for c in state.saved_run(db, ident)["claims"] if c["name"] == name)
+                if not suspend_blocker(claim, result["result"]):
+                    return stopped("inspect blocked worker and integration tree")
+                break
+            if result["outcome"] != "correction":
+                return stopped("correction outcome uncertain")
+        if result["outcome"] == "blocker":
+            continue
         reviewer, evidence = driver.review(card, result)
         transition("review", [card["id"], ctx["staged_tree"], reviewer, evidence], driver.context())
         transition("record", [], driver.record(card))
@@ -315,6 +412,15 @@ class DemoGit:
         self.subprocess.run(["git", "apply", "--index"], cwd=self.repo, input=patch, check=True,
                             env=self.env)
         return self.context(), "local fake checks pass"
+
+    def abandon(self, expected_tree):
+        if (self.git("write-tree") != expected_tree
+                or self.git("diff", "--name-only")
+                or self.git("ls-files", "--others", "--exclude-standard")):
+            raise ValueError("Integration worktree changed; inspect before recovery")
+        self.git("reset", "--hard", "-q", "HEAD")
+        self.worker = None
+        return self.context()
 
     def review(self, card, result):
         return "independent-local-fake-reviewer", result["result"]["evidence"]

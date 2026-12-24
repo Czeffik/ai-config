@@ -2,6 +2,8 @@
 import runpy
 import sys
 import tempfile
+import os
+from unittest import mock
 import unittest
 from pathlib import Path
 
@@ -45,6 +47,18 @@ class ExecutionAdapter(unittest.TestCase):
                 # Then it exits and does not invent a completed result.
                 self.assertEqual("unknown", result["outcome"])
                 self.assertIsNone(result["result"])
+
+    def test_process_group_must_be_observed_gone_before_reporting_zero(self):
+        original = os.killpg
+        def group_still_exists(pid, sig):
+            if sig == 0:
+                return None
+            return original(pid, sig)
+        with mock.patch.object(os, "killpg", side_effect=group_still_exists):
+            result = self.run_stub("success")
+        self.assertEqual("diff", result["outcome"])
+        self.assertIsNone(result["active_sessions"])
+        self.assertEqual(0, self.run_stub("success")["active_sessions"])
 
     def test_limits_must_be_positive_before_launch(self):
         # Given an invalid explicit limit.

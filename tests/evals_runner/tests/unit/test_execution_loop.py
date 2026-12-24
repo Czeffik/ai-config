@@ -81,6 +81,14 @@ class FakeGit:
         self.checked.append(card["id"])
         return self.context(), "local fake checks pass"
 
+    def abandon(self, expected_tree):
+        if (self.git("write-tree") != expected_tree or self.git("diff", "--name-only")
+                or self.git("ls-files", "--others", "--exclude-standard")):
+            raise ValueError("Integration worktree changed")
+        self.git("reset", "--hard", "-q", "HEAD")
+        self.worker = None
+        return self.context()
+
     def review(self, card, result):
         self.reviews.append(card["id"])
         return "independent-fake-reviewer", result["result"]["evidence"]
@@ -179,6 +187,253 @@ class ExecutionLoop(unittest.TestCase):
             for request in (review_a, review_b):
                 self.assertTrue(request["required_inputs"]["tree"])
                 self.assertEqual("local fake checks pass", request["required_inputs"]["check"])
+            db.close()
+
+    def test_reporter_waits_even_when_actor_names_only_another_card(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            initialize(db, git)
+            original = LOOP["execution"].execute_stub
+            def actor(**kwargs):
+                result = original(**kwargs)
+                if kwargs["card"]["id"] == "A" and result["outcome"] == "blocker":
+                    result["result"]["affected_ids"] = ["C"]
+                return result
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                        notification_limit=2, max_corrections=1)
+            with mock.patch.object(LOOP["execution"], "execute_stub", side_effect=actor):
+                self.assertEqual("wait", drain(**args)["status"])
+                self.assertEqual(0, drain(**args)["sessions_started"])
+            self.assertEqual({"A", "C"}, set(state.saved_run(db, "run")["open_questions"][0]["affected_ids"]))
+            self.assertEqual(1, db.execute("SELECT COUNT(*) FROM loop_attempts WHERE card='A'").fetchone()[0])
+            db.close()
+
+    def test_notification_storage_failure_preserves_question_and_independent_work(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            ref = initialize(db, git)
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                        notification_limit=2, max_corrections=1)
+            with mock.patch.object(state, "notify_question", side_effect=sqlite3.OperationalError("busy")):
+                self.assertEqual("wait", drain(**args)["status"])
+            run = state.saved_run(db, "run")
+            self.assertEqual(["C"], state.completed_cards(db, run, ref))
+            self.assertEqual([], run["claims"])
+            self.assertEqual(0, drain(**args)["sessions_started"])
+            self.assertEqual("delivered", state.notification_status(db, run["open_questions"][0]["generation"]))
+            db.close()
+
+    def test_limit_before_review_is_not_reported_as_uncertain(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            initialize(db, git)
+            def actor(**kwargs):
+                Path(kwargs["working_directory"], "result-A").write_text("saved\n")
+                return {"outcome": "diff", "result": {"evidence": "fake"}, "active_sessions": 0}
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=1,
+                        notification_limit=2, max_corrections=1)
+            with mock.patch.object(LOOP["execution"], "execute_stub", side_effect=actor):
+                result = drain(**args)
+            self.assertEqual("session limit", result["reason"])
+            self.assertEqual("CHECKED", state.saved_run(db, "run")["state"])
+            self.assertEqual(1, db.execute("SELECT COUNT(*) FROM loop_attempts").fetchone()[0])
+            db.close()
+
+    def test_unobserved_process_group_stops_before_processing_blocker(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            initialize(db, git)
+            original = LOOP["execution"].execute_stub
+            def actor(**kwargs):
+                result = original(**kwargs)
+                result["active_sessions"] = None
+                return result
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                        notification_limit=2, max_corrections=1)
+            with mock.patch.object(LOOP["execution"], "execute_stub", side_effect=actor):
+                result = drain(**args)
+            self.assertEqual("inspect actor process group", result["reason"])
+            self.assertIsNone(result["active_sessions"])
+            self.assertEqual(1, result["sessions_started"])
+            self.assertEqual([], state.saved_run(db, "run").get("open_questions", []))
+            db.close()
+
+    def test_notification_reservation_and_finalization_errors_recover_without_duplicates(self):
+        for operation in ("reserve_notification", "finish_notification"):
+            with self.subTest(operation=operation), tempfile.TemporaryDirectory() as work:
+                db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+                git = FakeGit(work)
+                ref = initialize(db, git)
+                def fail_once(*args, **kwargs):
+                    raise sqlite3.OperationalError("injected database error")
+                args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                            timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                            notification_limit=2, max_corrections=1)
+                with mock.patch.object(state, operation, side_effect=fail_once):
+                    self.assertEqual("wait", drain(**args)["status"])
+                run = state.saved_run(db, "run")
+                self.assertEqual(["C"], state.completed_cards(db, run, ref))
+                self.assertEqual([], run["claims"])
+                self.assertEqual(0, drain(**args)["sessions_started"])
+                self.assertEqual("delivered", state.notification_status(db, run["open_questions"][0]["generation"]))
+                self.assertEqual(1, db.execute("SELECT COUNT(*) FROM fake_notifications").fetchone()[0])
+                db.close()
+
+    def test_review_and_correction_blockers_preserve_worker_and_drain_independent_work(self):
+        for blocked_role in ("reviewer", "correction"):
+            with self.subTest(role=blocked_role), tempfile.TemporaryDirectory() as work:
+                db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+                git = FakeGit(work)
+                ref = initialize(db, git)
+                original = LOOP["execution"].execute_stub
+                answered = [False]
+                observed_inputs = []
+                def actor(**kwargs):
+                    if kwargs["card"]["id"] != "A":
+                        return original(**kwargs)
+                    role = kwargs["role"]
+                    inputs = kwargs["required_inputs"]
+                    result = {"outcome": "diff", "result": {"evidence": "fake"}, "active_sessions": 0}
+                    if answered[0]:
+                        if role == "implementer":
+                            observed_inputs.append(inputs)
+                            Path(kwargs["working_directory"], "result-A").write_text("finished\n")
+                        else:
+                            result.update(outcome="review", result={"evidence": "approved"})
+                        return result
+                    if role == "implementer" and "review" not in inputs:
+                        Path(kwargs["working_directory"], "result-A").write_text("preserved\n")
+                    elif role == "reviewer":
+                        result.update(outcome="correction" if blocked_role == "correction" else "blocker",
+                                      result={"finding": "fix"} if blocked_role == "correction" else blocker())
+                    else:
+                        result.update(outcome="blocker", result=blocker())
+                    return result
+                def blocker():
+                    return {"id": "review-question", "question": "Policy?", "consequence": "A waits",
+                            "recommendation": "Yes", "attempt": "review", "output": "saved",
+                            "affected_ids": ["A"]}
+                args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                            timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                            notification_limit=2, max_corrections=1)
+                with mock.patch.object(LOOP["execution"], "execute_stub", side_effect=actor):
+                    outcome = drain(**args)
+                    self.assertEqual(0, drain(**args)["sessions_started"])
+                    run = state.saved_run(db, "run")
+                    self.assertEqual(["C"], state.completed_cards(db, run, ref))
+                    answer_question(db=db, ident="run", driver=git, question_id="review-question",
+                                    generation=1, answer="Yes", disposition="clarification")
+                    answered[0] = True
+                    drain(**args)
+                run_after = state.saved_run(db, "run")
+                self.assertEqual({"A", "B", "C"}, set(state.completed_cards(db, run_after, ref)))
+                self.assertEqual("Yes", observed_inputs[0]["decisions"][0]["answer"])
+                self.assertEqual("wait", outcome["status"])
+                self.assertEqual([], run["claims"])
+                self.assertEqual("IMPLEMENTING", run["state"])
+                self.assertEqual("delivered", state.notification_status(db, run["open_questions"][0]["generation"]))
+                self.assertEqual("preserved\n", (Path(work) / "worker-A-1" / "result-A").read_text())
+                self.assertEqual(git.git("rev-parse", "HEAD^{tree}"), git.git("write-tree"))
+                db.close()
+
+    def test_blocker_result_survives_interruption_before_question_is_recorded(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            ref = initialize(db, git)
+            original = state.execute
+            def interrupted(db, action, *args, **kwargs):
+                if action == "report-question":
+                    raise RuntimeError("interrupted before report")
+                return original(db, action, *args, **kwargs)
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                        notification_limit=2, max_corrections=1)
+            with mock.patch.object(state, "execute", side_effect=interrupted):
+                with self.assertRaises(RuntimeError):
+                    drain(**args)
+            self.assertEqual("wait", drain(**args)["status"])
+            run = state.saved_run(db, "run")
+            self.assertEqual(["C"], state.completed_cards(db, run, ref))
+            self.assertEqual(1, len(run["open_questions"]))
+            self.assertEqual(1, db.execute("SELECT COUNT(*) FROM loop_attempts WHERE card='A'").fetchone()[0])
+            db.close()
+
+    def test_exhausted_notification_limit_does_not_prevent_blocker_recovery_or_independent_work(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            ref = initialize(db, git)
+            original_actor = LOOP["execution"].execute_stub
+            original_notify = state.notify_question
+            def actor(**kwargs):
+                if kwargs["card"]["id"] != "A":
+                    return original_actor(**kwargs)
+                if kwargs["role"] == "implementer":
+                    Path(kwargs["working_directory"], "result-A").write_text("saved\n")
+                    return {"outcome": "diff", "result": {"evidence": "fake"}, "active_sessions": 0}
+                return {"outcome": "blocker", "result": {"id": "q", "question": "Policy?",
+                        "consequence": "wait", "recommendation": "yes", "attempt": "review",
+                        "output": "saved", "affected_ids": ["A"]}, "active_sessions": 0}
+            def failed_receiver(*_args):
+                raise RuntimeError("delivery failed")
+            def notify(*args, **kwargs):
+                return original_notify(*args, **kwargs, receiver=failed_receiver)
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                        notification_limit=1, max_corrections=1)
+            with mock.patch.object(LOOP["execution"], "execute_stub", side_effect=actor):
+                with mock.patch.object(state, "notify_question", side_effect=notify):
+                    with mock.patch.object(git, "abandon", side_effect=RuntimeError("interrupted")):
+                        with self.assertRaises(RuntimeError):
+                            drain(**args)
+                self.assertEqual("wait", drain(**args)["status"])
+                self.assertEqual("wait", drain(**args)["status"])
+            run = state.saved_run(db, "run")
+            self.assertEqual(["C"], state.completed_cards(db, run, ref))
+            self.assertEqual([], run["claims"])
+            self.assertEqual("failed", state.notification_status(db, run["open_questions"][0]["generation"]))
+            self.assertEqual(1, db.execute("SELECT COUNT(*) FROM notification_attempts").fetchone()[0])
+            self.assertEqual(0, db.execute("SELECT COUNT(*) FROM fake_notifications").fetchone()[0])
+            db.close()
+
+    def test_interrupted_blocker_cleanup_resumes_without_duplicate_question(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            ref = initialize(db, git)
+            original = LOOP["execution"].execute_stub
+            def actor(**kwargs):
+                if kwargs["card"]["id"] != "A":
+                    return original(**kwargs)
+                if kwargs["role"] == "implementer":
+                    Path(kwargs["working_directory"], "result-A").write_text("saved\n")
+                    return {"outcome": "diff", "result": {"evidence": "fake"}, "active_sessions": 0}
+                return {"outcome": "blocker", "result": {"id": "q", "question": "Policy?",
+                        "consequence": "wait", "recommendation": "yes", "attempt": "review",
+                        "output": "saved", "affected_ids": ["A"]}, "active_sessions": 0}
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                        notification_limit=2, max_corrections=1)
+            with mock.patch.object(LOOP["execution"], "execute_stub", side_effect=actor):
+                with mock.patch.object(git, "abandon", side_effect=RuntimeError("interrupted")):
+                    with self.assertRaises(RuntimeError):
+                        drain(**args)
+                result = drain(**args)
+            self.assertEqual("wait", result["status"])
+            run = state.saved_run(db, "run")
+            self.assertEqual(["C"], state.completed_cards(db, run, ref))
+            self.assertEqual(1, len(run["open_questions"]))
+            self.assertEqual(1, sum(e["action"] == "report-question" for e in state.history(db, "run")))
+            self.assertEqual(1, db.execute("SELECT COUNT(*) FROM fake_notifications").fetchone()[0])
             db.close()
 
     def test_changed_requirement_runs_after_reviewed_revised_plan(self):
