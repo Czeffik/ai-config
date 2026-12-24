@@ -619,14 +619,53 @@ def execute(db, action, args, ctx, plan_input=None):
     if action == "resume":
         require(run is not None, "Unknown run. Check list and AI_DELIVERY_VOLUME.")
         require(run.get("workflow_version") == 1, "Unsupported legacy run. Inspect status and recover with the original runner.")
+        if run["state"] == "WAITING_FOR_DECISION":
+            return dict(kind="resume", id=ident, root=run["root"], state=run["state"],
+                        question=run.get("question"))
         ref = run.get("active_plan_ref")
-        require(run["state"] in {"IMPLEMENTING", "FIXING"} and ref
+        require(run["state"] in {"IMPLEMENTING", "FIXING", "CHECKED", "REVIEWED"} and ref
                 and ref == run.get("plan_ref") == run.get("reviewed_plan_ref"),
                 "Approved plan required before execution.")
         plan = load_snapshot(db, ident, ref)
+        observation = ctx.get("recovery", {})
+        integration = observation.get("integration", {})
+        valid_root = (integration.get("root") == run["root"]
+                      and integration.get("branch") == "refs/heads/codex/delivery-" + ident)
+        clean = integration.get("changes") is False and integration.get("index") == integration.get("tree")
+        current = valid_root and integration.get("head") == run["head"]
+        receipt_pending = (run["state"] == "REVIEWED" and valid_root and clean
+                           and integration.get("parents") == run["head"]
+                           and integration.get("head") != run["head"]
+                           and integration.get("tree") == run["tree"])
+        if receipt_pending:
+            next_action = "record reviewed commit"
+        elif not current:
+            next_action = "inspect integration history and ownership"
+        elif run["state"] == "REVIEWED":
+            next_action = "inspect reviewed tree before committing"
+        elif run["state"] == "CHECKED":
+            next_action = "inspect checked tree before review"
+        elif not clean:
+            next_action = "inspect integration changes"
+        else:
+            next_action = "continue ready work after checking ownership"
+        observations = {item["name"]: item for item in observation.get("workers", [])}
+        claims = []
+        for claim in run.get("claims", []):
+            item = observations.get(claim["name"], {})
+            if not claim["registered"]:
+                phase = "interrupted preparation"
+            elif not item.get("valid") or item.get("changes") is None:
+                phase = "ownership uncertain"
+            elif item.get("changes"):
+                phase = "diff present; writer status unknown"
+            else:
+                phase = "active claim; writer status unknown"
+            claims.append(dict(claim, recovery=phase))
+        recovery = dict(next=next_action, integration=integration, workers=observation.get("workers", []),
+                        truncated=observation.get("truncated", False))
         if len(plan["tasks"]) > 1:
             events = history(db, ident)
-            claims = run.get("claims", [])
             require((not run["implemented"] or run.get("receipts"))
                     and all(any(c["name"] == w["name"] and c["path"] == w["path"]
                                     and c["registered"] for c in claims) for w in run["workers"])
@@ -635,15 +674,16 @@ def execute(db, action, args, ctx, plan_input=None):
             active = [c["card"] for c in run.get("claims", [])]
             blocks = list(set(run.get("blocks", [])) | set(run.get("corrections", [])))
             unavailable = blocked_tasks(plan, blocks) | set(active)
+            recorded = completed_cards(db, run, ref)
             readiness = ready_tasks(plan, active=active,
-                                    blocked=blocks, verified_receipts=[c for c in completed_cards(db, run, ref)
-                                                                       if c not in unavailable])
+                                    blocked=blocks, verified_receipts=[c for c in recorded if c not in unavailable])
             return dict(kind="resume", id=ident, root=run["root"], base=run["base"],
-                        head=run["head"], state=run["state"], ref=ref, claims=run.get("claims", []), **readiness)
+                        head=run["head"], state=run["state"], ref=ref, claims=claims,
+                        recorded=recorded, recovery=recovery, **readiness)
         return dict(kind="resume", id=ident, root=run["root"], base=run["base"],
                     head=run["head"], state=run["state"], ref=ref,
-                    task=plan["tasks"][0]["id"], workers=run["workers"],
-                    implemented=run["implemented"])
+                    task=plan["tasks"][0]["id"], workers=run["workers"], claims=claims,
+                    recovery=recovery, implemented=run["implemented"])
     if action in {"status", "compare"}:
         require(run is not None, "Unknown run. Check list and AI_DELIVERY_VOLUME.")
         events = history(db, ident)
@@ -768,12 +808,16 @@ def display(result, as_json):
         if as_json:
             print(json.dumps(result))
         else:
+            if result.get("question"):
+                print(f"{result['id']}  {result['state']}\nQuestion  {result['question']}")
+                return
             if "ready" in result:
                 print(f"{result['id']}  {result['state']}")
                 print(f"Worktree  {result['root']}\nBase      {result['base']}\nHEAD      {result['head']}\nPlan      {result['ref']}")
                 for claim in result["claims"]:
                     print(f"Claim     {claim['card']}  {claim['name']}  {claim['path']}  "
                           f"{'registered' if claim['registered'] else 'pending creation'}")
+                print("Recorded  " + (", ".join(result["recorded"]) or "none"))
                 print("Ready     " + (", ".join(result["ready"]) or "none"))
                 print(f"Blocked   {'yes' if result['blocked'] else 'no'}")
                 print(f"Complete  {'yes' if result['complete'] else 'no'}")
@@ -784,6 +828,11 @@ def display(result, as_json):
                     print(f"Worker    {worker['name']}  {worker['path']}")
                 if result["implemented"] and result["state"] == "IMPLEMENTING":
                     print("Next      Verify the recorded implementation.")
+            print("Recovery  " + result["recovery"]["next"])
+            if result["recovery"].get("truncated"):
+                print("Observed  Some worker observations omitted; inspect their claims directly.")
+            for claim in result["claims"]:
+                print(f"Observed  {claim['card']}  {claim['recovery']}")
     elif "comparison" in result:
         if as_json:
             print(json.dumps(result))
@@ -841,7 +890,8 @@ def main(argv):
                    worker_head=os.getenv("AI_DELIVERY_WORKER_HEAD", "-"),
                    worker_tree=os.getenv("AI_DELIVERY_WORKER_TREE", "-"),
                    worker_base=os.getenv("AI_DELIVERY_WORKER_BASE", "-"),
-                   merged_tree=os.getenv("AI_DELIVERY_MERGED_TREE", "-"))
+                   merged_tree=os.getenv("AI_DELIVERY_MERGED_TREE", "-"),
+                   recovery=json.loads(os.getenv("AI_DELIVERY_RECOVERY", "{}")) if os.getenv("AI_DELIVERY_RECOVERY", "-") != "-" else {})
         with closing(sqlite3.connect(STATE_PATH, timeout=10)) as db, db:
             result = execute(db, action, args, ctx, sys.stdin.read() if action == "save-plan" else None)
         if action == "plan":

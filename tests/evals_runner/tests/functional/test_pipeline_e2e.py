@@ -177,6 +177,9 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         self.assertNotIn("B", blocked["ready"])
         self.assertEqual({"A", "C"}, {claim["card"] for claim in blocked["claims"]})
         (alice_path / "A").write_text("refunds\n")
+        resumed = self.command(ident, "resume")
+        self.assertEqual("diff present; writer status unknown", next(c for c in resumed["claims"] if c["card"] == "A")["recovery"])
+        self.assertEqual({"A", "C"}, {c["card"] for c in resumed["claims"]})
         (checkout / "A").write_text("refunds\n")
         self.git(checkout, "add", "A")
         self.command(ident, "check", "A", self.git(checkout, "write-tree"), "blocked", succeeds=False)
@@ -201,12 +204,17 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         self.command(ident, "review", "A", tree_a, "reviewer", "reviewed")
         self.command(ident, "assign", "bob", "B", succeeds=False)
         self.git(checkout, "commit", "-qm", "Refunds")
+        resumed = self.command(ident, "resume")
+        self.assertEqual("record reviewed commit", resumed["recovery"]["next"])
+        self.assertNotIn("B", resumed["ready"])
+        self.assertEqual({"A", "C"}, {c["card"] for c in resumed["claims"]})
         (checkout / "untracked").write_text("interrupt record")
         self.command(ident, "record", succeeds=False)
         self.command(ident, "assign", "bob", "B", succeeds=False)
         (checkout / "untracked").unlink()
         self.command(ident, "record")
         first = self.command(ident, "resume")
+        self.assertEqual(["A"], first["recorded"])
         self.assertIn("B", first["ready"])
         self.assertEqual(first, self.command(ident, "resume"))
         if self.volume is None:
@@ -442,6 +450,84 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         claim = replacement["claims"][0]
         self.assertEqual(self.git(checkout, "rev-parse", "HEAD"), claim["head"])
         self.assertEqual("C\n", (chris / "README.md").read_text())
+
+    def test_restart_preserves_unregistered_worktree_while_independent_card_completes(self):
+        # Given A's claim and worktree survived an interruption before registration.
+        ident = self.ids[0]
+        self.command(ident, "start", "Refunds and history")
+        checkout = self.checkouts[ident]
+        base = self.git(checkout, "rev-parse", "HEAD")
+        def card(name, deps):
+            return dict(id=name, depends_on=deps, outcome=name, allowed_paths=[name],
+                        checks=[dict(command="test", expected="pass")])
+        plan = dict(repository=str(checkout), base=base, goal="Refunds", constraints=[],
+                    acceptance=["Works"], tasks=[card("A", []), card("B", ["A"]), card("C", [])])
+        ref = self.command(ident, "save-plan", input_text=json.dumps(plan))
+        self.command(ident, "plan-review", ref, "reviewer", "reviewed")
+        self.command(ident, "approve", ref, "approved")
+        path = self.base / "work trees" / ("worker-" + ident + "-alice") / "primary"
+        branch = f"codex/worker-{ident}-alice"
+        adapter = PROJECT / "skills/deliver-task/run.sh"
+        claim = subprocess.run([str(adapter), "claim", ident, "alice", "A", str(path)], cwd=checkout,
+                               env=self.environment, capture_output=True, text=True)
+        self.assertEqual(0, claim.returncode, claim.stderr)
+        self.git(checkout, "worktree", "add", "-qb", branch, path, base)
+        (path / "A").write_text("preserved refunds")
+
+        # When the coordinator resumes, it preserves A and continues independent C.
+        resumed = self.command(ident, "resume")
+        self.assertEqual("interrupted preparation", resumed["claims"][0]["recovery"])
+        self.assertTrue(resumed["recovery"]["workers"][0]["exists"])
+        self.command(ident, "assign", "alice", "A", succeeds=False)
+        self.command(ident, "register-claim", "alice", "A", path, succeeds=False)
+        chris = self.command(ident, "assign", "chris", "C")
+        worker = Path(next(c["path"] for c in chris["claims"] if c["card"] == "C"))
+        (worker / "C").write_text("independent")
+        (checkout / "C").write_text("independent")
+        self.git(checkout, "add", "C")
+        tree = self.git(checkout, "write-tree")
+        self.command(ident, "check", "C", tree, "passed")
+        self.command(ident, "review", "C", tree, "reviewer", "reviewed")
+        self.git(checkout, "commit", "-qm", "Independent work")
+        self.command(ident, "record")
+        self.command(ident, "record", succeeds=False)
+
+        # Then there is one A branch, one new commit, and one C receipt.
+        self.assertEqual("preserved refunds", (path / "A").read_text())
+        self.assertEqual(base, self.git(path, "rev-parse", "HEAD"))
+        self.assertEqual([branch], self.git(checkout, "branch", "--list", branch, "--format=%(refname:short)").splitlines())
+        self.assertEqual("1", self.git(checkout, "rev-list", "--count", f"{base}..HEAD"))
+        status = self.command(ident, "status")
+        self.assertEqual(["C"], [receipt["card"] for receipt in status["receipts"]])
+        self.assertEqual(["A"], [claim["card"] for claim in status["claims"]])
+        self.assertNotIn("B", self.command(ident, "resume")["ready"])
+
+    def test_resume_marks_failed_worker_status_as_uncertain_and_bounds_changes(self):
+        # Given a registered worker with many untracked files.
+        ident = self.ids[0]
+        self.command(ident, "start", "Refunds")
+        ref = self.stage_plan(ident)
+        self.command(ident, "plan-review", ref, "reviewer", "reviewed")
+        self.command(ident, "approve", ref, "approved")
+        claim = self.command(ident, "assign", "alice", "refund")["claims"][0]
+        worker = Path(claim["path"])
+        for number in range(800):
+            (worker / (str(number) + "x" * 180)).touch()
+        resumed = self.command(ident, "resume")
+        self.assertEqual("diff present; writer status unknown", resumed["claims"][0]["recovery"])
+        self.assertIs(resumed["recovery"]["workers"][0]["changes"], True)
+
+        # A failed status observation cannot establish an active clean worker.
+        git = shutil.which("git")
+        wrapper = self.docker_dir / "git"
+        wrapper.write_text(f"#!{sys.executable}\nimport os, sys\n"
+                           "if len(sys.argv) > 3 and sys.argv[1] == '-C' and sys.argv[2] == os.environ.get('FAIL_WORKER_STATUS') and sys.argv[3] == 'status': sys.exit(1)\n"
+                           f"os.execv({git!r}, [{git!r}, *sys.argv[1:]])\n")
+        wrapper.chmod(0o755)
+        self.environment["FAIL_WORKER_STATUS"] = str(worker)
+        resumed = self.command(ident, "resume")
+        self.assertEqual("ownership uncertain", resumed["claims"][0]["recovery"])
+        self.assertIsNone(resumed["recovery"]["workers"][0]["changes"])
 
     def test_interrupted_claim_remains_visible_and_can_be_registered(self):
         # Given a claim persisted before a disposable Git worktree is created.
@@ -837,6 +923,8 @@ elif phase == "finish":
         self.command(one, "assign", "early", succeeds=False)
         self.assertFalse((self.base / "work trees" / "worker-pipeline-one-early").exists())
         self.command(one, "ask", "Can the refund equal the remaining balance?")
+        resumed = self.command(one, "resume")
+        self.assertEqual("Can the refund equal the remaining balance?", resumed["question"])
         self.command(one, "decide", "Allow every positive amount up to the remaining balance inclusive")
         self.assertEqual("PLANNING", self.command(two, "status")["state"])
 
@@ -894,8 +982,8 @@ elif phase == "finish":
         (checkout / "refund.py").write_text("# changed after review\n")
         self.git(checkout, "add", "refund.py")
         self.git(checkout, "commit", "-qm", "Unreviewed change")
-        # Resume rejects REVIEWED; status provides the recovery checkpoint.
-        self.command(one, "resume", succeeds=False)
+        # Resume detects that the reviewed tree does not match the commit.
+        self.assertEqual("inspect integration history and ownership", self.command(one, "resume")["recovery"]["next"])
         checkpoint = self.command(one, "status")
         self.assertEqual("REVIEWED", checkpoint["state"])
         self.assertNotEqual(checkpoint["tree"], self.git(checkout, "rev-parse", "HEAD^{tree}"))
@@ -905,7 +993,7 @@ elif phase == "finish":
         self.git(checkout, "add", "refund.py")
         self.git(checkout, "commit", "-qm", "Allow refunds up to the remaining balance")
         # An interrupted coordinator can record the matching commit once.
-        self.command(one, "resume", succeeds=False)
+        self.assertEqual("record reviewed commit", self.command(one, "resume")["recovery"]["next"])
         checkpoint = self.command(one, "status")
         self.assertEqual(checkpoint["head"], self.git(checkout, "rev-parse", "HEAD^"))
         self.assertEqual(checkpoint["tree"], self.git(checkout, "rev-parse", "HEAD^{tree}"))

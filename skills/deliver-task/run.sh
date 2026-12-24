@@ -112,6 +112,57 @@ elif not claims and len(s.get("workers", [])) == 1:
     fi
 fi
 
+# Resume reads SQLite first, then observes Git without changing either worktree.
+# A dirty worker is evidence of a diff, never evidence that its writer stopped.
+recovery=-
+if [ "$action" = resume ]; then
+    checkpoint=$(AI_DELIVERY_FORMAT=json "$0" status "$id")
+    recovery=$(printf '%s' "$checkpoint" | python3 -c '
+import json, os, subprocess, sys
+s = json.load(sys.stdin)
+def git(path, *args):
+    try:
+        return subprocess.check_output(["git", "-C", path, *args], stderr=subprocess.DEVNULL, text=True).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+root = s["root"]
+integration = dict(root=git(root, "rev-parse", "--show-toplevel"),
+                   branch=git(root, "symbolic-ref", "--quiet", "HEAD"),
+                   head=git(root, "rev-parse", "HEAD"),
+                   parents=git(root, "log", "-1", "--format=%P"),
+                   tree=git(root, "rev-parse", "HEAD^{tree}"),
+                   index=git(root, "write-tree"),
+                   changes=git(root, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"))
+# Keep only a tri-state change indicator; filenames can be arbitrarily large.
+if integration["changes"] is not None:
+    integration["changes"] = bool(integration["changes"])
+common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+workers = []
+for claim in s.get("claims", []):
+    path = claim["path"]
+    observed = dict(name=claim["name"], card=claim["card"], path=path,
+                    exists=os.path.lexists(path),
+                    branch_head=git(root, "rev-parse", "--verify", "refs/heads/codex/worker-" + s["id"] + "-" + claim["name"]),
+                    root=git(path, "rev-parse", "--show-toplevel"),
+                    common=git(path, "rev-parse", "--path-format=absolute", "--git-common-dir"),
+                    branch=git(path, "symbolic-ref", "--quiet", "HEAD"),
+                    head=git(path, "rev-parse", "HEAD"),
+                    changes=git(path, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"))
+    observed["valid"] = bool(common and observed["root"] == path and observed["common"] == common
+                             and observed["branch"] == "refs/heads/codex/worker-" + s["id"] + "-" + claim["name"]
+                             and observed["head"] == claim["head"])
+    if observed["changes"] is not None:
+        observed["changes"] = bool(observed["changes"])
+    observed = {key: observed[key] for key in ("name", "valid", "exists", "branch_head", "changes")}
+    # Environment entries have platform-specific size limits. Omitted workers
+    # are treated as uncertain by the state machine, never as clean.
+    candidate = dict(integration=integration, workers=workers + [observed], truncated=True)
+    if len(json.dumps(candidate).encode()) > 16384:
+        break
+    workers.append(observed)
+print(json.dumps(dict(integration=integration, workers=workers, truncated=len(workers) < len(s.get("claims", [])))))')
+fi
+
 revision=unknown
 if [ "$action" = init ]; then
     config=$(cd -- "$(dirname "$0")/../.." && pwd -P)
@@ -129,7 +180,7 @@ mount_spec="type=bind,\"src=$source_path\",dst=/runner/state.py,readonly"
 docker run --pull=never -i --rm --network none --read-only \
     -e "AI_CONFIG_REVISION=$revision" -e "AI_DELIVERY_WORKER_HEAD=$worker_head" \
     -e "AI_DELIVERY_WORKER_TREE=$worker_tree" -e "AI_DELIVERY_WORKER_BASE=$worker_base" \
-    -e "AI_DELIVERY_MERGED_TREE=$merged_tree" \
+    -e "AI_DELIVERY_MERGED_TREE=$merged_tree" -e "AI_DELIVERY_RECOVERY=$recovery" \
     -e "AI_DELIVERY_FORMAT=${AI_DELIVERY_FORMAT:-json}" \
     -v "$volume:/state" --mount "$mount_spec" python:3.12-slim python -B /runner/state.py \
     "$action" "$id" "$root" "$head" "$parents" "$head_tree" "$staged_tree" "$plan_blob" "$path_ok" "$@"
