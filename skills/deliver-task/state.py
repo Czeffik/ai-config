@@ -560,7 +560,7 @@ def summary(run, events):
                 plan_reviews=counts["plan-review"], code_reviews=counts["review"])
 
 
-def execute(db, action, args, ctx, plan_input=None):
+def execute(db, action, args, ctx, plan_input=None, *, begin=True):
     if action == "plan":
         require(len(args) <= 1, "Expected plan ID [TASK]")
     elif action in {"check", "review"} and len(args) in {len(ARGUMENTS[action].split()), len(ARGUMENTS[action].split()) + 1}:
@@ -569,7 +569,8 @@ def execute(db, action, args, ctx, plan_input=None):
     else:
         validate(action, args)
     ident = ctx["id"]
-    db.execute("BEGIN IMMEDIATE")
+    if begin:
+        db.execute("BEGIN IMMEDIATE")
     db.execute("CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS events (id TEXT, payload TEXT NOT NULL)")
     if action == "list":

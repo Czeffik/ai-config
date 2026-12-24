@@ -46,6 +46,56 @@ def required_inputs(db, run, card):
     return {"decisions": list(decisions.values()), "predecessors": [receipts[dep] for dep in card["depends_on"]]}
 
 
+def question_events(db, ident):
+    """Associate each resolution with its question generation in append-only history."""
+    pending = {}
+    generations = {}
+    for rowid, raw in db.execute("SELECT rowid, payload FROM events WHERE id=? ORDER BY rowid", (ident,)):
+        event = json.loads(raw)
+        if event["action"] == "report-question":
+            question_id = event["args"][0]
+            generations[question_id] = generations.get(question_id, 0) + 1
+            pending[question_id] = (generations[question_id], event)
+        elif event["action"] == "resolve-question":
+            yield pending.pop(event["args"][0], (None, None)), event
+
+
+def decision_table(db):
+    db.execute("CREATE TABLE IF NOT EXISTS loop_decisions (run_id TEXT, question_id TEXT, generation INTEGER, answer TEXT, disposition TEXT, PRIMARY KEY(run_id, question_id, generation))")
+
+
+def answer_question(*, db, ident, driver, question_id, answer, disposition):
+    """Atomically classify and resolve a question, including required replanning."""
+    if disposition not in {"clarification", "requirement-change"} or not answer.strip():
+        raise ValueError("An answer and its explicit disposition are required")
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        decision_table(db)
+        run = state.saved_run(db, ident)
+        reports = [(rowid, json.loads(raw)) for rowid, raw in db.execute(
+            "SELECT rowid, payload FROM events WHERE id=? ORDER BY rowid", (ident,))]
+        reports = [(rowid, event) for rowid, event in reports if event["action"] == "report-question"
+                   and event["args"][0] == question_id]
+        if not reports:
+            raise ValueError("No matching question")
+        generation = len(reports)
+        prior = db.execute("SELECT answer, disposition FROM loop_decisions WHERE run_id=? AND question_id=? AND generation=?", (ident, question_id, generation)).fetchone()
+        if not any(q["id"] == question_id for q in run.get("open_questions", [])):
+            if prior == (answer, disposition):
+                db.commit()
+                return
+            raise ValueError("No matching open question")
+        db.execute("INSERT INTO loop_decisions VALUES (?,?,?,?,?)", (ident, question_id, generation, answer, disposition))
+        context = driver.context()
+        state.execute(db, "resolve-question", [question_id, answer], context, begin=False)
+        if disposition == "requirement-change":
+            state.execute(db, "replan", ["Requirement changed: " + question_id], context, begin=False)
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+
+
 def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
           max_actions, notification_limit, max_corrections):
     """Drain approved work with fake actors and explicit per-call limits.
@@ -64,6 +114,7 @@ def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
             or not math.isfinite(timeout_seconds) or timeout_seconds <= 0
             or type(max_output_bytes) is not int or max_output_bytes <= 0):
         raise ValueError("Explicit positive session limits required")
+    decision_table(db)
     db.execute("CREATE TABLE IF NOT EXISTS loop_attempts (run_id TEXT, card TEXT, generation INTEGER, role TEXT, result TEXT, PRIMARY KEY(run_id, card, generation, role))")
     db.commit()
     count = 0
@@ -98,6 +149,16 @@ def drain(*, db, ident, driver, client, timeout_seconds, max_output_bytes,
 
     while count < max_actions:
         run = state.saved_run(db, ident)
+        if not run.get("active_plan_ref") or run["state"] in {"PLANNING", "WAITING_FOR_DECISION", "WAITING_FOR_APPROVAL"}:
+            return stopped("revised plan requires review and authorization")
+        for (generation, question), resolution in question_events(db, ident):
+            if resolution.get("ref") != run.get("active_plan_ref"):
+                continue
+            decision = db.execute("SELECT answer, disposition FROM loop_decisions WHERE run_id=? AND question_id=? AND generation=?", (ident, resolution["args"][0], generation)).fetchone()
+            if not decision or decision != (resolution["args"][1], "clarification"):
+                return stopped("decision requires classification or revised plan inspection")
+        if any(receipt.get("ref") != run.get("active_plan_ref") for receipt in run.get("receipts", [])):
+            return stopped("inspect applicability of earlier receipts")
         if run.get("claims"):
             return stopped("inspect existing claim")
         plan = state.load_snapshot(db, ident, run["active_plan_ref"])

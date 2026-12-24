@@ -6,12 +6,14 @@ import sys
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 LOOP = runpy.run_path(str(ROOT / "skills/deliver-task/loop.py"))
 state = LOOP["state"]
 drain = LOOP["drain"]
+answer_question = LOOP["answer_question"]
 STUB = ROOT / "tests/evals_runner/tests/fixtures/execution_loop_stub.py"
 
 
@@ -124,6 +126,108 @@ class ExecutionLoop(unittest.TestCase):
                               "active_sessions": 0}, result)
             db.close()
 
+    def test_changed_requirement_runs_after_reviewed_revised_plan(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            ref = initialize(db, git)
+            plan = state.load_snapshot(db, "run", ref)
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=1,
+                        notification_limit=2, max_corrections=1)
+            drain(**args)
+            answer_question(db=db, ident="run", driver=git, question_id="refund",
+                            answer="Change refund rule", disposition="requirement-change")
+            waiting = drain(**args)
+            self.assertEqual("revised plan requires review and authorization", waiting["reason"])
+            self.assertEqual(0, waiting["sessions_started"])
+            plan["goal"] = "changed refund rule"
+            with db:
+                new_ref = state.execute(db, "save-plan", [], git.context(), plan_input=json.dumps(plan))
+            self.assertEqual(0, drain(**args)["sessions_started"])
+            with db:
+                state.execute(db, "plan-review", [new_ref, "reviewer", "passed"], git.context())
+            self.assertEqual(0, drain(**args)["sessions_started"])
+            with db:
+                state.execute(db, "approve", [new_ref, "user authorization"], git.context())
+            self.assertEqual(1, drain(**args)["sessions_started"])
+            db.close()
+
+    def test_replan_failure_rolls_back_answer_and_can_retry(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            initialize(db, git)
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=1,
+                        notification_limit=2, max_corrections=1)
+            drain(**args)
+            original = state.execute
+            def fail_replan(db, action, *args, **kwargs):
+                if action == "replan":
+                    raise RuntimeError("injected failure")
+                return original(db, action, *args, **kwargs)
+            with mock.patch.object(state, "execute", side_effect=fail_replan):
+                with self.assertRaises(RuntimeError):
+                    answer_question(db=db, ident="run", driver=git, question_id="refund",
+                                    answer="Change rule", disposition="requirement-change")
+            self.assertEqual("IMPLEMENTING", state.saved_run(db, "run")["state"])
+            self.assertEqual("refund", state.saved_run(db, "run")["open_questions"][0]["id"])
+            answer_question(db=db, ident="run", driver=git, question_id="refund",
+                            answer="Change rule", disposition="requirement-change")
+            self.assertEqual("PLANNING", state.saved_run(db, "run")["state"])
+            db.close()
+
+    def test_reused_question_id_has_distinct_decision_generations(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            initialize(db, git)
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=1,
+                        notification_limit=2, max_corrections=1)
+            drain(**args)
+            answer_question(db=db, ident="run", driver=git, question_id="refund",
+                            answer="First clarification", disposition="clarification")
+            details = {"question": "Another question?", "consequence": "A waits", "recommendation": "Yes",
+                       "attempt": "A-2", "output": "saved", "affected_ids": ["A"]}
+            with db:
+                state.execute(db, "report-question", ["refund", json.dumps(details)], git.context())
+            answer_question(db=db, ident="run", driver=git, question_id="refund",
+                            answer="Second clarification", disposition="clarification")
+            self.assertEqual(2, db.execute("SELECT COUNT(DISTINCT generation) FROM loop_decisions").fetchone()[0])
+            self.assertEqual(1, drain(**args)["sessions_started"])
+            db.close()
+
+    def test_waiting_without_answer_does_not_restart_affected_work(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            initialize(db, git)
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                        notification_limit=2, max_corrections=1)
+            drain(**args)
+            self.assertEqual(0, drain(**args)["sessions_started"])
+            self.assertEqual(1, db.execute("SELECT COUNT(*) FROM loop_attempts WHERE card='A'").fetchone()[0])
+            db.close()
+
+    def test_unclassified_answer_stops_before_new_work(self):
+        with tempfile.TemporaryDirectory() as work:
+            db = sqlite3.connect(str(Path(work) / "run.sqlite"))
+            git = FakeGit(work)
+            initialize(db, git)
+            args = dict(db=db, ident="run", driver=git, client=[sys.executable, str(STUB)],
+                        timeout_seconds=1, max_output_bytes=4096, max_actions=10,
+                        notification_limit=2, max_corrections=1)
+            drain(**args)
+            with db:
+                state.execute(db, "resolve-question", ["refund", "Changed rule"], git.context())
+            result = drain(**args)
+            self.assertEqual("decision requires classification or revised plan inspection", result["reason"])
+            self.assertEqual(0, result["sessions_started"])
+            db.close()
+
     def test_unknown_actor_result_preserves_claim_and_does_not_restart(self):
         # Given an actor that fails after its reservation is recorded.
         with tempfile.TemporaryDirectory() as work:
@@ -183,9 +287,13 @@ class ExecutionLoop(unittest.TestCase):
                         timeout_seconds=1, max_output_bytes=4096, max_actions=10,
                         notification_limit=2, max_corrections=1)
             drain(**args)
-            with db:
-                state.execute(db, "resolve-question", ["refund", "Refund approved"], git.context())
+            answer_question(db=db, ident="run", driver=git, question_id="refund",
+                            answer="Refund approved", disposition="clarification")
             drain(**args)
+            answer_question(db=db, ident="run", driver=git, question_id="refund",
+                            answer="Refund approved", disposition="clarification")
+            self.assertEqual(0, drain(**args)["sessions_started"])
+            self.assertEqual(0, drain(**args)["sessions_started"])
             run = state.saved_run(db, "run")
             self.assertEqual({"A", "B", "C"}, set(state.completed_cards(db, run, ref)))
             self.assertEqual(1, git.checked.count("C"))
@@ -215,13 +323,13 @@ class ExecutionLoop(unittest.TestCase):
                         timeout_seconds=1, max_output_bytes=4096, max_actions=10,
                         notification_limit=2, max_corrections=1)
             drain(**args)
-            with db:
-                state.execute(db, "resolve-question", ["refund", "Do not refund"], git.context())
+            answer_question(db=db, ident="run", driver=git, question_id="refund",
+                            answer="Do not refund", disposition="requirement-change")
             result = drain(**args)
             run = state.saved_run(db, "run")
-            self.assertEqual("wait", result["status"])
+            self.assertEqual("stopped", result["status"])
+            self.assertEqual("PLANNING", run["state"])
             self.assertEqual(["C"], state.completed_cards(db, run, ref))
-            self.assertEqual(["A"], run["open_questions"][0]["affected_ids"])
             self.assertEqual(1, git.checked.count("C"))
             self.assertEqual(0, db.execute("SELECT COUNT(*) FROM loop_attempts WHERE card='B'").fetchone()[0])
             db.close()
@@ -236,8 +344,8 @@ class ExecutionLoop(unittest.TestCase):
                         timeout_seconds=1, max_output_bytes=4096, max_actions=10,
                         notification_limit=2, max_corrections=1)
             drain(**args)
-            with db:
-                state.execute(db, "resolve-question", ["refund", "Refund approved"], git.context())
+            answer_question(db=db, ident="run", driver=git, question_id="refund",
+                            answer="Refund approved", disposition="clarification")
             # When the next A review requests a correction.
             args["client"] = [sys.executable, str(STUB), "correction"]
             drain(**args)
