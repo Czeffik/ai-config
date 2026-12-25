@@ -1,0 +1,817 @@
+import { worktreeCustodyKeys } from "../../../src/domain/coordination/identity.js";
+import {
+  recordSyncCheck,
+  stageCheckKey,
+} from "../../../src/domain/conflicts/checks.js";
+import { recordEffect } from "../../../src/domain/coordination/effects.js";
+import { recordRoleCompletion } from "../../../src/domain/coordination/roles.js";
+import { machineReceipt } from "../../../src/domain/evidence.js";
+import {
+  decideSyncCheck,
+  decideSyncReview,
+  recordSyncHead,
+  recordSyncReview,
+  recordSyncedStageVerification,
+} from "../../../src/domain/conflicts/sync.js";
+
+import { expect, it } from "vitest";
+import {
+  decideOrdinaryVerification,
+  finishOrdinaryStage,
+  recordOrdinaryVerification,
+} from "../../../src/domain/coordination/ordinary-delivery.js";
+import {
+  ordinaryCheckKey,
+  ordinaryCheckProof,
+  recordOrdinaryCheck,
+  reserveOrdinaryCheck,
+} from "../../../src/domain/coordination/ordinary-checks.js";
+import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
+import { openSqliteRunner } from "../../../src/infrastructure/sqlite/index.js";
+import { fixture } from "../../unit/coordination/ordinary-check-fixtures.js";
+import { temporaryHome } from "./fixtures.js";
+
+it("keeps prior ordinary verification and fences its ready position during replacement", async () => {
+  // given: the domain fixture's checked and independently reviewed ordinary stage
+  using temp = temporaryHome();
+  using store = openSqliteRunner(temp.home);
+  using seed = openStorage(temp.home);
+  const f = fixture("stage");
+  const fixtureCommand = f.request("stage-attempt");
+  expect(
+    await reserveOrdinaryCheck(fixtureCommand, f.digest, f.port),
+  ).toMatchObject({ kind: "reserved" });
+  expect(
+    await recordOrdinaryCheck(await f.observe("stage-attempt", true), f.port),
+  ).toMatchObject({ kind: "recorded" });
+  f.updateRun({ phase: "reviewed", version: f.run().version + 1 });
+  const {
+    state,
+    version,
+    phase,
+    refEffect: _ref,
+    checkerEffect: _checker,
+    liveRole: _role,
+    ...view
+  } = f.run();
+  const key = [f.owner.runId, f.owner.planRef];
+  const active = state.history.at(-1)!;
+  const checked = f.records.get("stage-attempt")!;
+  const receipts = [checked.execution.receipt];
+  const proof = ordinaryCheckProof(f.owner, version, f.digest, f.port)!;
+  expect(proof).toBeTruthy();
+  const contributors = f.port.contributors();
+  expect(
+    seed.write((tx) => {
+      tx.insert("run", [f.owner.runId], {
+        state,
+        version,
+        phase,
+        sessionsStarted: 4,
+        spentUsd: "0",
+      });
+      tx.insert("ordinary-subject", key, view);
+      tx.insert("links", key, view.links);
+      tx.insert("contributors", key, contributors);
+      tx.insert("authority", [f.owner.runId, f.authority.proofId], f.authority);
+      tx.insert("plan-review", [active.review!.receiptId], {
+        id: active.review!.receiptId,
+        runId: f.owner.runId,
+        planRef: f.owner.planRef,
+        author: active.plan.author,
+        reviewer: active.review!.reviewer,
+        passed: true,
+      });
+      tx.insert("plan-approval", [f.owner.runId, active.approval!.proofId], {
+        owner: f.owner,
+        reviewId: active.review!.receiptId,
+        authority: { actor: state.owner, proofId: active.approval!.proofId },
+      });
+      tx.insert("ordinary-gate", ordinaryCheckKey(view.subject), f.gate());
+      tx.insert("ordinary-check", [checked.attempt.id], checked);
+      tx.insert("verification-position", key, {
+        currentId: null,
+        readyId: null,
+      });
+      for (const link of view.links)
+        tx.insert("integration", [link.id], f.port.integration!(link.id));
+    }),
+  ).toBe("recorded");
+  const fence = store.claimSupervisor(f.owner.runId, null)!;
+  const port = store.run(fence).ordinary.port;
+  const common = {
+    state,
+    digest: f.digest,
+    planRef: f.owner.planRef,
+    operator: f.operator,
+    authority: f.authority,
+    observedHead: f.subject.head,
+    observedTree: f.subject.tree,
+    observedRef: f.subject.ref,
+    clean: true,
+  };
+  function review(label: string, version: number) {
+    const code = {
+      ...f.a.review,
+      scope: "stage",
+      id: `stage-review-${label}`,
+      attemptId: `stage-review-attempt-${label}`,
+      reviewedRef: f.subject.ref,
+      reviewer: `reviewer-${label}`,
+      candidate: f.subject.tree,
+      findings: [],
+    };
+    const subject = {
+      runId: f.owner.runId,
+      planRef: f.owner.planRef,
+      phase: "reviewed",
+      cardId: null,
+      worker: code.worker,
+      head: f.subject.head,
+      candidate: code.candidate,
+      ref: f.subject.ref,
+      workerAttemptId: null,
+      workerGeneration: null,
+      correctionAttemptId: null,
+      checkReceipts: receipts,
+      reviewId: code.id,
+      reviewAttemptId: code.attemptId,
+    };
+    expect(
+      seed.write((tx) => {
+        tx.put("run", [f.owner.runId], {
+          ...store.readRun(f.owner.runId),
+          version,
+          phase: "reviewed",
+        });
+        tx.put("review-subject", key, subject);
+        tx.insert("ordinary-review", [code.attemptId], {
+          intent: { attemptId: code.attemptId },
+          expected: proof,
+        });
+        tx.insert("code-review", [code.id], {
+          kind: "code-review",
+          runId: f.owner.runId,
+          cardId: null,
+          head: f.subject.head,
+          workerAttemptId: null,
+          workerGeneration: null,
+          review: code,
+          checkReceipts: receipts,
+          outcome: "passed",
+        });
+      }),
+    ).toBe("recorded");
+    return {
+      ...common,
+      expectedVersion: version,
+      phase: "reviewed",
+      candidate: f.subject.tree,
+      links: view.links,
+      workerEffects: [],
+      checkBindings: receipts.map((check) => ({
+        recipeId: check.recipeId,
+        receiptId: check.id,
+      })),
+      attempts: Object.fromEntries(
+        receipts.map((check) => [check.recipeId, check.attemptId]),
+      ),
+      checkReceipts: receipts,
+      review: code,
+      verificationId: `verified-${label}`,
+      eventId: `verified-event-${label}`,
+    };
+  }
+  const first = review("old", version);
+  expect(await recordOrdinaryVerification(first, f.digest, port)).toMatchObject(
+    { kind: "verified" },
+  );
+  const original = port.ordinaryVerification(first.verificationId)!;
+  expect(
+    await finishOrdinaryStage(
+      {
+        ...common,
+        expectedVersion: version + 1,
+        phase: "verified",
+        action: "ready",
+        verification: original.verification,
+        acceptance: null,
+        eventId: "first-ready",
+      },
+      f.digest,
+      port,
+    ),
+  ).toMatchObject({ kind: "ready" });
+  // when: a newer proof replaces the ready receipt in one transaction
+  const second = review("new", version + 3);
+  const intent = decideOrdinaryVerification(second, f.digest, port);
+  expect(intent.kind).toBe("eligible");
+  if (intent.kind !== "eligible")
+    throw Error("Missing replacement verification decision");
+  expect(await port.recordVerification(intent.intent)).toEqual({
+    kind: "recorded",
+  });
+  expect(await port.recordVerification(intent.intent)).toEqual({
+    kind: "conflict",
+  });
+  using reopened = openSqliteRunner(temp.home);
+  const reopenedPort = reopened.run(fence).ordinary.port;
+  // then: the original evidence is retained and cannot authorize handoff again
+  expect(reopenedPort.ordinaryVerification(first.verificationId)).toEqual(
+    original,
+  );
+  expect(reopenedPort.verificationPosition(f.owner)).toEqual({
+    currentId: second.verificationId,
+    readyId: null,
+  });
+  expect(
+    await finishOrdinaryStage(
+      {
+        ...common,
+        expectedVersion: version + 4,
+        phase: "verified",
+        action: "ready",
+        verification: original.verification,
+        acceptance: null,
+        eventId: "stale-ready",
+      },
+      f.digest,
+      reopenedPort,
+    ),
+  ).toMatchObject({ kind: "rejected" });
+});
+
+it.each(["accepted", "retired"] as const)(
+  "records synced verification and recovers a clean reviewer view when %s",
+  async (lifecycle) => {
+    // given: an ordinary ready receipt and an observed two-parent sync effect
+    using temp = temporaryHome();
+    using store = openSqliteRunner(temp.home);
+    using seed = openStorage(temp.home);
+    const f = fixture("stage", false, true);
+    const { state, version, links } = f.run();
+    const active = state.history.at(-1)!;
+    const key = [f.owner.runId, f.owner.planRef];
+    const head = "1".repeat(40);
+    const mainTip = "2".repeat(40);
+    const binding = {
+      repository: f.owner.repository,
+      taskRef: `refs/heads/${f.subject.ref}`,
+      taskHead: f.subject.head,
+      mainRef: "refs/heads/main",
+      mainTip,
+      previewId: "preview",
+      targetPinId: "pin",
+    };
+    const tree = f.subject.tree;
+    const stageReview = {
+      subject: {
+        owner: f.owner,
+        binding,
+        tree,
+        phase: "pre-sync",
+        sourceId: "preview",
+        generation: version - 2,
+      },
+      checks: [],
+    };
+    const reservation = {
+      id: "sync-effect",
+      expectedVersion: version - 2,
+      owner: f.owner,
+      target: {
+        kind: "sync",
+        binding,
+        update: {
+          ref: binding.taskRef,
+          commit: head,
+          tree,
+          parents: [binding.taskHead, mainTip],
+          mainTip,
+        },
+        stageReview,
+      },
+    };
+    const ordinary = {
+      verification: {
+        id: "ordinary",
+        runId: f.owner.runId,
+        planRef: f.owner.planRef,
+        head: f.subject.head,
+        candidate: tree,
+      },
+      recordedVersion: version - 2,
+    };
+    expect(
+      seed.write((tx) => {
+        tx.insert("run", [f.owner.runId], {
+          state,
+          version,
+          phase: "ready",
+          sessionsStarted: 5,
+          spentUsd: "0",
+        });
+        tx.insert("plan-approval", [f.owner.runId, active.approval!.proofId], {
+          owner: f.owner,
+          reviewId: active.review!.receiptId,
+          authority: { actor: state.owner, proofId: active.approval!.proofId },
+        });
+        tx.insert("links", key, links);
+        for (const link of links)
+          tx.insert("integration", [link.id], f.port.integration!(link.id));
+        tx.insert("verification-position", key, {
+          currentId: "ordinary",
+          readyId: "ordinary",
+        });
+        tx.insert("verification-owner", ["ordinary"], f.owner);
+        tx.insert("ordinary-verification", ["ordinary"], ordinary);
+        tx.insert("effect", [reservation.id], {
+          reservation,
+          state: "observed",
+        });
+        tx.insert("sync-commit-intent", [reservation.id], {
+          reservation,
+          expected: {
+            candidate: {
+              ...binding,
+              owner: f.owner,
+              tree,
+              base: active.head,
+              previewVersion: version - 2,
+              resolution: null,
+            },
+            checks: { bindings: [] },
+            review: {
+              id: "review",
+              approval: {
+                binding,
+                stageReview,
+                assignment: { attemptId: "review-attempt" },
+              },
+            },
+          },
+        });
+      }),
+    ).toBe("recorded");
+    const fence = store.claimSupervisor(f.owner.runId, null)!;
+    const s = store.run(fence);
+    const observation = {
+      ...binding,
+      taskHead: head,
+      commit: head,
+      tree,
+      parents: [binding.taskHead, mainTip],
+      clean: true,
+    };
+    expect(s.sync.observeCommit(reservation.id, observation)).toBe("recorded");
+    // when: recording the verified ref update through the domain recovery command
+    expect(
+      await recordSyncHead(
+        {
+          expectedVersion: version,
+          reservationId: reservation.id,
+          receiptId: "synced-head",
+        },
+        { version, sync: s.sync.stored(reservation.id), observed: observation },
+        s.sync.head,
+      ),
+    ).toMatchObject({ kind: "recorded" });
+    // then: a synced verification starts with a clear position and retains original proof by ID
+    const reopened = store.run(fence);
+    expect(
+      reopened.sync.verification.verificationPosition?.(
+        ...([f.owner.runId, f.owner.planRef] as const),
+      ),
+    ).toEqual({ currentId: null, readyId: null });
+    expect(reopened.ordinary.port.ordinaryVerification("ordinary")).toEqual(
+      ordinary,
+    );
+
+    const now = () => store.readRun(f.owner.runId)!.version;
+    const post = { ...binding, taskHead: head };
+    const pin = {
+      ...binding,
+      id: binding.targetPinId,
+      owner: f.owner,
+      approvedMainTip: active.profile.target.mainTip,
+      previousMainTip: active.profile.target.mainTip,
+      planReviewId: active.review!.receiptId,
+      approvalProofId: active.approval!.proofId,
+    };
+    expect(s.sync.observeBinding(f.owner, now(), null, post)).toBe("recorded");
+    const current = s.sync.stored(reservation.id)!;
+    const candidate = { ...current.intent.expected.candidate, taskHead: head };
+    const request = {
+      plan: {
+        state,
+        operator: f.operator,
+        digest: f.digest,
+        planRef: f.owner.planRef,
+      },
+      branch: binding,
+      links,
+      targetPinId: pin.id,
+      planTaskIntent: active.plan.goal,
+    };
+    const facts = () => ({
+      ...post,
+      targetPin: pin,
+      uncertain: false,
+      stateVersion: now(),
+      conflictsStarted: 0,
+      sessionsStarted: store.readRun(f.owner.runId)!.sessionsStarted,
+      spentUsd: store.readRun(f.owner.runId)!.spentUsd,
+      preview: null,
+      ancestors: null,
+      workerEffects: [],
+      reviewSlot: null,
+      syncHead: current,
+      observedSync: observation,
+      candidate,
+      checks: null,
+    });
+    const recipe = active.profile.checks.find((r) => r.scope === "stage")!;
+    const decision = decideSyncCheck(
+      {
+        request,
+        purpose: "post-sync",
+        expectedVersion: now(),
+        attemptId: "post-check",
+        recipeId: recipe.recipeId,
+      },
+      { ...facts(), checkSlot: null },
+      s.sync.checkLookup,
+    );
+    expect(decision.kind).toBe("eligible");
+    if (decision.kind !== "eligible")
+      throw Error("No post-sync checker reservation");
+    expect(s.sync.reserveCheck(decision)).toBe("recorded");
+    expect(s.sync.startCheck(decision.attempt, now())).toBe("recorded");
+    const receipt = machineReceipt.parse({
+      version: 1,
+      kind: "check",
+      id: "post-check-receipt",
+      runId: f.owner.runId,
+      planRef: f.owner.planRef,
+      scope: "stage",
+      recipeId: recipe.recipeId,
+      attemptId: decision.attempt.id,
+      candidate: tree,
+      checkerDigest: active.profile.checker.digest,
+      imageId: active.profile.checker.imageId,
+      checkId: recipe.name,
+      argv: recipe.argv,
+      assertions: recipe.assertions,
+      observedExitCode: 0,
+      observedDigest: recipe.assertions[1].digest,
+      passed: true,
+    });
+    const execution = {
+      id: "post-check-observation",
+      attemptId: decision.attempt.id,
+      subject: decision.attempt.subject,
+      startedVersion: now(),
+      observedVersion: now(),
+      receipt,
+    };
+    expect(s.sync.observeCheck(execution)).toBe("recorded");
+    expect(
+      await recordSyncCheck(
+        {
+          attemptId: execution.attemptId,
+          observationId: execution.id,
+          expectedVersion: now(),
+        },
+        {
+          version: now(),
+          attempt: decision.attempt,
+          execution,
+          previous: null,
+          stageCheckGate: s.sync.checkLookup.stageCheckGate(
+            stageCheckKey(decision.attempt.subject),
+          ),
+        },
+        s.sync.check,
+      ),
+    ).toMatchObject({ kind: "recorded" });
+    const check = s.sync.checkLookup.syncCheck(decision.attempt.id)!;
+    const checks = {
+      candidate,
+      bindings: [{ recipeId: recipe.recipeId, receiptId: receipt.id }],
+      receipts: [receipt],
+      attempts: { [recipe.recipeId]: check.attempt.id },
+    };
+    const worktree = {
+      ...f.owner,
+      id: "post-review-view",
+      claimId: "post-review-claim",
+      generation: 1,
+      attemptId: "post-review",
+      path: "/workers/post-review",
+      ref: "refs/heads/codex/post-review",
+      head,
+      access: "read" as const,
+    };
+    const assignment = {
+      ...f.owner,
+      id: "post-assignment",
+      attemptId: worktree.attemptId,
+      generation: 1,
+      role: "reviewer" as const,
+      scope: { kind: "stage" as const },
+      actor: "post-reviewer",
+      sessionId: "post-session",
+      profileId: active.profile.id,
+      requested: active.profile.roles.reviewer,
+      worktree,
+      files: [],
+      input: tree,
+      reviewId: "post-review-receipt",
+      reviewSubject: {
+        worker: f.operator,
+        ref: post.taskRef,
+        head,
+        claimId: null,
+        generation: null,
+        workerAttemptId: null,
+      },
+      toolPolicy: "restricted-v1" as const,
+    };
+    const approvedReview = decideSyncReview(
+      { request, purpose: "post-sync", expectedVersion: now(), assignment },
+      { ...facts(), checks },
+      s.sync.checkLookup,
+    );
+    expect(approvedReview.kind).toBe("eligible");
+    if (approvedReview.kind !== "eligible")
+      throw Error("No post-sync reviewer reservation");
+    expect(s.sync.reserveReview(approvedReview)).toBe("recorded");
+    expect(
+      seed.write((tx) => {
+        tx.insert("worktree", [worktree.id], worktree);
+        tx.insert("worktree-proposal", [worktree.attemptId], worktree);
+        for (const key of worktreeCustodyKeys(worktree, "/fixture/repo/.git"))
+          tx.insert("worktree-custody", key, {
+            state: "linked",
+            worktree,
+            gitCommonDirectory: "/fixture/repo/.git",
+          });
+      }),
+    ).toBe("recorded");
+    expect(s.roles.bindAssignment(assignment)).toBe("recorded");
+    expect(
+      s.roles.reserveLaunch({
+        assignment,
+        expectedVersion: now(),
+        reservationId: "post-launch",
+        observedHead: head,
+        environment: {
+          assignmentId: assignment.id,
+          settings: assignment.requested,
+          worktree,
+          input: assignment.input,
+          mode: "isolated",
+          gitWrite: false,
+          stateWrite: false,
+          restricted: true,
+        },
+      }),
+    ).toBe("recorded");
+    const effectAuthority = {
+      owner: f.owner,
+      reservationId: "post-launch",
+      executor: "executor",
+      leaseId: "post-lease",
+      until: 10,
+    };
+    expect(s.effects.authorize(effectAuthority)).toBe("recorded");
+    const effect = s.effects.facts("post-launch")!;
+    expect(
+      await recordEffect(
+        {
+          kind: "start",
+          expectedVersion: now(),
+          reservation: effect.reservation,
+          observation: null,
+          authority: effectAuthority,
+          now: 1,
+        },
+        effect,
+        s.effects.port,
+      ),
+    ).toMatchObject({ kind: "started" });
+    const roleObservation = {
+      assignment,
+      reservationId: "post-launch",
+      observationId: "post-review-observation",
+      exit: "stopped" as const,
+      observed: { model: null, effort: null },
+      result: {
+        kind: "review" as const,
+        submission: {
+          reviewId: assignment.reviewId,
+          ref: post.taskRef,
+          tree,
+          reviewer: assignment.actor,
+          findings: [],
+        },
+      },
+    };
+    expect(s.roles.observe(roleObservation)).toBe("recorded");
+    const completion = {
+      assignment,
+      expectedVersion: now(),
+      reservationId: roleObservation.reservationId,
+      observationId: roleObservation.observationId,
+      transitionId: "post-result",
+      eventId: "post-completed",
+    };
+    expect(
+      await recordRoleCompletion(
+        completion,
+        s.roles.completionFacts(completion)!,
+        s.roles.completionPort(),
+      ),
+    ).toMatchObject({ kind: "recorded" });
+    expect(
+      await recordSyncReview(
+        { expectedVersion: now(), reviewId: assignment.reviewId },
+        {
+          version: now(),
+          approval: approvedReview.approval,
+          completion: s.roles.result(f.owner, assignment.attemptId)!,
+          effect: s.effects.effect(completion.reservationId),
+          previous: null,
+        },
+        s.sync.review,
+      ),
+    ).toMatchObject({ kind: "recorded" });
+    const review = seed.read((tx) =>
+      tx.get<import("../../../src/domain/conflicts/sync.js").SyncReviewRecord>(
+        "sync-review",
+        [assignment.reviewId],
+      ),
+    );
+    expect(s.effects.worktreeRelease(worktree.id)).toBeNull();
+    expect(
+      await recordSyncedStageVerification(
+        {
+          request,
+          expectedVersion: now(),
+          eventId: "post-verified",
+          verificationId: "synced",
+        },
+        { ...facts(), checks, review },
+        s.sync.checkLookup,
+        s.sync.verification,
+      ),
+    ).toMatchObject({ kind: "recorded" });
+    expect(
+      reopened.sync.verification.verificationPosition?.(
+        f.owner.runId,
+        f.owner.planRef,
+      ),
+    ).toEqual({ currentId: "synced", readyId: null });
+    expect(reopened.ordinary.port.ordinaryVerification("ordinary")).toEqual(
+      ordinary,
+    );
+
+    // and: the stopped reviewer view is disposable only after the exact tree is retained by stage verification
+    const proof = s.effects.worktreeRelease(worktree.id);
+    expect(proof).toMatchObject({
+      kind: "integrated",
+      id: "synced",
+      worktree,
+      candidate: tree,
+    });
+    const previous = store.readRun(f.owner.runId)!;
+    const retired = lifecycle === "retired";
+    const acceptedEvidence = { verified: "synced", head };
+    expect(
+      seed.write((tx) => {
+        if (!retired) tx.insert("accepted", key, acceptedEvidence);
+        tx.put("run", [f.owner.runId], {
+          ...previous,
+          phase: retired ? "implementing" : "accepted",
+          state: retired
+            ? {
+                ...previous.state,
+                revision: previous.state.revision + 1,
+                history: [
+                  {
+                    ...active,
+                    status: "invalidated",
+                    invalidation: {
+                      reason: "Update plan",
+                      at: "2026-01-02T00:00:00Z",
+                    },
+                  },
+                  { ...active, ref: "replacement", status: "approved" },
+                ],
+              }
+            : previous.state,
+        });
+      }),
+    ).toBe("recorded");
+    const observed = {
+      kind: "linked" as const,
+      worktree,
+      canonicalPath: worktree.path,
+      gitCommonDirectory: "/fixture/repo/.git",
+      worker: "stopped" as const,
+      dirtyPaths: [],
+      unsafePaths: [],
+    };
+    const cleanup = {
+      kind: "cleanup" as const,
+      owner: f.owner,
+      worktree,
+      expectedVersion: now(),
+      reservationId: "remove-review",
+      observed,
+      proof,
+    };
+    expect(
+      s.effects.reserveWorktree(
+        { ...cleanup, observed: { ...observed, dirtyPaths: ["private-file"] } },
+        "/workers",
+        "/fixture/repo/.git",
+      ),
+    ).toBe("conflict");
+    expect(
+      s.effects.reserveWorktree(
+        { ...cleanup, observed: { ...observed, worker: "unknown" } },
+        "/workers",
+        "/fixture/repo/.git",
+      ),
+    ).toBe("conflict");
+    expect(
+      s.effects.reserveWorktree(
+        { ...cleanup, owner: { ...cleanup.owner, planRef: "foreign-plan" } },
+        "/workers",
+        "/fixture/repo/.git",
+      ),
+    ).toBe("conflict");
+    expect(
+      s.effects.reserveWorktree(cleanup, "/workers", "/fixture/repo/.git"),
+    ).toBe("recorded");
+    const removalAuthority = {
+      owner: f.owner,
+      reservationId: cleanup.reservationId,
+      executor: "remover",
+      leaseId: "cleanup-lease",
+      until: 10,
+    };
+    expect(s.effects.authorize(removalAuthority)).toBe("recorded");
+    const removal = s.effects.facts(cleanup.reservationId)!;
+    expect(
+      await recordEffect(
+        {
+          kind: "start",
+          reservation: removal.reservation,
+          expectedVersion: now(),
+          authority: removalAuthority,
+          now: 1,
+          observation: null,
+        },
+        removal,
+        s.effects.port,
+      ),
+    ).toMatchObject({ kind: "started" });
+    using afterCrash = openSqliteRunner(temp.home);
+    const resumed = afterCrash.run(
+      afterCrash.claimSupervisor(f.owner.runId, fence)!,
+    );
+    const removed = {
+      id: "review-removed",
+      reservationId: cleanup.reservationId,
+      owner: f.owner,
+      target: removal.reservation.target,
+      status: "observed" as const,
+      result: { kind: "worktree-removed" as const, worktree },
+    };
+    expect(resumed.effects.observe(removed)).toBe("recorded");
+    expect(
+      await recordEffect(
+        {
+          kind: "recover",
+          reservation: removal.reservation,
+          expectedVersion: now(),
+          observation: removed,
+        },
+        resumed.effects.facts(cleanup.reservationId),
+        resumed.effects.port,
+      ),
+    ).toMatchObject({ kind: "reconciled", state: "observed" });
+    expect(
+      resumed.sync.verification.syncedVerification?.("synced"),
+    ).toMatchObject({ verification: { head } });
+    expect(seed.read((tx) => tx.get("accepted", key))).toEqual(
+      retired ? null : acceptedEvidence,
+    );
+    expect(seed.read((tx) => tx.get("worktree", [worktree.id]))).toBeNull();
+    expect(store.readRun(f.owner.runId)?.phase).toBe(
+      retired ? "implementing" : "accepted",
+    );
+  },
+);
