@@ -68,6 +68,13 @@ export { recordSyncCheck, type SyncCheckRecord } from "./checks.js";
 import { completeConflictChain } from "./chain.js";
 import { type DeepReadonly } from "../contracts.js";
 
+import {
+  sameTargetBranches as onBranches,
+  targetPinMatches,
+  type TargetBranches as Branches,
+  type TargetPin,
+} from "./target.js";
+
 type PlanState = Extract<
   ReturnType<typeof askQuestion>,
   { kind: "asked" }
@@ -77,13 +84,6 @@ type PlanCommand = Readonly<{
   digest: (value: string) => string;
   planRef: string;
   operator: string;
-}>;
-type Branches = Readonly<{
-  repository: string;
-  taskRef: string;
-  taskHead: string;
-  mainRef: string;
-  mainTip: string;
 }>;
 type Preview = Branches &
   Readonly<
@@ -104,15 +104,6 @@ type SyncRequest = Readonly<{
   planTaskIntent: string;
   targetPinId?: string;
 }>;
-type TargetPin = Branches &
-  Readonly<{
-    id: string;
-    owner: Owner;
-    approvedMainTip: string;
-    previousMainTip: string;
-    planReviewId: string;
-    approvalProofId: string;
-  }>;
 type RunAuthority = Readonly<{
   owner: Owner;
   operator: string;
@@ -212,24 +203,27 @@ function pin(c: SyncRequest, f: SyncFacts, port: IntegrationLookup) {
   if (approved.kind !== "pinned") return approved;
   if (!onBranches(c.branch, f)) return paused("stale-refs");
   const p = f.targetPin;
-  if (c.targetPinId) {
+  if (p) {
     if (
-      !p ||
-      p.id !== c.targetPinId ||
-      !onBranches(p, c.branch) ||
-      !same(p.owner, approved.owner) ||
-      p.approvedMainTip !== approved.active.profile.target.mainTip ||
-      p.planReviewId !== approved.active.review?.receiptId ||
-      p.approvalProofId !== approved.active.approval?.proofId
+      (c.targetPinId !== undefined && p.id !== c.targetPinId) ||
+      !targetPinMatches(
+        p,
+        c.branch,
+        approved.owner,
+        approved.active.profile.target.mainTip,
+        approved.active.review?.receiptId,
+        approved.active.approval?.proofId,
+        { baseline: approved.active.head, links: c.links },
+      )
     )
       return paused("target-pin-unverified");
   } else if (
-    c.branch.mainTip !== approved.active.profile.target.mainTip ||
-    (p && p.mainTip !== c.branch.mainTip)
+    c.targetPinId !== undefined ||
+    c.branch.mainTip !== approved.active.profile.target.mainTip
   ) {
     return paused("stale-refs");
   }
-  return approved;
+  return { ...approved, targetPinId: p?.id ?? null };
 }
 
 /** Record a separate runtime pin without replacing the approved profile. The port must
@@ -315,15 +309,6 @@ export function decideTargetPin(
     },
   });
 }
-function onBranches(a: Branches, b: Branches) {
-  return (
-    a.repository === b.repository &&
-    a.taskRef === b.taskRef &&
-    a.taskHead === b.taskHead &&
-    a.mainRef === b.mainRef &&
-    a.mainTip === b.mainTip
-  );
-}
 function prepare(
   candidate: SyncCandidate,
   intake: "ready" | "waiting-for-cards",
@@ -372,7 +357,7 @@ export function decideSyncPreview(
     owner: bound.owner,
     previewId: p.previewId,
     previewVersion: p.observedVersion,
-    targetPinId: c.targetPinId ?? null,
+    targetPinId: bound.targetPinId,
     base: p.base,
   };
   if (p.kind === "clean") {
@@ -1305,7 +1290,7 @@ function preSyncSubject(
     !candidate ||
     !onBranches(candidate, c.branch) ||
     !same(candidate.owner, pinned.owner) ||
-    candidate.targetPinId !== (c.targetPinId ?? null) ||
+    candidate.targetPinId !== pinned.targetPinId ||
     !matchesPreview(candidate, f) ||
     candidate.taskHead === candidate.mainTip ||
     !validVersion(candidate.previewVersion) ||
@@ -1917,6 +1902,7 @@ function postSyncSubject(
     !sameOwner(stored.owner, pinned.owner) ||
     stored.head !== f.taskHead ||
     stored.taskRef !== f.taskRef ||
+    stored.targetPinId !== pinned.targetPinId ||
     stored.parents[1] !== f.mainTip
   )
     return paused("sync-stage-not-ready");

@@ -16,6 +16,7 @@ import {
   effectKey,
   type EffectSlot,
   type EffectReservation,
+  type RefUpdate,
 } from "./effects.js";
 
 function safePath(path: string) {
@@ -272,8 +273,9 @@ export function decideWorktree(c: WorktreeCommand, f: WorktreeFacts) {
 
 type CommitWorktree = Extract<WorktreeObservation, { kind: "linked" }>;
 /** Reuses the F3b scheduling, exact check, correction and independent review gates before
- * allowing the single-parent Git effect on the approved task branch. */
-export function decideGuardedCommit(
+ * inspecting a single-parent update on the approved task branch. Effect
+ * reservation additionally requires authoritative ordinary checker provenance. */
+export function inspectGuardedCommit(
   raw: unknown,
   guard: Readonly<{
     reservationId: string;
@@ -325,25 +327,12 @@ export function decideGuardedCommit(
       kind: "rejected" as const,
       reason: "git-scope-mismatch" as const,
     });
-  const reservation: EffectReservation = {
-    id: guard.reservationId,
-    expectedVersion: guard.expectedVersion,
-    owner: { runId: w.runId, planRef: w.planRef, repository: w.repository },
-    target: {
-      kind: "commit",
-      update: {
-        ref: guard.taskRef,
-        commit: d.intent.commit,
-        tree: d.intent.tree,
-        parents: [d.intent.parent],
-        mainTip: null,
-      },
-    },
+  const update: RefUpdate = {
+    ref: guard.taskRef,
+    commit: d.intent.commit,
+    tree: d.intent.tree,
+    parents: [d.intent.parent],
+    mainTip: null,
   };
-  return snapshot({
-    kind: "eligible" as const,
-    reservation,
-    delivery: d,
-    guard,
-  });
+  return snapshot({ kind: "eligible" as const, update, delivery: d, guard });
 }

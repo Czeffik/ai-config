@@ -31,6 +31,21 @@ import {
   type StageReviewBinding,
 } from "../conflicts/checks.js";
 
+import {
+  ordinaryCheckCurrent,
+  ordinaryRefAvailable,
+  ordinaryCheckerMayStart,
+  pendingOrdinaryChecker,
+  settleAbsentOrdinaryChecker,
+  type OrdinaryCheckAttempt,
+  type OrdinaryCheckerObservation,
+  type OrdinaryRefHold,
+  type OrdinaryCheckGate,
+  type OrdinaryCheckProof,
+  type OrdinaryCheckerHold,
+  type OrdinaryCheckObservation,
+} from "./ordinary-checks.js";
+
 export type RefUpdate = Readonly<{
   ref: string;
   commit: string;
@@ -39,6 +54,7 @@ export type RefUpdate = Readonly<{
   mainTip: string | null;
 }>;
 export type EffectTarget =
+  | Readonly<{ kind: "ordinary-check"; attempt: OrdinaryCheckAttempt }>
   | Readonly<{
       kind: "model";
       assignment: ModelAssignment;
@@ -47,13 +63,18 @@ export type EffectTarget =
       conflictChain?: CompletedConflictChain;
       conflictRecovery?: ConflictStagePermit | null;
       stageReview?: StageReviewBinding;
+      ordinaryChecks?: Pick<OrdinaryCheckProof, "gate" | "target">;
     }>
   | Readonly<{
       kind: "create-worktree" | "remove-worktree";
       worktree: Worktree;
       gitCommonDirectory: string;
     }>
-  | Readonly<{ kind: "commit"; update: RefUpdate }>
+  | Readonly<{
+      kind: "commit";
+      update: RefUpdate;
+      ordinaryChecks: Pick<OrdinaryCheckProof, "gate" | "target">;
+    }>
   | Readonly<{
       kind: "sync";
       update: RefUpdate;
@@ -72,6 +93,7 @@ export type EffectStatus =
 export type EffectSlot = Readonly<{
   reservation: EffectReservation;
   state: EffectStatus;
+  generation?: number;
 }>;
 /** Read and CAS this stable subject as well as the assigned effect ID. A new
  * effect ID cannot free a live model attempt, worktree custody or ref transition. */
@@ -80,6 +102,8 @@ export function effectKey(r: EffectReservation): readonly string[] {
   switch (t.kind) {
     case "model":
       return [r.owner.runId, "model", t.assignment.attemptId];
+    case "ordinary-check":
+      return [r.owner.runId, "ordinary-check", t.attempt.id];
     case "create-worktree":
     case "remove-worktree":
       return [
@@ -117,6 +141,7 @@ type Observation = Readonly<
     reservationId: string;
     owner: Owner;
     target: EffectTarget;
+    effectGeneration?: number;
   } & (
     | { status: "absent" | "unknown" }
     | { status: "observed"; result: EffectResult }
@@ -140,6 +165,10 @@ type EffectState = Readonly<{
   conflictPacket?: ConflictPacket | null;
   conflictChain?: ConflictChainObservation | null;
   stageCheckGate?: StageCheckGate | null;
+  ordinaryCheck?: OrdinaryCheckObservation;
+  ordinaryChecker?: OrdinaryCheckerObservation;
+  checkerHold?: OrdinaryCheckerHold | null;
+  refHold?: OrdinaryRefHold | null;
   custody?: WorktreeCustody;
 }>;
 type EffectCommand = Readonly<
@@ -166,12 +195,19 @@ export type EffectIntent = Readonly<{
   expected: EffectState;
   observation: Observation | null;
   at?: number;
+  nextCheckerGate?: OrdinaryCheckGate;
+  refHold?: OrdinaryRefHold;
+  checkerHold?: OrdinaryCheckerHold | null;
+  effectGeneration?: number;
   next: EffectStatus;
   disposition: "start" | "pause" | "recover" | "preserve";
 }>;
 
 function matchesResult(target: EffectTarget, result: EffectResult) {
   switch (target.kind) {
+    case "ordinary-check":
+      // Completed checker observations use the receipt transaction.
+      return false;
     case "model":
       return (
         result.kind === "model-started" &&
@@ -207,12 +243,35 @@ export function validEffectReservation({
   if (!id.safeParse(reservationId).success || !validVersion(expectedVersion))
     return false;
   switch (target.kind) {
+    case "ordinary-check":
+      return (
+        target.attempt.id === reservationId &&
+        target.attempt.expectedVersion === expectedVersion &&
+        target.attempt.reservedVersion === expectedVersion + 1 &&
+        sameOwner(target.attempt.subject.owner, owner)
+      );
     case "model":
       return (
         sameOwner(owner, target.assignment) &&
+        (target.assignment.role !== "reviewer" ||
+          !!target.ordinaryChecks ||
+          !!target.stageReview) &&
+        (!target.ordinaryChecks ||
+          (target.assignment.role === "reviewer" &&
+            !target.stageReview &&
+            !target.sync &&
+            sameOwner(target.ordinaryChecks.gate.subject.owner, owner) &&
+            target.ordinaryChecks.gate.subject.tree ===
+              target.assignment.input &&
+            (target.assignment.scope.kind === "stage"
+              ? target.ordinaryChecks.gate.subject.phase === "ordinary-stage"
+              : target.assignment.scope.kind === "card" &&
+                target.ordinaryChecks.gate.subject.origin?.cardId ===
+                  target.assignment.scope.cardId))) &&
         (!target.stageReview ||
           (target.assignment.role === "reviewer" &&
             target.assignment.scope.kind === "stage" &&
+            !!target.sync &&
             sameOwner(target.stageReview.subject.owner, owner) &&
             target.stageReview.subject.tree === target.assignment.input &&
             same(target.stageReview.subject.binding, target.sync))) &&
@@ -235,7 +294,13 @@ export function validEffectReservation({
             gitObject.safeParse(parent).success && parent !== u.commit,
         ) &&
         (target.kind === "commit"
-          ? u.parents.length === 1 && u.mainTip === null
+          ? u.parents.length === 1 &&
+            u.mainTip === null &&
+            !!target.ordinaryChecks &&
+            target.ordinaryChecks.gate.subject.phase === "ordinary-card" &&
+            sameOwner(target.ordinaryChecks.gate.subject.owner, owner) &&
+            target.ordinaryChecks.gate.subject.head === u.parents[0] &&
+            target.ordinaryChecks.gate.subject.tree === u.tree
           : u.parents.length === 2 &&
             u.parents[1] === u.mainTip &&
             u.parents[0] !== u.parents[1] &&
@@ -277,6 +342,8 @@ function exactObservation(
   return (
     observation !== null &&
     same(observation, facts.observation) &&
+    (facts.reservation.target.kind !== "ordinary-check" ||
+      observation.effectGeneration === facts.slot?.generation) &&
     id.safeParse(observation.id).success &&
     observation.reservationId === facts.reservation.id &&
     sameOwner(observation.owner, facts.reservation.owner) &&
@@ -306,6 +373,58 @@ export function decideEffect(
       kind: "rejected" as const,
       reason: "stale-reservation" as const,
     });
+  const target = facts.reservation.target;
+  const checker =
+    target.kind === "ordinary-check" ? facts.ordinaryChecker : undefined;
+  const generation = facts.slot.generation;
+  if (
+    target.kind === "ordinary-check" &&
+    (!pendingOrdinaryChecker(target.attempt, checker, facts.version) ||
+      !same(facts.checkerHold, checker?.run.checkerEffect) ||
+      !same(facts.refHold, checker?.run.refEffect) ||
+      generation === undefined ||
+      !validVersion(generation) ||
+      generation < target.attempt.reservedVersion ||
+      generation > facts.version ||
+      !validVersion(facts.version + 1) ||
+      ((facts.state === "executing" || facts.state === "uncertain") &&
+        !same(checker?.run.checkerEffect, {
+          attemptId: target.attempt.id,
+          generation,
+          state: facts.state,
+        })))
+  )
+    return snapshot({
+      kind: "rejected" as const,
+      reason: "ordinary-check-reservation-stale" as const,
+    });
+  const checkerTransition = (next: EffectStatus) => {
+    if (target.kind !== "ordinary-check") return {};
+    const effectGeneration = facts.version + 1;
+    return {
+      effectGeneration,
+      ...(next === "executing" || next === "uncertain"
+        ? {
+            checkerHold: {
+              attemptId: target.attempt.id,
+              generation: effectGeneration,
+              state: next,
+            },
+          }
+        : checker?.run.checkerEffect?.attemptId === target.attempt.id
+          ? { checkerHold: null }
+          : {}),
+    };
+  };
+  const checkerRelease = () =>
+    checker && target.kind === "ordinary-check"
+      ? {
+          nextCheckerGate: settleAbsentOrdinaryChecker(
+            target.attempt,
+            checker.gate,
+          ),
+        }
+      : {};
   if (command.kind === "settle-unstarted") {
     if (facts.state !== "reserved" || !validVersion(facts.version + 1))
       return snapshot({
@@ -332,13 +451,47 @@ export function decideEffect(
         expected: facts,
         observation,
         at: command.now,
+        ...checkerRelease(),
+        ...checkerTransition("verified-absent"),
+        ...refHoldChange(facts, "verified-absent"),
         next: "verified-absent" as const,
         disposition: "preserve" as const,
       },
     });
   }
   if (command.kind === "start") {
-    const target = facts.reservation.target;
+    if (
+      target.kind === "ordinary-check" &&
+      facts.state === "reserved" &&
+      (!checker || !ordinaryCheckerMayStart(target.attempt, checker))
+    )
+      return snapshot({
+        kind: "rejected" as const,
+        reason: "ordinary-check-source-stale" as const,
+      });
+    if (
+      (target.kind === "commit" || target.kind === "sync") &&
+      facts.state !== "reserved"
+    ) {
+      return facts.state === "executing" || facts.state === "uncertain"
+        ? snapshot({
+            kind: "paused" as const,
+            reason: "effect-uncertain" as const,
+          })
+        : snapshot({
+            kind: "rejected" as const,
+            reason: "effect-already-settled" as const,
+          });
+    }
+    if (
+      (target.kind === "commit" || target.kind === "sync") &&
+      (facts.checkerHold !== null ||
+        !same(facts.refHold, refEffectHold(facts.reservation, "reserved")))
+    )
+      return snapshot({
+        kind: "rejected" as const,
+        reason: "ref-or-checker-activity-unresolved" as const,
+      });
     if (
       (target.kind === "create-worktree" ||
         target.kind === "remove-worktree") &&
@@ -391,6 +544,20 @@ export function decideEffect(
         kind: "rejected" as const,
         reason: "sync-cards-unverified" as const,
       });
+    if (
+      (target.kind === "model" || target.kind === "commit") &&
+      target.ordinaryChecks &&
+      !ordinaryCheckCurrent(
+        target.ordinaryChecks,
+        facts.ordinaryCheck,
+        facts.version,
+        target.kind === "commit" ? facts.reservation.id : undefined,
+      )
+    )
+      return snapshot({
+        kind: "rejected" as const,
+        reason: "ordinary-checks-superseded" as const,
+      });
     const stageReview =
       target.kind === "sync" || target.kind === "model"
         ? target.stageReview
@@ -442,20 +609,42 @@ export function decideEffect(
         expected: facts,
         observation: null,
         at: command.now,
+        ...checkerTransition("executing"),
+        ...refHoldChange(facts, "executing"),
         next: "executing" as const,
         disposition: "start" as const,
       },
     });
   }
-  if (facts.state !== "executing" && facts.state !== "uncertain")
+  const interruptedBeforeStart =
+    target.kind === "ordinary-check" && facts.state === "reserved";
+  if (
+    facts.state !== "executing" &&
+    facts.state !== "uncertain" &&
+    !interruptedBeforeStart
+  )
     return snapshot({
       kind: "rejected" as const,
       reason: "effect-not-recoverable" as const,
     });
   const o = command.observation;
+  if (
+    interruptedBeforeStart &&
+    checker &&
+    (!ordinaryRefAvailable(checker.run) || checker.run.checkerEffect !== null)
+  )
+    return snapshot({
+      kind: "paused" as const,
+      reason: "effect-uncertain" as const,
+    });
+  if (interruptedBeforeStart && o?.status === "absent")
+    return snapshot({
+      kind: "rejected" as const,
+      reason: "checker-absence-requires-settlement" as const,
+    });
   const bound = exactObservation(o, facts);
   const disposition: EffectIntent["disposition"] =
-    bound && o.status === "absent"
+    bound && o.status === "absent" && !interruptedBeforeStart
       ? "preserve"
       : bound &&
           o.status === "observed" &&
@@ -470,14 +659,51 @@ export function decideEffect(
         : "uncertain";
   return snapshot({
     kind: "eligible" as const,
-    intent: { expected: facts, observation: o, next, disposition },
+    intent: {
+      expected: facts,
+      observation: o,
+      next,
+      disposition,
+      ...(disposition === "preserve" ? checkerRelease() : {}),
+      ...checkerTransition(next),
+      ...refHoldChange(facts, next),
+    },
   });
+}
+
+/** Projection of the same stable slot used by checker reservation CAS. */
+export function refEffectHold(
+  reservation: EffectReservation,
+  state: EffectStatus,
+): OrdinaryRefHold | null {
+  const target = reservation.target;
+  return target.kind === "commit" || target.kind === "sync"
+    ? snapshot({
+        id: reservation.id,
+        repository: reservation.owner.repository,
+        ref: target.update.ref,
+        parent: target.update.parents[0],
+        state,
+      })
+    : null;
+}
+
+function refHoldChange(facts: EffectState, state: EffectStatus) {
+  const refHold = refEffectHold(facts.reservation, state);
+  return refHold &&
+    same(facts.refHold, refEffectHold(facts.reservation, facts.state))
+    ? { refHold }
+    : {};
 }
 
 /** Compare the whole reservation, version, current authorization and independently sourced
  * observations. Compare start and no-start settlement against the same logical effect slot.
  * Write verified absence and its observation atomically without granting a retry, recording a
- * role result, or changing usage. Only a reserved-to-executing winner can invoke the effect.
+ * role result, or changing usage. Compare exact checker snapshots and write
+ * any next checker gate, effect generation and shared checker/task-ref holds
+ * with the same effect slot transition. Ref starts compare verified absence
+ * of an executing or uncertain checker in the same transaction.
+ * Only a reserved-to-executing winner can invoke the effect.
  * A technical failure with an unknown transaction result requires reconciliation. */
 export interface EffectPort extends ConflictChainLookup {
   apply(intent: EffectIntent): Promise<"recorded" | "conflict">;

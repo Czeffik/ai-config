@@ -7,7 +7,6 @@ import {
 } from "../delivery/blocker.js";
 import type { DeliveryReservationIntent } from "../delivery/authorization.js";
 import type { AuthorizedCorrectionIntent } from "../delivery/correction.js";
-import type { ReviewReservationIntent } from "../delivery/review-reservation.js";
 import {
   outboxEvent,
   roleTransition,
@@ -48,16 +47,24 @@ import {
   conflictStageBlock,
   type ConflictStagePermit,
   checkBinding,
+  matchingCheckRecord,
   matchingSyncCheck,
   type StageCheckGate,
   type SyncCheckRecord,
   type StageReviewBinding,
 } from "../conflicts/checks.js";
 
+import {
+  ordinaryCheckCurrent,
+  sameOrdinaryCheckReceipts,
+  type OrdinaryCheckObservation,
+} from "./ordinary-checks.js";
+import type { OrdinaryReviewReservation } from "./ordinary-delivery.js";
+
 type DeliveryApproval =
   | Readonly<{ kind: "delivery"; intent: DeliveryReservationIntent }>
   | Readonly<{ kind: "correction"; intent: AuthorizedCorrectionIntent }>
-  | Readonly<{ kind: "review"; intent: ReviewReservationIntent }>;
+  | (Readonly<{ kind: "ordinary-review" }> & OrdinaryReviewReservation);
 /** A sync reservation is derived from the exact pinned preview and authorized conflict allowance. */
 export type ConflictApproval = Readonly<{
   kind: "conflict";
@@ -101,6 +108,7 @@ type LaunchFacts = Readonly<{
   conflictPacket?: ConflictPacket | null;
   conflictChain?: ConflictChainObservation | null;
   stageCheckGate?: StageCheckGate | null;
+  ordinaryCheck?: OrdinaryCheckObservation;
   approvalProofId: string;
   planReviewId: string;
 }>;
@@ -214,7 +222,30 @@ function authorized(
     a.profileId !== approved.profile.id
   )
     return false;
-  if (b.kind === "review") {
+  if (b.kind === "ordinary-review") {
+    if (
+      !ordinaryCheckCurrent(
+        b.expected.proof,
+        f.ordinaryCheck,
+        f.stateVersion,
+      ) ||
+      !same(
+        b.expected.proof.records.map(checkBinding),
+        b.expected.proof.gate.current,
+      ) ||
+      !b.expected.proof.records.every(
+        (record) =>
+          record.execution.receipt.passed &&
+          matchingCheckRecord(
+            b.expected.proof.gate.subject,
+            record.execution.receipt,
+            f.stateVersion,
+            record,
+          ),
+      ) ||
+      !sameOrdinaryCheckReceipts(b.expected.proof, b.intent.checkReceipts)
+    )
+      return false;
     const review = b.intent;
     return (
       a.role === "reviewer" &&
@@ -303,6 +334,9 @@ export function decideRoleLaunch(
       ? !id.safeParse(a.reviewId).success
       : a.reviewId !== null) ||
     a.toolPolicy !== "restricted-v1" ||
+    (a.role === "reviewer" &&
+      f.approval.kind !== "ordinary-review" &&
+      f.approval.kind !== "sync-review") ||
     !authorized(a, f, c.observedHead, source) ||
     e.assignmentId !== a.id ||
     !same(e.worktree, w) ||
@@ -336,6 +370,14 @@ export function decideRoleLaunch(
         : {}),
       ...(f.approval.kind === "sync-review"
         ? { stageReview: f.approval.stageReview }
+        : {}),
+      ...(f.approval.kind === "ordinary-review"
+        ? {
+            ordinaryChecks: {
+              gate: f.approval.expected.proof.gate,
+              target: f.approval.expected.proof.target,
+            },
+          }
         : {}),
     },
   };

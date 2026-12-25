@@ -1,3 +1,4 @@
+import { refEffectHold } from "../../../src/domain/coordination/effects.js";
 import { expect, it } from "vitest";
 import { deliveryLink } from "../../../src/domain/delivery/links.js";
 import {
@@ -1946,6 +1947,8 @@ async function syncWorkflow(
     slot: { reservation: intent.reservation, state: "reserved" as const },
     sync: preReview.approval.binding,
     stageCheckGate: intent.expected.stageCheckGate,
+    checkerHold: null,
+    refHold: refEffectHold(intent.reservation, "reserved"),
   };
   const startSync = {
     kind: "start" as const,
@@ -2294,6 +2297,8 @@ async function syncWorkflow(
           sync: newBinding,
           authority: replacementAuthority,
           stageCheckGate: replaced.expected.stageCheckGate,
+          checkerHold: null,
+          refHold: refEffectHold(replaced.reservation, "reserved"),
         },
         {
           apply: async (effect) => {

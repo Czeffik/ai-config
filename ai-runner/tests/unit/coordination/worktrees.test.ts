@@ -11,7 +11,7 @@ import {
 import { expect, it } from "vitest";
 import {
   decideWorktree,
-  decideGuardedCommit,
+  inspectGuardedCommit,
   pathsWithinScope,
 } from "../../../src/domain/coordination/worktrees.js";
 
@@ -221,28 +221,23 @@ it("guards one exact card commit with the F3b review, parent, tree and worktree 
       dirtyPaths: ["src/edit.ts"],
     },
   };
-  // when: asking for a commit authorization
-  expect(decideGuardedCommit(command, guard, port)).toMatchObject({
+  // when: inspecting the exact scoped update
+  expect(inspectGuardedCommit(command, guard, port)).toMatchObject({
     kind: "eligible",
-    reservation: {
-      target: {
-        kind: "commit",
-        update: {
-          ref: guard.taskRef,
-          parents: [hc],
-          tree: a.candidate,
-          commit: a.commit,
-          mainTip: null,
-        },
-      },
+    update: {
+      ref: guard.taskRef,
+      parents: [hc],
+      tree: a.candidate,
+      commit: a.commit,
+      mainTip: null,
     },
   });
   // then: stale task refs, self review, foreign repositories and outside edits cannot reserve an effect
   expect(
-    decideGuardedCommit(command, { ...guard, taskHead: h0 }, port),
+    inspectGuardedCommit(command, { ...guard, taskHead: h0 }, port),
   ).toMatchObject({ kind: "rejected" });
   expect(
-    decideGuardedCommit(
+    inspectGuardedCommit(
       { ...command, review: { ...a.review, reviewer: a.review.worker } },
       guard,
       port,
@@ -253,7 +248,7 @@ it("guards one exact card commit with the F3b review, parent, tree and worktree 
     { ...guard.observation, gitCommonDirectory: "/other/.git" },
   ])
     expect(
-      decideGuardedCommit(command, { ...guard, observation: observed }, port),
+      inspectGuardedCommit(command, { ...guard, observation: observed }, port),
     ).toMatchObject({ kind: "rejected" });
 });
 

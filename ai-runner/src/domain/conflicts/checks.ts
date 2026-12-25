@@ -57,7 +57,7 @@ export type StageCheckRetry = Readonly<{
   failureReceiptId: string;
   authorizedVersion: number;
 }>;
-type CurrentCheck = Readonly<{
+export type CurrentCheck = Readonly<{
   recipeId: string;
   receiptId: string;
   attemptId: string;
@@ -86,15 +86,18 @@ type ConflictStageRecovery = Readonly<{
   permit: ConflictStagePermit;
   state: "authorized" | "reserved" | "check-admitted";
 }>;
-export type StageCheckGate = Readonly<{
-  subject: SyncCheckSubject;
+export type CheckGate<S extends CheckSubject> = Readonly<{
+  subject: S;
   failures: readonly StageFailure[];
   retry: StageCheckRetry | null;
   current: readonly CurrentCheck[];
-  pending: readonly SyncCheckAttempt[];
-  conflictRecovery?: ConflictStageRecovery;
+  pending: readonly CheckAttempt<S>[];
 }>;
-export function newStageCheckGate(subject: SyncCheckSubject): StageCheckGate {
+export type StageCheckGate = CheckGate<SyncCheckSubject> &
+  Readonly<{
+    conflictRecovery?: ConflictStageRecovery;
+  }>;
+export function newCheckGate<S extends CheckSubject>(subject: S) {
   return snapshot({
     subject,
     failures: [],
@@ -103,6 +106,7 @@ export function newStageCheckGate(subject: SyncCheckSubject): StageCheckGate {
     pending: [],
   });
 }
+export const newStageCheckGate = newCheckGate<SyncCheckSubject>;
 /** Stage-wide work shares the failure/pending fence even when a new Git
  * preview cannot name an exact check subject yet. Null is observed absence. */
 export function stageWorkBlock(
@@ -196,11 +200,23 @@ export function reserveStageCheck(
   gate: StageCheckGate,
   attempt: SyncCheckAttempt,
 ) {
+  return reserveCheck(
+    gate,
+    attempt,
+    canAdoptStageSubject(gate, attempt.subject),
+  );
+}
+
+export function reserveCheck<S extends CheckSubject>(
+  gate: CheckGate<S>,
+  attempt: CheckAttempt<S>,
+  canAdopt: boolean,
+) {
   const subject = attempt.subject;
   const recipe = attempt.recipe.recipeId;
   const retry = gate.retry;
   if (
-    !canAdoptStageSubject(gate, subject) ||
+    !canAdopt ||
     gate.pending.some(
       (entry) => entry.recipe.recipeId === recipe || entry.id === attempt.id,
     ) ||
@@ -228,7 +244,7 @@ export function reserveStageCheck(
     pending: [...gate.pending, attempt],
   });
 }
-export function checkBinding(record: SyncCheckRecord): CurrentCheck {
+export function checkBinding(record: CheckRecord<CheckSubject>): CurrentCheck {
   const receipt = record.execution.receipt;
   return {
     recipeId: receipt.recipeId,
@@ -242,35 +258,42 @@ type StageCheckTransition = Readonly<{
   expected: StageCheckGate;
   next: StageCheckGate;
 }>;
-type StageRecipe = DeepReadonly<
-  Extract<z.infer<typeof check>, { scope: "stage" }>
->;
+type CheckRecipe = DeepReadonly<z.infer<typeof check>>;
 type CheckReceipt = z.infer<typeof machineReceipt>;
 
-export type SyncCheckAttempt = Readonly<{
+export type CheckSubject = Readonly<{
+  owner: Owner;
+  tree: string;
+  generation: number;
+}>;
+export type CheckAttempt<S extends CheckSubject> = Readonly<{
   id: string;
-  subject: SyncCheckSubject;
-  recipe: StageRecipe;
+  subject: S;
+  recipe: CheckRecipe;
   checker: ApprovedProfile["checker"];
   expectedVersion: number;
   reservedVersion: number;
   retryId: string | null;
 }>;
 
-type Execution = Readonly<{
+export type CheckExecution<S extends CheckSubject> = Readonly<{
   id: string;
   attemptId: string;
-  subject: SyncCheckSubject;
+  subject: S;
   startedVersion: number;
   observedVersion: number;
   receipt: CheckReceipt;
 }>;
 
-export type SyncCheckRecord = Readonly<{
-  attempt: SyncCheckAttempt;
-  execution: Execution;
+export type CheckRecord<S extends CheckSubject> = Readonly<{
+  attempt: CheckAttempt<S>;
+  execution: CheckExecution<S>;
   recordedVersion: number;
 }>;
+
+export type SyncCheckAttempt = CheckAttempt<SyncCheckSubject>;
+export type SyncCheckRecord = CheckRecord<SyncCheckSubject>;
+type Execution = CheckExecution<SyncCheckSubject>;
 
 export interface SyncCheckLookup {
   /** Authoritative row by durable attempt ID, including original subject and source versions. */
@@ -291,21 +314,40 @@ export function prepareSyncCheckAttempt(
   const recipe = profile.checks.find(
     (entry) => entry.scope === "stage" && entry.recipeId === recipeId,
   );
+  return recipe
+    ? prepareCheckAttempt(
+        attemptId,
+        version,
+        subject,
+        recipe,
+        profile.checker,
+        retryId,
+      )
+    : null;
+}
+
+export function prepareCheckAttempt<S extends CheckSubject>(
+  attemptId: string,
+  version: number,
+  subject: S,
+  recipe: CheckRecipe,
+  checker: ApprovedProfile["checker"],
+  retryId: string | null,
+) {
   if (
-    !recipe ||
-    recipe.scope !== "stage" ||
     !id.safeParse(attemptId).success ||
     !validVersion(version) ||
     !validVersion(version + 1) ||
+    !validVersion(subject.generation) ||
     version < subject.generation ||
     !gitObject.safeParse(subject.tree).success
   )
     return null;
-  const attempt: SyncCheckAttempt = {
+  const attempt: CheckAttempt<S> = {
     id: attemptId,
     subject,
     recipe,
-    checker: profile.checker,
+    checker,
     expectedVersion: version,
     reservedVersion: version + 1,
     retryId,
@@ -313,7 +355,10 @@ export function prepareSyncCheckAttempt(
   return snapshot(attempt);
 }
 
-function executionMatches(a: SyncCheckAttempt, e: Execution) {
+export function executionMatches(
+  a: CheckAttempt<CheckSubject>,
+  e: CheckExecution<CheckSubject>,
+) {
   const s = a.subject;
   return (
     id.safeParse(e.id).success &&
@@ -341,11 +386,11 @@ function executionMatches(a: SyncCheckAttempt, e: Execution) {
   );
 }
 
-export function matchingSyncCheck(
-  current: SyncCheckSubject,
+export function matchingCheckRecord(
+  current: CheckSubject,
   receipt: CheckReceipt,
   version: number,
-  record: SyncCheckRecord | null | undefined,
+  record: CheckRecord<CheckSubject> | null | undefined,
 ) {
   return (
     !!record &&
@@ -357,6 +402,8 @@ export function matchingSyncCheck(
     record.recordedVersion <= version
   );
 }
+
+export const matchingSyncCheck = matchingCheckRecord;
 
 type CheckCompletion = Readonly<{
   attemptId: string;
@@ -381,7 +428,11 @@ export interface SyncCheckPort {
     stage: StageCheckTransition,
   ): Promise<"recorded" | "conflict">;
 }
-function stageTransition(record: SyncCheckRecord, gate: StageCheckGate) {
+export function settleCheck<S extends CheckSubject, G extends CheckGate<S>>(
+  record: CheckRecord<S>,
+  gate: G,
+  live = true,
+) {
   const { attempt, execution, recordedVersion } = record;
   const receipt = execution.receipt;
   const pending = gate.pending.filter((entry) => entry.id !== attempt.id);
@@ -392,7 +443,7 @@ function stageTransition(record: SyncCheckRecord, gate: StageCheckGate) {
     retry.attemptId === attempt.id &&
     retry.recipeId === receipt.recipeId &&
     retry.authorizedVersion <= attempt.expectedVersion;
-  const currentSubject = same(gate.subject, attempt.subject);
+  const currentSubject = live && same(gate.subject, attempt.subject);
   const otherRecipes = gate.current.filter(
     (binding) => binding.recipeId !== receipt.recipeId,
   );
@@ -475,7 +526,7 @@ export async function recordSyncCheck(
     return rejected;
   const stage = snapshot({
     expected: gate,
-    next: stageTransition(record, gate),
+    next: settleCheck(record, gate),
   });
   return (await port.apply(record, c.expectedVersion, stage)) === "recorded"
     ? snapshot({
