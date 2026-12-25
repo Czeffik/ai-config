@@ -1,0 +1,474 @@
+import {
+  cpSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { afterEach, expect, it } from "vitest";
+import { LocalTargetSync } from "../../../src/infrastructure/target-sync/git.js";
+import {
+  reconcileTargetSync,
+  startTargetSync,
+} from "../../../src/interfaces/target-sync/commit.js";
+import {
+  refEffectHold,
+  type EffectIntent,
+} from "../../../src/domain/coordination/effects.js";
+import { reviewedCleanSync } from "../../fixtures/target-sync/stage.js";
+import {
+  decideSyncCommit,
+  recordSyncHead,
+} from "../../../src/domain/conflicts/sync.js";
+import { same } from "../../../src/domain/coordination/identity.js";
+import { writeCommit } from "../../../src/infrastructure/git/objects.js";
+import { GitSession } from "../../../src/infrastructure/git/repository.js";
+
+type Step = EffectIntent["expected"];
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0))
+    rmSync(root, { force: true, recursive: true });
+});
+
+async function ready() {
+  const context = await reviewedCleanSync(roots);
+  const { fixture, git, integration, binding, owner, commit } = context;
+  const { reservation, expected } = commit;
+  const { update } = reservation.target;
+  const authority = {
+    owner,
+    reservationId: reservation.id,
+    executor: "executor",
+    leaseId: "lease",
+    until: 150,
+  };
+  let facts: Step = {
+    version: reservation.expectedVersion + 1,
+    reservation,
+    authority,
+    state: "reserved",
+    slot: { reservation, state: "reserved" },
+    sync: binding,
+    checkerHold: null,
+    refHold: refEffectHold(reservation, "reserved"),
+    stageCheckGate: expected.stageCheckGate,
+  };
+  let starts = 0;
+  let writes = 0;
+  let beforeReturn = () => {};
+  type Stored = NonNullable<Parameters<typeof recordSyncHead>[1]["sync"]>;
+  type Observation = NonNullable<
+    Parameters<typeof recordSyncHead>[1]["observed"]
+  >;
+  let receipt: Stored["receipt"] = null;
+  let observed: Observation | null = null;
+  const status = (state: Step["state"]): Stored["status"] =>
+    receipt ? "recorded" : state === "observed" ? "executing" : state;
+  const ports = {
+    git,
+    readEffect: () => facts,
+    effects: {
+      digest: () => "unused",
+      integration: () => null,
+      async apply(intent: EffectIntent) {
+        if (!same(intent.expected, facts)) return "conflict" as const;
+        facts = {
+          ...facts,
+          version: facts.version + 1,
+          state: intent.next,
+          slot: { reservation, state: intent.next },
+          refHold: intent.refHold ?? null,
+        };
+        if (intent.disposition === "start") {
+          starts++;
+          beforeReturn();
+        }
+        return "recorded" as const;
+      },
+    },
+    writerStopped: () => true,
+    observeEffect(observation: NonNullable<EffectIntent["observation"]>) {
+      facts = { ...facts, observation };
+      return "recorded" as const;
+    },
+    observeCommit(_: string, observation: Observation) {
+      if (observed) return "conflict" as const;
+      observed = observation;
+      return "recorded" as const;
+    },
+    readSync: (): Stored => ({
+      intent: commit,
+      status: status(facts.state),
+      receipt,
+    }),
+    head: {
+      async apply(
+        intent: Parameters<Parameters<typeof recordSyncHead>[2]["apply"]>[0],
+      ) {
+        if (
+          receipt ||
+          facts.state !== "observed" ||
+          !same(intent.observation, observed)
+        )
+          return "conflict" as const;
+        receipt = intent.receipt;
+        facts = { ...facts, version: facts.version + 1 };
+        writes++;
+        return "recorded" as const;
+      },
+    },
+  };
+  const command = {
+    kind: "start" as const,
+    observation: null,
+    authority,
+    reservation,
+    now: 10,
+    expectedVersion: facts.version,
+  };
+  return {
+    ...fixture,
+    integration,
+    commitInput: context.commitInput,
+    gitSource: fixture.git,
+    update,
+    ports,
+    command,
+    starts: () => starts,
+    writes: () => writes,
+    beforeReturn(callback: typeof beforeReturn) {
+      beforeReturn = callback;
+    },
+  };
+}
+
+it("starts exactly one checked ref effect and recovers the exact two-parent commit from a new adapter", async () => {
+  // given: current stage gate and a durably reserved task-side update
+  const fixture = await ready();
+  const { integration, signature, ports, update, command } = fixture;
+
+  // when: simulating restart after the physical update and redelivering the attempt
+  const first = await startTargetSync(command, integration, signature, ports);
+  const duplicate = await startTargetSync(
+    command,
+    integration,
+    signature,
+    ports,
+  );
+  const fresh = new LocalTargetSync(fixture.options);
+  const observed = fresh.inspect(integration, ports.readEffect().slot!);
+  const reconciled = await reconcileTargetSync(
+    command.reservation.id,
+    integration,
+    { ...ports, git: fresh },
+  );
+  const replay = await reconcileTargetSync(
+    command.reservation.id,
+    integration,
+    { ...ports, git: fresh },
+  );
+
+  // then: only the task ref moved, the index is clean and recovery does not write
+  expect(first).toMatchObject({ kind: "executed" });
+  expect(duplicate.kind).not.toBe("executed");
+  expect(fixture.starts()).toBe(1);
+  expect(fixture.writes()).toBe(1);
+  expect(reconciled).toMatchObject({
+    kind: "recorded",
+    receipt: {
+      head: update.commit,
+      candidate: update.tree,
+      parents: update.parents,
+      reviewId: "independent-sync-review",
+      checkReceiptIds: ["stage-pass"],
+    },
+  });
+  if (reconciled.kind !== "recorded") throw Error(reconciled.kind);
+  expect(replay).toMatchObject({
+    kind: "duplicate",
+    receipt: reconciled.receipt,
+  });
+  expect(fixture.gitSource("show", "-s", "--format=%P", integration.ref)).toBe(
+    update.parents.join(" "),
+  );
+  expect(fixture.gitSource("rev-parse", "main")).toBe(fixture.binding.mainTip);
+  expect(fixture.gitAt(integration.path, "status", "--porcelain")).toBe("");
+  expect(observed).toMatchObject({
+    status: "observed",
+    observation: {
+      tree: update.tree,
+      commit: update.commit,
+      parents: update.parents,
+    },
+  });
+  expect(fixture.gitSource("rev-parse", integration.ref)).toBe(update.commit);
+}, 30_000);
+
+it.each(["before-writer", "after-prepare", "after-cas"] as const)(
+  "recovers only the original writer's ref update after interruption at %s",
+  async (interruption) => {
+    // given: an exact reserved commit and a stoppage at a selected writer boundary
+    const fixture = await ready();
+    const { integration, options, ports, update, command, signature } = fixture;
+    writeCommit(new GitSession(options), { update, signature });
+    const refs = fixture.gitSource("for-each-ref", "--format=%(refname)");
+    let git = ports.git;
+    if (interruption === "before-writer") {
+      fixture.beforeReturn(() => {
+        throw Error("Interrupted after durable admission");
+      });
+    } else {
+      const executable = join(fixture.root, "interrupted-ref-writer");
+      const source = readFileSync(
+        new URL(
+          "../../fixtures/target-sync/interrupted-ref-writer.mjs",
+          import.meta.url,
+        ),
+        "utf8",
+      );
+      writeFileSync(
+        executable,
+        `#!${process.execPath}\n${source.replace(
+          "FIXTURE",
+          JSON.stringify({
+            executable: options.executable,
+            interruption,
+            checkpoint: join(fixture.root, "ref-writer-checkpoint"),
+          }),
+        )}`,
+        { mode: 0o700 },
+      );
+      git = new LocalTargetSync({ ...options, executable });
+    }
+
+    // when: a stopped writer is followed by an exact external task ref change
+    // if the original writer did not commit
+    const start = await startTargetSync(command, integration, signature, {
+      ...ports,
+      git,
+    });
+    const wrote = interruption === "after-cas";
+    expect(start.kind).toBe("paused");
+    expect(ports.readEffect().state).toBe("executing");
+    expect(fixture.gitSource("rev-parse", integration.ref)).toBe(
+      wrote ? update.commit : fixture.binding.taskHead,
+    );
+    if (interruption !== "before-writer")
+      expect(
+        readFileSync(join(fixture.root, "ref-writer-checkpoint"), "utf8"),
+      ).toBe(interruption);
+    if (!wrote) {
+      fixture.gitAt(
+        integration.path,
+        "read-tree",
+        "--reset",
+        "-u",
+        update.tree,
+      );
+      fixture.gitAt(
+        integration.path,
+        "update-ref",
+        "--no-deref",
+        "-m",
+        "External task ref change",
+        integration.ref,
+        update.commit,
+        fixture.binding.taskHead,
+      );
+    }
+    const fresh = new LocalTargetSync(options);
+    const recover = () =>
+      reconcileTargetSync(command.reservation.id, integration, {
+        ...ports,
+        git: fresh,
+      });
+    const first = await recover();
+    const second = await recover();
+
+    // then: only the authorized completed CAS can produce one durable receipt
+    expect(first.kind).toBe(wrote ? "recorded" : "paused");
+    expect(second.kind).toBe(wrote ? "duplicate" : "paused");
+    expect(fixture.writes()).toBe(wrote ? 1 : 0);
+    expect(fixture.gitAt(integration.path, "status", "--porcelain")).toBe("");
+    expect(fixture.gitSource("rev-parse", integration.ref)).toBe(update.commit);
+    expect(fixture.gitSource("rev-parse", "main")).toBe(
+      fixture.binding.mainTip,
+    );
+    expect(fixture.gitSource("for-each-ref", "--format=%(refname)")).toBe(refs);
+  },
+  30_000,
+);
+
+it("withholds the receipt when the original linked checkout is replaced at the same path", async () => {
+  // given: the authorized writer completed its exact transaction
+  const fixture = await ready();
+  const { command, integration, signature, ports, options, update } = fixture;
+  expect(
+    (await startTargetSync(command, integration, signature, ports)).kind,
+  ).toBe("executed");
+
+  // when: the same path and Git metadata point to a different clean checkout
+  const original = join(fixture.root, "original-task-worktree");
+  renameSync(integration.path, original);
+  cpSync(original, integration.path, { recursive: true });
+  const fresh = new LocalTargetSync(options);
+  expect(fixture.gitAt(integration.path, "rev-parse", "HEAD")).toBe(
+    update.commit,
+  );
+  expect(fixture.gitAt(integration.path, "status", "--porcelain")).toBe("");
+  const recovered = await reconcileTargetSync(
+    command.reservation.id,
+    integration,
+    { ...ports, git: fresh },
+  );
+
+  // then: the CAS only proves the update in its original physical checkout
+  expect(recovered.kind).toBe("paused");
+  expect(fixture.writes()).toBe(0);
+}, 30_000);
+
+it("does not touch the task ref when main moves during review or during durable effect admission", async () => {
+  for (const timing of ["before-start", "during-start"]) {
+    // given: reviewed evidence for an older main
+    const fixture = await ready();
+    let later: string;
+    if (timing === "before-start") later = fixture.moveMain();
+    else
+      fixture.beforeReturn(() => {
+        later = fixture.moveMain();
+      });
+
+    // when: applying the reviewed start against the new main
+    const result = await startTargetSync(
+      fixture.command,
+      fixture.integration,
+      fixture.signature,
+      fixture.ports,
+    );
+
+    // then: neither branch is written by the adapter, and the task checkout stays clean
+    expect(result.kind).not.toBe("executed");
+    expect(fixture.starts()).toBe(timing === "before-start" ? 0 : 1);
+    expect(fixture.gitSource("rev-parse", "main")).toBe(later!);
+    expect(fixture.gitSource("rev-parse", fixture.integration.ref)).toBe(
+      fixture.binding.taskHead,
+    );
+    expect(
+      fixture.gitAt(fixture.integration.path, "status", "--porcelain"),
+    ).toBe("");
+  }
+}, 30_000);
+
+it.each([false, true])(
+  "compares main in the actual Git transaction and preserves unfamiliar checkout content (%s)",
+  async (changeTask) => {
+    // given: a writer that advances fixture main only when Git reaches update-ref
+    const fixture = await ready();
+    const { integration, binding, options, ports } = fixture;
+    const tree = fixture.gitSource("rev-parse", "main^{tree}");
+    const later = fixture.gitSource(
+      "commit-tree",
+      tree,
+      "-p",
+      binding.mainTip,
+      "-m",
+      "Interleaved main advance",
+    );
+    const executable = join(fixture.root, "git-race");
+    const source = readFileSync(
+      new URL("../../fixtures/target-sync/move-main.mjs", import.meta.url),
+      "utf8",
+    );
+    writeFileSync(
+      executable,
+      `#!${process.execPath}\n${source.replace(
+        "FIXTURE",
+        JSON.stringify({
+          executable: options.executable,
+          common: options.gitCommonDirectory,
+          before: binding.mainTip,
+          after: later,
+          taskPath: integration.path,
+          changeTask,
+        }),
+      )}`,
+      { mode: 0o700 },
+    );
+    const git = new LocalTargetSync({ ...options, executable });
+
+    // when: preview evidence expires after the exact candidate has been staged
+    const result = await startTargetSync(
+      fixture.command,
+      integration,
+      fixture.signature,
+      { ...ports, git },
+    );
+
+    // then: only the fixture's external main movement occurred
+    expect(result.kind).toBe("paused");
+    expect(fixture.gitSource("rev-parse", "main")).toBe(later);
+    expect(fixture.gitSource("rev-parse", integration.ref)).toBe(
+      binding.taskHead,
+    );
+    const inspection = git.inspect(integration, ports.readEffect().slot!);
+    if (changeTask) {
+      expect(inspection.status).toBe("unknown");
+      const unfamiliar = join(integration.path, "unfamiliar");
+      expect(readFileSync(unfamiliar, "utf8")).toBe("keep this edit\n");
+      const fresh = new LocalTargetSync(options);
+      expect(
+        fresh.restoreUnapplied(integration, ports.readEffect().slot!).status,
+      ).toBe("unknown");
+      // The test owns this edit and clears it before exercising an explicit resume.
+      rmSync(unfamiliar);
+      const notStopped = await reconcileTargetSync(
+        fixture.command.reservation.id,
+        integration,
+        { ...ports, git: fresh, writerStopped: () => false },
+      );
+      expect(notStopped.kind).toBe("paused");
+      expect(fresh.inspect(integration, ports.readEffect().slot!).status).toBe(
+        "unknown",
+      );
+      const resumed = await reconcileTargetSync(
+        fixture.command.reservation.id,
+        integration,
+        { ...ports, git: fresh },
+      );
+      expect(resumed.kind).toBe("verified-absent");
+      expect(fixture.gitAt(integration.path, "status", "--porcelain")).toBe("");
+    } else {
+      expect(inspection.status).toBe("absent");
+      expect(fixture.gitAt(integration.path, "status", "--porcelain")).toBe("");
+    }
+  },
+  30_000,
+);
+
+it("refuses a missing independent review or a substituted check receipt before any Git effect", async () => {
+  // given: independently produced evidence for an exact tree
+  const fixture = await ready();
+  const { command, facts, source } = fixture.commitInput;
+
+  // when: supplying only a review ID or a check lookup that cannot verify its receipt
+  const unreviewed = decideSyncCommit(
+    command,
+    { ...facts, review: null },
+    source,
+  );
+  const unchecked = decideSyncCommit(command, facts, {
+    ...source,
+    syncCheck: () => null,
+  });
+
+  // then: authorization does not exist and no task or main ref changes
+  expect(unreviewed.kind).not.toBe("eligible");
+  expect(unchecked.kind).not.toBe("eligible");
+  expect(fixture.starts()).toBe(0);
+  expect(fixture.gitSource("rev-parse", fixture.integration.ref)).toBe(
+    fixture.binding.taskHead,
+  );
+  expect(fixture.gitSource("rev-parse", "main")).toBe(fixture.binding.mainTip);
+}, 30_000);
