@@ -9,3 +9,5 @@ bash install.sh codex
 ```
 
 The `codex` selector manages only these roles and profiles. The separate `all` selector manages shared rules, skills, and model settings. See the [Codex setup guide](../documentation/codex.md) for installation, profile selection, and delegation.
+
+For temporary builds and test snapshots, the [agent-temp plugin](../documentation/codex.md#disposable-agent-files) offers per-agent cleanup through a separate local marketplace. It is opt-in.

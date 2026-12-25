@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3.12 -I \"$PLUGIN_ROOT/skills/agent-temp/scripts/scratch.py\" hook",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3.12 -I \"$PLUGIN_ROOT/skills/agent-temp/scripts/scratch.py\" hook",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}

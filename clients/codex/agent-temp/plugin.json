@@ -1,0 +1,5 @@
+{
+  "name": "agent-temp",
+  "version": "0.1.0",
+  "description": "Give each local Codex agent its own disposable directories and clean them after use."
+}

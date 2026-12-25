@@ -25,8 +25,8 @@ def install_packages(root, env):
                        cwd=root, env=env, check=True, stdout=subprocess.DEVNULL, timeout=60)
 
 
-def list_skills(cwd, env):
-    """Query the same catalog as the picker, including explicit-only skills."""
+def codex_catalog(cwd, env, method):
+    """Query a local discovery catalog without opening a model session."""
     with subprocess.Popen([CODEX, "app-server", "--stdio"], cwd=cwd, env=env,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as server:
         def send(method, params, request_id=None):
@@ -49,7 +49,10 @@ def list_skills(cwd, env):
         try:
             send("initialize", {"clientInfo": {"name": "ai-config-check", "version": "1"}}, 1)
             send("initialized", {})
-            result = send("skills/list", {"cwds": [str(cwd)], "forceReload": True}, 2)
+            params = {"cwds": [str(cwd)]}
+            if method == "skills/list":
+                params["forceReload"] = True
+            result = send(method, params, 2)
             return result["data"][0]
         finally:
             timeout.cancel()
@@ -57,6 +60,35 @@ def list_skills(cwd, env):
 
 
 class CodexDiscoveryTest(unittest.TestCase):
+    def test_optional_agent_temp_plugin_registers_its_skill_and_both_stop_hooks(self):
+        # Given an empty home, outside the marketplace and the repo.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            home, cwd = root / "home", root / "project"
+            (home / ".codex").mkdir(parents=True)
+            cwd.mkdir()
+            env = {"HOME": str(home), "CODEX_HOME": str(home / ".codex"), "PATH": os.environ["PATH"]}
+            plugin = "agent-temp@ai-config-local"
+
+            # When the plugin is installed only in that home.
+            for args in (["marketplace", "add", str(REPO / "clients/codex")], ["add", plugin]):
+                subprocess.run([CODEX, "plugin", *args], cwd=cwd, env=env, check=True,
+                               stdout=subprocess.DEVNULL, timeout=30)
+
+            # Then the local client discovers the packaged skill and its untrusted hooks.
+            skills = codex_catalog(cwd, env, "skills/list")
+            hooks = codex_catalog(cwd, env, "hooks/list")
+            self.assertEqual([], skills["errors"])
+            self.assertEqual([], hooks["errors"])
+            self.assertEqual(["agent-temp:agent-temp"], [
+                item["name"] for item in skills["skills"] if item.get("pluginId") == plugin and item["enabled"]
+            ])
+            owned = [hook for hook in hooks["hooks"] if hook.get("pluginId") == plugin]
+            self.assertCountEqual(["stop", "subagentStop"], [hook["eventName"] for hook in owned])
+            for hook in owned:
+                self.assertEqual("untrusted", hook["trustStatus"])
+                self.assertTrue(Path(hook["sourcePath"]).is_relative_to(home))
+
     def test_user_skills_roles_and_instructions_from_an_unrelated_directory(self):
         # Given a disposable home with both packages and no account or existing catalog.
         with tempfile.TemporaryDirectory() as temporary:
@@ -67,7 +99,7 @@ class CodexDiscoveryTest(unittest.TestCase):
             install_packages(root, env)
 
             # When Codex scans for skills and renders the initial prompt without a model call.
-            catalog = list_skills(cwd, env)
+            catalog = codex_catalog(cwd, env, "skills/list")
             prompt = subprocess.check_output([CODEX, "debug", "prompt-input"], cwd=cwd,
                                              env=env, text=True, timeout=30)
 

@@ -1,0 +1,3 @@
+interface:
+  display_name: "Agent temporary files"
+  short_description: "Clean up each agent’s disposable test and build files"
