@@ -1,0 +1,97 @@
+{
+  "profile": {
+    "version": 1,
+    "policyVersion": "1",
+    "runtimeVersion": "1",
+    "id": "local-smoke-1",
+    "target": {
+      "repository": "/disposable-example",
+      "branch": "codex/local-smoke",
+      "mainTip": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "identity": {
+      "operator": "uid:replace",
+      "gitName": "Runner Smoke Test",
+      "gitEmail": "runner-smoke@example.test"
+    },
+    "roles": {
+      "implementer": {
+        "provider": "openai",
+        "client": "codex",
+        "model": "gpt-6.2-sol",
+        "effort": "high"
+      },
+      "reviewer": {
+        "provider": "anthropic",
+        "client": "claude",
+        "model": "claude-sonnet-5-5",
+        "effort": "medium"
+      }
+    },
+    "limits": {
+      "sessions": 2,
+      "corrections": 0,
+      "notificationAttempts": 1,
+      "conflictAttempts": 0,
+      "timeoutSeconds": 30,
+      "outputBytes": 4096,
+      "processes": 1,
+      "budgetUsd": "0"
+    },
+    "consumers": { "candidate": 0, "usage": 0, "review": 0, "worktree": 0 },
+    "allowedFiles": ["README.md"],
+    "checker": {
+      "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "imageId": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "cards": [{ "id": "inspect-draft", "allowedFiles": ["README.md"] }],
+    "checks": [
+      {
+        "recipeId": "smoke-card",
+        "scope": "card",
+        "cardId": "inspect-draft",
+        "name": "npm-test",
+        "argv": ["npm", "test"],
+        "assertions": [
+          "exit-zero",
+          {
+            "kind": "file-sha256",
+            "path": "README.md",
+            "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        ]
+      },
+      {
+        "recipeId": "smoke-stage",
+        "scope": "stage",
+        "name": "npm-test",
+        "argv": ["npm", "test"],
+        "assertions": [
+          "exit-zero",
+          {
+            "kind": "file-sha256",
+            "path": "README.md",
+            "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        ]
+      }
+    ],
+    "sync": { "policy": "none", "conflictRole": "implementer" }
+  },
+  "plan": {
+    "author": "uid:replace",
+    "goal": "Preview a local planning checkpoint",
+    "constraints": ["Use only the disposable checkout and store"],
+    "acceptance": [
+      "The CLI records a draft reference and shows the same checkpoint after restart"
+    ],
+    "cards": [
+      {
+        "id": "inspect-draft",
+        "outcome": "Inspect the saved draft",
+        "dependsOn": [],
+        "allowedFiles": ["README.md"]
+      }
+    ]
+  }
+}

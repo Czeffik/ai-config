@@ -16,12 +16,15 @@ import {
   type PlanState,
   type Supervisor,
 } from "./ledger.js";
-import { openStorage } from "./storage.js";
+import { openStorage, type Storage } from "./storage.js";
 
 export type { Supervisor } from "./ledger.js";
 
 export function openSqliteRunner(home: string) {
-  const store = openStorage(home);
+  return sqliteRunner(openStorage(home));
+}
+
+export function sqliteRunner(store: Storage) {
   return {
     [Symbol.dispose]: store[Symbol.dispose],
     backup: store.backup,

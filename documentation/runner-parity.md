@@ -138,7 +138,7 @@ below exercise the current rules for the equivalent operations.
 
 | Pinned scenario | Retained behavior and intentional protocol changes |
 | --- | --- |
-| `models-openai`, `models-anthropic`, `unknown-command` | Both provider previews match the captured role, model, effort and provenance fields represented by F. The unknown command exited 2 with no writes in E. F dispatch status and wording await the CLI. A preview grants no live authority. [Model decisions](../ai-runner/tests/unit/models/selection.test.ts). |
+| `models-openai`, `models-anthropic`, `unknown-command` | Both provider previews match the captured role, model, effort and provenance fields represented by F. The unknown command exited 2 with no writes in E. The v2 CLI also exits 2 and leaves state untouched for an unknown command. A preview grants no live authority. [Model decisions](../ai-runner/tests/unit/models/selection.test.ts). |
 | `single-unicode-numbers`, `multi-unicode-numbers` | Captured canonical bytes retain their references. The v1 comparison accepts the safe-integer subset, preserves lexical key ordering and Unicode, and rejects fractional or exponent notation, negative zero and unsafe integers. New plan references bind the profile, run, repository, revision and Git head under v2. [Snapshot comparison](../ai-runner/tests/unit/plans/decisions.test.ts), [plan lifecycle](../ai-runner/tests/unit/plans/lifecycle.test.ts). |
 | `question-generations` | A fake notification retry keeps the original generation. Answering it allows another question with the same ID and a new generation. The old answer cannot close the new question. A requirement change invalidates the plan. [Question replay](../ai-runner/tests/contracts/legacy-replay.test.ts), [fake notification drains](../ai-runner/tests/unit/delivery/notifications.test.ts), [replanning](../ai-runner/tests/unit/delivery/replan-resume.test.ts). |
 | `snapshot-event-insert-interrupted` | A failed event insert leaves the prior plan revision and events intact. The equivalent F port receives one atomic plan-and-event intent, and a retried failed role write retains one outcome and its evidence. [Plan replay](../ai-runner/tests/contracts/legacy-replay.test.ts), [role replay](../ai-runner/tests/unit/scenarios/coordination.test.ts). |
@@ -153,8 +153,149 @@ below exercise the current rules for the equivalent operations.
 
 ### Adapter verification
 
-The evidence here covers the domain decisions with supplied facts. The
-TypeScript CLI, actual supervisor ownership and local authorization, Docker
-checks, SDK isolation, real Git and filesystem effects, transaction durability in
-private SQLite, telemetry and private export require adapter verification. The
-legacy runner and its store remain pinned for existing runs.
+The domain scenarios above exercise agreed decisions with supplied facts. The
+local CLI integration exercises production SQLite and Git for the manual subset
+below. Foreground scheduling, live role isolation, verification and reporting
+composition require their own adapter verification. Continue existing runs in
+the pinned legacy runner and store.
+
+## Try the TypeScript CLI locally
+
+Use Node.js 26.15.1 and the locked package dependencies. From the repository
+root, build and run the package-local entry directly. The commands below use
+Git and Node.js. They need no installed runner, Python, Docker, provider
+credentials or SDK process.
+
+```sh
+npm --prefix ai-runner ci
+npm --prefix ai-runner run build
+node ai-runner/dist/infrastructure/config/main.js --help
+node ai-runner/dist/infrastructure/config/main.js models deliver-task --provider openai
+node ai-runner/dist/infrastructure/config/main.js models deliver-task --provider anthropic
+```
+
+The model previews include the configured model, effort and selection sources.
+An unresolved session model in the Anthropic preview is expected. Use `--json`
+for the same preview as structured output.
+
+From the same directory, create a disposable Git repository and a separate
+private SQLite store. Save the supplied sample as a draft and inspect the same
+reference from fresh CLI processes.
+
+```sh
+runner_entry="$PWD/ai-runner/dist/infrastructure/config/main.js"
+runner_scratch=$(mktemp -d "${TMPDIR:-/tmp}/ai-runner-v2.XXXXXXXX")
+runner_scratch=$(cd "$runner_scratch" && pwd -P)
+runner_project="$runner_scratch/project"
+mkdir -m 700 "$runner_scratch/home" "$runner_project"
+
+runner() {
+  HOME="$runner_scratch/home" node "$runner_entry" --home "$runner_scratch/home/store-v2" "$@"
+}
+runner_git() {
+  HOME="$runner_scratch/home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+    git -C "$runner_project" -c core.hooksPath=/dev/null "$@"
+}
+
+runner_git init --initial-branch=main
+printf 'Disposable runner example\n' > "$runner_project/README.md"
+runner_git add README.md
+runner_git -c user.name='Runner Example' -c user.email=runner@example.test commit -m 'Initial fixture'
+runner_operator=$(runner identity)
+runner_head=$(runner_git rev-parse HEAD)
+
+node --input-type=module - "$runner_project" "$runner_operator" "$runner_head" <<'JS' > "$runner_scratch/plan.json"
+import { readFileSync } from 'node:fs';
+const [repository, operator, head] = process.argv.slice(2);
+const plan = JSON.parse(readFileSync('ai-runner/tests/fixtures/cli/local-plan.json', 'utf8'));
+Object.assign(plan.profile.target, { repository, mainTip: head });
+plan.profile.identity.operator = operator;
+plan.plan.author = operator;
+process.stdout.write(JSON.stringify(plan));
+JS
+
+runner start example --repo "$runner_project" --authorize
+runner save-plan example --authorize < "$runner_scratch/plan.json"
+runner --json status example
+runner plan example inspect-draft
+runner execute example --preview
+runner resume example
+```
+
+Expect revision 1 in `draft` status, a `sha256:` plan reference, zero model
+sessions and an observational resume. `start` writes the initial planning
+record. `save-plan` writes the draft and its event. The sample uses zero budget,
+paused consumers and placeholder checker identities, so it is for planning
+inspection. The Git fixture has one initial commit on `main` and no task or
+worker branch. Keep using the explicit store path when reopening the example.
+
+`backup --to ABSOLUTE_NEW_DIRECTORY --authorize` uses SQLite's snapshot API.
+Inspect the copy with `--home ABSOLUTE_NEW_DIRECTORY status ID`. Inspect and
+stop writers before using a backup for recovery. The original store, its WAL
+and the backup are separate. A missing store on a read, unknown run, mismatched
+owner, or unsupported database schema does not select old data. The default
+new-store namespace is `~/.ai-runner-v2`; `--home` selects a distinct directory.
+An authorized `start` creates the store only at a fresh home. An existing
+home must identify a compatible private runner database and schema. Read
+commands open SQLite in read-only mode and see committed WAL data. SQLite may
+create or update WAL coordination sidecars while validating a SQLite file with
+matching runner header markers. Read-only validation preserves database contents
+and schema even if the remaining schema checks fail.
+
+The local store and Git checkout must be disjoint. The Git adapter checks a
+canonical primary, local SHA-1 checkout with a `main` ref before plan approval.
+
+## TypeScript command parity
+
+The plan JSON input wraps a version-1 `profile` and `plan`. A v2 plan reference
+binds the plan's revision, repository, baseline Git object and the complete
+profile, including policy and runtime versions, target tip, role settings,
+checks, consumers and limits. Read `identity` for the calling local account's
+`uid:` principal and use it in the profile. A mutable local command requires
+that principal to match the run owner and requires explicit `--authorize`.
+Keep the private store accessible only to the trusted local account and out of
+any role environment. Mutations use exclusive, short-lived manual ownership.
+A live or unknown supervisor prevents a second CLI writer.
+
+| Legacy operation | TypeScript CLI v2 behavior |
+| --- | --- |
+| `models`, `list`, `status`, `resume`, `compare`, `plan` | Read model settings or recorded state. Model preview works with both providers and retains the pinned JSON provenance fields. Plain `resume` never starts or acquires a supervisor. `plan ID CARD` uses an exact card ID. `compare` requires two distinct runs. |
+| `start`, `init` | `start ID --repo PATH --authorize` records a planning baseline in the new store. The brief is supplied as the goal in the subsequent plan. The legacy `start ID BRIEF` and `init ID BRIEF` syntaxes apply only to v1. Task and worker worktrees are deferred until the live runtime can own their effects. |
+| `save-plan`, `plan-review`, `approve`, `replan` | Save JSON on stdin. `plan-review ID --ref REF --receipt RECEIPT --authorize` consumes a matching, independently issued passing plan-review receipt already in the store. `approve ID --ref REF --authorize` records the account owner's decision against that exact review and checks the Git baseline. `replan ID --ref REF --reason TEXT --authorize` invalidates the plan with history. A successor draft requires the invalidated reference and independent approval again. After incorporation, planning observes the exact retained owned task checkout, delivery chain and proposed main pin. The old reviewer/evidence and user-evidence positional forms apply only to v1. The F3e integration test sets up an independent receipt through the trusted SQLite port in a disposable store. The operator CLI has no receipt issuance command. |
+| `ask`, `decide`, `resolve-question` | `ask` requires a question ID, consequence and recommendation. `decide` and `resolve-question` require the exact question ID, generation and `clarification` or `requirement-change` kind. When there is a plan these operations also require its exact reference. `resolve-question` consumes an existing execution question. A requirement change reopens planning subject to unsettled effect fences. The v1 text-only forms are refused. |
+| `assign`, `worker`, `register-claim`, `release-claim` | `assign ID [CARD] --ref REF --preview` prepares the eligible assignment from the approved plan, durable schedule, observed Git baseline and budget. It reserves no attempt and creates no worktree. The legacy worker names, paths and free-text claims cannot supply ownership. The original worker and claim commands apply only to v1; live assignment and custody effects are pending F8c. |
+| `report-question`, `retry-question`, `block`, `unblock`, `fix` | v1-only question injection, fake delivery and text block syntax are refused. Existing execution questions can be read and answered by generation. Live execution questions and correction initiated from trusted evidence are pending F8c. |
+| `check`, `review`, `record`, `verify`, `ready`, `accept` | Legacy evidence strings, self-reviews and unsolicited Git updates never grant a receipt or acceptance even with a stopped supervisor. Valid requests to initiate new verification, review and incorporation, and the final handoff and acceptance paths, are pending F8c. |
+| Legacy `--codex` | Refused by the v2 entry. [`bin/ai-runner`](../bin/ai-runner) remains the legacy launcher. |
+| `execute` | `execute ID --preview` can inspect a draft and preview the next step on an approved baseline. A task may have an unused ref or an exact registered, clean checkout before its first commit. A successor uses the independently verified predecessor chain, current linked checkout custody and the successor's main pin. This covers checkout custody renewed to the successor by the trusted runtime. `--live` and `--resume --live` require exact reference and explicit owner authorization. Both return `pending-f8c` after admission. |
+| `evidence`, `reconcile`, `backup`, `report`, `export`, `import-usage` | Inspect an exact event or attached plan-review receipt. Inspect an interrupted effect before authorizing its live observation digest. Reconcile a verified stopped local CLI writer with no outstanding effects or recover a previously and independently observed ordinary commit against its exact durable intent, checkout custody, clean Git object, single parent and checker and reviewer receipts. Inspection and recovery do not perform Git effects. Report shows the local checkpoint and stored execution spend. Team totals remain unknown until reporting observations are available. Private export and usage import remain pending F8c. |
+
+For recovery, begin with `reconcile ID --ref REF --inspect`. To inspect a
+specific effect add `--effect EFFECT`. Use `supervisor` for the local CLI writer.
+Before the first saved plan, inspect with `reconcile ID --effect supervisor
+--inspect`. When inspection returns an observation, submit the same run and
+effect with `--observation DIGEST --authorize`, including `--ref REF` once the
+run has a plan. For an independently observed commit, the digest includes the
+exact prior writer custody. A stopped local writer can be replaced during that
+commit recovery. If custody changes, inspect the effect again and authorize its
+new digest. A live or unknown writer, unrelated unresolved effect, changed Git
+observation or missing pre-commit authority preserves the existing state for
+further inspection. An interruption before
+independent observation of a Git effect remains pending F8c.
+
+The CLI exits 2 for invalid syntax or incompatible v1-only commands and 1 for a
+refused or failed operation. Diagnostics identify the action needed, including
+missing IDs, owner authorization, incompatible storage, Git state, untrusted
+evidence and unresolved recovery.
+
+[CLI contract tests](../ai-runner/tests/contracts/cli.test.ts) compare the pinned
+model output and invocation rules. [Local CLI integration
+cases](../ai-runner/tests/integration/cli/local.test.ts) use compiled Node.js
+entry processes, real disposable SQLite and Git, an empty executable search path
+and deliberately synthetic trusted predecessor receipts. They cover approval,
+assignment preview, generations, backup, restart, exact interrupted commit
+recovery and refusal while active or stopped. The [initial checkout case](../ai-runner/tests/integration/cli/initial-checkout.test.ts)
+resolves a recorded execution question against a registered task checkout before
+any commit receipt exists. The successful cases requiring
+new checker, code-review, incorporation, stage handoff and acceptance effects
+remain pending F8c.

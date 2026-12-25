@@ -1,15 +1,19 @@
 import { execFileSync } from "node:child_process";
 import {
   closeSync,
+  constants,
+  readSync,
   lstatSync,
   linkSync,
   fsyncSync,
+  fstatSync,
   unlinkSync,
   mkdirSync,
   openSync,
   realpathSync,
   rmSync,
   statfsSync,
+  type Stats,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import * as sqlite from "node:sqlite";
@@ -23,6 +27,7 @@ const applicationId = 0x4149524e;
 const schemaVersion = 1;
 const busyTimeoutMs = 250;
 const fileName = "runner.sqlite";
+export type StorageMode = "read-only" | "existing" | "create";
 const schema = `
   CREATE TABLE records (
     collection TEXT NOT NULL,
@@ -42,7 +47,9 @@ export function requireCurrent(condition: unknown): asserts condition {
 }
 
 function checkOwnership(path: string, directory: boolean, missing = false) {
-  const entry = lstatSync(path, { throwIfNoEntry: !missing, bigint: false });
+  const entry = missing
+    ? lstatSync(path, { throwIfNoEntry: false })
+    : lstatSync(path);
   if (!entry && missing) return;
   if (
     !entry ||
@@ -51,6 +58,7 @@ function checkOwnership(path: string, directory: boolean, missing = false) {
     (directory ? !entry.isDirectory() : !entry.isFile() || entry.nlink !== 1)
   )
     throw new Error(`Unsafe SQLite storage entry: ${path}`);
+  return entry;
 }
 
 function absent(path: string) {
@@ -124,50 +132,116 @@ function guardSidecars(path: string) {
   }
 }
 
-function openDatabase(path: string) {
+function requireFileIdentity(before: Stats, after: Stats) {
+  if (
+    before.dev !== after.dev ||
+    before.ino !== after.ino ||
+    before.birthtimeMs !== after.birthtimeMs
+  )
+    throw new Error("SQLite store file changed during open");
+}
+
+function verifyHeader(path: string, entry: Stats) {
+  // New stores persist the identity before switching to WAL. Reject foreign
+  // files before SQLite can create WAL coordination files beside them.
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
-    closeSync(openSync(path, "wx", 0o600));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    requireFileIdentity(entry, fstatSync(fd));
+    const header = Buffer.alloc(100);
+    if (
+      readSync(fd, header, 0, header.length, 0) !== header.length ||
+      header.toString("utf8", 0, 16) !== "SQLite format 3\0" ||
+      header.readUInt32BE(68) !== applicationId ||
+      header.readUInt32BE(60) !== schemaVersion
+    )
+      throw new Error("Unrecognized or unsupported SQLite store version");
+  } finally {
+    closeSync(fd);
   }
-  checkOwnership(path, false);
+}
+
+function openDatabase(path: string, mode: StorageMode | undefined) {
+  let created = false;
+  if (mode === "create" || mode === undefined) {
+    try {
+      closeSync(openSync(path, "wx", 0o600));
+      created = true;
+    } catch (error) {
+      if (
+        mode === "create" ||
+        (error as NodeJS.ErrnoException).code !== "EEXIST"
+      )
+        throw error;
+    }
+  }
+  const entry = checkOwnership(path, false)!;
   checkLocalFilesystem(path);
-  guardSidecars(path);
-  return new Database(path, { timeout: busyTimeoutMs, defensive: true });
+  // Explicit CLI admission owns the first handle in its process. The default
+  // adapter can join an existing in-process SQLite handle, whose POSIX locks
+  // must not be affected by closing a raw descriptor to the same file.
+  if (!created && mode !== undefined) verifyHeader(path, entry);
+  const connect = (readOnly: boolean) => {
+    requireFileIdentity(entry, checkOwnership(path, false)!);
+    guardSidecars(path);
+    const db = new Database(path, {
+      timeout: busyTimeoutMs,
+      defensive: true,
+      readOnly,
+    });
+    try {
+      requireFileIdentity(entry, checkOwnership(path, false)!);
+      db.exec("PRAGMA trusted_schema = OFF");
+      return db;
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+  };
+  if (!created && mode !== "read-only") {
+    // Closing a writable connection can checkpoint the WAL even when it
+    // performed no writes. Establish compatibility before opening one.
+    const probe = connect(true);
+    try {
+      verifyDatabase(probe);
+    } finally {
+      probe.close();
+    }
+  }
+  return { created, db: connect(mode === "read-only") };
 }
 
 function initialize(db: sqlite.DatabaseSync) {
-  const versions = () => ({
-    application: db.prepare("PRAGMA application_id").get()?.application_id,
-    schema: db.prepare("PRAGMA user_version").get()?.user_version,
-  });
-  const accepted = ({ application, schema }: ReturnType<typeof versions>) =>
-    application === applicationId && schema === schemaVersion;
-  if (!accepted(versions())) {
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      const current = versions();
-      if (!accepted(current)) {
-        const existing = db
-          .prepare("SELECT name FROM sqlite_schema LIMIT 1")
-          .get();
-        if (current.application !== 0 || current.schema !== 0 || existing)
-          throw new Error("Unrecognized or unsupported SQLite store version");
-        db.exec(schema);
-        db.exec(
-          `PRAGMA application_id = ${applicationId}; PRAGMA user_version = ${schemaVersion}`,
-        );
-      }
-      db.exec("COMMIT");
-    } catch (error) {
-      db.exec("ROLLBACK");
-      throw error;
-    }
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.exec(schema);
+    db.exec(
+      `PRAGMA application_id = ${applicationId}; PRAGMA user_version = ${schemaVersion}`,
+    );
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
   }
-  const mode = db.prepare("PRAGMA journal_mode = WAL").get()?.journal_mode;
-  if (mode !== "wal")
-    throw new Error("Runner storage requires SQLite WAL mode");
-  db.exec("PRAGMA synchronous = FULL; PRAGMA trusted_schema = OFF");
+}
+
+function verifyDatabase(db: sqlite.DatabaseSync) {
+  // The committed WAL may contain a newer schema or conflicting version.
+  const application = db.prepare("PRAGMA application_id").get()?.application_id;
+  const version = db.prepare("PRAGMA user_version").get()?.user_version;
+  if (application !== applicationId || version !== schemaVersion)
+    throw new Error("Unrecognized or unsupported SQLite store version");
+  const tables = db
+    .prepare(
+      "SELECT name, type, sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'",
+    )
+    .all();
+  if (
+    tables.length !== 1 ||
+    tables[0]?.name !== "records" ||
+    tables[0].type !== "table" ||
+    tables[0].sql !== schema.trim().slice(0, -1)
+  )
+    throw new Error("Unrecognized or unsupported SQLite store schema");
 }
 
 interface Reader {
@@ -228,15 +302,26 @@ function records(db: sqlite.DatabaseSync): Transaction {
   };
 }
 
-export function openStorage(path: string) {
+export function openStorage(path: string, mode?: StorageMode) {
   const home = homePath(path);
   checkLocalFilesystem(dirname(home));
-  createHome(home);
+  if (mode === "create") mkdirSync(home, { mode: 0o700 });
+  if (mode === undefined) createHome(home);
+  checkOwnership(home, true);
   checkLocalFilesystem(home);
-  const db = openDatabase(join(home, fileName));
+  const { db, created } = openDatabase(join(home, fileName), mode);
   let rows: Transaction;
   try {
-    initialize(db);
+    if (created) initialize(db);
+    verifyDatabase(db);
+    if (mode !== "read-only") {
+      const journalMode = db
+        .prepare("PRAGMA journal_mode = WAL")
+        .get()?.journal_mode;
+      if (journalMode !== "wal")
+        throw new Error("Runner storage requires SQLite WAL mode");
+      db.exec("PRAGMA synchronous = FULL");
+    }
     rows = records(db);
   } catch (error) {
     db.close();
@@ -251,6 +336,8 @@ export function openStorage(path: string) {
       return operation(rows);
     },
     write(operation: (tx: Transaction) => void): WriteResult {
+      if (mode === "read-only")
+        throw new Error("The store was opened for read-only inspection");
       db.exec("BEGIN IMMEDIATE");
       try {
         if (operation(rows) !== undefined)
