@@ -90,13 +90,14 @@ const recheck = z.strictObject({
   kind: z.literal("recheck"),
   findings: z.array(recheckedFinding),
 });
+const reviewAndRecheck = recheck.extend({ reviewFindings: z.array(finding) });
 const ordinaryOutput = {
   implementer: z.union([completed, blocker]),
   reviewer: z.union([review, blocker]),
 };
 const modeSchema = z.union([
   z.strictObject({
-    kind: z.enum(["correction", "recheck"]),
+    kind: z.enum(["correction", "recheck", "review-and-recheck"]),
     correctionId: z
       .string()
       .min(1)
@@ -127,6 +128,7 @@ export type CodexRecheckOutput = Readonly<
     correctionId: string;
     reviewer: string;
     tree: string;
+    reviewFindings?: z.infer<typeof finding>[];
   }
 >;
 /** Bounded wire evidence. The application must decode it against the current conflict. */
@@ -177,9 +179,11 @@ function outputSchema(
       ? z.union([correction, blocker])
       : mode?.kind === "recheck"
         ? z.union([recheck, blocker])
-        : role === "correction" || role === "conflict-resolution"
-          ? z.never()
-          : ordinaryOutput[role];
+        : mode?.kind === "review-and-recheck"
+          ? z.union([reviewAndRecheck, blocker])
+          : role === "correction" || role === "conflict-resolution"
+            ? z.never()
+            : ordinaryOutput[role];
   return z.strictObject({ result });
 }
 
@@ -214,7 +218,7 @@ export function parseOutput(
             }
           : null;
       case "recheck":
-        return mode?.kind === "recheck"
+        return mode?.kind === "recheck" || mode?.kind === "review-and-recheck"
           ? {
               ...result,
               correctionId: mode.correctionId,

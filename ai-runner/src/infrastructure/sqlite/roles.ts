@@ -27,9 +27,11 @@ import {
   type ModelAssignment,
   type Owner,
   type Worktree,
+  validVersion,
 } from "../../domain/coordination/identity.js";
 import { pathsWithinScope } from "../../domain/coordination/worktrees.js";
 import {
+  ordinaryCheckCurrent,
   ordinaryCheckKey,
   type OrdinaryCheckGate,
 } from "../../domain/coordination/ordinary-checks.js";
@@ -41,7 +43,7 @@ import type { Blocker } from "../../domain/delivery/blocker.js";
 import type { Contributor } from "../../domain/delivery/contributors.js";
 import type { WorkerReservation } from "../../domain/delivery/worker.js";
 import {
-  evaluateReview,
+  assessReview,
   type ReviewFacts,
 } from "../../domain/review/contract.js";
 import { decideDelivery } from "../../domain/coordination/delivery.js";
@@ -250,7 +252,16 @@ type PendingStructuredOutput = Readonly<{
 
 type RejectedStructuredOutput = Readonly<{
   observation: Observation;
-  rejection: RejectedCorrectionOutput;
+  rejection:
+    | RejectedCorrectionOutput
+    | Readonly<{
+        reason: "invalid-review-output";
+        failure: Extract<
+          ReturnType<typeof assessReview>,
+          { kind: "invalid" }
+        >["failure"];
+        output: CorrectionOutput | null;
+      }>;
 }>;
 
 type RolePause = Readonly<{
@@ -278,6 +289,18 @@ function pauseForObservation(
       observationId,
       previousPhase: run.phase,
     } satisfies RolePause);
+}
+
+function ordinaryCheckObservation(tx: Reader, owner: Owner) {
+  const run = ordinaryRun(tx, owner);
+  if (!run) return undefined;
+  return {
+    run,
+    gate: tx.get<OrdinaryCheckGate>(
+      "ordinary-gate",
+      ordinaryCheckKey(run.subject),
+    ),
+  };
 }
 
 function pendingOutput(tx: Reader, id: string) {
@@ -328,7 +351,9 @@ function settleRejectedOutput(
     {
       observationId: observation.observationId,
       reason: rejection.reason,
-      requiredFindingIds: rejection.requiredFindingIds,
+      ...(rejection.reason === "invalid-review-output"
+        ? { failure: rejection.failure }
+        : { requiredFindingIds: rejection.requiredFindingIds }),
     },
   );
   bump(tx, run, { phase: "paused", spentUsd: null });
@@ -442,7 +467,7 @@ function inventoryCharge(
 function rejectedInventory(inventory: UsageInventory): UsageProjection {
   const { assignment: a, observations, segments } = inventory;
   requireCurrent(
-    a.scope.kind === "card" &&
+    a.scope.kind !== "sync" &&
       id.safeParse(inventory.id).success &&
       inventory.phase === "closed" &&
       segments.length > 0,
@@ -451,7 +476,8 @@ function rejectedInventory(inventory: UsageInventory): UsageProjection {
   const observed = new Set(
     observations.map(({ identity }) => identity.segmentId),
   );
-  const cardId = a.scope.cardId;
+  const scope = a.scope.kind;
+  const scopeId = a.scope.kind === "card" ? a.scope.cardId : "stage";
   requireCurrent(
     byId.size === segments.length &&
       segments.every(
@@ -470,8 +496,8 @@ function rejectedInventory(inventory: UsageInventory): UsageProjection {
           identity.attemptId === a.attemptId &&
           identity.assignmentId === a.id &&
           identity.role === a.role &&
-          identity.scope === "card" &&
-          identity.scopeId === cardId &&
+          identity.scope === scope &&
+          identity.scopeId === scopeId &&
           byId.has(identity.segmentId),
       ),
   );
@@ -663,11 +689,27 @@ export function roles(store: Storage, supervisor: Supervisor) {
             (pause.observationId === c.observationId ||
               pause.observationId ===
                 intent.reconciles?.evidence.observation.observationId);
+          const checks = expected.reservation.target.ordinaryChecks;
+          const resumesOrdinaryReview =
+            !required &&
+            causedPause &&
+            pause.previousPhase === "checked" &&
+            pause.observationId ===
+              intent.reconciles?.evidence.observation.observationId &&
+            (intent.state === "review-evidence" ||
+              intent.state === "correction-required") &&
+            checks &&
+            ordinaryCheckCurrent(
+              checks,
+              ordinaryCheckObservation(tx, a),
+              run.version,
+              c.reservationId,
+            );
           const phase =
             disputed ||
             (intent.state === "paused" && required?.kind !== "recheck")
               ? "paused"
-              : causedPause && required
+              : causedPause && (required || resumesOrdinaryReview)
                 ? pause.previousPhase
                 : undefined;
           bump(tx, run, { ...changes, ...(phase ? { phase } : {}) });
@@ -841,12 +883,16 @@ export function roles(store: Storage, supervisor: Supervisor) {
         }
         tx.expect("role-stopped-output", [observation.reservationId], null);
         const mode = requiredOutputMode(tx, observation);
-        if (mode) {
+        const { observed, result } = observation;
+        const reviewChecks =
+          a.role === "reviewer" && result.kind === "review"
+            ? slot.reservation.target.ordinaryChecks
+            : undefined;
+        if (mode || reviewChecks) {
           const previous = tx.get<RoleCompletionIntent>("role-result", [
             a.runId,
             a.attemptId,
           ]);
-          const { observed, result } = observation;
           requireCurrent(
             (!previous ||
               (previous.state === "uncertain" &&
@@ -862,16 +908,51 @@ export function roles(store: Storage, supervisor: Supervisor) {
               gitObject.safeParse(result.tree).success &&
                 pathsWithinScope(a.files, result.changedPaths),
             );
-          if (result.kind === "review")
-            requireCurrent(
-              evaluateReview(result.submission, reviewFacts(tx, a, observation))
-                .kind !== "rejected",
-            );
         }
         const assessment =
           structuredOutput === undefined
             ? null
             : assessCorrectionOutput(tx, observation, structuredOutput);
+        if (reviewChecks && result.kind === "review") {
+          const decision = assessReview(
+            result.submission,
+            reviewFacts(tx, a, observation),
+          );
+          requireCurrent(decision.kind !== "unverified");
+          if (decision.kind === "invalid") {
+            const startedVersion = tx.get<number>("effect-start", [
+              slot.reservation.id,
+            ]);
+            requireCurrent(
+              same(effectSlot(tx, effectKey(slot.reservation)), slot) &&
+                startedVersion !== null &&
+                validVersion(startedVersion) &&
+                startedVersion > slot.reservation.expectedVersion &&
+                startedVersion <= run.version &&
+                ordinaryCheckCurrent(
+                  reviewChecks,
+                  ordinaryCheckObservation(tx, a),
+                  run.version,
+                  slot.reservation.id,
+                ),
+            );
+            if (!pending)
+              tx.insert(
+                "evidence-id",
+                [observation.observationId],
+                "role-observation",
+              );
+            settleRejectedOutput(tx, run, slot, {
+              observation,
+              rejection: {
+                reason: "invalid-review-output",
+                failure: decision.failure,
+                output: structuredOutput ?? null,
+              },
+            });
+            return;
+          }
+        }
         if (mode && assessment?.kind !== "verified") {
           if (!pending)
             tx.insert(

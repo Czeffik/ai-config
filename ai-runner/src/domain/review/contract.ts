@@ -46,7 +46,7 @@ const envelope = z.strictObject({
   reviewer: text,
   ref: text,
   tree: text,
-  findings: z.array(z.unknown()),
+  findings: z.unknown(),
 });
 type MergedFinding = Readonly<{
   duplicateKey: string;
@@ -61,13 +61,24 @@ type ReviewOutcome =
       findings: readonly MergedFinding[];
     }>;
 
-/** An evaluation is not a receipt. Persistence must atomically revalidate the assignment and absence of a receipt. */
-export function evaluateReview(
-  command: unknown,
-  facts: ReviewFacts,
-): ReviewOutcome {
+type InvalidFindings =
+  | "malformed-findings"
+  | "finding-scope-mismatch"
+  | "advisory-finding-severity"
+  | "duplicate-finding-id"
+  | "conflicting-finding-classification";
+
+function invalidFindings(
+  failure: InvalidFindings,
+  outcome: "rejected" | "paused" = "paused",
+) {
+  return Object.freeze({ kind: "invalid" as const, failure, outcome });
+}
+
+/** Authenticate the submission before classifying its findings for the stopped role ledger. */
+export function assessReview(command: unknown, facts: ReviewFacts) {
   const parsed = envelope.safeParse(command);
-  if (!parsed.success) return Object.freeze({ version: 1, kind: "rejected" });
+  if (!parsed.success) return Object.freeze({ kind: "unverified" as const });
   const input = parsed.data;
   const assignment = facts.reviewAssignment(input.reviewId);
   if (
@@ -79,19 +90,20 @@ export function evaluateReview(
     input.ref !== assignment.ref ||
     input.tree !== assignment.tree
   )
-    return Object.freeze({ version: 1, kind: "rejected" });
+    return Object.freeze({ kind: "unverified" as const });
+  if (!Array.isArray(input.findings))
+    return invalidFindings("malformed-findings", "rejected");
   const entries = z.array(findingSchema).safeParse(input.findings);
-  if (!entries.success) return Object.freeze({ version: 1, kind: "paused" });
+  if (!entries.success) return invalidFindings("malformed-findings");
   const ids = new Set<string>();
   const merged = new Map<string, MergedFinding>();
   for (const finding of entries.data) {
-    if (
-      finding.scope !== assignment.scope ||
-      (finding.priority === "nice-to-have" && finding.severity !== "minor")
-    )
-      return Object.freeze({ version: 1, kind: "paused" });
+    if (finding.scope !== assignment.scope)
+      return invalidFindings("finding-scope-mismatch");
+    if (finding.priority === "nice-to-have" && finding.severity !== "minor")
+      return invalidFindings("advisory-finding-severity");
     if (ids.has(finding.id))
-      return Object.freeze({ version: 1, kind: "rejected" });
+      return invalidFindings("duplicate-finding-id", "rejected");
     ids.add(finding.id);
     const prior = merged.get(finding.duplicateKey);
     if (
@@ -99,7 +111,7 @@ export function evaluateReview(
       (prior.priority !== finding.priority ||
         prior.reports[0]?.severity !== finding.severity)
     )
-      return Object.freeze({ version: 1, kind: "paused" });
+      return invalidFindings("conflicting-finding-classification");
     merged.set(
       finding.duplicateKey,
       Object.freeze({
@@ -114,12 +126,25 @@ export function evaluateReview(
   }
   const findings = Object.freeze([...merged.values()]);
   return Object.freeze({
-    version: 1,
+    version: 1 as const,
     kind: findings.some((finding) => finding.priority !== "nice-to-have")
-      ? "blocked"
-      : "passed",
+      ? ("blocked" as const)
+      : ("passed" as const),
     findings,
   });
+}
+
+/** An evaluation is not a receipt. Persistence must atomically revalidate the assignment and absence of a receipt. */
+export function evaluateReview(
+  command: unknown,
+  facts: ReviewFacts,
+): ReviewOutcome {
+  const assessment = assessReview(command, facts);
+  if (assessment.kind === "unverified")
+    return Object.freeze({ version: 1, kind: "rejected" });
+  if (assessment.kind === "invalid")
+    return Object.freeze({ version: 1, kind: assessment.outcome });
+  return assessment;
 }
 
 const correctionSchema = z.strictObject({

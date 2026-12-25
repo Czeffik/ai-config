@@ -1,0 +1,445 @@
+{
+  "source": "F6 checker using the pinned offline Docker fixture",
+  "sourceTree": "44374f942ee993d8acded5e2c4e743e7209a7a54",
+  "sourceCommit": "06df92c06f9e47de71c558c91b8e75e2d3c942d8",
+  "node": "v26.15.1",
+  "harness": {
+    "version": 1,
+    "probes": [
+      {
+        "recipeId": "card-check",
+        "artifact": "evidence/result.txt",
+        "argv": ["/usr/local/bin/python3", "refund.py"],
+        "input": "{\"originalCents\":12500,\"deductionCents\":2500}",
+        "expectedDigest": "sha256:d06a13b29c67853208fda32b1a35f28980d1ff5c2162c9c374975e8799084f8b",
+        "expectedArtifactDigest": "sha256:842b0cb6ed33b16e91c02d55d9cbcb5b01190e5f38d0c00f0fe3fad409721523"
+      }
+    ]
+  },
+  "observations": [
+    {
+      "scenario": "failure",
+      "attempt": {
+        "id": "f57dc57e-d942-47e1-b6ba-9c5fa0a247b0",
+        "subject": {
+          "owner": {
+            "repository": "/fixture/repo",
+            "runId": "run",
+            "planRef": "approved-plan"
+          },
+          "generation": 1,
+          "sourceId": "candidate",
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "tree": "71556ee0b081e9220cc49cadfb3b14886bcac7ec",
+          "ref": "task",
+          "clean": false,
+          "phase": "ordinary-card",
+          "origin": {
+            "cardId": "card-1",
+            "attemptId": "worker-attempt",
+            "claimId": "claim",
+            "generation": 1,
+            "path": "/fixture/worktree",
+            "worker": "worker"
+          }
+        },
+        "recipe": {
+          "recipeId": "card-check",
+          "name": "npm-test",
+          "argv": ["npm", "test"],
+          "assertions": [
+            "exit-zero",
+            {
+              "kind": "file-sha256",
+              "path": "evidence/result.txt",
+              "digest": "sha256:842b0cb6ed33b16e91c02d55d9cbcb5b01190e5f38d0c00f0fe3fad409721523"
+            }
+          ],
+          "scope": "card",
+          "cardId": "card-1"
+        },
+        "checker": {
+          "digest": "sha256:474b13dd6735256735897106e5360a55c60ccc72402fbb062c9c191fca5d91d1",
+          "imageId": "sha256:29c7aa180e2d0ab6a8ef00deb96ecd625ba76b061016b5bb52e314e60b72906a"
+        },
+        "expectedVersion": 2,
+        "reservedVersion": 3,
+        "retryId": null,
+        "target": null
+      },
+      "profile": {
+        "version": 1,
+        "policyVersion": "1",
+        "runtimeVersion": "1",
+        "id": "profile-1",
+        "target": {
+          "repository": "/fixture/repo",
+          "branch": "task",
+          "mainTip": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "identity": {
+          "operator": "operator-1",
+          "gitName": "Fixture",
+          "gitEmail": "fixture@example.test"
+        },
+        "roles": {
+          "implementer": {
+            "provider": "openai",
+            "client": "codex",
+            "model": "fixture",
+            "effort": "high"
+          },
+          "reviewer": {
+            "provider": "openai",
+            "client": "codex",
+            "model": "fixture",
+            "effort": "high"
+          }
+        },
+        "limits": {
+          "sessions": 7,
+          "corrections": 1,
+          "notificationAttempts": 2,
+          "conflictAttempts": 1,
+          "timeoutSeconds": 30,
+          "outputBytes": 4096,
+          "processes": 2,
+          "budgetUsd": "5"
+        },
+        "consumers": {
+          "candidate": 1,
+          "usage": 0,
+          "review": 1,
+          "worktree": 0
+        },
+        "allowedFiles": ["src/**"],
+        "checker": {
+          "digest": "sha256:474b13dd6735256735897106e5360a55c60ccc72402fbb062c9c191fca5d91d1",
+          "imageId": "sha256:29c7aa180e2d0ab6a8ef00deb96ecd625ba76b061016b5bb52e314e60b72906a"
+        },
+        "cards": [
+          {
+            "id": "card-1",
+            "allowedFiles": ["src/**"]
+          }
+        ],
+        "checks": [
+          {
+            "recipeId": "card-check",
+            "name": "npm-test",
+            "argv": ["npm", "test"],
+            "assertions": [
+              "exit-zero",
+              {
+                "kind": "file-sha256",
+                "path": "evidence/result.txt",
+                "digest": "sha256:842b0cb6ed33b16e91c02d55d9cbcb5b01190e5f38d0c00f0fe3fad409721523"
+              }
+            ],
+            "scope": "card",
+            "cardId": "card-1"
+          },
+          {
+            "recipeId": "stage-check",
+            "name": "npm-test",
+            "argv": ["npm", "test"],
+            "assertions": [
+              "exit-zero",
+              {
+                "kind": "file-sha256",
+                "path": "evidence/result.txt",
+                "digest": "sha256:842b0cb6ed33b16e91c02d55d9cbcb5b01190e5f38d0c00f0fe3fad409721523"
+              }
+            ],
+            "scope": "stage"
+          }
+        ],
+        "sync": {
+          "policy": "merge-pinned-main",
+          "conflictRole": "implementer"
+        }
+      },
+      "start": {
+        "attemptId": "f57dc57e-d942-47e1-b6ba-9c5fa0a247b0",
+        "generation": 4,
+        "startedVersion": 4,
+        "state": "executing",
+        "modelTermination": "verified"
+      },
+      "execution": {
+        "id": "ba6d5f59-fba4-4b52-9c2a-829b3509f17d",
+        "attemptId": "f57dc57e-d942-47e1-b6ba-9c5fa0a247b0",
+        "subject": {
+          "owner": {
+            "repository": "/fixture/repo",
+            "runId": "run",
+            "planRef": "approved-plan"
+          },
+          "generation": 1,
+          "sourceId": "candidate",
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "tree": "71556ee0b081e9220cc49cadfb3b14886bcac7ec",
+          "ref": "task",
+          "clean": false,
+          "phase": "ordinary-card",
+          "origin": {
+            "cardId": "card-1",
+            "attemptId": "worker-attempt",
+            "claimId": "claim",
+            "generation": 1,
+            "path": "/fixture/worktree",
+            "worker": "worker"
+          }
+        },
+        "startedVersion": 4,
+        "observedVersion": 4,
+        "receipt": {
+          "version": 1,
+          "kind": "check",
+          "id": "ba6d5f59-fba4-4b52-9c2a-829b3509f17d",
+          "planRef": "approved-plan",
+          "runId": "run",
+          "recipeId": "card-check",
+          "attemptId": "f57dc57e-d942-47e1-b6ba-9c5fa0a247b0",
+          "candidate": "71556ee0b081e9220cc49cadfb3b14886bcac7ec",
+          "checkerDigest": "sha256:474b13dd6735256735897106e5360a55c60ccc72402fbb062c9c191fca5d91d1",
+          "imageId": "sha256:29c7aa180e2d0ab6a8ef00deb96ecd625ba76b061016b5bb52e314e60b72906a",
+          "checkId": "npm-test",
+          "argv": ["npm", "test"],
+          "assertions": [
+            "exit-zero",
+            {
+              "kind": "file-sha256",
+              "path": "evidence/result.txt",
+              "digest": "sha256:842b0cb6ed33b16e91c02d55d9cbcb5b01190e5f38d0c00f0fe3fad409721523"
+            }
+          ],
+          "observedExitCode": 0,
+          "observedDigest": null,
+          "passed": false,
+          "scope": "card",
+          "cardId": "card-1"
+        }
+      },
+      "probe": {
+        "exitCode": 0,
+        "outputDigest": "sha256:1500d3761b13c91bf6ceaf336691dc823bbf361b5146f30a00a0142c7ce23c18",
+        "passed": false
+      },
+      "disposition": "assertion-failed",
+      "cleanup": "confirmed"
+    },
+    {
+      "scenario": "pass",
+      "attempt": {
+        "id": "08b803fd-a6c9-4e5a-9da6-e89bcb28fce5",
+        "subject": {
+          "owner": {
+            "repository": "/fixture/repo",
+            "runId": "run",
+            "planRef": "approved-plan"
+          },
+          "generation": 2,
+          "sourceId": "corrected-candidate",
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "tree": "9c3285c5947d4d904512673ab9c157f528dea91b",
+          "ref": "task",
+          "clean": false,
+          "phase": "ordinary-card",
+          "origin": {
+            "cardId": "card-1",
+            "attemptId": "worker-attempt-correction",
+            "claimId": "claim",
+            "generation": 2,
+            "path": "/fixture/worktree",
+            "worker": "worker"
+          }
+        },
+        "recipe": {
+          "recipeId": "card-check",
+          "name": "npm-test",
+          "argv": ["npm", "test"],
+          "assertions": [
+            "exit-zero",
+            {
+              "kind": "file-sha256",
+              "path": "evidence/result.txt",
+              "digest": "sha256:842b0cb6ed33b16e91c02d55d9cbcb5b01190e5f38d0c00f0fe3fad409721523"
+            }
+          ],
+          "scope": "card",
+          "cardId": "card-1"
+        },
+        "checker": {
+          "digest": "sha256:474b13dd6735256735897106e5360a55c60ccc72402fbb062c9c191fca5d91d1",
+          "imageId": "sha256:29c7aa180e2d0ab6a8ef00deb96ecd625ba76b061016b5bb52e314e60b72906a"
+        },
+        "expectedVersion": 6,
+        "reservedVersion": 7,
+        "retryId": null,
+        "target": null
+      },
+      "profile": {
+        "version": 1,
+        "policyVersion": "1",
+        "runtimeVersion": "1",
+        "id": "profile-1",
+        "target": {
+          "repository": "/fixture/repo",
+          "branch": "task",
+          "mainTip": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "identity": {
+          "operator": "operator-1",
+          "gitName": "Fixture",
+          "gitEmail": "fixture@example.test"
+        },
+        "roles": {
+          "implementer": {
+            "provider": "openai",
+            "client": "codex",
+            "model": "fixture",
+            "effort": "high"
+          },
+          "reviewer": {
+            "provider": "openai",
+            "client": "codex",
+            "model": "fixture",
+            "effort": "high"
+          }
+        },
+        "limits": {
+          "sessions": 7,
+          "corrections": 1,
+          "notificationAttempts": 2,
+          "conflictAttempts": 1,
+          "timeoutSeconds": 30,
+          "outputBytes": 4096,
+          "processes": 2,
+          "budgetUsd": "5"
+        },
+        "consumers": {
+          "candidate": 1,
+          "usage": 0,
+          "review": 1,
+          "worktree": 0
+        },
+        "allowedFiles": ["src/**"],
+        "checker": {
+          "digest": "sha256:474b13dd6735256735897106e5360a55c60ccc72402fbb062c9c191fca5d91d1",
+          "imageId": "sha256:29c7aa180e2d0ab6a8ef00deb96ecd625ba76b061016b5bb52e314e60b72906a"
+        },
+        "cards": [
+          {
+            "id": "card-1",
+            "allowedFiles": ["src/**"]
+          }
+        ],
+        "checks": [
+          {
+            "recipeId": "card-check",
+            "name": "npm-test",
+            "argv": ["npm", "test"],
+            "assertions": [
+              "exit-zero",
+              {
+                "kind": "file-sha256",
+                "path": "evidence/result.txt",
+                "digest": "sha256:842b0cb6ed33b16e91c02d55d9cbcb5b01190e5f38d0c00f0fe3fad409721523"
+              }
+            ],
+            "scope": "card",
+            "cardId": "card-1"
+          },
+          {
+            "recipeId": "stage-check",
+            "name": "npm-test",
+            "argv": ["npm", "test"],
+            "assertions": [
+              "exit-zero",
+              {
+                "kind": "file-sha256",
+                "path": "evidence/result.txt",
+                "digest": "sha256:842b0cb6ed33b16e91c02d55d9cbcb5b01190e5f38d0c00f0fe3fad409721523"
+              }
+            ],
+            "scope": "stage"
+          }
+        ],
+        "sync": {
+          "policy": "merge-pinned-main",
+          "conflictRole": "implementer"
+        }
+      },
+      "start": {
+        "attemptId": "08b803fd-a6c9-4e5a-9da6-e89bcb28fce5",
+        "generation": 8,
+        "startedVersion": 8,
+        "state": "executing",
+        "modelTermination": "verified"
+      },
+      "execution": {
+        "id": "e43203e0-e188-4c7a-8e85-4dbe73860d2b",
+        "attemptId": "08b803fd-a6c9-4e5a-9da6-e89bcb28fce5",
+        "subject": {
+          "owner": {
+            "repository": "/fixture/repo",
+            "runId": "run",
+            "planRef": "approved-plan"
+          },
+          "generation": 2,
+          "sourceId": "corrected-candidate",
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "tree": "9c3285c5947d4d904512673ab9c157f528dea91b",
+          "ref": "task",
+          "clean": false,
+          "phase": "ordinary-card",
+          "origin": {
+            "cardId": "card-1",
+            "attemptId": "worker-attempt-correction",
+            "claimId": "claim",
+            "generation": 2,
+            "path": "/fixture/worktree",
+            "worker": "worker"
+          }
+        },
+        "startedVersion": 8,
+        "observedVersion": 8,
+        "receipt": {
+          "version": 1,
+          "kind": "check",
+          "id": "e43203e0-e188-4c7a-8e85-4dbe73860d2b",
+          "planRef": "approved-plan",
+          "runId": "run",
+          "recipeId": "card-check",
+          "attemptId": "08b803fd-a6c9-4e5a-9da6-e89bcb28fce5",
+          "candidate": "9c3285c5947d4d904512673ab9c157f528dea91b",
+          "checkerDigest": "sha256:474b13dd6735256735897106e5360a55c60ccc72402fbb062c9c191fca5d91d1",
+          "imageId": "sha256:29c7aa180e2d0ab6a8ef00deb96ecd625ba76b061016b5bb52e314e60b72906a",
+          "checkId": "npm-test",
+          "argv": ["npm", "test"],
+          "assertions": [
+            "exit-zero",
+            {
+              "kind": "file-sha256",
+              "path": "evidence/result.txt",
+              "digest": "sha256:842b0cb6ed33b16e91c02d55d9cbcb5b01190e5f38d0c00f0fe3fad409721523"
+            }
+          ],
+          "observedExitCode": 0,
+          "observedDigest": "sha256:842b0cb6ed33b16e91c02d55d9cbcb5b01190e5f38d0c00f0fe3fad409721523",
+          "passed": true,
+          "scope": "card",
+          "cardId": "card-1"
+        }
+      },
+      "probe": {
+        "exitCode": 0,
+        "outputDigest": "sha256:d06a13b29c67853208fda32b1a35f28980d1ff5c2162c9c374975e8799084f8b",
+        "passed": true
+      },
+      "disposition": "passed",
+      "cleanup": "confirmed"
+    }
+  ]
+}
