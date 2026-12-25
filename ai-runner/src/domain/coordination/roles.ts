@@ -1,0 +1,676 @@
+import { z } from "zod";
+import type { DeepReadonly } from "../contracts.js";
+import {
+  readBlocker,
+  type Blocker,
+  type BlockerLookup,
+} from "../delivery/blocker.js";
+import type { DeliveryReservationIntent } from "../delivery/authorization.js";
+import type { AuthorizedCorrectionIntent } from "../delivery/correction.js";
+import type { ReviewReservationIntent } from "../delivery/review-reservation.js";
+import {
+  outboxEvent,
+  roleTransition,
+  type OutboxEvent,
+  type RoleTransition,
+} from "../operations.js";
+import { evaluateReview, type ReviewFacts } from "../review/contract.js";
+import { pathsWithinScope } from "./worktrees.js";
+import {
+  gitObject,
+  id,
+  same,
+  sameOwner,
+  snapshot,
+  validVersion,
+  syncBindingMatches,
+  type SyncBinding,
+  type ModelAssignment,
+  type Worktree,
+} from "./identity.js";
+import {
+  effectKey,
+  type EffectReservation,
+  type EffectTarget,
+  type EffectSlot,
+} from "./effects.js";
+import type { ConflictPacket } from "../operations.js";
+
+import {
+  conflictChainCurrent,
+  type ConflictChainLookup,
+  type ConflictChainObservation,
+  type CompletedConflictChain,
+} from "../conflicts/chain.js";
+
+import {
+  stageCheckAllowsReview,
+  conflictStageBlock,
+  type ConflictStagePermit,
+  checkBinding,
+  matchingSyncCheck,
+  type StageCheckGate,
+  type SyncCheckRecord,
+  type StageReviewBinding,
+} from "../conflicts/checks.js";
+
+type DeliveryApproval =
+  | Readonly<{ kind: "delivery"; intent: DeliveryReservationIntent }>
+  | Readonly<{ kind: "correction"; intent: AuthorizedCorrectionIntent }>
+  | Readonly<{ kind: "review"; intent: ReviewReservationIntent }>;
+/** A sync reservation is derived from the exact pinned preview and authorized conflict allowance. */
+export type ConflictApproval = Readonly<{
+  kind: "conflict";
+  completedChain: CompletedConflictChain;
+  stageRecovery: ConflictStagePermit | null;
+  binding: SyncBinding;
+  packet: ConflictPacket;
+  owner: Pick<ModelAssignment, "runId" | "planRef" | "repository">;
+  assignmentId: string;
+  attemptId: string;
+  generation: number;
+  previewId: string;
+  head: string;
+  input: string;
+  files: readonly string[];
+  profileId: string;
+  settings: ModelAssignment["requested"];
+  approvalProofId: string;
+  planReviewId: string;
+}>;
+/** Both sync review phases use the normal read-only role start and F7a result path. */
+export type SyncReviewApproval = Readonly<{
+  kind: "sync-review";
+  assignment: ModelAssignment;
+  binding: SyncBinding;
+  purpose: "pre-sync" | "post-sync";
+  subjectId: string;
+  stageReview: StageReviewBinding;
+  checkRecords: readonly SyncCheckRecord[];
+  contributors: readonly string[];
+  approvalProofId: string;
+  planReviewId: string;
+}>;
+type LaunchFacts = Readonly<{
+  assignment: ModelAssignment;
+  approval: DeliveryApproval | ConflictApproval | SyncReviewApproval;
+  registered: Worktree;
+  stateVersion: number;
+  effectSlot: EffectSlot | null;
+  sync?: SyncBinding | null;
+  conflictPacket?: ConflictPacket | null;
+  conflictChain?: ConflictChainObservation | null;
+  stageCheckGate?: StageCheckGate | null;
+  approvalProofId: string;
+  planReviewId: string;
+}>;
+type RoleLaunch = Readonly<{
+  assignment: ModelAssignment;
+  expectedVersion: number;
+  reservationId: string;
+  observedHead: string;
+  environment: Readonly<{
+    assignmentId: string;
+    worktree: Worktree;
+    settings: ModelAssignment["requested"];
+    input: string;
+    mode: "isolated";
+    gitWrite: boolean;
+    stateWrite: boolean;
+    restricted: boolean;
+  }>;
+}>;
+type ModelReservation = EffectReservation<
+  Extract<EffectTarget, { kind: "model" }>
+>;
+
+function authorized(
+  a: ModelAssignment,
+  f: LaunchFacts,
+  observedHead: string,
+  source?: ConflictChainLookup,
+) {
+  const b = f.approval;
+  if (b.kind === "sync-review") {
+    const subject = b.stageReview.subject;
+    return (
+      a.role === "reviewer" &&
+      a.scope.kind === "stage" &&
+      same(a, b.assignment) &&
+      sameOwner(a, subject.owner) &&
+      a.input === subject.tree &&
+      b.purpose === subject.phase &&
+      b.subjectId === subject.sourceId &&
+      same(b.binding, subject.binding) &&
+      b.checkRecords.length > 0 &&
+      same(b.checkRecords.map(checkBinding), b.stageReview.checks) &&
+      b.checkRecords.every(
+        (record) =>
+          record.execution.receipt.passed &&
+          matchingSyncCheck(
+            subject,
+            record.execution.receipt,
+            f.stateVersion,
+            record,
+          ),
+      ) &&
+      stageCheckAllowsReview(f.stageCheckGate, b.stageReview) &&
+      syncBindingMatches(b.binding, f.sync) &&
+      b.binding.taskHead === observedHead &&
+      a.reviewSubject?.head === observedHead &&
+      a.reviewSubject?.ref === b.binding.taskRef &&
+      a.files.length === 0 &&
+      !b.contributors.includes(a.actor) &&
+      f.approvalProofId === b.approvalProofId &&
+      f.planReviewId === b.planReviewId
+    );
+  }
+  if (b.kind === "conflict") {
+    return (
+      a.role === "conflict-resolution" &&
+      !!b.completedChain &&
+      !!b.binding &&
+      conflictChainCurrent(
+        b.completedChain,
+        b.binding,
+        f.conflictChain,
+        source,
+      ) &&
+      syncBindingMatches(b.binding, f.sync) &&
+      same(b.packet, f.conflictPacket) &&
+      b.packet.taskHead === b.binding.taskHead &&
+      b.packet.mainTip === b.binding.mainTip &&
+      b.packet.planRef === a.planRef &&
+      a.scope.kind === "sync" &&
+      a.scope.previewId === b.previewId &&
+      sameOwner(a, b.owner) &&
+      a.id === b.assignmentId &&
+      a.attemptId === b.attemptId &&
+      a.generation === b.generation &&
+      observedHead === b.head &&
+      a.input === b.input &&
+      a.profileId === b.profileId &&
+      same(b.settings, a.requested) &&
+      same(a.files, b.files) &&
+      f.approvalProofId === b.approvalProofId &&
+      f.planReviewId === b.planReviewId
+    );
+  }
+  const i = b.intent;
+  const approved = i.state.history.at(-1);
+  if (
+    !approved ||
+    approved.status !== "approved" ||
+    approved.ref !== a.planRef ||
+    i.state.runId !== a.runId ||
+    i.state.repository !== a.repository ||
+    i.attemptId !== a.attemptId ||
+    i.step.generation !== a.generation ||
+    i.observedHead !== observedHead ||
+    i.approvalProofId !== f.approvalProofId ||
+    i.planReviewId !== f.planReviewId ||
+    approved.approval?.proofId !== f.approvalProofId ||
+    approved.review?.receiptId !== f.planReviewId ||
+    a.profileId !== approved.profile.id
+  )
+    return false;
+  if (b.kind === "review") {
+    const review = b.intent;
+    return (
+      a.role === "reviewer" &&
+      a.actor === review.reviewer &&
+      a.id === review.assignmentId &&
+      a.actor !== review.worker &&
+      !review.contributors.some(
+        (entry) =>
+          entry.actor === a.actor &&
+          (review.scope.kind === "stage" ||
+            entry.cardId === review.subject.cardId),
+      ) &&
+      a.input === review.candidate &&
+      same(a.scope, review.scope) &&
+      same(a.reviewSubject, {
+        worker: review.worker,
+        ref: review.candidateRef,
+        head: review.observedHead,
+        claimId: review.reservation?.claimId ?? null,
+        generation: review.reservation?.generation ?? null,
+        workerAttemptId: review.workerAttemptId,
+      }) &&
+      a.files.length === 0 &&
+      same(a.requested, approved.profile.roles.reviewer)
+    );
+  }
+  const card = b.intent.cardId;
+  const scope =
+    approved.profile.cards.find((entry) => entry.id === card)?.allowedFiles ??
+    [];
+  return (
+    a.role === (b.kind === "delivery" ? "implementer" : "correction") &&
+    a.scope.kind === "card" &&
+    a.scope.cardId === card &&
+    a.input === observedHead &&
+    same(a.requested, approved.profile.roles.implementer) &&
+    same(a.files, scope)
+  );
+}
+
+/** F3b supplies a durable scheduled role reservation. The independently verified adapter
+ * binding supplies its actor, worktree, session and effective environment. */
+export function decideRoleLaunch(
+  c: RoleLaunch,
+  f: LaunchFacts | null,
+  source?: ConflictChainLookup,
+) {
+  const a = c.assignment;
+  const e = c.environment;
+  const w = a.worktree;
+  if (f?.approval.kind === "conflict") {
+    const approval = f.approval;
+    const blocked = conflictStageBlock(
+      f.stageCheckGate,
+      {
+        owner: approval.owner,
+        binding: approval.binding,
+        packet: approval.packet,
+        assignmentId: approval.assignmentId,
+        attemptId: approval.attemptId,
+        version: f.stateVersion,
+        permit: approval.stageRecovery,
+      },
+      "reserved",
+    );
+    if (blocked)
+      return snapshot({ kind: "rejected" as const, reason: blocked });
+  }
+  if (
+    !f ||
+    f.effectSlot !== null ||
+    !validVersion(c.expectedVersion) ||
+    c.expectedVersion !== f.stateVersion ||
+    ![c.reservationId, a.actor, a.id, a.sessionId].every(
+      (value) => id.safeParse(value).success,
+    ) ||
+    !gitObject.safeParse(a.input).success ||
+    !same(a, f.assignment) ||
+    !same(w, f.registered) ||
+    !sameOwner(a, w) ||
+    w.generation !== a.generation ||
+    w.attemptId !== a.attemptId ||
+    w.access !== (a.role === "reviewer" ? "read" : "write") ||
+    (w.access === "write" && w.head !== c.observedHead) ||
+    (a.role === "reviewer"
+      ? !id.safeParse(a.reviewId).success
+      : a.reviewId !== null) ||
+    a.toolPolicy !== "restricted-v1" ||
+    !authorized(a, f, c.observedHead, source) ||
+    e.assignmentId !== a.id ||
+    !same(e.worktree, w) ||
+    !same(e.settings, a.requested) ||
+    e.input !== a.input ||
+    e.mode !== "isolated" ||
+    e.gitWrite ||
+    e.stateWrite ||
+    !e.restricted
+  )
+    return snapshot({
+      kind: "rejected" as const,
+      reason: "launch-unverified" as const,
+    });
+  const reservation: ModelReservation = {
+    id: c.reservationId,
+    expectedVersion: c.expectedVersion,
+    owner: { runId: a.runId, planRef: a.planRef, repository: a.repository },
+    target: {
+      kind: "model",
+      assignment: a,
+      ...(f.approval.kind === "conflict" || f.approval.kind === "sync-review"
+        ? { sync: f.approval.binding }
+        : {}),
+      ...(f.approval.kind === "conflict"
+        ? {
+            conflictPacket: f.approval.packet,
+            conflictChain: f.approval.completedChain,
+            conflictRecovery: f.approval.stageRecovery,
+          }
+        : {}),
+      ...(f.approval.kind === "sync-review"
+        ? { stageReview: f.approval.stageReview }
+        : {}),
+    },
+  };
+  return snapshot({
+    kind: "eligible" as const,
+    reservation,
+    expected: f,
+    environment: e,
+    effectKey: effectKey(reservation),
+  });
+}
+
+type RoleResult =
+  | Readonly<{
+      kind: "candidate";
+      tree: string;
+      changedPaths: readonly string[];
+    }>
+  | Readonly<{
+      kind: "resolution";
+      tree: string;
+      changedPaths: readonly string[];
+      unresolvedPaths: readonly string[];
+    }>
+  | Readonly<{ kind: "review"; submission: unknown }>
+  | Readonly<{ kind: "failed" | "cancelled" | "uncertain"; reason: string }>
+  | Readonly<{
+      kind: "blocker";
+      question: Readonly<{
+        id: string;
+        generation: number;
+        text: string;
+        consequence: string;
+        recommendation: string;
+        affectedIds: readonly string[];
+      }>;
+    }>;
+type CompletionObservation = Readonly<{
+  assignment: ModelAssignment;
+  reservationId: string;
+  observationId: string;
+  exit: "stopped" | "unknown";
+  observed: Readonly<{ model: string | null; effort: string | null }>;
+  result: RoleResult;
+}>;
+type Completion = Readonly<{
+  assignment: ModelAssignment;
+  expectedVersion: number;
+  reservationId: string;
+  transitionId: string;
+  eventId: string;
+  observationId: string;
+}>;
+export type RoleDisposition =
+  | "candidate-pending"
+  | "resolution-pending"
+  | "review-evidence"
+  | "correction-required"
+  | "paused"
+  | "failed"
+  | "blocked"
+  | "cancelled"
+  | "uncertain";
+type ReviewResult = ReturnType<typeof evaluateReview>;
+type LaunchedRole = Readonly<{
+  reservation: ModelReservation;
+  state: "executing" | "observed" | "uncertain";
+}>;
+export type RoleCompletionIntent = Readonly<{
+  expected: LaunchedRole;
+  transition: RoleTransition;
+  event: OutboxEvent;
+  evidence: Readonly<{
+    observation: CompletionObservation;
+    matchedSettings: boolean;
+    review: ReviewResult | null;
+    blocker: DeepReadonly<Blocker> | null;
+  }>;
+  state: RoleDisposition;
+  effect: "observed" | "uncertain";
+  reconciles: Readonly<
+    Pick<RoleCompletionIntent, "transition" | "event" | "evidence">
+  > | null;
+}>;
+type CompletionFacts = Readonly<{
+  version: number;
+  role: LaunchedRole;
+  observation: CompletionObservation | null;
+  previous: RoleCompletionIntent | null;
+  review?: ReviewFacts;
+  blocker?: Readonly<{
+    lookup: BlockerLookup;
+    integratedAttempts: readonly string[];
+  }>;
+}>;
+const reviewEnvelope = z.strictObject({
+  reviewId: id,
+  reviewer: id,
+  ref: id,
+  tree: gitObject,
+  findings: z.array(z.unknown()),
+});
+function reviewRole(
+  a: ModelAssignment,
+  raw: unknown,
+  facts: ReviewFacts | undefined,
+) {
+  const submission = reviewEnvelope.safeParse(raw);
+  if (!submission.success || !facts || !a.reviewId) return null;
+  const s = submission.data;
+  const assignment = facts.reviewAssignment(a.reviewId);
+  if (
+    !assignment ||
+    s.reviewId !== a.reviewId ||
+    s.reviewer !== a.actor ||
+    s.tree !== a.input ||
+    s.ref !== a.reviewSubject?.ref ||
+    s.ref !== assignment.ref ||
+    assignment.worker !== a.reviewSubject.worker ||
+    assignment.scope !== a.scope.kind
+  )
+    return null;
+  const review = evaluateReview(raw, facts);
+  return review.kind === "rejected" ? null : review;
+}
+
+export function decideRoleCompletion(c: Completion, f: CompletionFacts) {
+  const rejected = {
+    kind: "rejected" as const,
+    reason: "completion-unverified" as const,
+  };
+  const a = c.assignment;
+  const o = f.observation;
+  if (
+    !o ||
+    !same(a, o.assignment) ||
+    !same(a, f.role.reservation.target.assignment) ||
+    c.reservationId !== f.role.reservation.id ||
+    c.reservationId !== o.reservationId ||
+    c.observationId !== o.observationId ||
+    (o.result.kind === "uncertain"
+      ? o.exit !== "unknown"
+      : o.exit !== "stopped") ||
+    (o.observed.model !== null && o.observed.model !== a.requested.model) ||
+    (o.observed.effort !== null && o.observed.effort !== a.requested.effort)
+  )
+    return snapshot(rejected);
+  const transition = roleTransition.safeParse({
+    version: 1,
+    id: c.transitionId,
+    runId: a.runId,
+    planRef: a.planRef,
+    expectedStateVersion: c.expectedVersion,
+    attemptId: a.attemptId,
+    result:
+      o.result.kind === "uncertain"
+        ? "uncertain"
+        : o.result.kind === "failed" || o.result.kind === "cancelled"
+          ? "failed"
+          : "completed",
+    eventId: c.eventId,
+    evidenceIds: [c.observationId],
+  });
+  const event = outboxEvent.safeParse({
+    version: 1,
+    id: c.eventId,
+    runId: a.runId,
+    planRef: a.planRef,
+    transitionId: c.transitionId,
+    attemptId: a.attemptId,
+    kind: "role-result",
+    evidenceIds: [c.observationId],
+  });
+  if (
+    !transition.success ||
+    !event.success ||
+    !validVersion(c.expectedVersion) ||
+    c.expectedVersion <= f.role.reservation.expectedVersion
+  )
+    return snapshot(rejected);
+  let reconciles: RoleCompletionIntent["reconciles"] = null;
+  if (f.previous) {
+    const previous = f.previous;
+    const sameReservation = same(
+      previous.expected.reservation,
+      f.role.reservation,
+    );
+    if (
+      sameReservation &&
+      same(previous.transition, transition.data) &&
+      same(previous.event, event.data) &&
+      same(previous.evidence.observation, o)
+    )
+      return snapshot({ kind: "duplicate" as const, eventId: event.data.id });
+    if (
+      !sameReservation ||
+      previous.state !== "uncertain" ||
+      previous.effect !== "uncertain" ||
+      previous.reconciles ||
+      o.exit !== "stopped" ||
+      c.transitionId === previous.transition.id ||
+      c.eventId === previous.event.id ||
+      c.observationId === previous.evidence.observation.observationId ||
+      c.expectedVersion <= previous.transition.expectedStateVersion
+    )
+      return snapshot(rejected);
+    reconciles = {
+      transition: previous.transition,
+      event: previous.event,
+      evidence: previous.evidence,
+    };
+  } else if (f.role.state === "uncertain") {
+    return snapshot(rejected);
+  }
+  if (c.expectedVersion !== f.version) return snapshot(rejected);
+
+  let state: RoleDisposition;
+  let review: ReviewResult | null = null;
+  let blocker: Blocker | null = null;
+  switch (o.result.kind) {
+    case "candidate":
+      if (
+        a.role === "reviewer" ||
+        a.role === "conflict-resolution" ||
+        !gitObject.safeParse(o.result.tree).success ||
+        !pathsWithinScope(a.files, o.result.changedPaths)
+      )
+        return snapshot(rejected);
+      state = "candidate-pending";
+      break;
+    case "resolution":
+      if (
+        a.role !== "conflict-resolution" ||
+        !f.role.reservation.target.conflictPacket ||
+        !gitObject.safeParse(o.result.tree).success ||
+        !pathsWithinScope(a.files, o.result.changedPaths) ||
+        !pathsWithinScope(a.files, o.result.unresolvedPaths)
+      )
+        return snapshot(rejected);
+      state = "resolution-pending";
+      break;
+    case "review":
+      if (a.role !== "reviewer") return snapshot(rejected);
+      review = reviewRole(a, o.result.submission, f.review);
+      if (!review) return snapshot(rejected);
+      state =
+        review.kind === "paused" ||
+        (review.kind === "blocked" && a.scope.kind !== "card")
+          ? "paused"
+          : review.kind === "blocked"
+            ? "correction-required"
+            : "review-evidence";
+      break;
+    case "blocker": {
+      if (
+        !f.blocker ||
+        a.scope.kind !== "card" ||
+        a.role === "conflict-resolution"
+      )
+        return snapshot(rejected);
+      const reviewSubject = a.reviewSubject;
+      if (
+        a.role === "reviewer" &&
+        (!reviewSubject?.claimId ||
+          !reviewSubject.generation ||
+          !reviewSubject.workerAttemptId)
+      )
+        return snapshot(rejected);
+      const worktree = a.worktree;
+      blocker = readBlocker(
+        f.blocker.lookup,
+        a.runId,
+        a.planRef,
+        reviewSubject?.head ?? worktree.head,
+        f.blocker.integratedAttempts,
+        a.attemptId,
+        {
+          id: reviewSubject?.claimId ?? worktree.claimId,
+          generation: reviewSubject?.generation ?? worktree.generation,
+          cardId: a.scope.cardId,
+          attemptId: reviewSubject?.workerAttemptId ?? worktree.attemptId,
+        },
+        o.result.question,
+      );
+      if (
+        !blocker ||
+        blocker.reservation.actor !== a.actor ||
+        blocker.reservation.role !== a.role
+      )
+        return snapshot(rejected);
+      state = "blocked";
+      break;
+    }
+    case "failed":
+    case "cancelled":
+    case "uncertain":
+      if (!id.safeParse(o.result.reason).success) return snapshot(rejected);
+      state = o.result.kind;
+      break;
+  }
+  const intent: RoleCompletionIntent = {
+    expected: f.role,
+    transition: transition.data,
+    event: event.data,
+    state,
+    effect: state === "uncertain" ? "uncertain" : "observed",
+    reconciles,
+    evidence: {
+      observation: o,
+      matchedSettings: o.observed.model !== null && o.observed.effort !== null,
+      review,
+      blocker,
+    },
+  };
+  return snapshot({ kind: "eligible" as const, intent });
+}
+
+/** Compare the state version, durable launch, exact independent observation and review facts.
+ * Use one logical result per (run, attempt), with a single terminal reconciliation
+ * linked to any recorded uncertainty, and unique transition and event IDs. Commit attempt evidence, state and
+ * the outbox event together. A role result cannot itself create a check or Git receipt. */
+export interface RoleCompletionPort {
+  apply(intent: RoleCompletionIntent): Promise<"recorded" | "conflict">;
+}
+export async function recordRoleCompletion(
+  c: Completion,
+  f: CompletionFacts,
+  port: RoleCompletionPort,
+) {
+  const result = decideRoleCompletion(c, f);
+  if (result.kind !== "eligible") return result;
+  return (await port.apply(result.intent)) === "recorded"
+    ? snapshot({ kind: "recorded" as const, eventId: result.intent.event.id })
+    : snapshot({
+        kind: "rejected" as const,
+        reason: "state-conflict" as const,
+      });
+}
