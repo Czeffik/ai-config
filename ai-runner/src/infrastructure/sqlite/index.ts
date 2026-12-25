@@ -11,6 +11,7 @@ import { attempts } from "./attempts.js";
 import {
   claimSupervisor,
   currentRun,
+  legacySupervisor,
   plans,
   registerRun,
   type PlanState,
@@ -33,11 +34,12 @@ export function sqliteRunner(store: Storage) {
     externalUsage: externalUsage(store),
     registerRun: (state: PlanState) => registerRun(store, state),
     currentSupervisor: (runId: string) =>
-      store.read((tx) => tx.get<Supervisor>("supervisor", [runId])),
+      store.read((tx) => legacySupervisor(tx, runId)),
     claimSupervisor: (runId: string, expected: Supervisor | null) =>
       claimSupervisor(store, runId, expected),
     readRun: (runId: string) => store.read((tx) => currentRun(tx, runId)),
     run: (supervisor: Supervisor) => ({
+      outbox: outbox(store, supervisor),
       ...plans(store, supervisor),
       ...baselines(store, supervisor),
       reservations: attempts(store, supervisor),

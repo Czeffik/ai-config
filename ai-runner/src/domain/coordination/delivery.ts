@@ -34,6 +34,11 @@ type DeliveryCommand = DeliveryKey &
         generation: number;
         outcome: "acknowledged" | "failed" | "uncertain";
       }>
+    | Readonly<{
+        kind: "adopt-expired";
+        generation: number;
+        stopId: string;
+      }>
     | Readonly<{ kind: "reconcile"; generation: number; inspectionId: string }>
   );
 type UsageSegment = Readonly<{
@@ -59,6 +64,11 @@ type Reconciliation = Readonly<{
   row: DeliveryRow;
   disposition: "acknowledged" | "failed" | "unknown";
 }>;
+type StoppedDelivery = Readonly<{
+  id: string;
+  inspectionRequired: true;
+  row: DeliveryRow;
+}>;
 type DeliveryFacts = Readonly<{
   event: OutboxEvent;
   result: RoleDisposition;
@@ -68,6 +78,7 @@ type DeliveryFacts = Readonly<{
   completion?: RoleCompletionIntent;
   usageInventory?: UsageInventory | null;
   reconciliation?: Reconciliation | null;
+  stopped?: StoppedDelivery;
 }>;
 type UsageResult = Extract<
   ReturnType<typeof reconcileSegments>,
@@ -295,6 +306,21 @@ export function decideDelivery(c: DeliveryCommand, f: DeliveryFacts) {
         return snapshot(uncertain);
       reconciliation = o;
       next = { ...row, status: o.disposition };
+    } else if (c.kind === "adopt-expired") {
+      const stop = f.stopped;
+      if (
+        row.status !== "leased" ||
+        c.now < row.until ||
+        !stop ||
+        !stop.inspectionRequired ||
+        stop.id !== c.stopId ||
+        !id.safeParse(stop.id).success ||
+        !same(stop.row, row)
+      )
+        return snapshot(uncertain);
+      // Custody establishes that the lease can no longer be used. The effect's
+      // outcome remains unknown until the independent inspection is recorded.
+      next = { ...row, status: "uncertain" };
     } else {
       if (row.status !== "leased" || c.now >= row.until) return snapshot(stale);
       next = { ...row, status: c.outcome };

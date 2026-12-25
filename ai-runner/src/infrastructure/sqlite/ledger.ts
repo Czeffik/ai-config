@@ -118,6 +118,19 @@ export function uniqueEvidence(
   tx.insert(type, [id], body);
 }
 
+export function managedRun(tx: Reader, runId: string) {
+  return tx.get<boolean>("managed-supervisor", [runId]) === true;
+}
+
+export function requireSupervisor(
+  tx: Reader,
+  runId: string,
+  supervisor: Supervisor,
+) {
+  requireCurrent(supervisor.runId === runId);
+  tx.expect("supervisor", [runId], supervisor);
+}
+
 export function writeRun(
   store: Storage,
   supervisor: Supervisor,
@@ -125,10 +138,35 @@ export function writeRun(
   change: (tx: Transaction) => void,
 ) {
   return store.write((tx) => {
-    requireCurrent(supervisor.runId === runId);
-    tx.expect("supervisor", [runId], supervisor);
+    requireSupervisor(tx, runId, supervisor);
     change(tx);
   });
+}
+
+export function legacySupervisor(tx: Reader, runId: string) {
+  // Promotion is permanent. Read the token first so a racing promotion can
+  // never disclose the new, managed token through this observational view.
+  const supervisor = tx.get<Supervisor>("supervisor", [runId]);
+  return managedRun(tx, runId) ? null : supervisor;
+}
+
+function rotateSupervisor(
+  store: Storage,
+  runId: string,
+  expected: Supervisor | null,
+  managed: boolean,
+) {
+  const claim = Object.freeze({ runId, token: randomUUID() });
+  const result = store.write((tx) => {
+    requireCurrent(
+      currentRun(tx, runId) && (managed || !managedRun(tx, runId)),
+    );
+    tx.expect("cli-supervisor", [runId], null);
+    tx.expect("supervisor", [runId], expected);
+    if (managed) tx.put("managed-supervisor", [runId], true);
+    tx.put("supervisor", [runId], claim);
+  });
+  return result === "recorded" ? claim : null;
 }
 
 export function claimSupervisor(
@@ -136,13 +174,27 @@ export function claimSupervisor(
   runId: string,
   expected: Supervisor | null,
 ) {
-  const claim = Object.freeze({ runId, token: randomUUID() });
-  const result = store.write((tx) => {
-    requireCurrent(currentRun(tx, runId));
-    tx.expect("supervisor", [runId], expected);
-    tx.put("supervisor", [runId], claim);
+  return rotateSupervisor(store, runId, expected, false);
+}
+
+/** Only the local process adapter calls this after acquiring exclusive foreground
+ * and independently verifying worker custody. The token grants scoped writes. */
+export function claimManagedSupervisor(store: Storage, runId: string) {
+  const expected = store.read((tx) =>
+    tx.get<Supervisor>("supervisor", [runId]),
+  );
+  return rotateSupervisor(store, runId, expected, true);
+}
+
+export function releaseManagedSupervisor(
+  store: Storage,
+  supervisor: Supervisor,
+) {
+  return writeRun(store, supervisor, supervisor.runId, (tx) => {
+    requireCurrent(managedRun(tx, supervisor.runId));
+    tx.expect("cli-supervisor", [supervisor.runId], null);
+    tx.delete("supervisor", [supervisor.runId]);
   });
-  return result === "recorded" ? claim : null;
 }
 
 export function registerRun(store: Storage, state: PlanState): WriteResult {

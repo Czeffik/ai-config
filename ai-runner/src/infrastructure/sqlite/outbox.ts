@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   decideDelivery,
   type DeliveryIntent,
@@ -5,7 +6,21 @@ import {
 } from "../../domain/coordination/delivery.js";
 import { same } from "../../domain/coordination/identity.js";
 import type { RoleCompletionIntent } from "../../domain/coordination/roles.js";
-import { insertEvent, uniqueEvidence, type Reader } from "./ledger.js";
+import type { LeaseOwner } from "../../interfaces/workers/drain.js";
+import {
+  holdsExclusiveCustody,
+  type CustodyLock,
+} from "../processes/custody.js";
+import {
+  currentRun,
+  digest,
+  insertEvent,
+  managedRun,
+  requireSupervisor,
+  uniqueEvidence,
+  type Reader,
+  type Supervisor,
+} from "./ledger.js";
 import { requireCurrent, type Storage, type Transaction } from "./storage.js";
 
 type Command = Parameters<typeof decideDelivery>[0];
@@ -87,7 +102,13 @@ function facts(
     completion,
     event: completion.event,
     result: completion.state,
-    enabled: tx.get<boolean>("consumer-enabled", [consumer]) !== false,
+    enabled:
+      tx.get<boolean>(
+        "consumer-enabled",
+        managedRun(tx, completion.event.runId)
+          ? [completion.event.runId, consumer]
+          : [consumer],
+      ) !== false,
     row: tx.get<Row>("delivery-row", [eventId, consumer]),
     usage: usageInventory
       ? {
@@ -152,7 +173,182 @@ function recordDelivery(
   tx.put("delivery-row", [event.id, next.consumer], next);
 }
 
-export function outbox(store: Storage) {
+type StoppedLease = NonNullable<Facts["stopped"]> &
+  Readonly<{
+    runId: string;
+    planRef: string;
+    priorEpoch: string;
+    verifiedAt: number;
+  }>;
+
+function stoppedLeaseKey(scope: readonly string[], row: Row) {
+  return [...scope, row.eventId, row.consumer];
+}
+
+/** Capture the old worker's exit while both locks exclude all consumer processes.
+ * This proof remains bound to one exact row and one current managed epoch. */
+export function captureStoppedInspectLeases(
+  store: Storage,
+  supervisor: Supervisor,
+  locks: Readonly<{ foreground: CustodyLock; workers: CustodyLock }>,
+) {
+  return store.write((tx) => {
+    const { runId } = supervisor;
+    requireSupervisor(tx, runId, supervisor);
+    requireCurrent(
+      managedRun(tx, runId) &&
+        holdsExclusiveCustody(
+          locks.foreground,
+          store.home,
+          runId,
+          "foreground",
+        ) &&
+        holdsExclusiveCustody(locks.workers, store.home, runId, "workers"),
+    );
+    const scope = [runId, digest(supervisor.token)];
+    const verifiedAt = Date.now();
+    const events = tx.all<Facts["event"]>("event", [runId]);
+    for (const event of events) {
+      if (event.kind !== "role-result") continue;
+      for (const consumer of consumers) {
+        const key = [event.id, consumer];
+        const row = tx.get<Row>("delivery-row", key);
+        if (row?.status !== "leased") continue;
+        const prior = tx.get<Supervisor>("delivery-epoch", key);
+        const lease = tx.get<LeaseOwner>("local-delivery-lease", [
+          runId,
+          row.leaseId,
+        ]);
+        if (
+          !prior ||
+          prior.runId !== runId ||
+          same(prior, supervisor) ||
+          lease?.runId !== runId ||
+          lease.planRef !== event.planRef ||
+          lease.eventId !== event.id ||
+          lease.consumer !== row.consumer ||
+          lease.leaseId !== row.leaseId ||
+          lease.worker !== row.worker ||
+          lease.replay !== "inspect" ||
+          !same(lease.epoch, prior)
+        )
+          continue;
+        const stopped: StoppedLease = {
+          id: randomUUID(),
+          inspectionRequired: true,
+          row,
+          runId,
+          planRef: event.planRef,
+          priorEpoch: digest(prior.token),
+          verifiedAt,
+        };
+        tx.insert(
+          "delivery-pending-adoption",
+          stoppedLeaseKey(scope, row),
+          stopped,
+        );
+      }
+    }
+  });
+}
+
+/** Join elapsed time with the original exit proof. The worker's effect remains unknown. */
+export function adoptExpiredInspectLeases(
+  store: Storage,
+  supervisor: Supervisor,
+) {
+  let nextExpiry: number | null = null;
+  const result = store.write((tx) => {
+    const { runId } = supervisor;
+    requireSupervisor(tx, runId, supervisor);
+    requireCurrent(managedRun(tx, runId));
+    const scope = [runId, digest(supervisor.token)];
+    const now = Date.now();
+    for (const stopped of tx.all<StoppedLease>(
+      "delivery-pending-adoption",
+      scope,
+    )) {
+      const row = stopped.row;
+      const key = stoppedLeaseKey(scope, row);
+      const current = facts(tx, row.eventId, row.consumer);
+      const prior = tx.get<Supervisor>("delivery-epoch", [
+        row.eventId,
+        row.consumer,
+      ]);
+      if (
+        !current ||
+        current.event.runId !== runId ||
+        stopped.runId !== runId ||
+        current.event.planRef !== stopped.planRef ||
+        !same(current.row, row) ||
+        prior?.runId !== runId ||
+        same(prior, supervisor) ||
+        digest(prior.token) !== stopped.priorEpoch
+      ) {
+        tx.delete("delivery-pending-adoption", key);
+        continue;
+      }
+      if (row.until > now) {
+        nextExpiry = Math.min(nextExpiry ?? row.until, row.until);
+        continue;
+      }
+      const adoption = decideDelivery(
+        {
+          kind: "adopt-expired",
+          eventId: row.eventId,
+          consumer: row.consumer,
+          worker: row.worker,
+          leaseId: row.leaseId,
+          generation: row.generation,
+          stopId: stopped.id,
+          now,
+        },
+        { ...current, stopped },
+      );
+      requireCurrent(adoption.kind === "eligible");
+      uniqueEvidence(tx, "delivery-worker-stopped", stopped.id, {
+        ...stopped,
+        adoptedAt: now,
+        adoptingEpoch: scope[1],
+      });
+      recordDelivery(tx, adoption.intent, {});
+      tx.delete("delivery-pending-adoption", key);
+    }
+  });
+  return result === "recorded" ? { nextExpiry } : null;
+}
+
+type ReplayAuthority = (
+  tx: Reader,
+  event: Facts["event"],
+  previous: Row,
+  command: Extract<Command, { kind: "claim" }>,
+) => boolean;
+
+export function currentDeliveryPlan(
+  tx: Reader,
+  runId: string,
+  planRef: string,
+) {
+  const run = currentRun(tx, runId);
+  const plan = run?.state.history.at(-1);
+  return run &&
+    run.phase !== "accepted" &&
+    plan?.ref === planRef &&
+    plan.status === "approved"
+    ? { run, plan }
+    : null;
+}
+
+export function outbox(
+  store: Storage,
+  supervisor?: Supervisor,
+  verifyReplay?: ReplayAuthority,
+) {
+  function requireAuthority(tx: Reader, runId: string) {
+    if (supervisor) requireSupervisor(tx, runId, supervisor);
+    else requireCurrent(!managedRun(tx, runId));
+  }
   const getFacts = (tx: Reader, c: Command) =>
     facts(
       tx,
@@ -166,6 +362,22 @@ export function outbox(store: Storage) {
         return store.write((tx) => {
           const current = getFacts(tx, command);
           requireCurrent(current);
+          const { runId, planRef } = current.event;
+          requireAuthority(tx, runId);
+          if (managedRun(tx, runId)) {
+            requireCurrent(supervisor);
+            const key = [command.eventId, command.consumer];
+            if (command.kind === "claim") {
+              requireCurrent(currentDeliveryPlan(tx, runId, planRef));
+              if (current.row && current.row.status !== "acknowledged")
+                requireCurrent(
+                  verifyReplay?.(tx, current.event, current.row, command),
+                );
+              tx.put("delivery-epoch", key, supervisor);
+            } else if (command.kind === "finish") {
+              tx.expect("delivery-epoch", key, supervisor);
+            }
+          }
           const decision = decideDelivery(command, current);
           requireCurrent(
             decision.kind === "eligible" && same(decision.intent, intent),
@@ -195,12 +407,20 @@ export function outbox(store: Storage) {
       );
     },
     setEnabled(consumer: Consumer, enabled: boolean) {
-      return store.write((tx) =>
-        tx.put("consumer-enabled", [consumer], enabled),
-      );
+      return store.write((tx) => {
+        if (supervisor) {
+          requireSupervisor(tx, supervisor.runId, supervisor);
+          requireCurrent(managedRun(tx, supervisor.runId));
+          tx.put("consumer-enabled", [supervisor.runId, consumer], enabled);
+        } else tx.put("consumer-enabled", [consumer], enabled);
+      });
     },
     reconcile(observation: Reconciliation) {
       return store.write((tx) => {
+        const { eventId, consumer } = observation.row;
+        const current = facts(tx, eventId, consumer);
+        requireCurrent(current);
+        requireAuthority(tx, current.event.runId);
         tx.expect(
           "delivery-row",
           [observation.row.eventId, observation.row.consumer],
