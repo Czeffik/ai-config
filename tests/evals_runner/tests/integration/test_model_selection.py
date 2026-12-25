@@ -208,6 +208,31 @@ class ModelSelectionTest(unittest.TestCase):
                 self.assertEqual(nested.model, "gpt-6.1-terra")
                 self.assertEqual(nested.effort, "high" if role == "reviewer" else "medium")
 
+    def test_conflict_uses_delivery_implementer_settings_for_both_providers(self):
+        # Given separate standalone discovery and a bounded delivery assignment.
+        config = settings()
+        for provider in ("openai", "anthropic"):
+            with self.subTest(provider=provider):
+                delivery = TeamSelection(config, provider, "deliver-task", roles=("implementer",))
+                conflict = replace(delivery, skill="resolve-conflict", roles=())
+                # When resolving standalone and nested assignments without launching a client.
+                standalone, = resolve_team(replace(conflict, session_model="offline-session")).selected
+                nested, = resolve_team(replace(conflict, authority_skill="deliver-task")).selected
+                expected, = resolve_team(delivery).selected
+                # Then the nested resolver follows the exact approved delivery role.
+                self.assertEqual(standalone.role, "implementer")
+                self.assertEqual(nested, expected)
+
+    def test_conflict_allows_an_explicit_role_selection_before_approval(self):
+        # Given a separately chosen specialist for this delivery assignment.
+        command = TeamSelection(settings(), "openai", "resolve-conflict", authority_skill="deliver-task",
+                                overrides=(RoleOverride("implementer", model="fixture-specialist", effort="low"),))
+        # When mapping the explicitly chosen model and effort.
+        specialist, = resolve_team(command).selected
+        # Then the explicit choice is preserved for the approval to bind.
+        self.assertEqual((specialist.role, specialist.model, specialist.effort),
+                         ("implementer", "fixture-specialist", "low"))
+
     def test_inherit_uses_the_effective_coordinator_model_without_copying_effort(self):
         # Given a worker inheriting from a coordinator explicitly changed by the user.
         config = settings()

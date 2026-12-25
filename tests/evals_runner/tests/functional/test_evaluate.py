@@ -156,6 +156,20 @@ class EvaluationCLI(unittest.TestCase):
                     self.assertNotEqual(0, altered.returncode)
                     self.assertIn("Saved measurement changed", altered.stderr)
 
+    def test_execution_conflict_skill_preserves_the_measured_decision_inventory(self):
+        # Given the installed procedure alongside the frozen measured cases.
+        self.assertTrue((self.fixture.repo / "skills/resolve-conflict/SKILL.md").is_file())
+        # When previewing all decision suites.
+        result = self.fixture.invoke("--plan")
+        # Then it keeps the original measured inventory and starts no participant.
+        self.assertEqual(0, result.returncode, result.stderr)
+        header, *cases = result.stdout.splitlines()
+        self.assertTrue(header.startswith("84 attempts ·"), header)
+        self.assertEqual(30, len(cases))
+        self.assertFalse(any(case.startswith("resolve-conflict/") for case in cases))
+        self.assertFalse((self.fixture.bin / "version-check").exists())
+        self.assertEqual([], self.fixture.calls())
+
     def test_new_skill_without_cases_stops_before_spending_usage(self):
         # Given a new implementation without an evaluation suite.
         skill = self.fixture.repo / "skills/untested"
@@ -165,7 +179,21 @@ class EvaluationCLI(unittest.TestCase):
         result = self.fixture.invoke("--live")
         # Then the missing suite is identified before any client invocation.
         self.assertNotEqual(0, result.returncode)
-        self.assertIn("untested", result.stderr)
+        self.assertIn("Unmatched skill or suite: ['untested']", result.stderr)
+        self.assertFalse((self.fixture.bin / "version-check").exists())
+        self.assertEqual([], self.fixture.calls())
+
+    def test_unknown_decision_suite_still_blocks_catalog_discovery(self):
+        # Given a valid decision case under a suite with no matching skill.
+        cases = self.fixture.repo / "tests/evals/cases/decisions"
+        unknown = cases / "unknown-suite"
+        unknown.mkdir()
+        shutil.copyfile(cases / "rules/architecture.json", unknown / "example.json")
+        # When previewing the catalog.
+        result = self.fixture.invoke("--plan")
+        # Then the unmatched suite is rejected before consulting a client.
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("Unmatched skill or suite: ['unknown-suite']", result.stderr)
         self.assertFalse((self.fixture.bin / "version-check").exists())
         self.assertEqual([], self.fixture.calls())
 

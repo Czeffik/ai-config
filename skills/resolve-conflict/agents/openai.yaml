@@ -1,0 +1,5 @@
+interface:
+  display_name: "Resolve a content conflict"
+  short_description: "Propose scoped conflict edits or a blocking question"
+policy:
+  allow_implicit_invocation: false

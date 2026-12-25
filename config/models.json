@@ -67,6 +67,9 @@
         "reviewer": "reviewer"
       }
     },
+    "resolve-conflict": {
+      "roles": { "implementer": "worker" }
+    },
     "research-topic": {
       "roles": {
         "coordinator": "coordinator",
