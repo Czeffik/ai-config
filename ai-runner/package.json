@@ -16,7 +16,7 @@
     "test:integration": "vitest run tests/integration --passWithNoTests",
     "test:component": "vitest run tests/component --passWithNoTests",
     "test:contracts": "vitest run tests/contracts --passWithNoTests",
-    "test:docker": "vitest run tests/docker --passWithNoTests",
+    "test:docker": "vitest run tests/docker tests/integration/checks --passWithNoTests",
     "check": "npm run typecheck && npm run lint && npm run format && npm run architecture && npm run test:unit && npm run test:contracts"
   },
   "dependencies": {
