@@ -1,58 +1,26 @@
 # Deliver a task in an agent session
 
-Use this workflow when you want to decide the business behavior and architecture, then review a tested local change. Paste the task, including relevant Jira text. The planning coordinator asks about tradeoffs and stops after recording your approval of the reviewed plan. It returns the run ID, integration worktree and a fresh-session invocation. The fresh `$implement-change ID` session (or `/implement-change ID` in Claude Code) verifies the approved checkpoint and Git state before assigning work. There is no Jira client, background model service, push, merge request or automatic merge.
-
-See the [CLI guide](ai-runner.md) for first use from a terminal, command syntax, decisions and troubleshooting.
+Use the standalone [planning](../skills/define-task/SKILL.md) and [implementation](../skills/implement-change/SKILL.md) procedures for a task in your current session. Use the optional local runner when you want durable planning, several independent tasks on one host, controlled execution and an evidence-based handoff.
 
 ## Start a session
 
-Use a Git project with an initial commit, a client that supports fresh agents, Bash, host Python 3, and a running local Docker engine with the trusted `python:3.12-slim` image. Inspect it with `docker image inspect python:3.12-slim`. If missing, obtain it deliberately with `docker pull python:3.12-slim` before starting. The state commands refuse to pull images. Git, Docker and project-specific checks need appropriate permissions. Missing permissions or unavailable required models block dependent steps.
+1. [Install the procedures](installation.md) if you want to invoke them by name. Start a fresh session in your Git project. For Codex, invoke `$deliver-task` with the brief and intended repository. Use `/deliver-task` in Claude Code. Supply an existing run ID only for a deliberate resume.
+2. Agree on the task outcome, scope, tradeoffs, checks and constraints. Read the [offline model settings](../config/agent-tiers.md) for role assignments. Use an independent plan reviewer and ask the human to approve the exact plan and authorize implementation.
+3. For tracked work, [build the optional runner](ai-runner.md#build-and-preview-models) and save a draft with the exact target. Stop at draft unless a [trusted external integration](ai-runner.md#independent-plan-review-prerequisite) has verified the independent review and recorded the passing receipt. After attaching the receipt and approving the exact plan, the owner can authorize the next manual action or start foreground execution.
+4. Inspect the final walkthrough, exact verified HEAD and current evidence. Only the owner accepts. Save any sensitive evidence in private local storage.
 
-After the [shared installation](installation.md), start a new session in the project. Example request for Codex (use `/deliver-task` in Claude Code):
-
-> $deliver-task PROJ-123. Here is the ticket text. Allow a clerk to refund a payment in parts. Preserve the existing audit history. Discuss validation, duplicate requests and recovery with me.
-
-A ticket key alone is insufficient without access to the actual requirements. Expect a run ID, the saved plan reference, alternatives and examples. Approve only the exact reviewed plan you want implemented. Ask for revisions before approving the plan. The saved plan is the authoritative agreement for this run; read it with `ai-runner plan ID` using the same Docker context and volume. If you lose the run ID, use `ai-runner list` to find it and its integration worktree. Keep its substantive decisions self-contained and pin any external source versions.
+Without a built runner, use the direct skill procedure, or stop at the reviewed planning deliverable if the task requires runner evidence. To qualify the CLI before attempting a live role, use the [disposable draft](ai-runner.md#try-a-disposable-draft).
 
 ## Storage and isolation
 
-Each CLI call runs Python and its standard-library SQLite driver inside a short-lived network-disabled Docker container. This reuses the evaluation runtime and needs no database server or additional packages. Bash observes the Git worktree on the host; host Python 3 is also used when inferring a single card during assignment and for check and resume operations. Only the state program, its arguments and a named volume enter the container. SQLite stores the private saved plan, run state and event history at `/state/runs.sqlite3` inside the `ai-config-delivery` Docker volume (or the volume named by `AI_DELIVERY_VOLUME`). The plan is not a file in the project worktree. The volume survives container removal and Docker restarts on the same engine. It does not back up Git worktrees. Losing the volume, pruning it or resetting Docker can destroy the history.
+Choose a private, host-local SQLite home outside the runner and target repositories. The default CLI namespace is `~/.ai-runner-v2`. Reopen a task with the same home, account, runner revision and trusted runtime. Use a distinct run ID and owned worktree for each task. Keep a single writer per run; separate runs can execute concurrently on one host. Other mutable resources such as ports and database fixtures need their own isolation. Only use the live runtime and checker explicitly approved for that plan.
 
-Use a trusted private Docker context. A named volume and file permissions do not isolate users who control the same daemon. Keep credentials, raw logs, sensitive ticket content and personal data out of arguments and evidence. Use short sanitized summaries and references. Records remain until you deliberately retire the volume. To separate projects or experiments, export `AI_DELIVERY_VOLUME` with a distinct volume name and reuse it on every call and resume. Protect the volume and the project worktrees together. No automatic cleanup runs.
-
-[Inspect saved runs](ai-runner.md#run-and-assignment-commands) without launching models. Status is the last recorded state; inspect Git again before acting. Different IDs may run concurrently. Give each run its own integration branch and worktree, and each writing agent a separate branch and worktree. Isolate other mutable resources such as ports and database fixtures too. Keep one coordinator per run. Do not have another writer, including a background checkout or rebase, modify its integration worktree.
+Each assignment has its own scope and isolated view. Reviews use read-only evidence. The application owns the local Git operations and executes mandatory checks in disposable offline Docker after a model stops. It can checkpoint a blocked card and keep independent work moving. Ready evidence binds the exact checked HEAD and plan; any new HEAD needs its own trusted evidence. Keep credentials, SQLite files, provider logs and private reports out of Git and role inputs.
 
 ## Recovery
 
-Runs created before the saved-plan workflow remain readable with `list`, `status` and `compare`, but this runner rejects further changes to them. Preserve their volume and worktrees; use the original runner revision to recover an unfinished legacy run. This runner does not migrate, reset or delete those records.
-
-Resume with the same Docker context and volume only after the previous coordinator and outstanding writers have stopped. Compare history, decisions, branch, HEAD, index, working tree and worker changes; reuse only matching evidence. Follow the [resume and recovery commands](ai-runner.md#conversation-and-manual-intervention).
-
-Git operations and database writes are separate, so an interrupted operation may leave a worktree or commit without its receipt. Inspect ownership and Git state before registering or retrying anything. Never overwrite an existing path, force a branch or recreate an assignment blindly. Stop on unrelated commits, changed history, missing worktrees or uncertain ownership; preserve the evidence and agree on recovery before proceeding. The [troubleshooting guide](ai-runner.md#troubleshooting) describes the checks and retry conditions.
-
-SQLite transactions commit state and event together. After interruption, inspect status before retrying. Check both host and container processes have exited before removing a stale lock; never remove a live lock.
-
-If the agreement changes, separate pending code from planning changes, retain earlier evidence and obtain fresh plan review and approval. Recheck the integrated result after corrections. If the target branch has advanced, reassess conflicts and repeat affected verification before integrating into that branch. The workflow never rebases or publishes automatically. See the [approval and correction commands](ai-runner.md#plan-implementation-and-acceptance-gates).
-
-The CLI checks transition order and Git identities. Review, approval, check results, assignment scope and walkthrough content are attestations supplied by the coordinator. Anyone with direct Git or Docker access can bypass the procedure. Verify evidence at handoff. A conversation ending does not schedule future execution.
+Use the [local recovery guide](runner-recovery.md) to review questions, effects, worktree custody, receipts and the current HEAD before continuing. Old operational runs use the [pinned legacy launcher and original Docker volume](runner-recovery.md#keep-legacy-runs-on-the-pinned-launcher). Keep their checkout, environment and evidence available until they finish.
 
 ## Evaluate the workflow
 
-Run the scripted checks or plan a separate live rehearsal using the [evaluation guide](evaluations.md#evaluate-the-delivery-workflow). The installed skill runs Python inside Docker.
-
-For a disposable local rehearsal of a blocked refund, independent work, restart,
-clarification and final handoff, run from the checkout root:
-
-```bash
-uv run python -m unittest discover -s tests/evals_runner -p 'test_execution*.py'
-```
-
-The functional scenario uses temporary Git worktrees, SQLite and bounded local
-scripted actors. It checks the preserved question, launch counts, reviewed
-receipts, three integrated commits and one verified HEAD awaiting human review.
-The checks, reviews, clarification and walkthrough are simulated evidence: they
-are not user acceptance or proof of cost savings. No model sessions or human
-notifications are started. The temporary state is deleted after the test; any
-failure remains visible in the test output. The loop's explicit per-call limits
-are set in the scenario, and interrupted or uncertain real work still requires
-manual inspection as described above.
+Use the local runner's [offline tests](ai-runner.md#verify-the-package) and [recovery rehearsal](runner-recovery.md#run-the-offline-rehearsal) for current behavior. The [historical evaluation workflow](evaluations.md#evaluate-the-delivery-workflow) uses a frozen Python compatibility fixture. Live evaluations require separate human authorization.

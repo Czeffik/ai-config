@@ -2,15 +2,13 @@
 
 Use the same collaboration rules and task workflows in Codex and Claude Code. The shared rules tell agents when to ask for a decision, what to verify and when to seek independent review. Skills turn those rules into repeatable tasks.
 
-## Try a delivery workflow
+## Use the skills and optional runner
 
-Use a Git project, a local Docker engine and the `python:3.12-slim` image. [Delivery prerequisites](documentation/delivery.md#start-a-session)
+1. From this checkout, preview the procedures and rules with `bash install.sh all`. Follow the [installation guide](documentation/installation.md) to apply them and open a fresh session.
+2. In your Git project, invoke `$deliver-task` in Codex or `/deliver-task` in Claude Code with the brief. Agree on the scope, obtain independent plan review and decide whether to authorize implementation. The [delivery guide](documentation/delivery.md) describes the standalone and tracked procedures.
+3. For tracked delivery, use Node 26.15.1 and [build the local runner](documentation/ai-runner.md#build-and-preview-models). Try the disposable draft. A fresh installation can save and inspect it. Approval and execution require a receipt from a [trusted external plan-review integration](documentation/ai-runner.md#independent-plan-review-prerequisite).
 
-1. Preview the shared package with `bash install.sh all` from this checkout. Follow the [installation guide](documentation/installation.md) to apply it and start a fresh session in your Git project.
-2. In Codex, enter `$deliver-task PROJ-123 Allow partial refunds while preserving audit history`. In Claude Code, use `/deliver-task` with the same brief. Replace the example with your ticket and requirements.
-3. Settle open decisions with the coordinator, approve the independently reviewed plan, then start a fresh session with `$implement-change PROJ-123` in Codex or `/implement-change PROJ-123` in Claude Code. Review the tested local change before accepting it. [Delivery guide](documentation/delivery.md)
-
-![Delivery workflow. Your brief and the shared role assignments inform the coordinator’s plan. After independent review and your approval, a fresh execution session starts and workers edit in separate Git worktrees. The coordinator integrates and tests the changes, then independent code review precedes local commits and your acceptance decision. Docker keeps run history in SQLite.](documentation/diagrams/delivery-workflow.svg)
+![Local delivery workflow. The owner approves an independently reviewed plan. Manual or foreground execution makes isolated assignments, checks exact candidates in offline Docker, obtains independent review and records local commits in the private SQLite checkpoint. The owner reviews the final verified evidence before acceptance.](documentation/diagrams/delivery-workflow.svg)
 
 Edit the [Mermaid source](documentation/diagrams/delivery-workflow.mmd) and [regenerate the SVG](documentation/diagrams/README.md) when the workflow changes.
 
@@ -18,6 +16,6 @@ Edit the [Mermaid source](documentation/diagrams/delivery-workflow.mmd) and [reg
 
 - [Install, update or remove](documentation/installation.md) and [troubleshoot installation](documentation/installation.md#troubleshooting).
 - [Choose a skill](documentation/contributing.md#skills), [configure models and effort](config/README.md) or [set up optional Codex roles and profiles](clients/README.md).
-- [Use the delivery CLI](documentation/ai-runner.md) or [troubleshoot a run](documentation/ai-runner.md#troubleshooting).
+- [Use the delivery CLI](documentation/ai-runner.md) or [recover a run](documentation/runner-recovery.md).
 - [Run evaluations and read the results](documentation/evaluations.md).
 - [Contribute and run checks](documentation/contributing.md) or read the [shared collaboration rules](rules/collaboration.md).

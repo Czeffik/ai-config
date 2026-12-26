@@ -7,7 +7,7 @@ From the runner checkout root, define a command for the private store. Replace t
 ```sh
 store='/absolute/path/to/private/runner-home'
 run='your-run-id'
-runner() { node ai-runner/dist/infrastructure/config/main.js --home "$store" "$@"; }
+runner() { bin/ai-runner --home "$store" "$@"; }
 runner --json status "$run"
 runner --json resume "$run"
 ref='sha256:your-approved-plan-reference'
@@ -74,6 +74,22 @@ runner export "$run" --to '/absolute/path/to/new-private-report.json' --authoriz
 ```
 
 Reports and exports use local evidence and start no model session or external telemetry connection. Inspect the report for the attempt inventory, recorded outcomes and charges. Missing observations remain unknown. Compare the attempt and session identities before using cost totals. The export path must be new and private.
+
+## Keep legacy runs on the pinned launcher
+
+For a run started with the original Python runner, preserve that exact checkout revision, original Docker context and named volume, Git repository and worktrees. Continue to let only one writer operate on the run. The new launcher uses a separate store and has no fallback to the old volume. Keep the original checkout alongside the new one and use its absolute launcher path for legacy operations. At `86a64f09254a415a2f90b835dcef5b4f2af6acbe` the legacy launcher is at the repository root. In revisions that relocated the legacy executable it is in `bin/`.
+
+From the exact original integration worktree, use the launcher path and volume recorded when the run started. Legacy `resume` also requires the original approved plan. If the run is still in planning, use legacy `status` and continue planning with its original procedure. When the original Docker context was selected with `DOCKER_HOST`, use that same host and inspect `docker context show` or the explicit connection before proceeding.
+
+```sh
+legacy_runner='/absolute/path/to/original-checkout/ai-runner'
+legacy_volume='your-original-volume-name'
+legacy_id='your-legacy-run-id'
+AI_DELIVERY_VOLUME="$legacy_volume" "$legacy_runner" --json status "$legacy_id"
+AI_DELIVERY_VOLUME="$legacy_volume" "$legacy_runner" --json resume "$legacy_id"
+```
+
+Check the old plan and Git checkpoint against the preserved state before continuing with the original procedure. Restoring that absolute invocation is the rollback route for a legacy run. Keep both stores and all existing worktrees intact. The [frozen evaluator inventory](runner-parity.md#compatibility-inputs-and-distribution-rehearsal) is for tests and historical measurement reproduction.
 
 ## Run the offline rehearsal
 

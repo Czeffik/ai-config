@@ -277,7 +277,7 @@ The [accounting code](../tests/evals_runner/src/infrastructure/account_usage.py)
 
 ## Evaluate the delivery workflow
 
-Run from the checkout root with the [evaluation prerequisites](#run-evaluations). For the container check, follow the [delivery prerequisites](delivery.md#start-a-session) to verify the local Docker image.
+Run from the checkout root with the [evaluation prerequisites](#run-evaluations). The container check requires a reachable local Docker engine and the existing `python:3.12-slim` image. Verify it locally with `docker image inspect python:3.12-slim`. The legacy checker never pulls it automatically.
 
 ```bash
 uv run tests/evals_runner/evaluate.py workflow
@@ -304,7 +304,7 @@ run_id=shuttle-control
 uv run "$evaluator" workflow prepare "$run" --variant control --run-id "$run_id"
 ```
 
-A live measurement needs explicit authorization, the model and agent capabilities in the preview, and the [delivery runtime](delivery.md#start-a-session) on a controlled host. Use a unique run ID for each comparison. Set `workflow_auth_file` to the absolute path of a dedicated Codex login file. From the selected team's preview, copy the coordinator's exact model ID and Codex effort to `coordinator_model` and `coordinator_effort`. Provide a local Git author identity and a trusted Docker connection available from the isolated home. For a nondefault Docker socket, set `DOCKER_HOST` explicitly.
+A live measurement needs explicit authorization, the model and agent capabilities in the preview, and the prepared legacy runtime on a controlled host. Use the same Docker prerequisites as the container check above. Use a unique run ID for each comparison. Set `workflow_auth_file` to the absolute path of a dedicated Codex login file. From the selected team's preview, copy the coordinator's exact model ID and Codex effort to `coordinator_model` and `coordinator_effort`. Provide a local Git author identity and a trusted Docker connection available from the isolated home. For a nondefault Docker socket, set `DOCKER_HOST` explicitly.
 
 ```bash
 mkdir -m 700 "$run/home"
@@ -322,7 +322,7 @@ workflow_env codex --model "$coordinator_model" -c "model_reasoning_effort=\"$co
   -C "$run/worktrees/delivery-$run_id/project" "\$deliver-task Resume $run_id"
 ```
 
-Give the planning coordinator the run ID and the path to the prepared `$run/runtime/bin/ai-runner` for all runner commands. After plan approval, end that session and launch a fresh execution session in the same integration worktree and environment with `$implement-change ID` (substitute the run ID). Give it the same runner path. Record each question with `ai-runner ask` using the exact text in the prepared brief and case definition, including punctuation. Record the human answer with `ai-runner decide`. Collect independent plan and final reviews, explicit approval and final acceptance. For comparable teams, use the same fixed base and rubric and record equivalent decisions with the same answer wording. The importer matches exact question strings and digests of the answers after normalizing whitespace. Preserve evidence of actual team assignments from the isolated sessions.
+Give the planning coordinator the run ID and the path to the prepared `$run/runtime/bin/ai-runner` for all runner commands. Use the frozen procedures installed by preparation for these sessions. After plan approval, end that session and launch a fresh execution session in the same integration worktree and environment with `$implement-change ID` (substitute the run ID). Give it the same runner path. Record each question with `ai-runner ask` using the exact text in the prepared brief and case definition, including punctuation. Record the human answer with `ai-runner decide`. Collect independent plan and final reviews, explicit approval and final acceptance. For comparable teams, use the same fixed base and rubric and record equivalent decisions with the same answer wording. The importer matches exact question strings and digests of the answers after normalizing whitespace. Preserve evidence of actual team assignments from the isolated sessions.
 
 ### Validate and publish a measured workflow
 

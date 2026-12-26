@@ -15,4 +15,4 @@ Use the guidance for the area you change.
 - [Documentation](documentation/AGENTS.md) for contributor and user guides.
 - [Runner](ai-runner/AGENTS.md) for the optional application.
 
-The optional TypeScript runner design and local package checks are described in [runner design](documentation/runner-design.md). The legacy launcher remains in `bin/ai-runner`.
+The optional application starts at `bin/ai-runner`. See the [build and operator guide](documentation/ai-runner.md), [runner design](documentation/runner-design.md) and [legacy recovery](documentation/runner-recovery.md#keep-legacy-runs-on-the-pinned-launcher). The installer publishes procedures and rules independently of the application.

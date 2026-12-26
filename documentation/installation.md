@@ -29,10 +29,10 @@ Use `--home PATH` to choose another user directory. The Codex instruction and co
 | --- | --- |
 | `~/.ai/rules/NAME.md` | Individual files under [rules](../rules/). |
 | `~/.codex/AGENTS.md` and `~/.claude/CLAUDE.md` | [Collaboration rules](../rules/collaboration.md), selected by `all` or `rule collaboration`. |
-| `~/.agents/skills/NAME` and `~/.claude/skills/NAME` | Runtime files for each implemented [skill](contributing.md#skills). |
+| `~/.agents/skills/NAME` and `~/.claude/skills/NAME` | Procedure files for each implemented [skill](contributing.md#skills). |
 | `~/.ai/config/models.json` and `~/.ai/config/agent-tiers.md` | [Model settings](../config/models.json) and [selection guide](../config/agent-tiers.md), selected by `all` or `rule review`. |
 
-Both clients receive links to `agents/openai.yaml`, immediate Markdown files under `references/` except `AGENTS.md`, and the delivery skill's `run.sh`, `state.py`, `execution.py` and `loop.py`. Claude Code also receives a link to `SKILL.md`.
+Both clients receive links to `agents/openai.yaml` and immediate Markdown files under `references/` except `AGENTS.md`. Claude Code also receives a link to `SKILL.md`. The procedures and rules work without Node or the npm application. To use the optional launcher from a procedure, build it in the source checkout by following the [local runner guide](ai-runner.md#build-and-preview-models). The lifecycle scripts do not build, start or enable it.
 
 Codex scans a regular `SKILL.md` containing the source YAML frontmatter and instructions to load the live procedure. The adjacent `SKILL.md.ai-config` records the absolute source path on line one and the SHA-256 digest of the installed file on line two. Use a checkout path without newlines. Keep rules, skills and config together so relative references and `ai-runner` resolve from the source directory. Procedure edits are live. After changing frontmatter, run an update to refresh Codex discovery.
 
@@ -44,7 +44,11 @@ Codex CLI 0.177.4 and desktop client 0.180.0-alpha.5.1 skip a symlinked `SKILL.m
 
 From the original checkout, preview with `/bin/bash update.sh all`. Look for `MIGRATE` on the affected skill directories or Codex `SKILL.md` links. Review the paths and run `/bin/bash update.sh all --apply`. For one skill, replace `all` with `skill NAME`. Reuse any original home options. The separate `codex` selector manages roles and profiles only.
 
-Only exact checkout-owned links migrate. Install can also convert individual Codex entry links. Whole-directory links require update. Removal unlinks legacy entries or removes owned runtime files and receipts, preserving existing directories and unrelated files.
+Only exact checkout-owned links migrate. Install can also convert individual Codex entry links. Whole-directory links require update. Removal unlinks legacy entries or removes owned procedure files and receipts, preserving existing directories and unrelated files.
+
+### Reconcile retired delivery runtime links
+
+From the same checkout path that installed them, preview `/bin/bash update.sh skill deliver-task`. Expect `REMOVE` for owned `run.sh`, `state.py`, `execution.py` and `loop.py` links in either client. Apply with `/bin/bash update.sh skill deliver-task --apply`, using the original home options. An exact source link can be removed even when its target is absent. Personal files and foreign links survive; removal of the skill applies the same ownership rule. Install leaves stale links for an explicit update or removal. If apply fails, the installer attempts to recreate links removed during that invocation. Preserve [legacy operational runs](runner-recovery.md#keep-legacy-runs-on-the-pinned-launcher) at their pinned original checkout and volume.
 
 ## Verify discovery
 

@@ -34,10 +34,9 @@ A programmatic conflict assignment uses the [delivery implementer settings](agen
 
 ## Check your changes offline
 
-From the ai-config root, run these commands with Python 3.9 or later. This preview uses the checkout's settings and needs no model client or Docker. It shows each role's model and effort with their configuration sources. Client defaults, session models and inherited settings may depend on the actual run.
+From the ai-config root with the [local runner built](../documentation/ai-runner.md#build-and-preview-models), run both previews. They use the checkout's settings without starting a model client or Docker. It shows each role's model and effort with their configuration sources. Client defaults, session models and inherited settings may depend on the actual run.
 
 ```bash
-python3 -m json.tool config/models.json > /dev/null
 ./bin/ai-runner models deliver-task --provider openai
 ./bin/ai-runner models deliver-task --provider anthropic
 ```

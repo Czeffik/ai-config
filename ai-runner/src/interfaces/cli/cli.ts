@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 
 const help = `ai-runner local CLI v2
-Usage: node ai-runner/dist/infrastructure/config/main.js [--home PATH] [--json] COMMAND
+Usage: bin/ai-runner [--home PATH] [--json] COMMAND
 
 Read planning and execution checkpoints
   models SKILL --provider openai|anthropic
@@ -36,7 +36,7 @@ Execute an approved plan or request an individual trusted operation
   report ID [--session SESSION | --card CARD | --role ROLE]
   export ID --to PATH [--session SESSION | --card CARD | --role ROLE] --authorize
   import-usage ID --ref REF --file PATH --binding PATH --source SOURCE --digest SHA256 --authorize
-See documentation/runner-parity.md for the local walkthrough and legacy syntax.
+See documentation/ai-runner.md for the walkthrough and command matrix.
 `;
 
 const synopsis = {

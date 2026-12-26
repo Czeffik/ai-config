@@ -84,7 +84,6 @@ runtime_skill_files() {
             printf './references/%s\n' "${file##*/}"
         fi
     done
-    if [ "${source##*/}" = deliver-task ]; then printf '%s\n' './run.sh' './state.py' './execution.py' './loop.py'; fi
 }
 
 assert_agent() {
@@ -276,20 +275,22 @@ cp "$fixture/install/domain.sh" "$domain_dir/"
     assert_action keep_copy decide_copy_action remove true false true false false false
     assert_action none decide_copy_action remove true false false false false false
 
-    # When/Then: the publishable skill inventory depends on its name and relative path.
-    assert_status 0 skill_member_is_publishable define-task SKILL.md
-    assert_status 0 skill_member_is_publishable define-task agents/openai.yaml
-    assert_status 0 skill_member_is_publishable define-task references/task-plan.md
-    assert_status 0 skill_member_is_publishable deliver-task run.sh
-    assert_status 0 skill_member_is_publishable deliver-task state.py
-    assert_status 0 skill_member_is_publishable deliver-task execution.py
-    assert_status 0 skill_member_is_publishable deliver-task loop.py
-    assert_status 1 skill_member_is_publishable define-task run.sh
-    assert_status 1 skill_member_is_publishable deliver-task other.py
-    assert_status 1 skill_member_is_publishable define-task AGENTS.md
-    assert_status 1 skill_member_is_publishable define-task references/AGENTS.md
-    assert_status 1 skill_member_is_publishable define-task references/archive/old.md
-    assert_status 1 skill_member_is_publishable define-task agents/other.yaml
+    # When/Then: the procedure inventory uses relative paths and retired links are specific to deliver-task.
+    assert_status 0 skill_member_is_publishable SKILL.md
+    assert_status 0 skill_member_is_publishable agents/openai.yaml
+    assert_status 0 skill_member_is_publishable references/task-plan.md
+    assert_status 1 skill_member_is_publishable run.sh
+    assert_status 1 skill_member_is_publishable state.py
+    assert_status 1 skill_member_is_publishable execution.py
+    assert_status 1 skill_member_is_publishable loop.py
+    assert_status 0 skill_member_is_retired deliver-task run.sh
+    assert_status 1 skill_member_is_retired define-task run.sh
+    assert_status 1 skill_member_is_retired deliver-task other.py
+    assert_status 1 skill_member_is_publishable other.py
+    assert_status 1 skill_member_is_publishable AGENTS.md
+    assert_status 1 skill_member_is_publishable references/AGENTS.md
+    assert_status 1 skill_member_is_publishable references/archive/old.md
+    assert_status 1 skill_member_is_publishable agents/other.yaml
 
     # When/Then: a skill directory action depends on operation, source availability,
     # destination kind and exact legacy ownership.
@@ -352,6 +353,7 @@ printf 'Internal data\n' >"$fixture/skills/define-task/agents/extra.yaml"
 printf '# Unpublished Markdown\n' >"$fixture/skills/define-task/NOTES.md"
 printf '#!/bin/bash\n' >"$fixture/skills/define-task/run.sh"
 printf '# Internal script\n' >"$fixture/skills/deliver-task/debug.py"
+printf '# Formerly published script\n' >"$fixture/skills/deliver-task/run.sh"
 mkdir -p "$fixture/skills/define-task/references/archive"
 printf '# Archived reference\n' >"$fixture/skills/define-task/references/archive/old.md"
 # When: the default selection is installed.
@@ -408,7 +410,13 @@ claude_source=$(source_file "$user_dir/.claude/skills/deliver-task/SKILL.md")
 for source in "$codex_source" "$claude_source"; do
     runner_root=$(cd -- "$(dirname -- "$source")/../.." && pwd -P)
     [ "$runner_root" = "$fixture" ]
-    (cd -- "$user_dir" && "$runner_root/bin/ai-runner" --help) | grep -q 'ai-runner start PROJ-123'
+    if (cd -- "$user_dir" && PATH="$temp_dir/no-tools" "$runner_root/bin/ai-runner" --help) >"$output" 2>&1; then
+        echo 'Expected the optional build to be absent.' >&2
+        exit 1
+    fi
+    grep -Fq 'npm --prefix ai-runner ci' "$output"
+    grep -Fq 'npm --prefix ai-runner run build' "$output"
+    assert_absent "$runner_root/ai-runner"
 done
 # And: the published skills expose their explicit Codex discovery policies.
 for name in define-task implement-change research-topic; do
@@ -1356,6 +1364,58 @@ fi
 exec /bin/rm "$@"
 MOCK
 chmod +x "$mock_bin/ln" "$mock_bin/mv" "$mock_bin/rm"
+
+start_case retired_delivery_runtime
+# Given: both clients hold exact checkout links to the old runtime, with user content nearby.
+run_command install skill deliver-task --apply
+runtime_members=(run.sh state.py execution.py loop.py)
+foreign_dir=$temp_dir/foreign
+mkdir "$foreign_dir"
+printf 'Personal target\n' >"$foreign_dir/runtime"
+for client in .agents .claude; do
+    directory=$user_dir/$client/skills/deliver-task
+    for member in "${runtime_members[@]}"; do
+        ln -s "$fixture/skills/deliver-task/$member" "$directory/$member"
+    done
+done
+codex_skill=$user_dir/.agents/skills/deliver-task
+claude_skill=$user_dir/.claude/skills/deliver-task
+rm "$codex_skill/execution.py" "$claude_skill/loop.py"
+ln -s "$foreign_dir/runtime" "$codex_skill/execution.py"
+printf 'Personal file\n' >"$claude_skill/loop.py"
+ln -s "$fixture/skills/deliver-task/user.py" "$codex_skill/user.py"
+assert_absent "$fixture/skills/deliver-task/state.py"
+
+# When: install is repeated and update is only previewed.
+run_command install skill deliver-task --apply
+assert_link "$codex_skill/run.sh" "$fixture/skills/deliver-task/run.sh"
+run_command update skill deliver-task
+# Then: preview describes removal and changes no links.
+grep -Fq "REMOVE: $codex_skill/run.sh -> $fixture/skills/deliver-task/run.sh" "$output"
+assert_link "$codex_skill/run.sh" "$fixture/skills/deliver-task/run.sh"
+
+# When: a failure removes one owned entry and then stops the lifecycle.
+PATH="$mock_bin:$PATH" FAIL_REMOVE="$codex_skill/state.py" expect_failure update skill deliver-task --apply
+# Then: the earlier dangling link is restored with its original target.
+grep -Fq "Rollback attempted" "$output"
+assert_link "$codex_skill/run.sh" "$fixture/skills/deliver-task/run.sh"
+assert_link "$codex_skill/state.py" "$fixture/skills/deliver-task/state.py"
+
+# When: update is applied without the injected failure, and a remaining stale entry is removed explicitly.
+run_command update skill deliver-task --apply
+ln -s "$fixture/skills/deliver-task/state.py" "$claude_skill/state.py"
+run_command remove skill deliver-task
+assert_link "$claude_skill/state.py" "$fixture/skills/deliver-task/state.py"
+run_command remove skill deliver-task --apply
+# Then: only exact retired links and the installed procedure entries are removed.
+for member in run.sh state.py loop.py; do assert_absent "$codex_skill/$member"; done
+for member in run.sh state.py execution.py; do assert_absent "$claude_skill/$member"; done
+assert_link "$codex_skill/execution.py" "$foreign_dir/runtime"
+assert_link "$codex_skill/user.py" "$fixture/skills/deliver-task/user.py"
+grep -Fxq 'Personal target' "$foreign_dir/runtime"
+grep -Fxq 'Personal file' "$claude_skill/loop.py"
+assert_absent "$codex_skill/SKILL.md"
+assert_absent "$claude_skill/SKILL.md"
 
 for member in SKILL.md SKILL.md.ai-config; do
     start_case "occupied_during_publication_$member"

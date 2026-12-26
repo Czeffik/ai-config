@@ -87,7 +87,7 @@ add_skill_members() {
        [ "$(path_kind "$source_folder")" = directory ]; then
         while IFS= read -r -d '' path; do
             member=${path#"$source/"}
-            skill_member_is_publishable "$name" "$member" && regular_file "$path" || continue
+            skill_member_is_publishable "$member" && regular_file "$path" || continue
             if ! $desired && [ -n "$folder" ]; then
                 case "$target_kind" in
                     missing) add_entry "$source_folder" "$target_folder" true skill_dir create_directory "$legacy" ;;
@@ -105,7 +105,13 @@ add_skill_members() {
     if [ "$operation" = install ] || [ "$target_kind" != directory ]; then return; fi
     while IFS= read -r -d '' path; do
         member=${path#"$destination/"}
-        skill_member_is_publishable "$name" "$member" || continue
+        if skill_member_is_retired "$name" "$member"; then
+            if owned_link "$source/$member" "$path"; then
+                add_entry "$source/$member" "$path" false skill_file
+            fi
+            continue
+        fi
+        skill_member_is_publishable "$member" || continue
         if [ "$operation" = update ] && [ "$available" = true ] &&
            [ "$(path_kind "$source_folder")" = directory ] && regular_file "$source/$member"; then
             continue

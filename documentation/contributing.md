@@ -25,10 +25,10 @@ Choose the skill for the result you want. Use `$name` in Codex or `/name` in Cla
 | Skill | Result | Invocation |
 | --- | --- | --- |
 | [define-task](../skills/define-task/SKILL.md) | An agreed plan for an initiative or selected services. See the [requirements](define-task-requirements.md) and [task-plan format](../skills/define-task/references/task-plan.md). | Explicit or automatic |
-| [deliver-task](../skills/deliver-task/SKILL.md) | A reviewed and approved delivery plan with a handoff to a fresh execution session. See the [delivery guide](delivery.md). | Explicit |
+| [deliver-task](../skills/deliver-task/SKILL.md) | A reviewed and approved delivery plan with its next authorized operation. See the [delivery guide](delivery.md). | Explicit |
 | [design-test-cases](../skills/design-test-cases/SKILL.md) | Test scenarios mapped to acceptance criteria, with coverage gaps. | Explicit |
 | [explore-architecture](../skills/explore-architecture/SKILL.md) | A documented design with options, decisions and relevant diagrams. | Explicit |
-| [implement-change](../skills/implement-change/SKILL.md) | A verified implementation of an agreed card, stage or equivalent brief; `$implement-change ID` resumes an approved delivery run in a fresh session. See the [Codex launch example](codex.md#implement-a-planned-change). | Explicit or automatic |
+| [implement-change](../skills/implement-change/SKILL.md) | A verified implementation of an agreed card, stage or equivalent brief. For a runner task, `$implement-change ID` inspects the recorded checkpoint and evidence. See the [Codex launch example](codex.md#implement-a-planned-change). | Explicit or automatic |
 | [research-topic](../skills/research-topic/SKILL.md) | A cited answer that accounts for each question and identifies evidence gaps. | Explicit or automatic |
 | [resolve-conflict](../skills/resolve-conflict/SKILL.md) | Scoped proposed edits with a rationale or a blocking question for a true content conflict. The optional runner prepares the programmatic role from an authorized conflict and the pinned revisions. | Explicit or authorized runner assignment |
 | [review-change](../skills/review-change/SKILL.md) | Independent findings, evidence and gaps for a change or correction. | Explicit |

@@ -62,7 +62,7 @@ discover_skill_sources() { print_paths "$1"/skills/*/SKILL.md; }
 discover_installed_skills() { print_paths "$1"/.agents/skills/* "$1"/.claude/skills/*; }
 discover_codex_files() { print_paths "$1"/*"$2"; }
 
-# Consult the runtime allowlist after discovering files within a single folder.
+# Classify discovered paths as procedure files or retired delivery links.
 discover_skill_members() {
     case "$2" in
         '') print_paths "$1/SKILL.md" "$1/run.sh" "$1/state.py" "$1/execution.py" "$1/loop.py" ;;

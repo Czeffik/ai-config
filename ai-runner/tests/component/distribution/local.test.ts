@@ -33,6 +33,7 @@ it("builds from the lockfile and runs the local package without Python or a lega
     const commands = join(root, "commands");
     const store = join(home, "private runner store");
     for (const dir of [
+      join(checkout, "bin"),
       join(checkout, "config"),
       runner,
       outside,
@@ -56,7 +57,12 @@ it("builds from the lockfile and runs the local package without Python or a lega
       join(source, "config/models.json"),
       join(checkout, "config/models.json"),
     );
+    const launcher = join(checkout, "bin/ai-runner");
+    cpSync(join(source, "bin/ai-runner"), launcher);
+    const linkedLauncher = join(commands, "ai-runner");
+    symlinkSync("../checkout with spaces/bin/ai-runner", linkedLauncher);
     symlinkSync(process.execPath, join(commands, "node"));
+    symlinkSync("/usr/bin/readlink", join(commands, "readlink"));
     symlinkSync("/bin/sh", join(commands, "sh"));
     const env = {
       HOME: home,
@@ -80,6 +86,19 @@ it("builds from the lockfile and runs the local package without Python or a lega
         code: "ENOENT",
       });
     }
+
+    // when: the public launcher is used before the local build exists
+    const unbuilt = spawnSync(linkedLauncher, ["--help"], {
+      cwd: outside,
+      env,
+      encoding: "utf8",
+    });
+
+    // then: it supplies local installation and build instructions
+    expect(unbuilt.status).toBe(2);
+    expect(unbuilt.stderr).toContain("npm --prefix ai-runner ci");
+    expect(unbuilt.stderr).toContain("npm --prefix ai-runner run build");
+    expect(existsSync(store)).toBe(false);
 
     // when: npm installs the locked dependencies and builds from the unrelated directory
     const npm =
@@ -107,10 +126,10 @@ it("builds from the lockfile and runs the local package without Python or a lega
       timeout: 30_000,
     });
 
-    // then: the built entry and both configured model previews work before any store exists
+    // then: the public launcher and both model previews work before any store exists
     expect(readFileSync(lock).equals(originalLock)).toBe(true);
     const cli = (args: string[], input?: string) =>
-      execFileSync(process.execPath, [entry, "--home", store, ...args], {
+      execFileSync(linkedLauncher, ["--home", store, ...args], {
         cwd: outside,
         env,
         input,
@@ -137,6 +156,17 @@ it("builds from the lockfile and runs the local package without Python or a lega
       });
     }
     expect(existsSync(store)).toBe(false);
+
+    // when: the built launcher runs with no Node on PATH
+    const missingNode = spawnSync(launcher, ["--help"], {
+      cwd: outside,
+      env: { ...env, PATH: outside },
+      encoding: "utf8",
+    });
+
+    // then: it asks for the pinned Node rather than attempting a different runtime
+    expect(missingNode.status).toBe(2);
+    expect(missingNode.stderr).toContain("Node 26.15.1");
 
     // given: a clean Git project independent of the checkout and store
     const git = (...args: string[]) =>
