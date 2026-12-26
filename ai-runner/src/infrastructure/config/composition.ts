@@ -38,6 +38,7 @@ import {
 } from "./execution.js";
 import { isInside } from "./repository.js";
 import { ownedRun } from "./store.js";
+import { prelaunchWorkerHolds } from "./worker-recovery.js";
 import type { Runtime, Context } from "./execution.js";
 import { cleanIntegrated } from "./composition-git.js";
 import {
@@ -465,6 +466,10 @@ function nextStep(c: Context): DeliveryStep {
         : "assign",
       cardId: selected.cardId,
     };
+  if (selected.kind === "rejected") {
+    const [hold] = c.store.read((tx) => prelaunchWorkerHolds(tx, f.run));
+    if (hold) return wait(hold.reason);
+  }
   return wait(selected.kind);
 }
 

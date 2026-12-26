@@ -94,6 +94,10 @@ function launchFacts(tx: Reader, a: ModelAssignment): LaunchFacts | null {
   const approval = tx.get<RoleApproval>("role-approval", [a.attemptId]);
   const assignment = tx.get<ModelAssignment>("model-assignment", [a.attemptId]);
   const active = run?.state.history.at(-1);
+  const resolvingTargetDrift =
+    (run?.phase === "ready" || run?.phase === "verified") &&
+    a.role === "conflict-resolution" &&
+    approval?.kind === "conflict";
   if (
     !run ||
     !registered ||
@@ -103,9 +107,10 @@ function launchFacts(tx: Reader, a: ModelAssignment): LaunchFacts | null {
     !active.approval ||
     active.status !== "approved" ||
     !sameOwner(runOwner(run), a) ||
-    !["implementing", "fixing", "checked", "reviewed", "paused"].includes(
-      run.phase,
-    )
+    (!resolvingTargetDrift &&
+      !["implementing", "fixing", "checked", "reviewed", "paused"].includes(
+        run.phase,
+      ))
   )
     return null;
   const stage =

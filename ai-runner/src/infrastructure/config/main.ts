@@ -49,6 +49,7 @@ import {
   importUsage,
 } from "./composition-reports.js";
 import { reconcile } from "./reconcile.js";
+import { prelaunchWorkerHolds, workerHoldText } from "./worker-recovery.js";
 
 async function jsonInput() {
   const chunks: Buffer[] = [];
@@ -87,6 +88,7 @@ function checkpoint(store: Storage, run: Run, walkthrough = false) {
     return {
       head,
       findings: walkthrough ? currentReviewFindings(tx, run, head) : [],
+      workerHolds: walkthrough ? prelaunchWorkerHolds(tx, run) : [],
       taskHold: tx.get<ConflictOwnerHold>("conflict-owner-hold", scope),
       deliveries: consumer.options.flatMap((group) => {
         const enabled =
@@ -136,6 +138,7 @@ function checkpoint(store: Storage, run: Run, walkthrough = false) {
   }));
   const remainingRisk = [];
   if (walkthrough) {
+    remainingRisk.push(...proof.workerHolds.map(workerHoldText));
     if (proof.findings.length)
       remainingRisk.push(
         proof.findings.some(({ priority }) => priority !== "nice-to-have")
@@ -168,6 +171,7 @@ function checkpoint(store: Storage, run: Run, walkthrough = false) {
     phase: run.phase,
     head: proof.head,
     ...(walkthrough ? { findings: proof.findings, remainingRisk } : {}),
+    ...(proof.workerHolds.length ? { workerHolds: proof.workerHolds } : {}),
     activeSupervisor: activeSupervisor(store, owner.runId),
     sessionsStarted: run.sessionsStarted,
     spentUsd: run.spentUsd,
@@ -322,7 +326,9 @@ async function execute(request: Request) {
     const handoff = updated.phase === "ready" || updated.phase === "paused";
     const report = handoff ? await deliveryReport(store, updated) : null;
     const data = { ...checkpointData, delivery: result, ...report };
-    return handoff ? { data, text: checkpointText(data) } : { data };
+    return handoff || checkpointData.workerHolds?.length
+      ? { data, text: checkpointText(data) }
+      : { data };
   };
   switch (operation) {
     case "status":
