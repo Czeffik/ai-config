@@ -5,6 +5,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import stat
 import subprocess
@@ -19,9 +20,17 @@ OWNER = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 TOKEN = re.compile(r"[0-9a-f]{32}")
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 HOOK_INPUT_LIMIT = 1024 * 1024
+INSPECT_NAMES = ("node_modules", "_cacache", ".next", ".git")
+INSPECT_DEPTH = 5
+INSPECT_ENTRIES = 200_000
+INSPECT_EXAMPLES = 3
 
 
 class ScratchError(Exception):
+    pass
+
+
+class MountBoundary(ScratchError):
     pass
 
 
@@ -53,12 +62,16 @@ def workspace_identity(directory, info, token, *, create=False):
 
 
 @contextmanager
-def open_directory(parent, name):
-    fd = os.open(name, DIRECTORY, dir_fd=parent)
+def open_entry(parent, name, flags):
+    fd = os.open(name, flags, dir_fd=parent)
     try:
         yield fd
     finally:
         os.close(fd)
+
+
+def open_directory(parent, name):
+    return open_entry(parent, name, DIRECTORY)
 
 
 def linux_mount_id(fd):
@@ -73,9 +86,9 @@ def linux_mount_id(fd):
 
 def require_same_mount(parent, fd, info):
     if info.st_dev != os.fstat(parent).st_dev:
-        raise ScratchError("directory crosses a filesystem boundary")
+        raise MountBoundary("directory crosses a filesystem boundary")
     if sys.platform == "linux" and linux_mount_id(parent) != linux_mount_id(fd):
-        raise ScratchError("directory crosses a mount boundary")
+        raise MountBoundary("directory crosses a mount boundary")
 
 
 def require_current_entry(parent, name, info):
@@ -233,24 +246,140 @@ def remove_released(workspaces, registry, token):
     os.fsync(registry)
 
 
-def sweep_workspaces(owner, *, nonblocking=False):
-    incomplete = False
+def process_receipts(owner, *, apply, nonblocking=False):
+    counts = dict(active=0, ready=0, cleared=0, failed=0)
     with ExitStack() as stack:
         try:
             workspaces, registry = stack.enter_context(namespace(owner, nonblocking=nonblocking))
         except FileNotFoundError:
-            return
+            return counts
         # Snapshot receipt names because successful cleanup changes the registry.
         for name in os.listdir(registry):
-            token = name.removesuffix(".ready")
-            if token == name or TOKEN.fullmatch(token) is None:
+            token, _, state = name.rpartition(".")
+            if state not in ("active", "ready") or TOKEN.fullmatch(token) is None:
+                continue
+            counts[state] += 1
+            if state != "ready" or not apply:
                 continue
             try:
                 remove_released(workspaces, registry, token)
             except (OSError, ScratchError, ValueError, RecursionError):
-                incomplete = True
-    if incomplete:
+                counts["failed"] += 1
+            else:
+                counts["cleared"] += 1
+    return counts
+
+
+def sweep_workspaces(owner, *, nonblocking=False):
+    if process_receipts(owner, apply=True, nonblocking=nonblocking)["failed"]:
         raise ScratchError("some released workspaces could not be swept")
+
+
+def free_temp_bytes():
+    try:
+        return shutil.disk_usage(SYSTEM_TEMP).free
+    except OSError:
+        return None
+
+
+def print_json(report):
+    print(json.dumps(report, separators=(",", ":")))
+
+
+def cleanup(owner, *, apply):
+    free_before = free_temp_bytes()
+    try:
+        counts = process_receipts(owner, apply=apply)
+    except (OSError, ScratchError, ValueError):
+        print("agent-temp: could not read the current agent's receipt namespace", file=sys.stderr)
+        return 1
+    print_json(dict(
+        mode="apply" if apply else "preview",
+        **counts,
+        free_before_bytes=free_before,
+        free_after_bytes=free_temp_bytes(),
+        free_space_scope="system_temp_filesystem",
+    ))
+    return int(counts["failed"] > 0)
+
+
+def record_match(report, name, path):
+    report["counts"][name] += 1
+    examples = report["examples"][name]
+    if len(examples) < INSPECT_EXAMPLES:
+        examples.append(path)
+
+
+def inspect_child(parent, name, info, path, depth, report):
+    with open_directory(parent, name) as child:
+        child_info = os.fstat(child)
+        if identity(child_info) != identity(info):
+            raise ScratchError("directory entry changed")
+        require_current_entry(parent, name, child_info)
+        require_same_mount(parent, child, child_info)
+        if name in INSPECT_NAMES:
+            record_match(report, name, path)
+        elif depth == INSPECT_DEPTH:
+            report["truncated"] = True
+        else:
+            inspect_entries(child, path, depth + 1, report)
+
+
+def require_git_file_on_mount(parent, name, info):
+    if sys.platform == "linux":
+        # A file bind mount also needs a mount ID check. O_PATH opens metadata only.
+        with open_entry(parent, name, os.O_PATH | os.O_NOFOLLOW) as marker:
+            marker_info = os.fstat(marker)
+            if not stat.S_ISREG(marker_info.st_mode) or identity(marker_info) != identity(info):
+                raise ScratchError("directory entry changed")
+            require_current_entry(parent, name, marker_info)
+            require_same_mount(parent, marker, marker_info)
+
+
+def inspect_entries(directory, prefix, depth, report):
+    device = os.fstat(directory).st_dev
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            if report["visited"] >= INSPECT_ENTRIES:
+                report["truncated"] = True
+                return
+            report["visited"] += 1
+            try:
+                info = entry.stat(follow_symlinks=False)
+                if info.st_dev != device:
+                    continue
+                path = os.path.join(prefix, entry.name)
+                if stat.S_ISDIR(info.st_mode):
+                    inspect_child(directory, entry.name, info, path, depth, report)
+                elif entry.name == ".git" and stat.S_ISREG(info.st_mode):
+                    require_git_file_on_mount(directory, entry.name, info)
+                    record_match(report, entry.name, path)
+            except MountBoundary:
+                continue
+            except (OSError, ScratchError):
+                report["errors"] += 1
+
+
+def inspect_path(path):
+    report = dict(
+        counts=dict.fromkeys(INSPECT_NAMES, 0),
+        examples={name: [] for name in INSPECT_NAMES},
+        visited=0,
+        truncated=False,
+        errors=0,
+    )
+    try:
+        with ExitStack() as stack:
+            directory = stack.enter_context(open_directory(None, "/" if path.startswith("/") else "."))
+            # Opening each component rejects symlinks even before a trailing slash or dot.
+            for name in path.split("/"):
+                if name and name != ".":
+                    directory = stack.enter_context(open_directory(directory, name))
+            inspect_entries(directory, "", 1, report)
+    except (OSError, ScratchError):
+        report["errors"] += 1
+    print_json(report)
+    return int(report["errors"] > 0)
 
 
 def group_has_exited(pid):
@@ -354,9 +483,19 @@ def hook():
     return 0
 
 
+def usage():
+    print("usage: scratch.py create | release TOKEN | sweep | run -- COMMAND [ARG...]"
+          " | cleanup [--apply] | inspect DIR", file=sys.stderr)
+    return 2
+
+
 def main(args):
     if args == ["hook"]:
         return hook()
+    if args[:1] == ["inspect"]:
+        if len(args) == 2 and args[1] and not args[1].startswith("-"):
+            return inspect_path(args[1])
+        return usage()
     owner = os.environ.get("CODEX_THREAD_ID")
     if not valid_owner(owner):
         print("agent-temp: CODEX_THREAD_ID must be a lowercase UUID", file=sys.stderr)
@@ -371,12 +510,14 @@ def main(args):
                     release_workspace(workspaces, registry, token)
             case ["sweep"]:
                 sweep_workspaces(owner)
+            case ["cleanup"]:
+                return cleanup(owner, apply=False)
+            case ["cleanup", "--apply"]:
+                return cleanup(owner, apply=True)
             case ["run", "--", command, *arguments] if command:
                 return run_command(owner, [command, *arguments])
             case _:
-                print("usage: scratch.py create | release TOKEN | sweep | run -- COMMAND [ARG...]",
-                      file=sys.stderr)
-                return 2
+                return usage()
     except (OSError, ScratchError, ValueError) as error:
         print(f"agent-temp: {error}", file=sys.stderr)
         return 1

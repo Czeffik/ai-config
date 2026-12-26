@@ -80,6 +80,28 @@ The normal skill installation carries each skill's `agents/openai.yaml`. [define
 
 Repeated builds and test runs can leave a dependency tree in every temporary copy. The optional [agent-temp plugin](../clients/codex/agent-temp/plugin.json) gives a local Codex agent a private directory for each operation. Its [skill](../clients/codex/agent-temp/skills/agent-temp/SKILL.md) directs commands to that directory. The [stop hooks](../clients/codex/agent-temp/hooks/hooks.json) reclaim only directories explicitly released by the corresponding agent. Both `all` and `codex` leave the plugin uninstalled.
 
+### Check disk space without installing the plugin
+
+From the checkout root, use the same Python 3.12 helper as the hooks. Run the preview in the original Codex agent's environment.
+
+```text
+python3.12 -I clients/codex/agent-temp/skills/agent-temp/scripts/scratch.py cleanup
+```
+
+Append `--apply` to sweep all directories already released by this agent at execution time. For a cleanup request, this one command includes the report. It takes no target path. No plugin installation, model call or package download is required.
+
+- `active` and `ready` count this agent's receipts before the operation. Only ready receipts are considered. A new agent can see zero even when other agents have large working directories.
+- `cleared` counts completed receipt removals, including any left after an earlier directory removal. A nonzero `failed` count means some operations did not finish cleanly and the command exits with status 1. Check what remains before retrying. Some or all files may already be gone if the helper could not confirm completion. Missing or invalid identity prevents cleanup.
+- `free_before_bytes` and `free_after_bytes` measure the filesystem containing system temp. Divide by 1,073,741,824 for GiB. A missing reading is `null`. Other processes can change the difference.
+
+For a read-only survey, pass a physical directory path. From the checkout root, this command inspects the checkout.
+
+```text
+python3.12 -I clients/codex/agent-temp/skills/agent-temp/scripts/scratch.py inspect .
+```
+
+The scan starts inside the directory you supply. Below that root it counts `node_modules`, `_cacache`, `.next` directories and `.git` markers without entering them. It skips symlinks and nested mounts and shows up to three relative examples per kind. Check `truncated` and `errors` before interpreting a zero. The scan examines up to 200,000 entries within five levels of the chosen directory. A scan with errors exits with status 1. Truncation alone leaves status 0. Repeat on a narrower directory if needed. Copies can share disk blocks on APFS. The report makes no space estimate and cannot authorize deletion. To prevent repeated test copies, direct new builds to [disposable scratch](#lifetime-and-recovery).
+
 ### Try it in isolation
 
 Use local Codex CLI with plugin and hook support, Python 3.12 on the command and hook PATH, and a writable system temporary directory. The checks below use disposable homes. Run from the checkout root.
@@ -89,7 +111,7 @@ python3.12 -B -m unittest discover -s tests -p test_agent_temp.py
 python3.12 -B -m unittest discover -s tests -p test_codex_discovery.py
 ```
 
-The first suite exercises disposable directories and simulated events. The second uses the installed Codex CLI to check discovery of the skill and both hooks in a fresh home without trusting them or starting a model session. The tested host is macOS with Codex CLI 0.177.4. The Linux path is unverified. It requires readable mount IDs under `/proc/self/fdinfo` and user extended attributes on `/tmp`.
+The first suite exercises disposable directories and simulated events. The second uses the installed Codex CLI to check discovery of the skill and both hooks in a fresh home without trusting them or starting a model session. The helper suite ran on macOS and in a Linux Python 3.12 container with a temporary filesystem. Linux requires readable mount IDs under `/proc/self/fdinfo` and user extended attributes on `/tmp`. Plugin discovery was checked on macOS with Codex CLI 0.177.4.
 
 To opt in for a separate local Codex home, start in this checkout and set `CODEX_HOME` to a new dedicated directory before using the [local marketplace](../clients/codex/.agents/plugins/marketplace.json). Keep that same variable set for the client that uses the plugin.
 

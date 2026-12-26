@@ -45,13 +45,13 @@ class AgentTempTest(unittest.TestCase):
         self.addCleanup(clean_owner, owner_path)
         return owner
 
-    def invoke(self, owner, *args, payload=None):
+    def invoke(self, owner, *args, payload=None, python_args=()):
         env = os.environ.copy()
         env.pop("CODEX_THREAD_ID", None)
         if owner is not None:
             env["CODEX_THREAD_ID"] = owner
         return subprocess.run(
-            [sys.executable, "-I", str(HELPER), *args],
+            [sys.executable, "-I", *python_args, str(HELPER), *args],
             env=env,
             input=payload if payload is not None else "",
             capture_output=True,
@@ -225,6 +225,202 @@ class AgentTempTest(unittest.TestCase):
         # then: it neither executes a command nor creates an owned workspace
         self.assertFalse(marker.exists())
         self.assertFalse(os.path.lexists(AGENT_ROOT / owner))
+
+    def test_cleanup_rejects_missing_or_invalid_ids_and_extra_arguments(self):
+        # Given a released workspace for a valid identity.
+        owner = self.new_owner()
+        ready = self.create(owner)
+        self.cli(owner, "release", ready.name)
+        cases = (
+            (None, "cleanup"),
+            (str(ready.parent), "cleanup", "--apply"),
+            (f"A{owner[1:]}", "cleanup", "--apply"),
+            (owner, "cleanup", "--apply", str(ready)),
+            (owner, "cleanup", "--owner", owner),
+            (owner, "cleanup", "--apply", "--apply"),
+            (None, "inspect"),
+            (None, "inspect", "--apply"),
+            (None, "inspect", str(self.outside), "--apply"),
+        )
+
+        for identity, *args in cases:
+            with self.subTest(identity=identity, args=args):
+                # When the helper rejects the invocation.
+                self.assertEqual(self.cli(identity, *args, status=2), "")
+
+                # Then the released workspace is intact.
+                self.assertTrue((ready / "fixture").is_file())
+
+    def test_cleanup_empty_owner_is_read_only_in_both_modes(self):
+        # Given a valid owner without a namespace.
+        owner = self.new_owner()
+
+        for mode, args in (("preview", ()), ("apply", ("--apply",))):
+            with self.subTest(mode=mode):
+                # When cleanup is run.
+                report = json.loads(self.cli(owner, "cleanup", *args))
+
+                # Then it reports an empty snapshot without creating the namespace.
+                self.assertEqual(report, {
+                    "mode": mode, "active": 0, "ready": 0, "cleared": 0, "failed": 0,
+                    "free_before_bytes": report["free_before_bytes"],
+                    "free_after_bytes": report["free_after_bytes"],
+                    "free_space_scope": "system_temp_filesystem",
+                })
+                self.assertIs(type(report["free_before_bytes"]), int)
+                self.assertIs(type(report["free_after_bytes"]), int)
+                self.assertFalse(os.path.lexists(AGENT_ROOT / owner))
+
+    def test_cleanup_preview_and_apply_are_limited_to_current_owner_receipts(self):
+        # Given active and released scratch, unrelated names and a neighbor's released scratch.
+        owner, neighbor = self.new_owner(), self.new_owner()
+        active, ready, other = self.create(owner), self.create(owner), self.create(neighbor)
+        self.cli(owner, "release", ready.name)
+        self.cli(neighbor, "release", other.name)
+        registry = ready.parent / "registry"
+        unrelated = registry / "not-a-token.ready"
+        unrelated.touch()
+
+        # When preview runs.
+        preview = json.loads(self.cli(owner, "cleanup"))
+
+        # Then it reports receipt state and leaves all data and receipts untouched.
+        self.assertEqual(preview["mode"], "preview")
+        self.assertEqual([preview[key] for key in ("active", "ready", "cleared", "failed")],
+                         [1, 1, 0, 0])
+        self.assertTrue((ready / "fixture").is_file())
+        self.assertTrue((registry / f"{ready.name}.ready").is_file())
+
+        # When apply runs twice.
+        applied = json.loads(self.cli(owner, "cleanup", "--apply"))
+        repeated = json.loads(self.cli(owner, "cleanup", "--apply"))
+
+        # Then only the current owner's released scratch and its receipt are cleared once.
+        self.assertEqual(applied["mode"], "apply")
+        self.assertEqual([applied[key] for key in ("active", "ready", "cleared", "failed")],
+                         [1, 1, 1, 0])
+        self.assertEqual([repeated[key] for key in ("active", "ready", "cleared", "failed")],
+                         [1, 0, 0, 0])
+        self.assertFalse(os.path.lexists(ready))
+        self.assertFalse(os.path.lexists(registry / f"{ready.name}.ready"))
+        self.assertTrue(unrelated.is_file())
+        self.assertTrue((active / "fixture").is_file())
+        self.assertTrue((other / "fixture").is_file())
+
+    def test_cleanup_apply_reports_partial_failure_without_revealing_paths(self):
+        # Given two released workspaces and a replacement symlink at one of their paths.
+        owner = self.new_owner()
+        ready, replaced = self.create(owner), self.create(owner)
+        for path in (ready, replaced):
+            self.cli(owner, "release", path.name)
+        original = replaced.with_name(f"moved-{replaced.name}")
+        replaced.rename(original)
+        replaced.symlink_to(self.outside, target_is_directory=True)
+        sentinel = self.outside / "sentinel"
+        sentinel.touch()
+
+        # When apply processes the released receipts.
+        result = self.invoke(owner, "cleanup", "--apply")
+
+        # Then it reports both outcomes and preserves the refused workspace and its receipt.
+        self.assertEqual(result.returncode, 1, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual([report[key] for key in ("active", "ready", "cleared", "failed")],
+                         [0, 2, 1, 1])
+        self.assertFalse(os.path.lexists(ready))
+        self.assertTrue(replaced.is_symlink())
+        self.assertTrue((original / "fixture").is_file())
+        self.assertTrue((replaced.parent / "registry" / f"{replaced.name}.ready").is_file())
+        self.assertTrue(sentinel.is_file())
+        for path in (replaced, original, self.outside):
+            self.assertNotIn(str(path), result.stdout + result.stderr)
+
+    def test_inspect_counts_common_directories_and_git_markers_without_entering_them(self):
+        # Given regular targets, nested matches and links to targets outside the scan.
+        root = self.outside / "scan"
+        project = "project\nwith quotes \""
+        for directory in (f"{project}/node_modules/nested/.git", "_cacache", ".next", ".git"):
+            (root / directory).mkdir(parents=True)
+        (root / "worktree").mkdir()
+        (root / "worktree" / ".git").touch()
+        (root / "worktree" / "node_modules").touch()
+        external = self.outside / "external"
+        (external / "node_modules").mkdir(parents=True)
+        (root / "external").symlink_to(external, target_is_directory=True)
+        (root / "worktree" / ".next").symlink_to(external, target_is_directory=True)
+
+        # When inspecting without a Codex identity.
+        output = self.cli(None, "inspect", str(root))
+        report = json.loads(output)
+
+        # Then the output escapes paths and reports matches without following or entering them.
+        self.assertNotIn("\n", output)
+        self.assertEqual(report["counts"], {"node_modules": 1, "_cacache": 1, ".next": 1, ".git": 2})
+        self.assertEqual(report["examples"]["node_modules"], [f"{project}/node_modules"])
+        self.assertCountEqual(report["examples"][".git"], [".git", "worktree/.git"])
+        self.assertEqual(report["visited"], 10)
+        self.assertFalse(report["truncated"])
+        self.assertEqual(report["errors"], 0)
+        self.assertTrue((root / project / "node_modules" / "nested" / ".git").is_dir())
+
+    def test_inspect_rejects_symlink_root_with_or_without_a_trailing_component(self):
+        # Given a symlink root pointing to a match.
+        (self.outside / "node_modules").mkdir()
+        link = self.outside / "link"
+        link.symlink_to(self.outside, target_is_directory=True)
+
+        for suffix in ("", "/", "/."):
+            with self.subTest(suffix=suffix):
+                # When the symlink is supplied as the root.
+                report = json.loads(self.cli(None, "inspect", str(link) + suffix, status=1))
+
+                # Then the scan reports an error without visiting entries in its target.
+                self.assertEqual(report["visited"], 0)
+                self.assertEqual(report["errors"], 1)
+
+    def test_inspect_caps_depth_and_examples(self):
+        # Given several matches and a target beyond the maximum depth.
+        for index in range(5):
+            (self.outside / str(index) / ".next").mkdir(parents=True)
+        deepest = self.outside.joinpath(*(["dir"] * 5))
+        (deepest / ".git").mkdir(parents=True)
+
+        # When the directory is inspected.
+        report = json.loads(self.cli(None, "inspect", str(self.outside)))
+
+        # Then counts include all visited matches and examples and depth are bounded.
+        self.assertEqual(report["counts"][".next"], 5)
+        self.assertEqual(len(report["examples"][".next"]), 3)
+        self.assertEqual(report["counts"][".git"], 0)
+        self.assertEqual(report["visited"], 15)
+        self.assertTrue(report["truncated"])
+        self.assertEqual(report["errors"], 0)
+
+    def test_inspect_entry_budget_counts_plain_files(self):
+        # Given more plain files than a deliberately small scan budget.
+        for index in range(11):
+            (self.outside / str(index)).touch()
+        script = """
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+import scratch
+
+scratch.INSPECT_ENTRIES = 10
+sys.exit(scratch.main(sys.argv[2:]))
+"""
+
+        # When the directory is inspected.
+        result = self.invoke(None, "inspect", str(self.outside), python_args=("-B", "-c", script))
+
+        # Then the entry budget stops the scan even without any matching directories.
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["visited"], 10)
+        self.assertEqual(sum(report["counts"].values()), 0)
+        self.assertTrue(report["truncated"])
+        self.assertEqual(report["errors"], 0)
 
     def test_sweep_keeps_outside_files_when_a_released_workspace_contains_symlinks(self):
         # given: a released workspace has a link to a separate disposable fixture
