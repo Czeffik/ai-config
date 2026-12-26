@@ -297,6 +297,12 @@ export function inspectGuardedCommit(
   const approved = d.state.history.at(-1)!;
   const w = guard.worktree;
   const o = guard.observation;
+  // The reviewer may retain the branch's short name. The owned worktree and
+  // its custody key retain the actual full ref.
+  const reviewedRef = d.subject.ref;
+  const sameWorkerRef =
+    w.ref === reviewedRef ||
+    (!reviewedRef.startsWith("refs/") && w.ref === `refs/heads/${reviewedRef}`);
   const scope =
     approved.profile.cards.find((card) => card.id === d.intent.cardId)
       ?.allowedFiles ?? [];
@@ -312,7 +318,7 @@ export function inspectGuardedCommit(
     w.planRef !== d.planRef ||
     w.attemptId !== d.subject.workerAttemptId ||
     w.generation !== d.subject.workerGeneration ||
-    w.ref !== d.subject.ref ||
+    !sameWorkerRef ||
     w.head !== d.intent.parent ||
     w.access !== "write" ||
     !same(w, o.worktree) ||

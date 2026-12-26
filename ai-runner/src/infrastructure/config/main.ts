@@ -1,3 +1,9 @@
+import { budgetStatus } from "../../domain/delivery/limits.js";
+import { consumer } from "../../interfaces/workers/protocol.js";
+import type { DeliveryIntent } from "../../domain/coordination/delivery.js";
+import type { RoleCompletionIntent } from "../../domain/coordination/roles.js";
+import type { Blocker } from "../../domain/delivery/blocker.js";
+import type { ConflictOwnerHold } from "../../domain/conflicts/owner-hold.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -13,9 +19,9 @@ import { sqliteRunner } from "../sqlite/index.js";
 import { currentRun, runOwner, type Run } from "../sqlite/ledger.js";
 import type { Storage } from "../sqlite/storage.js";
 import {
+  approveExecutionBaseline,
   effectsFor,
   executionInputs,
-  pendingEffect,
   prepareExecution,
 } from "./execution.js";
 import { modelPreview } from "./models.js";
@@ -33,6 +39,15 @@ import {
   ownedRun,
   storeHome,
 } from "./store.js";
+import { executeDelivery } from "./composition.js";
+import {
+  compareDeliveryReports,
+  currentReviewFindings,
+  deliveryReport,
+  localReviewEvidence,
+  exportDeliveryReport,
+  importUsage,
+} from "./composition-reports.js";
 import { reconcile } from "./reconcile.js";
 
 async function jsonInput() {
@@ -63,10 +78,83 @@ type RunEvent = Readonly<{
   evidence: unknown;
 }>;
 
-function checkpoint(store: Storage, run: Run) {
+function checkpoint(store: Storage, run: Run, walkthrough = false) {
   const owner = runOwner(run);
   const plan = run.state.history.at(-1);
   const scope = [owner.runId, owner.planRef];
+  const proof = store.read((tx) => {
+    const head = tx.get<string>("execution-head", scope) ?? run.state.head;
+    return {
+      head,
+      findings: walkthrough ? currentReviewFindings(tx, run, head) : [],
+      taskHold: tx.get<ConflictOwnerHold>("conflict-owner-hold", scope),
+      deliveries: consumer.options.flatMap((group) => {
+        const enabled =
+          !!plan?.profile.consumers[group] &&
+          tx.get<boolean>("consumer-enabled", [owner.runId, group]) !== false;
+        return tx
+          .all<{ event: RoleCompletionIntent["event"] }>(
+            "delivery-obligation",
+            [group],
+          )
+          .filter(
+            ({ event }) =>
+              event.runId === owner.runId && event.planRef === owner.planRef,
+          )
+          .map(({ event }) => {
+            const row = tx.get<DeliveryIntent["next"]>("delivery-row", [
+              event.id,
+              group,
+            ]);
+            return {
+              consumer: group,
+              eventId: event.id,
+              attemptId: event.attemptId,
+              status: row?.status ?? "pending",
+              generation: row?.generation ?? 0,
+              enabled,
+            };
+          });
+      }),
+      handoff: tx.get<{ currentId: string | null; readyId: string | null }>(
+        "verification-position",
+        scope,
+      ),
+      questions: tx
+        .all<Blocker>("role-blocker")
+        .filter(
+          ({ result }) =>
+            result.runId === owner.runId && result.planRef === owner.planRef,
+        )
+        .map(({ result }) => result),
+    };
+  });
+  const effects = effectsFor(store, run).map(({ reservation, state }) => ({
+    id: reservation.id,
+    target: reservation.target.kind,
+    state,
+  }));
+  const remainingRisk = [];
+  if (walkthrough) {
+    if (proof.findings.length)
+      remainingRisk.push(
+        proof.findings.some(({ priority }) => priority !== "nice-to-have")
+          ? "Review findings require a decision or a verified correction."
+          : "Review advisories remain on the recorded evidence.",
+      );
+    if (
+      effects.some(({ state }) =>
+        ["reserved", "executing", "uncertain"].includes(state),
+      )
+    )
+      remainingRisk.push(
+        "Unsettled effects require inspection before delivery can continue.",
+      );
+    if (proof.taskHold)
+      remainingRisk.push("Target synchronization requires an owner decision.");
+    if (run.phase === "paused" && !remainingRisk.length)
+      remainingRisk.push("The run is paused for an owner decision.");
+  }
   return {
     kind: "checkpoint",
     storeVersion: 1,
@@ -78,12 +166,26 @@ function checkpoint(store: Storage, run: Run) {
     revision: run.state.revision,
     planStatus: plan?.status ?? null,
     phase: run.phase,
-    head:
-      store.read((tx) => tx.get<string>("execution-head", scope)) ??
-      run.state.head,
+    head: proof.head,
+    ...(walkthrough ? { findings: proof.findings, remainingRisk } : {}),
     activeSupervisor: activeSupervisor(store, owner.runId),
     sessionsStarted: run.sessionsStarted,
     spentUsd: run.spentUsd,
+    executionLimits: plan
+      ? {
+          budget: budgetStatus(run.spentUsd, plan.profile.limits.budgetUsd),
+          budgetUsd: plan.profile.limits.budgetUsd,
+          sessionLimit: plan.profile.limits.sessions,
+          sessionsRemaining: Math.max(
+            0,
+            plan.profile.limits.sessions - run.sessionsStarted,
+          ),
+        }
+      : null,
+    verificationReceipt: proof.handoff?.currentId ?? null,
+    readyReceipt: proof.handoff?.readyId ?? null,
+    taskHold: proof.taskHold,
+    deliveries: proof.deliveries,
     questions: [
       ...run.state.questions.filter((q) => !q.answer),
       ...store
@@ -93,13 +195,22 @@ function checkpoint(store: Storage, run: Run) {
             scope,
           ),
         )
-        .filter((q) => !q.answer),
+        .filter((q) => !q.answer)
+        .map((q) => {
+          const result = proof.questions.find(
+            (item) =>
+              item.questionId === q.id && item.generation === q.generation,
+          );
+          return result
+            ? {
+                ...q,
+                consequence: result.consequence,
+                recommendation: result.recommendation,
+              }
+            : q;
+        }),
     ],
-    effects: effectsFor(store, run).map(({ reservation, state }) => ({
-      id: reservation.id,
-      target: reservation.target.kind,
-      state,
-    })),
+    effects,
     history: run.state.history.map(({ ref, revision, status, head }) => ({
       ref,
       revision,
@@ -173,8 +284,11 @@ async function execute(request: Request) {
       "decide",
       "replan",
       "resolve-question",
+      "approve-baseline",
     ].includes(operation) ||
-    (operation === "reconcile" && flags.inspect !== true);
+    (operation === "reconcile" && flags.inspect !== true) ||
+    flags.live === true ||
+    ["record", "ready", "accept", "import-usage"].includes(operation);
   if (writable) confirmation(request);
   using store = openCliStore(home, writable ? "existing" : "read-only");
   if (operation === "backup") {
@@ -200,10 +314,20 @@ async function execute(request: Request) {
   }
   const id = runId(args[0]!);
   const run = ownedRun(store, id, operator);
+  const deliver = async () => {
+    const result = await executeDelivery(request, store, run, operator);
+    if (operation !== "execute") return { data: result };
+    const updated = ownedRun(store, id, operator);
+    const checkpointData = checkpoint(store, updated, true);
+    const handoff = updated.phase === "ready" || updated.phase === "paused";
+    const report = handoff ? await deliveryReport(store, updated) : null;
+    const data = { ...checkpointData, delivery: result, ...report };
+    return handoff ? { data, text: checkpointText(data) } : { data };
+  };
   switch (operation) {
     case "status":
     case "resume": {
-      const data = checkpoint(store, run);
+      const data = checkpoint(store, run, true);
       return { data, text: checkpointText(data) };
     }
     case "compare": {
@@ -214,6 +338,7 @@ async function execute(request: Request) {
         data: {
           kind: "comparison",
           runs: [checkpoint(store, run), checkpoint(store, other)],
+          inventory: await compareDeliveryReports(store, [run, other]),
         },
       };
     }
@@ -238,6 +363,27 @@ async function execute(request: Request) {
       const events = store.read((tx) => tx.all<RunEvent>("event", [id]));
       const event = events.find((item) => item.id === args[1]);
       if (event) return { data: event };
+      const record = store.read((tx) => {
+        const review = localReviewEvidence(tx, run, args[1]!);
+        if (review) return review;
+        for (const collection of [
+          "check-receipt",
+          "code-review",
+          "integration",
+          "ordinary-verification",
+          "synced-verification",
+        ]) {
+          const item = tx.get<Record<string, unknown>>(collection, [args[1]!]);
+          const target =
+            item &&
+            ((item.verification ?? item.link ?? item) as {
+              runId?: string;
+            } | null);
+          if (target?.runId === id) return { kind: collection, receipt: item };
+        }
+        return null;
+      });
+      if (record) return { data: record };
       const review = run.state.history.find(
         (plan) => plan.review?.receiptId === args[1],
       );
@@ -264,20 +410,27 @@ async function execute(request: Request) {
         operator,
         jsonInput,
       );
+    case "approve-baseline":
+      return {
+        data: await approveExecutionBaseline(request, store, run, operator),
+      };
     case "resolve-question": {
       const ref = required(request, "ref");
-      executionInputs(store, run, operator, ref);
-      return await answerExecution(
-        request,
-        store,
-        run,
-        operator,
-        () => executionInputs(store, run, operator, ref).expected,
-      );
+      const observe = () => {
+        const started = store.read(
+          (tx) => tx.get("foreground-start", [id, ref]) !== null,
+        );
+        return executionInputs(store, run, operator, ref, false, started)
+          .expected;
+      };
+      observe();
+      return await answerExecution(request, store, run, operator, observe);
     }
     case "execute":
     case "assign":
-      return prepareExecution(request, store, run, operator);
+      if (flags.live !== true || flags.preview === true)
+        return prepareExecution(request, store, run, operator);
+      return await deliver();
     case "reconcile":
       return await reconcile(request, store, run, operator);
     case "report":
@@ -285,8 +438,7 @@ async function execute(request: Request) {
         data: {
           ...checkpoint(store, run),
           kind: "report",
-          executionSpendUsd: run.spentUsd,
-          teamTotalUsd: null,
+          ...(await deliveryReport(store, run, request)),
         },
       };
     case "check":
@@ -296,13 +448,11 @@ async function execute(request: Request) {
     case "ready":
     case "accept":
     case "fix":
+      return await deliver();
     case "import-usage":
-      confirmation(request);
-      executionInputs(store, run, operator, required(request, "ref"));
-      throw pendingEffect();
+      return { data: await importUsage(request, store, run, operator) };
     case "export":
-      confirmation(request);
-      throw pendingEffect();
+      return { data: await exportDeliveryReport(request, store, run) };
     default:
       throw new CliError(
         "usage",

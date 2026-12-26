@@ -6,6 +6,7 @@ import { retireVerification } from "./ordinary.js";
 import type { ClaimPort } from "../../domain/delivery/claim.js";
 import { directChild } from "../../domain/delivery/links.js";
 import type { RecoveryPort } from "../../domain/delivery/recovery.js";
+import type { Schedule } from "../../domain/delivery/schedule.js";
 import type { decideOrdinaryCardCommit } from "../../domain/coordination/ordinary-delivery.js";
 import type { EffectSlot } from "../../domain/coordination/effects.js";
 import { same, type Worktree } from "../../domain/coordination/identity.js";
@@ -165,6 +166,11 @@ export function recovery(store: Storage, supervisor: Supervisor) {
           );
           for (const receipt of link.checkReceipts)
             tx.expect("check-receipt", [receipt.id], receipt);
+          const scheduled = tx.get<Schedule>("schedule", scope);
+          if (scheduled !== null) {
+            requireCurrent(scheduled.checkedCardId === link.cardId);
+            tx.put("schedule", scope, { ...scheduled, checkedCardId: null });
+          }
           uniqueEvidence(tx, "integration", link.id, {
             ...intent.proof,
             observed: intent.observed,

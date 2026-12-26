@@ -147,7 +147,7 @@ it(
       ).toBe(1);
       expect(
         cli(["execute", "task", "--ref", ref, "--live", "--authorize"]).stderr,
-      ).toContain("[pending-f8c]");
+      ).toContain("[preflight]");
       expect(
         cli([
           "execute",
@@ -158,7 +158,7 @@ it(
           "--live",
           "--authorize",
         ]).stderr,
-      ).toContain("[pending-f8c]");
+      ).toContain("[preflight]");
       expect(cli(["resume", "task"]).data).toEqual(before);
       expect(cli(["backup", "--to", fixture.backup, "--authorize"]).code).toBe(
         0,
@@ -840,7 +840,7 @@ it(
           "--live",
           "--authorize",
         ]).stderr,
-      ).toContain("[pending-f8c]");
+      ).toContain("[preflight]");
       expect(
         cli(["execute", "task", "--preview", "--ref", ref]).stderr,
       ).toContain("[conflict]");

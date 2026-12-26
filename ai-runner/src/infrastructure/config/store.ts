@@ -11,10 +11,16 @@ import {
   type WorktreeCustodian,
 } from "../../domain/coordination/identity.js";
 import { CliError } from "../../interfaces/cli/cli.js";
+import type { HumanAttestation } from "../../domain/evidence.js";
+import { withLocalRun } from "../processes/local-supervisor.js";
 import { sqliteRunner, type Supervisor } from "../sqlite/index.js";
 import {
   currentRun,
+  managedRun,
+  writeRun,
   requireApproval,
+  requireRun,
+  type Authority,
   type PlanReview,
   type Reader,
   type Run,
@@ -162,6 +168,26 @@ export async function withManualWriter<T>(
   }>,
 ) {
   const id = run.state.runId;
+  if (store.read((tx) => managedRun(tx, id)) && !recovery?.witness.manual) {
+    const managed = await withLocalRun(store.home, id, async (ports, epoch) => {
+      const current = writeRun(store, epoch, id, (tx) => {
+        tx.expect("run", [id], run);
+        recovery?.guard(tx);
+      });
+      if (current !== "recorded")
+        throw new CliError(
+          "conflict",
+          "The current run changed before acquiring writer custody.",
+        );
+      return operation(ports);
+    });
+    if (managed.kind !== "completed")
+      throw new CliError(
+        "conflict",
+        "An active supervisor or retained worker owns this run.",
+      );
+    return managed.value;
+  }
   const supervisor = { runId: id, token: randomUUID() };
   const manual = { supervisor, pid: process.pid };
   const acquired = store.write((tx) => {
@@ -196,6 +222,44 @@ export const newAuthority = (operator: string) => ({
   actor: operator,
   proofId: `local:${randomUUID()}`,
 });
+
+type Acceptance = Extract<HumanAttestation, { kind: "acceptance" }>;
+export type AcceptanceTime = Readonly<{
+  owner: Owner;
+  attestation: Acceptance;
+  authority: Authority;
+  version: number;
+  at: string;
+}>;
+
+/** Bind the authenticated human decision's time before its exact attestation is applied. */
+export function recordAcceptanceTime(
+  store: Storage,
+  supervisor: Supervisor,
+  owner: Owner,
+  version: number,
+  attestation: Acceptance,
+  authority: Authority,
+) {
+  return writeRun(store, supervisor, owner.runId, (tx) => {
+    const run = requireRun(tx, owner, version);
+    requireCurrent(
+      run.phase === "ready" &&
+        attestation.planRef === owner.planRef &&
+        attestation.operator === run.state.owner &&
+        authority.actor === run.state.owner,
+    );
+    tx.expect("human-acceptance", [attestation.id], attestation);
+    tx.expect("authority", [owner.runId, authority.proofId], authority);
+    tx.insert("acceptance-time", [attestation.id], {
+      owner,
+      attestation,
+      authority,
+      version,
+      at: new Date().toISOString(),
+    } satisfies AcceptanceTime);
+  });
+}
 
 export function integrationRegistration(
   tx: Reader,

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { modelPreview } from "../../src/infrastructure/config/models.js";
+import { checkpointText } from "../../src/interfaces/cli/checkpoint.js";
 import { decode, runCli } from "../../src/interfaces/cli/cli.js";
 
 const legacyModels = JSON.parse(
@@ -103,4 +104,115 @@ describe("package-local CLI contracts", () => {
       );
     },
   );
+});
+
+it("decodes separate trusted operation and reporting evidence inputs", () => {
+  // given: an explicit exact reference and local operator confirmation
+  const approval = ["--ref", "plan-ref", "--authorize"];
+  expect(
+    decode(["approve-baseline", "run", "--completed", "A,C", ...approval]),
+  ).toMatchObject({
+    operation: "approve-baseline",
+    args: ["run"],
+    flags: { ref: "plan-ref", completed: "A,C", authorize: true },
+  });
+
+  // when: a live operation, incorporation, readiness and acceptance are decoded
+  for (const command of ["check", "review", "verify", "fix"])
+    expect(decode([command, "run", "--live", ...approval])).toMatchObject({
+      operation: command,
+      args: ["run"],
+      flags: { ref: "plan-ref", authorize: true, live: true },
+    });
+  for (const command of ["record", "ready"])
+    expect(decode([command, "run", ...approval])).toMatchObject({
+      operation: command,
+      args: ["run"],
+      flags: { ref: "plan-ref", authorize: true },
+    });
+  expect(
+    decode(["accept", "run", ...approval, "--receipt", "verified-receipt"]),
+  ).toMatchObject({
+    operation: "accept",
+    flags: { receipt: "verified-receipt" },
+  });
+  // then: external evidence has a dedicated exact source and binding route
+  expect(
+    decode([
+      "import-usage",
+      "run",
+      ...approval,
+      "--file",
+      "/charges.json",
+      "--binding",
+      "/binding.json",
+      "--source",
+      "provider",
+      "--digest",
+      "confirmed",
+    ]),
+  ).toMatchObject({
+    operation: "import-usage",
+    flags: {
+      file: "/charges.json",
+      binding: "/binding.json",
+      source: "provider",
+      digest: "confirmed",
+    },
+  });
+});
+
+it("displays the exact task hold and incomplete subscriber outcomes in a plain checkpoint", () => {
+  const checkpoint = {
+    runId: "task",
+    phase: "paused",
+    planRef: "approved-plan",
+    planStatus: "approved",
+    head: "task-revision",
+    activeSupervisor: false,
+    sessionsStarted: 3,
+    questions: [],
+    effects: [],
+    taskHold: {
+      reason: "resolver-question",
+      binding: { taskHead: "task-revision", mainTip: "main-revision" },
+      question: {
+        text: "Which refund rule applies?",
+        consequences: "The result changes.",
+        recommendation: "Use the approved deduction.",
+      },
+    },
+    deliveries: [
+      {
+        consumer: "candidate",
+        eventId: "candidate-event",
+        status: "failed",
+        enabled: true,
+      },
+      {
+        consumer: "review",
+        eventId: "review-event",
+        status: "pending",
+        enabled: false,
+      },
+      {
+        consumer: "usage",
+        eventId: "usage-event",
+        status: "acknowledged",
+        enabled: true,
+      },
+    ],
+  };
+  const text = checkpointText(checkpoint);
+  expect(text).toContain(
+    "Target sync requires an owner decision (resolver-question)",
+  );
+  expect(text).toContain("Task task-revision, main main-revision");
+  expect(text).toContain("Which refund rule applies?");
+  expect(text).toContain("The result changes.");
+  expect(text).toContain("Use the approved deduction.");
+  expect(text).toContain("Delivery candidate candidate-event (failed)");
+  expect(text).toContain("Delivery review review-event (pending, paused)");
+  expect(text).not.toContain("Delivery usage");
+  expect(text).not.toContain("Open question");
 });

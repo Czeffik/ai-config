@@ -22,11 +22,20 @@ Record explicit local operator decisions
   decide ID QUESTION --generation N --kind clarification|requirement-change --answer TEXT [--ref REF] --authorize
   resolve-question ID QUESTION --generation N --kind clarification|requirement-change --answer TEXT --ref REF --authorize
   replan ID --ref REF --reason TEXT --authorize
+  approve-baseline ID --ref REF [--completed CARD[,CARD]] --authorize
   reconcile ID --ref REF --effect EFFECT --observation DIGEST --authorize
   reconcile ID --effect supervisor --observation DIGEST --authorize   (before a plan exists)
   backup --to PATH --authorize
 
-Live execution and trusted check, code review, incorporation and handoff routes are pending F8c.
+Execute an approved plan or request an individual trusted operation
+  execute ID --ref REF [--resume] --live --authorize
+  assign ID [CARD] --ref REF --live --authorize
+  check|review|verify|fix ID --ref REF --live --authorize
+  record|ready ID --ref REF --authorize
+  accept ID --ref REF --receipt VERIFIED_HEAD_RECEIPT --authorize
+  report ID [--session SESSION | --card CARD | --role ROLE]
+  export ID --to PATH [--session SESSION | --card CARD | --role ROLE] --authorize
+  import-usage ID --ref REF --file PATH --binding PATH --source SOURCE --digest SHA256 --authorize
 See documentation/runner-parity.md for the local walkthrough and legacy syntax.
 `;
 
@@ -56,20 +65,30 @@ const synopsis = {
     "authorize",
   ],
   replan: [1, 1, "ref", "reason", "authorize"],
+  "approve-baseline": [1, 1, "ref", "completed", "authorize"],
   assign: [1, 2, "ref", "preview", "live", "authorize"],
   execute: [1, 1, "ref", "preview", "live", "resume", "authorize"],
   reconcile: [1, 1, "ref", "inspect", "effect", "observation", "authorize"],
   backup: [0, 0, "to", "authorize"],
-  report: [1, 1],
-  export: [1, 1, "to", "authorize"],
-  "import-usage": [1, 1, "ref", "authorize"],
-  check: [1, 1, "ref", "receipt", "authorize"],
-  review: [1, 1, "ref", "receipt", "authorize"],
-  verify: [1, 1, "ref", "receipt", "authorize"],
+  report: [1, 1, "session", "card", "role"],
+  export: [1, 1, "to", "session", "card", "role", "authorize"],
+  "import-usage": [
+    1,
+    1,
+    "ref",
+    "file",
+    "binding",
+    "source",
+    "digest",
+    "authorize",
+  ],
+  check: [1, 1, "ref", "receipt", "live", "authorize"],
+  review: [1, 1, "ref", "receipt", "live", "authorize"],
+  verify: [1, 1, "ref", "receipt", "live", "authorize"],
   ready: [1, 1, "ref", "receipt", "authorize"],
   record: [1, 1, "ref", "receipt", "authorize"],
   accept: [1, 1, "ref", "receipt", "authorize"],
-  fix: [1, 1, "ref", "receipt", "authorize"],
+  fix: [1, 1, "ref", "receipt", "live", "authorize"],
 } as const;
 
 const legacyOnly = new Set([
@@ -118,7 +137,7 @@ type Category =
   | "conflict"
   | "git-state"
   | "unsupported"
-  | "pending-f8c"
+  | "preflight"
   | "recovery-required";
 export class CliError extends Error {
   constructor(

@@ -190,7 +190,9 @@ export function decideCardCommit(
   if (
     !proof.success ||
     !subject ||
-    schedule.corrections.includes(intent.cardId) !== (c.correction !== null) ||
+    // A passing recheck can retire the trigger while its exact correction
+    // remains bound to the reviewed subject and commit proof.
+    (schedule.corrections.includes(intent.cardId) && c.correction === null) ||
     !sameReviewedSubject(
       subject,
       proof.data.codeReview,

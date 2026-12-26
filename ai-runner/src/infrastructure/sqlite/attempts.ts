@@ -9,7 +9,11 @@ import type { AuthorizedCorrectionIntent } from "../../domain/delivery/correctio
 import type { Schedule } from "../../domain/delivery/schedule.js";
 import type { StepSnapshot } from "../../domain/delivery/steps.js";
 import type { DeepReadonly } from "../../domain/contracts.js";
-import { same, type Owner } from "../../domain/coordination/identity.js";
+import {
+  same,
+  sameOwner,
+  type Owner,
+} from "../../domain/coordination/identity.js";
 import type { OrdinaryReviewReservation } from "../../domain/coordination/ordinary-delivery.js";
 import type {
   ConflictApproval,
@@ -156,6 +160,29 @@ export function reserveRole(
   bump(tx, run, { sessionsStarted: run.sessionsStarted + 1 });
 }
 
+/** A cumulative session count is current-only when every reserved role has the exact current owner. */
+export function deliveryBaseline(
+  tx: Reader,
+  run: Run,
+): DeliveryReservationIntent["baseline"] {
+  const owner = runOwner(run);
+  const approved = baselineSelection(tx, owner);
+  if (approved) return approved;
+  if (run.state.revision === 1) return { kind: "none" };
+
+  const roles = tx
+    .all<{ owner?: Owner; type: string } | null>("attempt")
+    .flatMap((attempt) =>
+      attempt?.type === "role" && attempt.owner?.runId === owner.runId
+        ? [attempt.owner]
+        : [],
+    );
+  return roles.length === run.sessionsStarted &&
+    roles.every((reserved) => sameOwner(reserved, owner))
+    ? { kind: "none" }
+    : { kind: "unresolved" };
+}
+
 export function attempts(store: Storage, supervisor: Supervisor) {
   const port: DeliveryReservationPort = {
     integration: (id) => store.read((tx) => tx.get("integration", [id])),
@@ -182,11 +209,7 @@ export function attempts(store: Storage, supervisor: Supervisor) {
             planRef: active.ref,
           };
           const run = requireRun(tx, owner, intent.expectedVersion);
-          const baseline =
-            baselineSelection(tx, owner) ??
-            (intent.state.revision > 1 && run.sessionsStarted > 0
-              ? { kind: "unresolved" }
-              : { kind: "none" });
+          const baseline = deliveryBaseline(tx, run);
           requireCurrent(
             baseline.kind !== "unresolved" && same(intent.baseline, baseline),
           );

@@ -232,6 +232,38 @@ it("guards one exact card commit with the F3b review, parent, tree and worktree 
       mainTip: null,
     },
   });
+  const bareRef = a.review.reviewedRef.replace(/^refs\/heads\//, "");
+  const review = { ...a.review, reviewedRef: bareRef };
+  const fullWorktree = { ...worktree, ref: `refs/heads/${bareRef}` };
+  const exactGuard = {
+    ...guard,
+    worktree: fullWorktree,
+    observation: { ...guard.observation, worktree: fullWorktree },
+  };
+  const exactPort = {
+    ...port,
+    currentSubject: () => reviewed(review, "A", hc, a.checkReceipts, "impl"),
+    codeReview: codeReviewLookup(review, "A", hc, a.checkReceipts, "impl"),
+  };
+  // and: the same branch can have the short review name and full custody ref
+  expect(
+    inspectGuardedCommit({ ...command, review }, exactGuard, exactPort),
+  ).toMatchObject({
+    kind: "eligible",
+    guard: { worktree: { ref: fullWorktree.ref } },
+  });
+  const unrelated = { ...fullWorktree, ref: `refs/tags/${bareRef}` };
+  expect(
+    inspectGuardedCommit(
+      { ...command, review },
+      {
+        ...exactGuard,
+        worktree: unrelated,
+        observation: { ...exactGuard.observation, worktree: unrelated },
+      },
+      exactPort,
+    ),
+  ).toMatchObject({ kind: "rejected" });
   // then: stale task refs, self review, foreign repositories and outside edits cannot reserve an effect
   expect(
     inspectGuardedCommit(command, { ...guard, taskHead: h0 }, port),
