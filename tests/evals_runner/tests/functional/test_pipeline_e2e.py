@@ -13,8 +13,13 @@ import unittest
 import uuid
 
 
-PROJECT = Path(__file__).resolve().parents[4]
-RUNNER = PROJECT / "bin/ai-runner"
+if __package__ is None:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+
+from infrastructure.legacy_runtime import FIXTURE, verified_file
+
+
+RUNNER = verified_file("bin/ai-runner")
 DOCKER_STUB = r'''import csv
 import os
 import sys
@@ -125,7 +130,7 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         config = self.base / "config checkout"
         (config / "bin").mkdir(parents=True)
         shutil.copy2(RUNNER, config / "bin/ai-runner")
-        shutil.copytree(PROJECT / "skills/deliver-task", config / "skills/deliver-task")
+        shutil.copytree(FIXTURE / "skills/deliver-task", config / "skills/deliver-task")
         (config / "ai-runner").mkdir()
         (config / "ai-runner/package.json").write_text("{}\n")
         self.git(config, "init", "-q", "-b", "main")
@@ -643,7 +648,7 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         self.command(ident, "approve", ref, "approved")
         path = self.base / "work trees" / ("worker-" + ident + "-alice") / "primary"
         branch = f"codex/worker-{ident}-alice"
-        adapter = PROJECT / "skills/deliver-task/run.sh"
+        adapter = FIXTURE / "skills/deliver-task/run.sh"
         claim = subprocess.run([str(adapter), "claim", ident, "alice", "A", str(path)], cwd=checkout,
                                env=self.environment, capture_output=True, text=True)
         self.assertEqual(0, claim.returncode, claim.stderr)
@@ -750,7 +755,7 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         assigned = self.command(ident, "assign", "alice", "A")
         alice = Path(assigned["claims"][0]["path"])
         pending = self.base / "pending-worker"
-        adapter = PROJECT / "skills" / "deliver-task" / "run.sh"
+        adapter = FIXTURE / "skills" / "deliver-task" / "run.sh"
         result = subprocess.run([str(adapter), "claim", ident, "chris", "C", str(pending)],
                                 cwd=checkout, env=self.environment, capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
@@ -828,7 +833,7 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         self.command(ident, "plan-review", ref, "reviewer", "reviewed")
         self.command(ident, "approve", ref, "approved")
         self.command(ident, "assign", "registered", "A")
-        adapter = PROJECT / "skills" / "deliver-task" / "run.sh"
+        adapter = FIXTURE / "skills" / "deliver-task" / "run.sh"
         pending = self.base / "pending"
         result = subprocess.run([str(adapter), "claim", ident, "pending", "C", str(pending)],
                                 cwd=checkout, env=self.environment, capture_output=True, text=True)
@@ -880,7 +885,7 @@ class DeliveryPipelineEndToEnd(unittest.TestCase):
         copy.mkdir()
         (copy / "bin").mkdir()
         shutil.copy2(RUNNER, copy / "bin/ai-runner")
-        shutil.copytree(PROJECT / "skills" / "deliver-task", copy / "skills" / "deliver-task")
+        shutil.copytree(FIXTURE / "skills" / "deliver-task", copy / "skills" / "deliver-task")
         # When the real CLI starts a disposable run, the Docker double parses CSV mount fields.
         result = subprocess.run([str(copy / "bin/ai-runner"), "--json", "start", self.ids[0], "Fixture"],
                                 cwd=self.primary, env=self.environment, capture_output=True, text=True, timeout=30)
@@ -1201,8 +1206,7 @@ elif phase == "finish":
         self.assertEqual((head, 1, 1, 1), (completed["head"], completed["fixes"],
                                          completed["code_reviews"], completed["questions"]))
         self.assertEqual(status["config_revision"], completed["config_revision"])
-        if (PROJECT / ".git").exists():
-            self.assertTrue(completed["config_revision"].startswith(self.git(PROJECT, "rev-parse", "HEAD")))
+        self.assertEqual("unknown", completed["config_revision"])
         self.assertEqual(("PLANNING", 0), (pending["state"], pending["code_reviews"]))
         self.command(one, "compare", "missing", succeeds=False)
         self.assertEqual("Keep this primary-only change.\n", (self.primary / "unrelated.txt").read_text())

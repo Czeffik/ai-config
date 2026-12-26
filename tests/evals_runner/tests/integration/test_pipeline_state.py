@@ -1,4 +1,3 @@
-import importlib.util
 import io
 import json
 import os
@@ -9,10 +8,10 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-SCRIPT = Path(__file__).parents[4] / "skills" / "deliver-task" / "state.py"
-SPEC = importlib.util.spec_from_file_location("pipeline_state", SCRIPT)
-state = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(state)
+from infrastructure.legacy_runtime import load_module
+
+
+state = load_module("delivery_state", "skills/deliver-task/state.py")
 
 
 def context(**changes):

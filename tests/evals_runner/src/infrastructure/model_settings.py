@@ -1,13 +1,11 @@
-"""Access the repository model resolver from evaluation entry points."""
-
-import sys
+"""Resolve evaluation settings with the frozen Python role resolver."""
 
 from infrastructure.artifacts import REPO
+from infrastructure.legacy_runtime import load_module
 from domain.parsing import parse_answer
 from domain.model_settings import require_distinct_efforts
 
-sys.path.insert(0, str(REPO))
-from config import model_selection as selection
+selection = load_module("legacy_model_selection", "config/model_selection.py")
 
 
 def load_config():

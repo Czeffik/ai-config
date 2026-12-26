@@ -10,8 +10,13 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
+from infrastructure.legacy_runtime import verified_file
+
+
 ROOT = Path(__file__).resolve().parents[4]
-LOOP = runpy.run_path(str(ROOT / "skills/deliver-task/loop.py"))
+LOOP_SCRIPT = verified_file("skills/deliver-task/loop.py")
+with mock.patch.object(sys, "dont_write_bytecode", True):
+    LOOP = runpy.run_path(str(LOOP_SCRIPT))
 state = LOOP["state"]
 drain = LOOP["drain"]
 answer_question = LOOP["answer_question"]
@@ -892,10 +897,12 @@ class ExecutionLoop(unittest.TestCase):
             db.close()
 
     def test_demo_entry_point_uses_disposable_local_actors(self):
-        result = subprocess.run([sys.executable, str(ROOT / "skills/deliver-task/loop.py"),
+        # The frozen demo launches a fresh Python process for each fake actor.
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        result = subprocess.run([sys.executable, "-B", str(LOOP_SCRIPT),
                                  "--timeout-seconds", "2", "--max-output-bytes", "4096",
                                  "--max-actions", "10", "--notification-limit", "2",
-                                 "--max-corrections", "1"], check=True, capture_output=True, text=True)
+                                 "--max-corrections", "1"], env=env, check=True, capture_output=True, text=True)
         summary = json.loads(result.stdout)
         self.assertEqual("wait", summary["status"])
         self.assertEqual(["C"], summary["recorded"])
@@ -915,13 +922,13 @@ class ExecutionLoop(unittest.TestCase):
             files = [tracked, foreign.repo / ".git/index", foreign.repo / ".git/config", alternate_index]
             before = {path: path.read_bytes() for path in files}
             head = foreign.git("rev-parse", "HEAD")
-            env = dict(os.environ, GIT_DIR=str(foreign.repo / ".git"),
+            env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", GIT_DIR=str(foreign.repo / ".git"),
                        GIT_WORK_TREE=str(foreign.repo), GIT_INDEX_FILE=str(alternate_index),
                        GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.bare", GIT_CONFIG_VALUE_0="true",
                        GIT_OBJECT_DIRECTORY=str(foreign.repo / ".git/objects"),
                        GIT_COMMON_DIR=str(foreign.repo / ".git"))
             # When the complete demo runs under that inherited environment.
-            result = subprocess.run([sys.executable, str(ROOT / "skills/deliver-task/loop.py"),
+            result = subprocess.run([sys.executable, "-B", str(LOOP_SCRIPT),
                                      "--timeout-seconds", "2", "--max-output-bytes", "4096",
                                      "--max-actions", "10", "--notification-limit", "2",
                                      "--max-corrections", "1"], env=env, check=True,

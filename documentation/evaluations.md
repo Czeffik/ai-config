@@ -286,9 +286,13 @@ uv run tests/evals_runner/evaluate.py workflow --docker
 
 The first command exercises Git and SQLite locally with a stand-in for the Docker command. The second uses the local image and a disposable test volume across successive containers. Both use scripted actors in temporary repositories. Expect successful checks and a zero exit status. These checks cover state transitions and recovery. They cannot establish that a real agent asked useful questions, that a human actually approved a plan or that a reviewer found the right defect.
 
+Both commands run the historical Python launcher from the [versioned compatibility inventory](../tests/evals_runner/legacy_runtime/inventory.json). The evaluator verifies the recorded SHA-256 fingerprints and executable modes before loading or copying those inputs. The inventory records the revision that supplied each file. Prepared workflow runtimes copy only the designated subset, retaining the relative paths required by legacy commands and `runpy` replay. Offline role resolution also loads the frozen Python resolver. Current decision and model matrix previews still read the checkout's shared `config/models.json`.
+
+Use the original committed evaluation source to import or reproduce a measurement created there. The compatibility fixture supports evaluation and regression testing. Operational legacy runs continue in their pinned checkout with their original volume. Keep the [pinned parity observations](runner-parity.md) and prior evaluation results on their original revisions. The TypeScript store has its own data and reporting.
+
 ### Prepare a measured Shuttle workflow
 
-The repeatable workflow uses the [fixed Shuttle case](../tests/evals/cases/workflows/shuttle/case.json), with a control, a coordinator-only change and a worker-only change. Prepare each comparison from a committed evaluation checkout. The preparation command creates a deterministic project base and commits an isolated runtime with the selected team. It also creates a private brief, manifest and Codex skill discovery directory alongside the project. Preparation and preview both stay offline.
+The repeatable workflow uses the [fixed Shuttle case](../tests/evals/cases/workflows/shuttle/case.json), with a control, a coordinator-only change and a worker-only change. Prepare each comparison from a committed evaluation checkout. The preparation command creates a deterministic project base and commits an isolated legacy runtime with the selected team drawn from the frozen model reference. It also creates a private brief, manifest and Codex skill discovery directory alongside the project. Preparation and preview both stay offline.
 
 ```bash
 evaluator=tests/evals_runner/evaluate.py

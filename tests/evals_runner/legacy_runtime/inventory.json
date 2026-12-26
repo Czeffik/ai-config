@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "path": "bin/ai-runner",
+      "revision": "c85db90321b7f2ac17865d447c4e50f558ccaaa6",
+      "sha256": "4c178873a2733cd5eb2f47efdafea5bbf459aa8ac3dfed31d500774c2a6a2bf9",
+      "mode": "0755",
+      "prepared": true
+    },
+    {
+      "path": "config/model_selection.py",
+      "revision": "c85db90321b7f2ac17865d447c4e50f558ccaaa6",
+      "sha256": "504c7a3115255a15dfd46d13c9ae9184041ed752f08644efcb9e282e61cd5bae",
+      "mode": "0644",
+      "prepared": true
+    },
+    {
+      "path": "config/models.json",
+      "revision": "c85db90321b7f2ac17865d447c4e50f558ccaaa6",
+      "sha256": "ea8340095bcc50013fd4bd5a794dc7e9e6cfeb26923f8b1377317ffdb7f8ee9f",
+      "mode": "0644",
+      "prepared": true
+    },
+    {
+      "path": "config/preview.py",
+      "revision": "c85db90321b7f2ac17865d447c4e50f558ccaaa6",
+      "sha256": "62ddea73f9fec4e9e9e3145867496b7b914ae5b87d17c9abce595b4531b26873",
+      "mode": "0644",
+      "prepared": true
+    },
+    {
+      "path": "documentation/ai-runner.md",
+      "revision": "c85db90321b7f2ac17865d447c4e50f558ccaaa6",
+      "sha256": "25a95ed89f8e5454ac330bad926a4448101c209a14d5dab6e5fce57939f379f3",
+      "mode": "0644",
+      "prepared": true
+    },
+    {
+      "path": "documentation/delivery.md",
+      "revision": "c85db90321b7f2ac17865d447c4e50f558ccaaa6",
+      "sha256": "101fa4c41546aca13c740e816f35c789171e422848245e954fd19b0b718d7e31",
+      "mode": "0644",
+      "prepared": true
+    },
+    {
+      "path": "skills/deliver-task/SKILL.md",
+      "revision": "c85db90321b7f2ac17865d447c4e50f558ccaaa6",
+      "sha256": "e68a7bd93c5ae5d3bc1e937ac64ce7483ced361a37dd24dc14022295be8dee50",
+      "mode": "0644",
+      "prepared": true
+    },
+    {
+      "path": "skills/deliver-task/agents/openai.yaml",
+      "revision": "c85db90321b7f2ac17865d447c4e50f558ccaaa6",
+      "sha256": "efc129f5b1eeb46bd719f6df48e2bdc967807b8a4ca7eff01361b4d7e8df8cbe",
+      "mode": "0644",
+      "prepared": true
+    },
+    {
+      "path": "skills/deliver-task/execution.py",
+      "revision": "c85db90321b7f2ac17865d447c4e50f558ccaaa6",
+      "sha256": "524bb7fb6d2f71a4b743fdb090f9b3bcba1a9d16cace9a7f0f26a739d1b5a873",
+      "mode": "0644",
+      "prepared": false
+    },
+    {
+      "path": "skills/deliver-task/loop.py",
+      "revision": "c85db90321b7f2ac17865d447c4e50f558ccaaa6",
+      "sha256": "81b713db50759e13adcb376ffb5c86d020ff56b1d95dbdb72c4b4cf8d0089958",
+      "mode": "0644",
+      "prepared": false
+    },
+    {
+      "path": "skills/deliver-task/run.sh",
+      "revision": "c85db90321b7f2ac17865d447c4e50f558ccaaa6",
+      "sha256": "c7a31b8ed9d9492eae19f8db5d04e72abe3cfa2bc7c066fdb111605b1528c860",
+      "mode": "0755",
+      "prepared": true
+    },
+    {
+      "path": "skills/deliver-task/state.py",
+      "revision": "c85db90321b7f2ac17865d447c4e50f558ccaaa6",
+      "sha256": "74c9733ba815fc5eb4fa69a3781814e2d5f9763bd81fa3dfe8b1fb999bb2878a",
+      "mode": "0644",
+      "prepared": true
+    },
+    {
+      "path": "skills/implement-change/SKILL.md",
+      "revision": "c85db90321b7f2ac17865d447c4e50f558ccaaa6",
+      "sha256": "dea14f2966f8029745e67c2fb06d8d14c444ae9c7217629dba90b1e1573924af",
+      "mode": "0644",
+      "prepared": true
+    }
+  ]
+}

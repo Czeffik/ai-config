@@ -9,6 +9,9 @@ import unittest
 from pathlib import Path
 
 
+from infrastructure.legacy_runtime import verified_file
+
+
 REPO = Path(__file__).resolve().parents[4]
 
 
@@ -22,10 +25,10 @@ class ModelPreviewTest(unittest.TestCase):
         config.mkdir(parents=True)
         self.settings = config / "models.json"
         (self.checkout / "bin").mkdir()
-        shutil.copy2(REPO / "bin/ai-runner", self.checkout / "bin/ai-runner")
-        shutil.copy2(REPO / "config/models.json", self.settings)
+        shutil.copy2(verified_file("bin/ai-runner"), self.checkout / "bin/ai-runner")
+        shutil.copy2(verified_file("config/models.json"), self.settings)
         for name in ("preview.py", "model_selection.py"):
-            shutil.copy2(REPO / "config" / name, config / name)
+            shutil.copy2(verified_file(f"config/{name}"), config / name)
 
         self.cwd = self.root / "unrelated directory"
         self.cwd.mkdir()

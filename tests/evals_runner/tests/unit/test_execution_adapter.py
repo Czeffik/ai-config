@@ -7,8 +7,10 @@ from unittest import mock
 import unittest
 from pathlib import Path
 
+from infrastructure.legacy_runtime import verified_file
+
 ROOT = Path(__file__).resolve().parents[4]
-execute = runpy.run_path(str(ROOT / "skills/deliver-task/execution.py"))["execute_stub"]
+execute = runpy.run_path(str(verified_file("skills/deliver-task/execution.py")))["execute_stub"]
 STUB = ROOT / "tests/evals_runner/tests/fixtures/execution_stub.py"
 CARDS = {
     "A": {"id": "A", "task": "implement refunds", "depends_on": []},

@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 
 from infrastructure.artifacts import CASES_DIR, MEASURED_PATHS, PROJECTS_DIR, REPO, SHUTTLE_FILES, copy_fixture, file_digest
+from infrastructure.legacy_runtime import copy_runtime, verified_file
 from infrastructure.model_settings import selection
 from infrastructure.runtime_inputs import copy_shared_inputs, copy_skill_inputs
 from domain.trials import digest
@@ -66,7 +67,7 @@ def source_revision(expected=None):
 
 
 def _load_config():
-    return json.loads((REPO / "config/models.json").read_text(encoding="utf-8"))
+    return json.loads(verified_file("config/models.json").read_text(encoding="utf-8"))
 
 
 def _team(variant, config):
@@ -102,8 +103,7 @@ def _runtime(destination, config):
     copy_shared_inputs(REPO, destination)
     for manifest in sorted((REPO / "skills").glob("*/SKILL.md")):
         copy_skill_inputs(REPO, destination, manifest.parent.name)
-    copy_fixture(REPO, destination, ("bin/ai-runner", "config/model_selection.py", "config/preview.py",
-                                     "documentation/delivery.md", "documentation/ai-runner.md"), overlay=True)
+    copy_runtime(destination)
     (destination / "config/models.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     return _commit(destination, "Prepare isolated delivery runtime")
 

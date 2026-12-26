@@ -1,0 +1,89 @@
+{
+  "defaults": {
+    "selection": "configured",
+    "coordinator": "frontier",
+    "worker": { "tier": "advanced", "effort": "high" },
+    "reviewer": { "tier": "advanced", "effort": "high" }
+  },
+  "review_specialists": {},
+  "providers": {
+    "openai": {
+      "frontier": "gpt-6.3-astra",
+      "advanced": "gpt-6.2-sol",
+      "standard": {
+        "model": "gpt-6.1-terra",
+        "effort": "medium"
+      },
+      "lightweight": "gpt-6-luna"
+    },
+    "anthropic": {
+      "frontier": "claude-opus-5-5",
+      "advanced": "claude-sonnet-5-5",
+      "standard": "claude-sonnet-5-5",
+      "lightweight": "claude-haiku-5-5"
+    }
+  },
+  "efforts": {
+    "openai": {
+      "codex": { "low": "low", "medium": "medium", "high": "high" }
+    },
+    "anthropic": {
+      "claude": { "low": "low", "medium": "medium", "high": "high" }
+    }
+  },
+  "provider_overrides": {
+    "anthropic": {
+      "defaults": {
+        "coordinator": "session",
+        "worker": { "tier": "inherit", "effort": "default" },
+        "reviewer": { "tier": "standard", "effort": "default" }
+      },
+      "roles": {
+        "deliver-task": { "implementer": "lightweight" },
+        "implement-change": { "coordinator": "frontier", "implementer": "lightweight" },
+        "research-topic": { "researcher": "lightweight" }
+      }
+    }
+  },
+  "skills": {
+    "deliver-task": {
+      "roles": {
+        "coordinator": "coordinator",
+        "planner": "worker",
+        "implementer": "worker",
+        "reviewer": "reviewer"
+      }
+    },
+    "define-task": {
+      "roles": {
+        "coordinator": "coordinator",
+        "planner": "worker"
+      }
+    },
+    "implement-change": {
+      "roles": {
+        "coordinator": "coordinator",
+        "implementer": "worker",
+        "reviewer": "reviewer"
+      }
+    },
+    "resolve-conflict": {
+      "roles": { "implementer": "worker" }
+    },
+    "research-topic": {
+      "roles": {
+        "coordinator": "coordinator",
+        "researcher": "worker",
+        "source_reviewer": "reviewer"
+      },
+      "recommendations": {
+        "openai": {
+          "scope": "Short research briefs using supplied Finnish and Swedish materials",
+          "coordinator": { "tier": "standard", "effort": "medium" },
+          "researcher": { "tier": "standard", "effort": "medium" },
+          "source_reviewer": { "tier": "standard", "effort": "medium" }
+        }
+      }
+    }
+  }
+}

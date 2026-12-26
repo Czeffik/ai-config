@@ -313,6 +313,29 @@ for command in install update remove; do
     assert_absent "$user_dir"
 done
 
+start_case rules_and_standalone_skills_without_node
+# Given: a rules-and-skills checkout and a PATH with only the installer's shell tools.
+installer_bin=$temp_dir/$case_name/installer-bin
+mkdir "$installer_bin"
+for utility in awk cat chmod cmp dirname grep link ln mkdir mktemp mv readlink rm rmdir shasum; do
+    ln -s "$(command -v "$utility")" "$installer_bin/$utility"
+done
+# When: installing from another directory with no Node or npm on PATH.
+(
+    cd -- "$temp_dir"
+    export PATH="$installer_bin"
+    if command -v node || command -v npm; then exit 1; fi
+    run_command install rule architecture --apply
+    run_command install skill define-task --apply
+    run_command install skill implement-change --apply
+)
+# Then: both clients can reach standalone procedures and the shared rule.
+assert_link "$user_dir/.ai/rules/architecture.md" "$fixture/rules/architecture.md"
+assert_skill_entry define-task
+assert_skill_entry implement-change
+assert_absent "$fixture/ai-runner"
+assert_absent "$fixture/bin/ai-runner"
+
 start_case install_all
 # Given: the checkout has runtime and maintainer files side by side.
 cp -R "$repo/documentation" "$repo/bin" "$fixture/"

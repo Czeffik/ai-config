@@ -10,8 +10,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from infrastructure.legacy_runtime import verified_file
 
-STATE = runpy.run_path(str(Path(__file__).resolve().parents[4] / "skills/deliver-task/state.py"))
+
+STATE = runpy.run_path(str(verified_file("skills/deliver-task/state.py")))
 
 
 class ExecutionQuestions(unittest.TestCase):
@@ -137,7 +139,7 @@ class ExecutionQuestions(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "bin").mkdir()
-            shutil.copy(Path(__file__).resolve().parents[4] / "bin/ai-runner", root / "bin/ai-runner")
+            shutil.copy(verified_file("bin/ai-runner"), root / "bin/ai-runner")
             adapter = root / "skills/deliver-task/run.sh"
             adapter.parent.mkdir(parents=True)
             adapter.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n')
@@ -179,7 +181,7 @@ class ExecutionQuestions(unittest.TestCase):
             docker.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n')
             docker.chmod(0o755)
             env["PATH"] = str(bin_dir) + os.pathsep + env["PATH"]
-            runner = Path(__file__).resolve().parents[4] / "bin/ai-runner"
+            runner = verified_file("bin/ai-runner")
             # When the public entry point records a question, then the adapter
             # reaches its storage boundary and leaves the index and worktree intact.
             result = subprocess.run([str(runner), "report-question", "run", "q", "{}"],

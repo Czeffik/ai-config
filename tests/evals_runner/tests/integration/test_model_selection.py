@@ -6,9 +6,15 @@ import json
 from pathlib import Path
 import unittest
 
-from config.model_selection import (
-    RoleOverride, SelectionRejected, TeamSelection, TierSelection, resolve_team, resolve_tier,
-)
+from infrastructure.model_settings import selection
+
+
+RoleOverride = selection.RoleOverride
+SelectionRejected = selection.SelectionRejected
+TeamSelection = selection.TeamSelection
+TierSelection = selection.TierSelection
+resolve_team = selection.resolve_team
+resolve_tier = selection.resolve_tier
 
 
 REPO = Path(__file__).resolve().parents[4]
@@ -370,7 +376,7 @@ class ModelSelectionTest(unittest.TestCase):
             outcome.configured[0].effort = "low"
 
     def test_model_selection_depends_only_on_pure_standard_library_helpers(self):
-        tree = ast.parse((REPO / "config/model_selection.py").read_text())
+        tree = ast.parse(Path(selection.__file__).read_text())
         imported = {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
         imported.update(node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom))
         self.assertLessEqual(imported, {"dataclasses", "types", "typing"})

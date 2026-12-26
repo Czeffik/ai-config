@@ -2,10 +2,11 @@
 
 import runpy
 import unittest
-from pathlib import Path
+
+from infrastructure.legacy_runtime import verified_file
 
 
-STATE = runpy.run_path(str(Path(__file__).resolve().parents[4] / "skills/deliver-task/state.py"))
+STATE = runpy.run_path(str(verified_file("skills/deliver-task/state.py")))
 select_action = STATE["select_action"]
 Rejected = STATE["Rejected"]
 

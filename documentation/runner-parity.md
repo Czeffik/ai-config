@@ -75,6 +75,24 @@ applicable, and keep each committed increment green. Exact matching is appropria
 only for declared compatible output; this fixture set alone does not establish
 security, correctness under concurrency, or complete new-runtime parity.
 
+## Compatibility inputs and distribution rehearsal
+
+The Python evaluator's [compatibility inventory](../tests/evals_runner/legacy_runtime/inventory.json) is version 1. Its source is `c85db90321b7f2ac17865d447c4e50f558ccaaa6`, after relocating the launcher. Each entry binds its original revision, path, SHA-256 and executable mode. The prepared workflow uses a subset with the legacy runtime layout. Its launcher, Python modules, model reference and legacy procedures come from this inventory. The original observation manifest still points to `86a64f09254a415a2f90b835dcef5b4f2af6acbe` for reproduction.
+
+The [distribution component check](../ai-runner/tests/component/distribution/local.test.ts) copies the TypeScript sources and lockfile into a disposable checkout with spaces in its path. It runs `npm ci` and the local build from another working directory, previews both providers using the compiled entry, and registers a disposable repository and saves and resumes a draft in private SQLite. Its CLI search path has Node and shell utilities and its legacy Docker socket is absent. The [installer regression](../tests/test_install.sh) also installs shared rules and standalone skills into a disposable home with a shell-tool-only search path.
+
+Run the focused component after installing the locked development dependencies with Node 26.15.1:
+
+```sh
+npm --prefix ai-runner ci
+(cd ai-runner && ./node_modules/.bin/vitest run tests/component/distribution --maxWorkers=1)
+bash tests/test_install.sh
+```
+
+For an offline rehearsal, set `NPM_CONFIG_OFFLINE=true` and point `NPM_CONFIG_CACHE` to a disposable copy of a cache populated by the locked install. The rehearsal uses fixture data, leaves model sessions at zero and performs no owner acceptance.
+
+The production `bin/ai-runner` entry and installed legacy delivery skill still use the legacy runtime here. The final switch pairs the new launcher with updated skill procedures, removes the production Python interpreter dependencies and reconciles checkout-owned installed runtime links on explicit update. The historical evaluator and replay retain their inventory and old runs stay with their original checkout and volume.
+
 ## Stage F decision coverage
 
 The historical F1a receipt from approved revision 3

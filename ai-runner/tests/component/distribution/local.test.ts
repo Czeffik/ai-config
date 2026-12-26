@@ -1,0 +1,217 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, it } from "vitest";
+import { validProfile } from "../../fixtures.js";
+
+const source = fileURLToPath(new URL("../../../..", import.meta.url));
+
+it("builds from the lockfile and runs the local package without Python or a legacy volume", () => {
+  // given: a source-only checkout, disposable home and unrelated working directory
+  const root = mkdtempSync(
+    join(realpathSync(tmpdir()), "runner distribution "),
+  );
+  try {
+    const checkout = join(root, "checkout with spaces");
+    const runner = join(checkout, "ai-runner");
+    const outside = join(root, "outside checkout");
+    const project = join(root, "target project");
+    const home = join(root, "user home");
+    const commands = join(root, "commands");
+    const store = join(home, "private runner store");
+    for (const dir of [
+      join(checkout, "config"),
+      runner,
+      outside,
+      project,
+      home,
+      commands,
+    ])
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+    for (const name of [
+      ".nvmrc",
+      "package.json",
+      "package-lock.json",
+      "tsconfig.build.json",
+      "tsconfig.json",
+    ])
+      copyFileSync(join(source, "ai-runner", name), join(runner, name));
+    cpSync(join(source, "ai-runner/src"), join(runner, "src"), {
+      recursive: true,
+    });
+    copyFileSync(
+      join(source, "config/models.json"),
+      join(checkout, "config/models.json"),
+    );
+    symlinkSync(process.execPath, join(commands, "node"));
+    symlinkSync("/bin/sh", join(commands, "sh"));
+    const env = {
+      HOME: home,
+      TMPDIR: root,
+      PATH: commands,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+      AI_DELIVERY_VOLUME: "nonexistent-distribution-fixture",
+      DOCKER_HOST: `unix://${join(root, "missing docker.sock")}`,
+    };
+    const entry = join(runner, "dist/infrastructure/config/main.js");
+    const lock = join(runner, "package-lock.json");
+    const originalLock = readFileSync(lock);
+    expect(process.version.slice(1)).toBe(
+      readFileSync(join(runner, ".nvmrc"), "utf8").trim(),
+    );
+    expect(existsSync(entry)).toBe(false);
+    expect(existsSync(join(runner, "node_modules"))).toBe(false);
+    for (const name of ["python", "python3", "docker", "codex", "claude"]) {
+      expect(spawnSync(name, ["--version"], { env }).error).toMatchObject({
+        code: "ENOENT",
+      });
+    }
+
+    // when: npm installs the locked dependencies and builds from the unrelated directory
+    const npm =
+      process.env.npm_execpath ?? join(dirname(process.execPath), "npm");
+    const npmEnv = {
+      ...env,
+      NPM_CONFIG_CACHE: process.env.NPM_CONFIG_CACHE ?? join(root, "npm cache"),
+      NPM_CONFIG_OFFLINE: process.env.NPM_CONFIG_OFFLINE ?? "false",
+      NPM_CONFIG_AUDIT: "false",
+      NPM_CONFIG_FUND: "false",
+      NPM_CONFIG_UPDATE_NOTIFIER: "false",
+      NPM_CONFIG_USERCONFIG: join(root, "user npmrc"),
+      NPM_CONFIG_GLOBALCONFIG: join(root, "global npmrc"),
+    };
+    execFileSync(process.execPath, [npm, "--prefix", runner, "ci"], {
+      cwd: outside,
+      env: npmEnv,
+      stdio: "pipe",
+      timeout: 40_000,
+    });
+    execFileSync(process.execPath, [npm, "--prefix", runner, "run", "build"], {
+      cwd: outside,
+      env: npmEnv,
+      stdio: "pipe",
+      timeout: 30_000,
+    });
+
+    // then: the built entry and both configured model previews work before any store exists
+    expect(readFileSync(lock).equals(originalLock)).toBe(true);
+    const cli = (args: string[], input?: string) =>
+      execFileSync(process.execPath, [entry, "--home", store, ...args], {
+        cwd: outside,
+        env,
+        input,
+        encoding: "utf8",
+        stdio: ["pipe", "pipe", "pipe"],
+        timeout: 10_000,
+      });
+    expect(cli(["--help"])).toContain("models");
+    for (const [provider, client] of [
+      ["openai", "codex"],
+      ["anthropic", "claude"],
+    ] as const) {
+      expect(
+        JSON.parse(
+          cli(["--json", "models", "deliver-task", "--provider", provider]),
+        ),
+      ).toMatchObject({
+        skill: "deliver-task",
+        provider,
+        client,
+        roles: expect.arrayContaining([
+          expect.objectContaining({ role: "implementer" }),
+        ]),
+      });
+    }
+    expect(existsSync(store)).toBe(false);
+
+    // given: a clean Git project independent of the checkout and store
+    const git = (...args: string[]) =>
+      execFileSync("/usr/bin/git", args, {
+        cwd: project,
+        env,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 10_000,
+      }).trim();
+    git("init", "--initial-branch=main", "--template=");
+    writeFileSync(join(project, "README.md"), "Distribution fixture\n");
+    git("add", "README.md");
+    git(
+      "-c",
+      "user.name=Distribution Fixture",
+      "-c",
+      "user.email=distribution@example.invalid",
+      "commit",
+      "-m",
+      "Fixture baseline",
+    );
+    const operator = cli(["identity"]).trim();
+    const head = git("rev-parse", "HEAD");
+    const profile = validProfile();
+    const draft = {
+      profile: {
+        ...profile,
+        target: {
+          repository: project,
+          branch: "codex/distribution",
+          mainTip: head,
+        },
+        identity: { ...profile.identity, operator },
+      },
+      plan: {
+        author: operator,
+        goal: "Qualify an offline distribution",
+        constraints: [],
+        acceptance: ["Save a draft without launching a model"],
+        cards: [
+          {
+            ...profile.cards[0]!,
+            outcome: "Inspect the fixture",
+            dependsOn: [],
+          },
+        ],
+      },
+    };
+
+    // when: separate real CLI processes register the project, save a plan and resume
+    cli(["start", "distribution", "--repo", project, "--authorize"]);
+    const saved = JSON.parse(
+      cli(
+        ["--json", "save-plan", "distribution", "--authorize"],
+        JSON.stringify(draft),
+      ),
+    );
+    const state = JSON.parse(cli(["--json", "resume", "distribution"]));
+
+    // then: the private SQLite state survives and the checkout has no delivery effects
+    expect(saved.planRef).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(state).toMatchObject({
+      runId: "distribution",
+      planRef: saved.planRef,
+      planStatus: "draft",
+      head,
+      sessionsStarted: 0,
+    });
+    expect(
+      readFileSync(join(store, "runner.sqlite")).subarray(0, 16).toString(),
+    ).toBe("SQLite format 3\0");
+    expect(git("status", "--porcelain")).toBe("");
+    expect(git("rev-parse", "HEAD")).toBe(head);
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+}, 90_000);

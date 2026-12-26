@@ -8,8 +8,11 @@ import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[4]
-FIXTURE = runpy.run_path(str(ROOT / "tests/evals_runner/tests/unit/test_execution_loop.py"))
+EVALUATOR = Path(__file__).resolve().parents[2]
+if __package__ is None:
+    sys.path.insert(0, str(EVALUATOR / "src"))
+
+FIXTURE = runpy.run_path(str(EVALUATOR / "tests/unit/test_execution_loop.py"))
 FakeGit = FIXTURE["FakeGit"]
 initialize = FIXTURE["initialize"]
 state = FIXTURE["state"]

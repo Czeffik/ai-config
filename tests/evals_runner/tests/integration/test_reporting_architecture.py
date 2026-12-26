@@ -56,7 +56,7 @@ ADAPTER_IMPORTS = {
         "os", "pathlib", "re", "runpy", "sqlite3", "subprocess", "tempfile", "infrastructure.workflow_prepare", "domain.workflow_score",
     },
     "infrastructure.workflow_prepare": {
-        "infrastructure.artifacts", "domain.trials", "domain.workflow_prepare", "json", "infrastructure.model_settings", "os", "pathlib", "re", "infrastructure.runtime_inputs",
+        "infrastructure.artifacts", "domain.trials", "domain.workflow_prepare", "json", "infrastructure.legacy_runtime", "infrastructure.model_settings", "os", "pathlib", "re", "infrastructure.runtime_inputs",
         "shutil", "subprocess", "tempfile",
     },
 }
