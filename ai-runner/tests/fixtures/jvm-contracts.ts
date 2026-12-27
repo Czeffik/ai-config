@@ -1,3 +1,5 @@
+import { verifyJvmBuildContext } from "../../src/domain/evidence.js";
+
 export const jvmDigest = (digit: string) => `sha256:${digit.repeat(64)}`;
 
 export const jvmBuildNames = [
@@ -166,6 +168,23 @@ export function jvmCheckContextFixture() {
       revisionCount: 20,
     },
   };
+}
+
+export function verifiedCardContextFixture() {
+  const { runId, planRef, attemptId, candidate, source } =
+    jvmCheckContextFixture();
+  const subject = {
+    runId,
+    planRef,
+    phase: "ordinary-card" as const,
+    tree: candidate,
+    head: source.revision,
+    sourceId: "source-1",
+    generation: 1,
+  };
+  const jvmBuild = verifyJvmBuildContext(subject, { ...subject, source });
+  if (!jvmBuild) throw Error("Invalid verified card fixture");
+  return { runId, planRef, attemptId, candidate, jvmBuild };
 }
 
 function observedProbe(id: string) {

@@ -364,7 +364,7 @@ export const jvmCheck = z.preprocess(
 );
 export type JvmCheck = z.infer<typeof jvmCheck>;
 
-const sourceMetadata = z
+export const jvmSourceMetadata = z
   .strictObject({
     kind: z.enum(["verified-parent", "verified-commit"]),
     revision: gitObject,
@@ -446,14 +446,14 @@ const contextFields = {
   candidateKind: z.enum(["tree", "head"]),
   checkerDigest: digest,
   imageId: digest,
-  source: sourceMetadata,
+  source: jvmSourceMetadata,
 };
-const trustedCheckContext = z.strictObject({
+export const jvmExpectedCheckContext = z.strictObject({
   ...contextFields,
   applicationVersion: version,
 });
 export type JvmExpectedCheckContext = DeepReadonly<
-  z.infer<typeof trustedCheckContext>
+  z.infer<typeof jvmExpectedCheckContext>
 >;
 const receiptFields = {
   ...recipeFields,
@@ -497,9 +497,9 @@ const scopedReceipt = z.discriminatedUnion("scope", [
 ]);
 type Receipt = z.infer<typeof scopedReceipt>;
 
-function expectedVersion(
+export function expectedJvmApplicationVersion(
   policy: z.infer<typeof versionPolicy>,
-  source: z.infer<typeof sourceMetadata>,
+  source: z.infer<typeof jvmSourceMetadata>,
 ): string {
   return policy.kind === "fixed"
     ? policy.value
@@ -588,7 +588,7 @@ function observationsPassed(receipt: Receipt): boolean {
     artifact.path === assertions.artifact.path &&
     artifact.bytes <= assertions.artifact.maxBytes &&
     artifact.applicationVersion ===
-      expectedVersion(assertions.artifact.version, source) &&
+      expectedJvmApplicationVersion(assertions.artifact.version, source) &&
     fixtures.length === pins.fixtures.length &&
     pins.fixtures.every((pin) =>
       fixtures.some(
@@ -649,7 +649,7 @@ export function jvmReceiptMatchesCheck(
 ): boolean {
   const receipt = jvmMachineReceipt.safeParse(rawReceipt);
   const check = jvmCheck.safeParse(rawCheck);
-  const context = trustedCheckContext.safeParse(expected);
+  const context = jvmExpectedCheckContext.safeParse(expected);
   if (!receipt.success || !check.success || !context.success) return false;
   const r = receipt.data;
   const c = check.data;
@@ -665,7 +665,7 @@ export function jvmReceiptMatchesCheck(
     r.checkerDigest === e.checkerDigest &&
     r.imageId === e.imageId &&
     sameValue(r.source, e.source) &&
-    expectedVersion(c.assertions.artifact.version, e.source) ===
+    expectedJvmApplicationVersion(c.assertions.artifact.version, e.source) ===
       e.applicationVersion &&
     r.scope === c.scope &&
     (r.scope !== "card" || (c.scope === "card" && r.cardId === c.cardId)) &&

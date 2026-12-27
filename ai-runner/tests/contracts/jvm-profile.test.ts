@@ -1,5 +1,5 @@
 import {
-  jvmCheckContextFixture,
+  verifiedCardContextFixture,
   jvmReceiptFixture,
 } from "../fixtures/jvm-contracts.js";
 import { checksEvidenceComplete } from "../../src/domain/evidence.js";
@@ -165,7 +165,7 @@ it("requires a trusted build source and rejects a different approved recipe or a
   // given: one independent observation of a card tree
   const profile = jvmProfile();
   const receipt = jvmReceiptFixture();
-  const { attemptId, ...context } = jvmCheckContextFixture();
+  const { attemptId, ...context } = verifiedCardContextFixture();
   const expected = { ...context, attempts: { [receipt.recipeId]: attemptId } };
   const complete = (
     facts: Parameters<typeof checksEvidenceComplete>[4],
@@ -181,15 +181,25 @@ it("requires a trusted build source and rejects a different approved recipe or a
   // when: the same trusted observation is checked against the profile and independent source
   // then: only the exact attempt and source metadata pass
   expect(complete(expected)).toBe(true);
-  const { source: _source, ...missing } = expected;
+  const { jvmBuild: _build, ...missing } = expected;
   expect(complete(missing)).toBe(false);
   for (const delta of [
-    { applicationVersion: "1.2.3" },
-    { source: { ...context.source, revisionCount: 21 } },
+    {
+      jvmBuild: {
+        ...context.jvmBuild,
+        source: { ...context.jvmBuild.source, revisionCount: 21 },
+      },
+    },
     { candidate: "c".repeat(40) },
     { attempts: { [receipt.recipeId]: "other" } },
   ])
     expect(complete({ ...expected, ...delta })).toBe(false);
+  expect(
+    complete(expected, {
+      ...receipt,
+      artifact: { ...receipt.artifact, applicationVersion: "1.2.3" },
+    }),
+  ).toBe(false);
   expect(complete(expected, { ...receipt, recipeId: "stage-build" })).toBe(
     false,
   );

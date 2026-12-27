@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { machineReceipt } from "../evidence.js";
+import {
+  jvmBuildContext,
+  jvmReceiptMatchesBuild,
+  machineReceipt,
+  sameJvmBuildContext,
+  type JvmBuildContext,
+} from "../evidence.js";
 import type { ReviewEvidence } from "../operations.js";
 const id = z.string().refine((value) => value.trim().length > 0);
 const object = z.string().regex(/^[a-f0-9]{40}$/);
@@ -16,6 +22,7 @@ export const reviewSubject = z.strictObject({
   workerGeneration: z.number().int().positive().safe().nullable(),
   correctionAttemptId: id.nullable(),
   checkReceipts: z.array(machineReceipt).min(1),
+  jvmBuild: jvmBuildContext.optional(),
   reviewAttemptId: id.nullable(),
   reviewId: id.nullable(),
 });
@@ -44,12 +51,19 @@ export function readSubject(
     (s.correctionAttemptId !== null &&
       s.correctionAttemptId !== s.workerAttemptId) ||
     (s.reviewId === null) !== (s.reviewAttemptId === null) ||
+    (s.jvmBuild !== undefined &&
+      (s.jvmBuild.phase !==
+        (s.cardId === null ? "ordinary-stage" : "ordinary-card") ||
+        s.jvmBuild.head !== s.head ||
+        s.jvmBuild.tree !== s.candidate)) ||
     s.checkReceipts.some(
       (check) =>
         !check.passed ||
         check.runId !== runId ||
         check.planRef !== planRef ||
-        check.candidate !== s.candidate ||
+        (check.version === 2
+          ? !s.jvmBuild || !jvmReceiptMatchesBuild(check, s.jvmBuild)
+          : s.jvmBuild !== undefined || check.candidate !== s.candidate) ||
         (check.scope === "stage" ? null : check.cardId) !== s.cardId,
     )
   )
@@ -68,6 +82,7 @@ export function sameCheckedSubject(
     workerAttemptId: string | null;
     workerGeneration: number | null;
     checkReceipts: readonly z.infer<typeof machineReceipt>[];
+    jvmBuild?: JvmBuildContext | undefined;
     correctionAttemptId: string | null;
   },
 ) {
@@ -80,6 +95,7 @@ export function sameCheckedSubject(
     subject.workerAttemptId === expected.workerAttemptId &&
     subject.workerGeneration === expected.workerGeneration &&
     subject.correctionAttemptId === expected.correctionAttemptId &&
+    sameJvmBuildContext(subject.jvmBuild, expected.jvmBuild) &&
     JSON.stringify(subject.checkReceipts) ===
       JSON.stringify(expected.checkReceipts)
   );
@@ -93,6 +109,7 @@ export function sameReviewedSubject(
     workerAttemptId: string | null;
     workerGeneration: number | null;
     checkReceipts: readonly z.infer<typeof machineReceipt>[];
+    jvmBuild?: JvmBuildContext | undefined;
     review: ReviewEvidence;
   },
   correctionAttemptId: string | null,

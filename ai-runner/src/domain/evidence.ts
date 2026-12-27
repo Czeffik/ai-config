@@ -1,5 +1,9 @@
 import { z } from "zod";
 import {
+  expectedJvmCheckContext,
+  type JvmBuildContext,
+} from "./jvm-build-context.js";
+import {
   jvmMachineReceipt,
   jvmReceiptMatchesCheck,
   type JvmExpectedCheckContext,
@@ -12,6 +16,17 @@ import {
   freeze,
   type DeepReadonly,
 } from "./contracts.js";
+
+export {
+  expectedJvmCheckContext,
+  jvmBuildContext,
+  jvmReceiptMatchesBuild,
+  sameJvmBuildContext,
+  verifyJvmBuildContext,
+  type JvmBuildContext,
+  type JvmBuildFacts,
+  type JvmBuildSubject,
+} from "./jvm-build-context.js";
 
 const id = z.string().min(1);
 const gitObject = z.string().regex(/^[a-f0-9]{40}$/);
@@ -64,6 +79,7 @@ export type ExpectedCheckContext = BuildMetadata &
     candidate: string;
     checkerDigest: string;
     imageId: string;
+    jvmBuild?: JvmBuildContext | undefined;
   }>;
 /** Match an observation, including failures; this does not authorize a pass. */
 export function receiptMatchesCheck(
@@ -77,13 +93,35 @@ export function receiptMatchesCheck(
   const r = receipt.data;
   const c = approved.data;
   if (r.version === 2) {
-    const { source, applicationVersion, candidateKind } = expected;
+    if (c.name === "npm-test") return false;
+    const { jvmBuild, source, applicationVersion, candidateKind, ...base } =
+      expected;
+    if (jvmBuild !== undefined) {
+      if (
+        source !== undefined ||
+        applicationVersion !== undefined ||
+        candidateKind !== undefined ||
+        !jvmBuild ||
+        jvmBuild.runId !== expected.runId ||
+        jvmBuild.planRef !== expected.planRef ||
+        jvmBuild.tree !== expected.candidate
+      )
+        return false;
+      const verified = expectedJvmCheckContext(jvmBuild, c, expected.attemptId);
+      return (
+        verified !== null &&
+        verified.checkerDigest === expected.checkerDigest &&
+        verified.imageId === expected.imageId &&
+        jvmReceiptMatchesCheck(r, c, verified)
+      );
+    }
+    // Preserve the public receipt comparison for callers supplying the exact contract context.
     return (
       !!source &&
       !!candidateKind &&
       !!applicationVersion &&
       jvmReceiptMatchesCheck(r, c, {
-        ...expected,
+        ...base,
         source,
         candidateKind,
         applicationVersion,
@@ -91,6 +129,7 @@ export function receiptMatchesCheck(
     );
   }
   return (
+    expected.jvmBuild === undefined &&
     c.name === "npm-test" &&
     r.runId === expected.runId &&
     r.planRef === expected.planRef &&
@@ -152,13 +191,13 @@ export function checksEvidenceComplete(
   rawScope: unknown,
   rawBindings: unknown,
   rawReceipts: unknown,
-  expected: BuildMetadata &
-    Readonly<{
-      runId: string;
-      planRef: string;
-      candidate: string;
-      attempts: Readonly<Record<string, string>>;
-    }>,
+  expected: Readonly<{
+    runId: string;
+    planRef: string;
+    candidate: string;
+    attempts: Readonly<Record<string, string>>;
+    jvmBuild?: JvmBuildContext | undefined;
+  }>,
 ): boolean {
   const profile = approvedProfile.safeParse(rawProfile);
   const scope = z
@@ -173,7 +212,8 @@ export function checksEvidenceComplete(
     !profile.success ||
     !scope.success ||
     !bindings.success ||
-    !receipts.success
+    !receipts.success ||
+    (profile.data.version === 2 && !expected.jvmBuild)
   )
     return false;
   const approved = profile.data.checks.filter(
@@ -204,13 +244,7 @@ export function checksEvidenceComplete(
         planRef: expected.planRef,
         candidate: expected.candidate,
         attemptId,
-        ...(expected.candidateKind && {
-          candidateKind: expected.candidateKind,
-        }),
-        ...(expected.source && { source: expected.source }),
-        ...(expected.applicationVersion && {
-          applicationVersion: expected.applicationVersion,
-        }),
+        jvmBuild: expected.jvmBuild,
         checkerDigest: profile.data.checker.digest,
         imageId: profile.data.checker.imageId,
       })
