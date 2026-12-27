@@ -51,6 +51,7 @@ import type { DeepReadonly } from "../contracts.js";
 import type { ReviewFacts } from "../review/contract.js";
 import {
   authenticOrdinaryAuthority,
+  ordinaryCardCheckProofAtStart,
   ordinaryCheckCurrent,
   ordinaryCheckKey,
   ordinaryRefAvailable,
@@ -60,10 +61,25 @@ import {
   type OrdinaryCheckLookup,
   type OrdinaryCheckProof,
   type OrdinaryCheckRecord,
+  type OrdinaryCheckObservation,
+  type OrdinaryRefHold,
   type OrdinaryRun,
 } from "./ordinary-checks.js";
-import type { CardCommitIntent } from "../delivery/evidence.js";
-import { inspectGuardedCommit } from "./worktrees.js";
+import {
+  decideCardCommit,
+  type CardCommitIntent,
+  type CardCommitPort,
+} from "../delivery/evidence.js";
+import {
+  commitCandidateCurrent,
+  inspectGuardedCommit,
+  type OrdinaryCommitGit,
+} from "./worktrees.js";
+import type {
+  EffectReservation,
+  EffectSlot,
+  RefUpdate,
+} from "./effect-identity.js";
 import {
   same,
   sameOwner,
@@ -1214,15 +1230,13 @@ function validateCodeReview(
 
 function validateCardCommitEvidence(
   delivery: CardCommitIntent,
-  guard: Parameters<typeof inspectGuardedCommit>[1],
-  digest: Digest,
+  guard: Pick<Parameters<typeof inspectGuardedCommit>[1], "worktree">,
+  expected: Evidence,
   source: OrdinaryReviewLookup,
 ) {
-  const expected = currentEvidence(delivery, digest, source);
   const review = source.ordinaryReview(delivery.review.attemptId);
-  const origin = expected?.proof.gate.subject.origin;
+  const origin = expected.proof.gate.subject.origin;
   if (
-    !expected ||
     expected.run.phase !== "reviewed" ||
     expected.run.liveRole !== "none" ||
     !origin ||
@@ -1233,9 +1247,7 @@ function validateCardCommitEvidence(
     !review ||
     review.intent.attemptId !== delivery.review.attemptId ||
     !same(review.expected.proof, expected.proof) ||
-    !same(review.expected.run.links, expected.run.links) ||
-    !ordinaryRefAvailable(expected.run) ||
-    expected.run.refEffect?.state === "reserved"
+    !same(review.expected.run.links, expected.run.links)
   )
     return null;
   if (!expected.proof.jvmBuild) return { expected };
@@ -1276,9 +1288,14 @@ export function decideOrdinaryCardCommit(
   const result = inspectGuardedCommit(raw, guard, source);
   if (result.kind !== "eligible") return result;
   const { delivery } = result;
-  const evidence = validateCardCommitEvidence(delivery, guard, digest, source);
+  const expected = currentEvidence(delivery, digest, source);
+  const evidence =
+    expected && validateCardCommitEvidence(delivery, guard, expected, source);
   if (!evidence) return rejected("ordinary-card-evidence-unverified");
-  const { expected } = evidence;
+  const { expected: checked, jvmReview } = evidence;
+  const jvmCommit = jvmReview
+    ? { delivery, guard, expected: checked, jvmReview }
+    : undefined;
   return snapshot({
     ...result,
     ...evidence,
@@ -1290,10 +1307,159 @@ export function decideOrdinaryCardCommit(
         kind: "commit" as const,
         update: result.update,
         ordinaryChecks: {
-          gate: expected.proof.gate,
-          target: expected.proof.target,
+          gate: checked.proof.gate,
+          target: checked.proof.target,
         },
+        ...(jvmCommit ? { jvmCommit } : {}),
       },
     },
   });
+}
+
+export type JvmCardCommitBinding = Readonly<{
+  delivery: CardCommitIntent;
+  guard: Parameters<typeof inspectGuardedCommit>[1];
+  expected: Evidence;
+  jvmReview: JvmPassingReview;
+}>;
+
+export interface OrdinaryCommitStartLookup
+  extends OrdinaryReviewLookup, Omit<CardCommitPort, "apply"> {
+  /** Load the exact held effect by owner and reservation ID from custody. */
+  ordinaryCommitSlot(owner: Owner, reservationId: string): EffectSlot | null;
+  /** Reobserve the task ref/index and candidate worktree. Derive the child ID
+   * from the live candidate and original Git preparation metadata in custody. */
+  ordinaryCommitGit(
+    owner: Owner,
+    reservationId: string,
+  ): OrdinaryCommitGit | null;
+}
+
+export type CardCommitTarget = Readonly<{
+  kind: "commit";
+  update: RefUpdate;
+  ordinaryChecks: Pick<OrdinaryCheckProof, "gate" | "target">;
+  jvmCommit?: JvmCardCommitBinding;
+}>;
+
+type CommitReservation = EffectReservation<CardCommitTarget>;
+type CommitStartObservation = Readonly<{
+  version: number;
+  slot: EffectSlot | null;
+  ordinaryCheck?: OrdinaryCheckObservation | undefined;
+  refHold?: OrdinaryRefHold | null | undefined;
+}>;
+
+function currentCommitPreparation(
+  prepared: CardCommitIntent,
+  version: number,
+  digest: Digest,
+  source: OrdinaryCommitStartLookup,
+) {
+  const {
+    subject: _subject,
+    proof: _proof,
+    jvmProof: _jvmProof,
+    schedule: _schedule,
+    planReviewId: _review,
+    approvalProofId: _approval,
+    ...request
+  } = prepared;
+  const fresh = decideCardCommit(
+    {
+      ...request,
+      expectedVersion: version,
+      digest,
+    },
+    source,
+  );
+  return fresh.kind === "eligible" &&
+    same(prepared, {
+      ...fresh.intent,
+      expectedVersion: prepared.expectedVersion,
+    })
+    ? fresh.intent
+    : null;
+}
+
+/** Re-prove the existing reservation from current independent custody. */
+export function verifyJvmCardCommitStart(
+  reservation: CommitReservation,
+  observed: CommitStartObservation,
+  run: OrdinaryRun,
+  digest: Digest,
+  source: OrdinaryCommitStartLookup,
+) {
+  const { id, owner, target, expectedVersion } = reservation;
+  const binding = target.jvmCommit;
+  const hold = observed.refHold;
+  const slot = source.ordinaryCommitSlot(owner, id);
+  if (
+    !binding?.delivery?.jvmProof ||
+    !binding.guard ||
+    !binding.expected ||
+    !binding.jvmReview ||
+    !hold ||
+    !slot ||
+    slot.state !== "reserved" ||
+    slot.generation !== expectedVersion + 1 ||
+    !same(slot.reservation, reservation) ||
+    !same(slot, observed.slot) ||
+    run.version !== observed.version ||
+    !same(run, observed.ordinaryCheck?.run) ||
+    binding.delivery.expectedVersion !== expectedVersion ||
+    binding.guard.expectedVersion !== expectedVersion ||
+    binding.guard.reservationId !== id ||
+    binding.guard.effectSlot !== null ||
+    !same(run, {
+      ...binding.expected.run,
+      version: run.version,
+      refEffect: hold,
+    })
+  )
+    return null;
+
+  const checked = ordinaryCardCheckProofAtStart(
+    owner,
+    run,
+    hold,
+    digest,
+    source,
+  );
+  if (
+    !checked?.verifiedApproval ||
+    !same(checked.proof, binding.expected.proof) ||
+    !same(checked.proof.gate, observed.ordinaryCheck?.gate) ||
+    !same(target.ordinaryChecks, {
+      gate: checked.proof.gate,
+      target: checked.proof.target,
+    })
+  )
+    return null;
+
+  const git = source.ordinaryCommitGit(owner, id);
+  const delivery = currentCommitPreparation(
+    binding.delivery,
+    run.version,
+    digest,
+    source,
+  );
+  if (
+    !git ||
+    !delivery ||
+    !authenticOrdinaryAuthority(run, delivery.authority, source) ||
+    !same(git.worktree, binding.guard.worktree) ||
+    git.gitCommonDirectory !== binding.guard.gitCommonDirectory ||
+    !commitCandidateCurrent(delivery, git, target.update) ||
+    !sameOrdinaryCheckReceipts(checked.proof, delivery.checkReceipts) ||
+    !sameJvmBuildContext(checked.proof.jvmBuild, delivery.jvmProof?.git.build)
+  )
+    return null;
+
+  const review = validateCardCommitEvidence(delivery, git, checked, source);
+  if (!review?.jvmReview || !same(review.jvmReview, binding.jvmReview))
+    return null;
+
+  const { verifiedApproval, ...evidence } = checked;
+  return { verifiedApproval, jvmCommitStart: { slot, git, ...evidence } };
 }

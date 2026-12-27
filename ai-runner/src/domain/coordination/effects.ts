@@ -49,13 +49,21 @@ import {
   type OrdinaryCheckLookup,
 } from "./ordinary-checks.js";
 
-export type RefUpdate = Readonly<{
-  ref: string;
-  commit: string;
-  tree: string;
-  parents: readonly [string] | readonly [string, string];
-  mainTip: string | null;
-}>;
+import {
+  verifyJvmCardCommitStart,
+  type CardCommitTarget,
+  type OrdinaryCommitStartLookup,
+} from "./ordinary-delivery.js";
+import {
+  worktreeEffectKey,
+  type EffectReservation as Reservation,
+  type EffectSlot as Slot,
+  type EffectStatus,
+  type RefUpdate,
+} from "./effect-identity.js";
+
+export type { EffectStatus, RefUpdate } from "./effect-identity.js";
+
 export type EffectTarget =
   | Readonly<{ kind: "ordinary-check"; attempt: OrdinaryCheckAttempt }>
   | Readonly<{
@@ -73,11 +81,7 @@ export type EffectTarget =
       worktree: Worktree;
       gitCommonDirectory: string;
     }>
-  | Readonly<{
-      kind: "commit";
-      update: RefUpdate;
-      ordinaryChecks: Pick<OrdinaryCheckProof, "gate" | "target">;
-    }>
+  | CardCommitTarget
   | Readonly<{
       kind: "sync";
       update: RefUpdate;
@@ -85,19 +89,8 @@ export type EffectTarget =
       stageReview: StageReviewBinding;
     }>;
 export type EffectReservation<T extends EffectTarget = EffectTarget> =
-  Readonly<{
-    id: string;
-    expectedVersion: number;
-    owner: Owner;
-    target: T;
-  }>;
-export type EffectStatus =
-  "reserved" | "executing" | "uncertain" | "observed" | "verified-absent";
-export type EffectSlot = Readonly<{
-  reservation: EffectReservation;
-  state: EffectStatus;
-  generation?: number;
-}>;
+  Reservation<T>;
+export type EffectSlot = Slot<EffectTarget>;
 /** Read and CAS this stable subject as well as the assigned effect ID. A new
  * effect ID cannot free a live model attempt, worktree custody or ref transition. */
 export function effectKey(r: EffectReservation): readonly string[] {
@@ -109,13 +102,7 @@ export function effectKey(r: EffectReservation): readonly string[] {
       return [r.owner.runId, "ordinary-check", t.attempt.id];
     case "create-worktree":
     case "remove-worktree":
-      return [
-        r.owner.repository,
-        t.kind,
-        t.worktree.id,
-        t.worktree.claimId,
-        String(t.worktree.generation),
-      ];
+      return worktreeEffectKey(r.owner.repository, t.kind, t.worktree);
     case "commit":
     case "sync":
       return [
@@ -200,6 +187,9 @@ export type EffectIntent = Readonly<{
     state: PlanState;
     stateVersion: number;
   }>;
+  jvmCommitStart?: NonNullable<
+    ReturnType<typeof verifyJvmCardCommitStart>
+  >["jvmCommitStart"];
   observation: Observation | null;
   at?: number;
   nextCheckerGate?: OrdinaryCheckGate;
@@ -389,6 +379,7 @@ function validateEffectInput(
 interface EffectLookup extends ConflictChainLookup {
   /** Independent observations for the ordinary JVM checker, supplied by the caller. */
   ordinaryCheckLookup?: OrdinaryCheckLookup;
+  ordinaryCommitLookup?: OrdinaryCommitStartLookup;
 }
 
 /** A lease acquisition/redelivery cannot change this state. Recovery consumes an independent
@@ -526,6 +517,12 @@ function decideStart(
       kind: "rejected" as const,
       reason: "effect-already-settled" as const,
     });
+  const commit = commitStartEvidence(facts, source);
+  if (!commit)
+    return snapshot({
+      kind: "rejected" as const,
+      reason: "ordinary-commit-source-stale" as const,
+    });
   return snapshot({
     kind: "eligible" as const,
     intent: {
@@ -533,6 +530,7 @@ function decideStart(
       observation: null,
       at: command.now,
       ...checker,
+      ...commit,
       ...checkerTransition(facts, "executing"),
       ...refHoldChange(facts, "executing"),
       next: "executing" as const,
@@ -569,6 +567,35 @@ function checkerStartEvidence(
 
   // The trusted approval replay matched this exact state at the effect's version.
   return { verifiedApproval: { state: run.state, stateVersion: run.version } };
+}
+
+function commitStartEvidence(
+  facts: EffectState,
+  source: EffectLookup | undefined,
+): Pick<EffectIntent, "verifiedApproval" | "jvmCommitStart"> | null {
+  const { reservation, ordinaryCheck } = facts;
+  const { owner, target } = reservation;
+  if (target.kind !== "commit") return {};
+
+  const lookup = source?.ordinaryCommitLookup;
+  const run = lookup?.ordinaryRun(owner);
+  if (
+    !target.jvmCommit &&
+    ordinaryCheck?.run.state.history.at(-1)?.profile.version === 1 &&
+    (!lookup || run?.state.history.at(-1)?.profile.version === 1)
+  )
+    return {};
+
+  const digest = source?.digest?.bind(source);
+  return run && lookup && digest
+    ? verifyJvmCardCommitStart(
+        { ...reservation, target },
+        facts,
+        run,
+        digest,
+        lookup,
+      )
+    : null;
 }
 
 function startActivityBlock(facts: EffectState) {
@@ -791,6 +818,8 @@ function refHoldChange(facts: EffectState, state: EffectStatus) {
  * approval at the expected run version, exact held attempt and gate, and revalidate
  * current Git and worker or historical proof under the same guard. Ref starts compare
  * verified absence of an executing or uncertain checker in the same transaction.
+ * For a JVM commit, repeat the trusted START reads and compare the entire
+ * verified approval and JVM commit evidence under the same write guard.
  * Only a reserved-to-executing winner can invoke the effect.
  * A technical failure with an unknown transaction result requires reconciliation. */
 export interface EffectPort extends EffectLookup {

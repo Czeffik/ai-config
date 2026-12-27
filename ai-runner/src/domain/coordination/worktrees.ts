@@ -17,11 +17,11 @@ import {
   worktreeCustodyKeys,
 } from "./identity.js";
 import {
-  effectKey,
+  worktreeEffectKey,
   type EffectSlot,
   type EffectReservation,
   type RefUpdate,
-} from "./effects.js";
+} from "./effect-identity.js";
 
 function isSafePath(path: string) {
   return (
@@ -200,12 +200,12 @@ function validateWorktreeInput(c: WorktreeCommand, f: WorktreeFacts) {
       kind: "rejected" as const,
       reason: "worktree-reservation-unavailable" as const,
     });
-  const reservation: EffectReservation = {
+  const reservation = {
     id: idValue,
     expectedVersion,
     owner,
     target,
-  };
+  } satisfies EffectReservation<typeof target>;
   return { kind: "validated" as const, reservation };
 }
 
@@ -294,7 +294,11 @@ export function decideWorktree(c: WorktreeCommand, f: WorktreeFacts) {
     reservation,
     expected: f,
     observation,
-    effectKey: effectKey(reservation),
+    effectKey: worktreeEffectKey(
+      c.owner.repository,
+      reservation.target.kind,
+      c.worktree,
+    ),
     custodyKeys: worktreeCustodyKeys(c.worktree, f.gitCommonDirectory),
   });
 }
@@ -313,7 +317,15 @@ type CommitGuard = Readonly<{
   effectSlot: EffectSlot | null;
 }>;
 
-function validateCommitGuard(d: CardCommitIntent, guard: CommitGuard) {
+type CommitCandidate = Omit<
+  CommitGuard,
+  "expectedVersion" | "reservationId" | "effectSlot"
+>;
+
+export type OrdinaryCommitGit = CommitCandidate &
+  Readonly<{ expectedChild: RefUpdate }>;
+
+function validateCommitCandidate(d: CardCommitIntent, guard: CommitCandidate) {
   const approved = d.state.history.at(-1)!;
   const w = guard.worktree;
   const o = guard.observation;
@@ -327,9 +339,6 @@ function validateCommitGuard(d: CardCommitIntent, guard: CommitGuard) {
     approved.profile.cards.find((card) => card.id === d.intent.cardId)
       ?.allowedFiles ?? [];
   if (
-    !id.safeParse(guard.reservationId).success ||
-    guard.effectSlot !== null ||
-    guard.expectedVersion !== d.expectedVersion ||
     guard.taskRef !== `refs/heads/${approved.profile.target.branch}` ||
     guard.taskHead !== d.intent.parent ||
     guard.resultTree !== d.intent.tree ||
@@ -349,11 +358,43 @@ function validateCommitGuard(d: CardCommitIntent, guard: CommitGuard) {
     !same(guard.allowedPaths, scope) ||
     !pathsWithinScope(scope, o.dirtyPaths)
   )
-    return snapshot({
-      kind: "rejected" as const,
-      reason: "git-scope-mismatch" as const,
-    });
-  return null;
+    return false;
+  return true;
+}
+
+/** Recheck the live candidate and independently derived child before advancing the ref. */
+export function commitCandidateCurrent(
+  d: CardCommitIntent,
+  git: OrdinaryCommitGit,
+  update: RefUpdate,
+) {
+  return (
+    validateCommitCandidate(d, git) &&
+    same(git.expectedChild, update) &&
+    same(update, commitUpdate(d, git.taskRef))
+  );
+}
+
+function commitUpdate(d: CardCommitIntent, ref: string): RefUpdate {
+  return {
+    ref,
+    commit: d.intent.commit,
+    tree: d.intent.tree,
+    parents: [d.intent.parent],
+    mainTip: null,
+  };
+}
+
+function validateCommitReservationGuard(
+  d: CardCommitIntent,
+  guard: CommitGuard,
+) {
+  return (
+    id.safeParse(guard.reservationId).success &&
+    guard.effectSlot === null &&
+    guard.expectedVersion === d.expectedVersion &&
+    validateCommitCandidate(d, guard)
+  );
 }
 
 /** Reuses the F3b scheduling, exact check, correction and independent review gates before
@@ -367,14 +408,11 @@ export function inspectGuardedCommit(
   const decision = decideCardCommit(raw, port);
   if (decision.kind !== "eligible") return decision;
   const d = decision.intent;
-  const mismatch = validateCommitGuard(d, guard);
-  if (mismatch) return mismatch;
-  const update: RefUpdate = {
-    ref: guard.taskRef,
-    commit: d.intent.commit,
-    tree: d.intent.tree,
-    parents: [d.intent.parent],
-    mainTip: null,
-  };
+  if (!validateCommitReservationGuard(d, guard))
+    return snapshot({
+      kind: "rejected" as const,
+      reason: "git-scope-mismatch" as const,
+    });
+  const update = commitUpdate(d, guard.taskRef);
   return snapshot({ kind: "eligible" as const, update, delivery: d, guard });
 }

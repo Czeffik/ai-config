@@ -1115,6 +1115,8 @@ it.each(["commit", "checker"] as const)(
     const startDecision = decideEffect(start, effect);
     if (startDecision.kind !== "eligible")
       throw Error("expected valid Git effect");
+    expect(reservation.target).not.toHaveProperty("jvmCommit");
+    expect(startDecision.intent).not.toHaveProperty("jvmCommitStart");
     const check = f.request("new-card-check");
     const checkDecision = decideOrdinaryCheck(check, f.digest, f.port);
     if (checkDecision.kind !== "eligible")

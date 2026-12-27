@@ -1041,13 +1041,50 @@ export function ordinaryCheckProof(
   digest: Digest,
   source: OrdinaryCheckLookup,
 ) {
-  const basis = validateCheckBasis(owner, version, digest, source);
+  const basis = readOrdinaryCheckProof(owner, version, digest, source);
+  return basis && snapshot({ run: basis.run, proof: basis.proof });
+}
+
+/** Only an independently observed own reserved ref can support current card proof. */
+export function ordinaryCardCheckProofAtStart(
+  owner: Owner,
+  run: OrdinaryRun,
+  hold: OrdinaryRefHold,
+  digest: Digest,
+  source: OrdinaryCheckLookup,
+) {
+  if (
+    run.subject.phase !== "ordinary-card" ||
+    hold.state !== "reserved" ||
+    !same(run.refEffect, hold)
+  )
+    return null;
+  const basis = readOrdinaryCheckProof(
+    owner,
+    run.version,
+    digest,
+    source,
+    run,
+    hold.id,
+  );
+  return basis?.verifiedApproval && basis.work && basis.facts ? basis : null;
+}
+
+function readOrdinaryCheckProof(
+  owner: Owner,
+  version: number,
+  digest: Digest,
+  source: OrdinaryCheckLookup,
+  observedRun?: OrdinaryRun,
+  ownReservation?: string,
+) {
+  const basis = validateCheckBasis(owner, version, digest, source, observedRun);
   if (!basis) return null;
   const { run, active, chain } = basis;
   const target = validateReadyTarget(run);
   if (
     target === undefined ||
-    !ordinaryRefSettled(run) ||
+    !ordinaryRefSettled(run, ownReservation) ||
     run.checkerEffect !== null
   )
     return null;
@@ -1055,8 +1092,8 @@ export function ordinaryCheckProof(
     ? source.ordinaryJvmBuildFacts?.(run.subject)
     : undefined;
   if (basis.verifiedApproval && !facts) return null;
-  if (run.subject.origin ? !checkableCard(basis, source) : !stageMatches(basis))
-    return null;
+  const work = run.subject.origin && checkableCard(basis, source);
+  if (run.subject.origin ? !work : !stageMatches(basis)) return null;
   const gate = source.ordinaryCheckGate(ordinaryCheckKey(run.subject));
   if (
     !gate ||
@@ -1116,7 +1153,14 @@ export function ordinaryCheckProof(
     target,
     ...(jvmBuild ? { jvmBuild } : {}),
   };
-  return snapshot({ run, proof });
+  return {
+    run,
+    proof,
+    verifiedApproval: basis.verifiedApproval,
+    work,
+    facts,
+    chain,
+  };
 }
 
 export function sameOrdinaryCheckReceipts(
