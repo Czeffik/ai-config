@@ -13,6 +13,7 @@ import {
 import { recordDelivery } from "../../../src/domain/coordination/delivery.js";
 import { openSqliteRunner } from "../../../src/infrastructure/sqlite/index.js";
 import type { Epoch } from "../../../src/interfaces/workers/protocol.js";
+import { markerExists, waitForEvidence } from "../../fixtures/readiness.js";
 import { forkFixture } from "../../fixtures/workers/child.js";
 import { temporaryHome } from "../sqlite/fixtures.js";
 import {
@@ -59,6 +60,7 @@ function foreground(
   );
   return {
     receive: child.receive,
+    closed: child.closed,
     async crash() {
       await child.stop();
       expect(await child.closed).toEqual([null, "SIGKILL"]);
@@ -92,6 +94,34 @@ function ownedSupervisor(config: Parameters<typeof startLocalSupervisor>[0]) {
     },
   };
 }
+
+it("rejects a directory in place of a worker marker without waiting for a retry", async () => {
+  // given: another filesystem object occupies the expected marker path
+  using temp = temporaryHome();
+  const running = new Promise<never>(() => {});
+  // when: the worker is still alive but cannot write its marker
+  const attempt = waitForEvidence(
+    "worker start",
+    running,
+    AbortSignal.timeout(1000),
+    () => markerExists(temp.root),
+  );
+  // then: only a missing marker could justify another observation
+  await expect(attempt).rejects.toThrow("Expected a regular marker file");
+});
+
+it("stops observing a missing worker marker when its deadline expires", async () => {
+  // given: the producer stays open without publishing a marker
+  using temp = temporaryHome();
+  const running = new Promise<never>(() => {});
+  const deadline = AbortSignal.timeout(20);
+  // when: the readiness window elapses
+  const attempt = waitForEvidence("worker start", running, deadline, () =>
+    markerExists(join(temp.root, "absent")),
+  );
+  // then: the observer reports the expired window while the producer is still running
+  await expect(attempt).rejects.toMatchObject({ name: "TimeoutError" });
+});
 
 it("refuses an accepted run with pending subscriber work without reserving leases", async () => {
   // given: subscriber groups have checkpointed while paused
@@ -187,7 +217,10 @@ it("checkpoints when a live run reaches the accepted phase", async () => {
   }
 });
 
-it("drains separate worker groups and isolates two runs in the same store", async () => {
+it("drains separate worker groups and isolates two runs in the same store", async ({
+  signal,
+}) => {
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(4500)]);
   // given: two approved runs in the same repository and a burst of role completions
   using temp = temporaryHome();
   const first = seedRun(temp.home, "first", ["a", "b", "c"]);
@@ -215,24 +248,39 @@ it("drains separate worker groups and isolates two runs in the same store", asyn
     );
     using store = openSqliteRunner(temp.home);
     // when: one candidate process waits and the others drain independently
-    await vi.waitFor(() => expect(existsSync(started)).toBe(true), {
-      timeout: 3500,
-    });
-    await vi.waitFor(
-      async () =>
-        expect(await readFile(metric + ".calls", "utf8")).toContain(
-          "add-start",
-        ),
-      { timeout: 3500 },
-    );
-    await vi.waitFor(
-      () => {
-        expect(store.outbox.state("candidate", first.runId, "b")).toBeTruthy();
-        expect(store.outbox.state("worktree", first.runId, "a")).toBeTruthy();
-        expect(store.outbox.usage(first.runId)).toHaveLength(3);
-        expect(store.outbox.usage(second.runId)).toHaveLength(1);
+    // The second run may finish normally while the first is still gated.
+    const active = Promise.race([
+      one.finished,
+      two.finished.then((result) => {
+        if (
+          result.kind === "checkpointed" &&
+          result.reason === "quiescent" &&
+          result.issues.length === 0
+        )
+          return one.finished;
+        throw Error(
+          "The independent supervisor failed before draining its deliveries",
+        );
+      }),
+    ]);
+    await waitForEvidence(
+      "independent worker deliveries",
+      active,
+      deadline,
+      async () => {
+        if (!markerExists(started) || !markerExists(metric + ".calls"))
+          return false;
+        const calls = await readFile(metric + ".calls", "utf8");
+        if (calls.includes("add-end"))
+          throw Error("The metric worker was no longer gated");
+        return (
+          calls.includes("add-start") &&
+          !!store.outbox.state("candidate", first.runId, "b") &&
+          !!store.outbox.state("worktree", first.runId, "a") &&
+          store.outbox.usage(first.runId).length === 3 &&
+          store.outbox.usage(second.runId).length === 1
+        );
       },
-      { timeout: 4500 },
     );
     expect(await readFile(metric + ".calls", "utf8")).not.toContain("add-end");
     expect(store.outbox.state("candidate", first.runId, "a")).toBeNull();
@@ -272,7 +320,7 @@ it("drains separate worker groups and isolates two runs in the same store", asyn
       await writeFile(gated, "");
     }
   }
-}, 12_000);
+}, 10_000);
 
 it("retries a stopped transactional worker within its limit and does not replay a committed receipt", async () => {
   // given: two transactional handlers that crash before returning a result
@@ -347,8 +395,11 @@ it("reconciles an inherited external delivery after it expires under continuous 
   });
   try {
     const oldEpoch = await child.receive();
-    await vi.waitFor(() =>
-      expect(existsSync(join(temp.root, "candidate-orphan-1"))).toBe(true),
+    await waitForEvidence(
+      "orphan start",
+      child.closed,
+      AbortSignal.timeout(1000),
+      () => markerExists(join(temp.root, "candidate-orphan-1")),
     );
     const inherited = store.outbox.facts(event)!.row!;
     expect(inherited.status).toBe("leased");
@@ -385,14 +436,16 @@ it("reconciles an inherited external delivery after it expires under continuous 
     try {
       expect(await resumed.stop(oldEpoch)).toMatchObject({ kind: "rejected" });
       expect(store.outbox.facts(event)?.row).toEqual(inherited);
-      await vi.waitFor(
-        () =>
-          expect(store.outbox.facts(event)?.row).toEqual({
-            ...inherited,
-            status: "uncertain",
-          }),
-        { timeout: 6000 },
+      await waitForEvidence(
+        "inherited lease expiry",
+        resumed.finished,
+        AbortSignal.timeout(6000),
+        () => store.outbox.facts(event)?.row?.status !== "leased",
       );
+      expect(store.outbox.facts(event)?.row).toEqual({
+        ...inherited,
+        status: "uncertain",
+      });
       expect(Date.now()).toBeGreaterThanOrEqual(inherited.until);
       using ledger = openStorage(temp.home);
       expect(ledger.read((tx) => tx.get("supervisor", [owner.runId]))).toEqual(
@@ -480,7 +533,7 @@ it("reconciles an inherited external delivery after it expires under continuous 
   } finally {
     await writeFile(gate, "");
   }
-}, 12_000);
+}, 10_000);
 
 it("stops a non-cooperative worker within the bound and preserves independent usage", async () => {
   // given: an external effect with an unavailable telemetry sink
@@ -509,15 +562,19 @@ it("stops a non-cooperative worker within the bound and preserves independent us
   if (started.kind !== "started") throw Error(started.reason);
   try {
     // and: the candidate has started and independent deliveries have committed
-    await vi.waitFor(() => {
-      expect(existsSync(join(temp.root, "candidate-stop-1"))).toBe(true);
-      expect(store.outbox.state("worktree", owner.runId, "stop")).toEqual({
-        projected: true,
-      });
-      expect(store.outbox.usage(owner.runId)).toMatchObject([
-        { chargeUsd: "1" },
-      ]);
+    await waitForEvidence(
+      "independent delivery before stop",
+      started.finished,
+      AbortSignal.timeout(1000),
+      () =>
+        markerExists(join(temp.root, "candidate-stop-1")) &&
+        !!store.outbox.state("worktree", owner.runId, "stop") &&
+        store.outbox.usage(owner.runId).length > 0,
+    );
+    expect(store.outbox.state("worktree", owner.runId, "stop")).toEqual({
+      projected: true,
     });
+    expect(store.outbox.usage(owner.runId)).toMatchObject([{ chargeUsd: "1" }]);
     // when: the operator stops the run
     const requested = performance.now();
     const stopped = await started.stop(started.epoch);
@@ -620,8 +677,11 @@ it("reopens after the foreground process dies following acknowledgement without 
   });
   using store = openSqliteRunner(temp.home);
   await child.receive();
-  await vi.waitFor(() =>
-    expect(store.outbox.state("candidate", owner.runId, "acked")).toBeTruthy(),
+  await waitForEvidence(
+    "acknowledgement",
+    child.closed,
+    AbortSignal.timeout(1000),
+    () => !!store.outbox.state("candidate", owner.runId, "acked"),
   );
   // when: the foreground process dies and the owner explicitly resumes
   await child.crash();
@@ -648,7 +708,12 @@ it("retains worker custody after result IPC until the old process actually exits
   await using child = foreground(temp, owner, { FIXTURE_RETAIN_HANDLE: "yes" });
   try {
     await child.receive();
-    await vi.waitFor(() => expect(existsSync(disconnected)).toBe(true));
+    await waitForEvidence(
+      "worker disconnect",
+      child.closed,
+      AbortSignal.timeout(1000),
+      () => markerExists(disconnected),
+    );
     // when: result IPC has closed and the old foreground process dies
     await child.crash();
     const config = options(temp.home, temp.root, owner.runId, owner.planRef);

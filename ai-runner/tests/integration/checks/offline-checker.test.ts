@@ -1,14 +1,10 @@
 import { execFileSync } from "node:child_process";
-import {
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { probeRunning } from "../../fixtures/checks/probe.js";
+import { markerExists, waitForEvidence } from "../../fixtures/readiness.js";
 import { receiptAuthorizesPass } from "../../../src/domain/evidence.js";
 import { executionMatches } from "../../../src/domain/conflicts/checks.js";
 import {
@@ -36,7 +32,12 @@ const dockerExecutable =
 const dockerSocket =
   process.env.AI_RUNNER_CHECKS_DOCKER_SOCKET ?? "/var/run/docker.sock";
 const enabled = process.env.AI_RUNNER_CHECKS_DOCKER === "1";
-const image = process.env.AI_RUNNER_CHECKS_IMAGE ?? pythonImage;
+const configuredImage = process.env.AI_RUNNER_CHECKS_IMAGE;
+if (enabled && !/^sha256:[0-9a-f]{64}$/.test(configuredImage ?? ""))
+  throw Error(
+    "Set AI_RUNNER_CHECKS_IMAGE to the immutable ID of the local checker image when AI_RUNNER_CHECKS_DOCKER=1",
+  );
+const image = configuredImage ?? pythonImage;
 
 function checker(
   trusted?: ReturnType<typeof request>,
@@ -257,6 +258,32 @@ describe("approved checker admission", () => {
     }
   });
 
+  it("stops waiting for a probe when the checker has already cancelled", async () => {
+    // given: admission will end without creating a container
+    const stopped = checker().run(
+      request(tree, image, files()),
+      AbortSignal.abort(),
+    );
+    let observations = 0;
+    // when: readiness is requested for this attempt
+    const waiting = waitForEvidence(
+      "checker probe",
+      stopped,
+      AbortSignal.timeout(1000),
+      () => {
+        observations++;
+        return false;
+      },
+    );
+    // then: the terminal result ends the wait without repeated daemon queries
+    await expect(waiting).rejects.toThrow("checker probe");
+    expect(observations).toBeLessThanOrEqual(1);
+    expect(await stopped).toMatchObject({
+      kind: "blocked",
+      reason: "cancelled",
+    });
+  });
+
   it("leaves a pre-cancelled check untouched", async () => {
     const result = await checker().run(
       request(tree, image, files()),
@@ -301,7 +328,6 @@ describe.runIf(enabled)(
       return {
         root,
         fixture,
-        docker,
         noOwnedContainers,
         [Symbol.dispose]: () => rmSync(root, { force: true, recursive: true }),
       };
@@ -694,11 +720,12 @@ describe.runIf(enabled)(
       shortCheckerTimeoutMs,
     );
 
-    it.each(["cancelled", "timeout"] as const)(
+    it.for(["cancelled", "timeout"] as const)(
       "blocks %s during delayed final cleanup",
       // The monotonic clock probe affects this process, including sibling cases.
       { concurrent: false, timeout: 35_000 },
-      async (reason) => {
+      async (reason, { signal }) => {
+        const deadline = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
         using owned = checkerFixture();
         const { root, fixture, noOwnedContainers } = owned;
         const fixtureInput = fixture();
@@ -755,16 +782,21 @@ exec ${quote(dockerExecutable)} "$@"
           .mockImplementation(() => checkerNow);
         const resolving = run(input, controller.signal, executable);
         try {
-          await expect
-            .poll(() => existsSync(ready), { timeout: 15_000 })
-            .toBe(true);
+          await waitForEvidence("checker cleanup", resolving, deadline, () =>
+            markerExists(ready),
+          );
           if (reason === "cancelled") controller.abort();
           else checkerNow += input.profile.limits.timeoutSeconds * 1000 + 1;
+        } catch (error) {
+          controller.abort();
+          throw error;
         } finally {
           try {
             writeFileSync(release, "");
           } finally {
-            await resolving;
+            const stopped = await resolving;
+            if (stopped.containers.length)
+              noOwnedContainers(stopped.containers);
           }
         }
         const result = await resolving;
@@ -775,36 +807,42 @@ exec ${quote(dockerExecutable)} "$@"
         });
         expect(result).not.toHaveProperty("receipt");
         expect(result.containers).toHaveLength(2);
-        noOwnedContainers(result.containers);
       },
     );
 
     it(
       "cancels a running checker and confirms owned cleanup",
-      async () => {
+      async ({ signal }) => {
+        const deadline = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
         using owned = checkerFixture();
-        const { fixture, docker, noOwnedContainers } = owned;
+        const { root, fixture, noOwnedContainers } = owned;
         const input = fixture(files("import time\ntime.sleep(90)"));
         const controller = new AbortController();
         const resultPromise = run(input, controller.signal);
         // Wait for the real daemon to report a live probe, then cancel its owning call.
         try {
-          await expect
-            .poll(
-              () =>
-                docker(
-                  "ps",
-                  "--filter",
-                  `name=^${checkContainerName(input.attempt, input.effect.generation, "probe")}$`,
-                  "--format",
-                  "{{.ID}}",
-                ),
-              { timeout: 8000 },
-            )
-            .not.toBe("");
+          const name = checkContainerName(
+            input.attempt,
+            input.effect.generation,
+            "probe",
+          );
+          await waitForEvidence(
+            "checker probe",
+            resultPromise,
+            deadline,
+            (querySignal) =>
+              probeRunning(
+                dockerExecutable,
+                dockerSocket,
+                root,
+                name,
+                querySignal,
+              ),
+          );
         } finally {
           controller.abort();
-          await resultPromise;
+          const stopped = await resultPromise;
+          if (stopped.containers.length) noOwnedContainers(stopped.containers);
         }
         const result = await resultPromise;
         expect(result).toMatchObject({
@@ -812,7 +850,7 @@ exec ${quote(dockerExecutable)} "$@"
           reason: "cancelled",
           cleanup: "confirmed",
         });
-        noOwnedContainers(result.containers);
+        expect(result.containers.length).toBeGreaterThan(0);
       },
       multiContainerTimeoutMs,
     );
