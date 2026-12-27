@@ -21,12 +21,12 @@ const independent = {
   chargeUsd: "1",
 };
 
-it("counts one two-minute USD 2 planning segment scoped to two independently approved runs", () => {
+it("counts one two-minute USD 2 planning segment scoped to two independently approved runs", async () => {
   // given: two run-scoped exports and an independently authorized binding for each
   const workspace = cliWorkspace();
   try {
     const { compare, importInvoice, workflow, readReceipts, first, second } =
-      preparePlanningComparison(workspace);
+      await preparePlanningComparison(workspace);
     const before = workflow();
     expect(before.runs).toMatchObject([
       { spentUsd: "0", sessionsStarted: 0 },
@@ -105,12 +105,12 @@ it.each([
   ],
 ] as const)(
   "quarantines %s and preserves the adjacent independent planning observation",
-  (description, disputed, invoiceTotal, sourceId?) => {
+  async (description, disputed, invoiceTotal, sourceId?) => {
     // given: two approved runs and a disputed portion of one planner session
     const workspace = cliWorkspace();
     try {
       const { compare, importInvoice, workflow } =
-        preparePlanningComparison(workspace);
+        await preparePlanningComparison(workspace);
       const before = workflow();
       expect(importInvoice("first", [segment], "2").status).toBe("recorded");
       expect(
@@ -170,12 +170,12 @@ it.each([
   },
 ])(
   "keeps $conflict quarantined after a later runner reservation",
-  ({ other, runner }) => {
+  async ({ other, runner }) => {
     // given: two disputed planning claims and an adjacent independent interval
     const workspace = cliWorkspace();
     try {
       const { compare, importInvoice, first, workflow } =
-        preparePlanningComparison(workspace);
+        await preparePlanningComparison(workspace);
       const adjacent = {
         ...other,
         segmentId: independent.segmentId,
@@ -203,6 +203,13 @@ it.each([
       const local = workspace.cli(["report", "first"]);
       expect(local.code, local.stderr).toBe(0);
       expect(local.data).toMatchObject({
+        detail: {
+          apiEquivalent: {
+            knownUsd: "0.00008",
+            complete: false,
+            totalUsd: null,
+          },
+        },
         teamTotalUsd: null,
         planningSpendUsd: null,
         executionSpendUsd: "3",
@@ -250,11 +257,12 @@ it.each([
   30_000,
 );
 
-it("preserves adjacent nonoverlapping segments from the same planner session", () => {
+it("preserves adjacent nonoverlapping segments from the same planner session", async () => {
   // given: the same session has two separately scoped segments that share an endpoint
   const workspace = cliWorkspace();
   try {
-    const { compare, importInvoice } = preparePlanningComparison(workspace);
+    const { compare, importInvoice } =
+      await preparePlanningComparison(workspace);
     expect(importInvoice("first", [segment], "2").status).toBe("recorded");
     expect(importInvoice("second", [independent], "1").status).toBe("recorded");
 
@@ -286,11 +294,12 @@ it("preserves adjacent nonoverlapping segments from the same planner session", (
   }
 }, 30_000);
 
-it("keeps a shared segment's unobserved charge unknown without doubling its observed time", () => {
+it("keeps a shared segment's unobserved charge unknown without doubling its observed time", async () => {
   // given: the selected export verifies the interval for both bindings and omits the charge
   const workspace = cliWorkspace();
   try {
-    const { compare, importInvoice } = preparePlanningComparison(workspace);
+    const { compare, importInvoice } =
+      await preparePlanningComparison(workspace);
     const unpriced = { ...segment, chargeUsd: null };
     expect(importInvoice("first", [unpriced], null).status).toBe("recorded");
     expect(importInvoice("second", [unpriced], null).status).toBe("recorded");
@@ -325,11 +334,12 @@ it("keeps a shared segment's unobserved charge unknown without doubling its obse
   }
 }, 30_000);
 
-it("retains a priced adjacent segment as a known partial when shared pricing is unavailable", () => {
+it("retains a priced adjacent segment as a known partial when shared pricing is unavailable", async () => {
   // given: both runs observed the same unpriced interval and one also observed a priced interval
   const workspace = cliWorkspace();
   try {
-    const { compare, importInvoice } = preparePlanningComparison(workspace);
+    const { compare, importInvoice } =
+      await preparePlanningComparison(workspace);
     const unpriced = { ...segment, chargeUsd: null, pricingSource: null };
     expect(importInvoice("first", [unpriced], null).status).toBe("recorded");
     expect(importInvoice("second", [unpriced, independent], null).status).toBe(
@@ -366,11 +376,12 @@ it("retains a priced adjacent segment as a known partial when shared pricing is 
   }
 }, 30_000);
 
-it("preserves concurrent segments in different sessions with distinct identities", () => {
+it("preserves concurrent segments in different sessions with distinct identities", async () => {
   // given: two source exports observed work at the same time in different sessions
   const workspace = cliWorkspace();
   try {
-    const { compare, importInvoice } = preparePlanningComparison(workspace);
+    const { compare, importInvoice } =
+      await preparePlanningComparison(workspace);
     const concurrent = {
       ...segment,
       sessionId: "another-session",

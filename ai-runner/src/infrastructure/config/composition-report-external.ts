@@ -35,6 +35,7 @@ export function projectExternalReport(
     team.quarantinedExternal.map(({ segmentId }) => segmentId),
   );
   const claims: ExternalClaim[] = [];
+  const excluded: { identity: Identity; sessionId: string }[] = [];
   const rows: {
     expected: { identity: Identity; sessionId: string };
     observation: Observation | null;
@@ -78,8 +79,6 @@ export function projectExternalReport(
         : null,
       ...(locallyQuarantined ? { locallyQuarantined: true } : {}),
     });
-    // A colliding declaration must never enter the runner's report inventory.
-    if (locallyQuarantined) continue;
     const identity: Identity = {
       runId: row.runId,
       approvedRef: row.approvedRef,
@@ -90,6 +89,11 @@ export function projectExternalReport(
       attemptId: row.attemptId,
       segmentId: row.segmentId,
     };
+    // Only track missing coverage. Colliding claims must stay outside the report inventory.
+    if (locallyQuarantined) {
+      excluded.push({ identity, sessionId: row.sessionId });
+      continue;
+    }
     const observation: Observation | null = admitted
       ? {
           identity,
@@ -127,5 +131,5 @@ export function projectExternalReport(
       record,
     });
   }
-  return { rows, claims };
+  return { rows, claims, quarantined: excluded };
 }

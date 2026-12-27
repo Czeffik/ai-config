@@ -1,3 +1,5 @@
+import { verifiedUsageThread } from "./usage-thread.js";
+import { reportPrices } from "./comparison-prices.js";
 import { constants, realpathSync } from "node:fs";
 import { open, writeFile } from "node:fs/promises";
 import { z } from "zod";
@@ -404,6 +406,12 @@ function executionInventory(tx: Reader, run: Run) {
       assignment.attemptId,
     ]);
     const usage = same(inventory?.assignment, assignment) ? inventory : null;
+    const tokenEvidence =
+      stop &&
+      stop.reservation.id === effectId &&
+      verifiedUsageThread(tx, stop.reservation, stop.observation)
+        ? stop.observation.usage
+        : null;
     const verifiedUnstarted =
       inventory === null &&
       effectId !== null &&
@@ -449,11 +457,34 @@ function executionInventory(tx: Reader, run: Run) {
         segment.state === "observed" &&
         segment.sessionId === assignment.sessionId &&
         same(usage.assignment, assignment)
-          ? usage.observations.filter(
-              (receipt) =>
-                same(receipt.identity, segmentIdentity) &&
-                same(tx.get("usage-observation", [receipt.receiptId]), receipt),
-            )
+          ? usage.observations
+              .filter(
+                (receipt) =>
+                  same(receipt.identity, segmentIdentity) &&
+                  same(
+                    tx.get("usage-observation", [receipt.receiptId]),
+                    receipt,
+                  ),
+              )
+              .map((receipt) => {
+                const verified =
+                  tokenEvidence &&
+                  segments.length === 1 &&
+                  receipt.receiptId === segment.evidenceId &&
+                  receipt.input === tokenEvidence.inputTokens &&
+                  receipt.cachedInput === tokenEvidence.cachedInputTokens &&
+                  receipt.output === tokenEvidence.outputTokens &&
+                  receipt.reasoning === tokenEvidence.reasoningOutputTokens;
+                return verified
+                  ? receipt
+                  : {
+                      ...receipt,
+                      input: null,
+                      cachedInput: null,
+                      output: null,
+                      reasoning: null,
+                    };
+              })
           : [];
       return {
         declaration: {
@@ -941,13 +972,14 @@ export function captureDeliveryReport(tx: Reader, run: Run) {
     usage,
     duration,
     attempts: reportAttemptEvidence(tx, usage.items, duration),
+    rates: reportPrices(tx),
   };
 }
 
 type ReportFacts = ReturnType<typeof captureDeliveryReport>;
 
 function reportSnapshot(
-  { run, usage, duration, attempts }: ReportFacts,
+  { run, usage, duration, attempts, rates }: ReportFacts,
   comparison?: ReadonlyMap<string, ExternalDisposition>,
 ) {
   const {
@@ -971,15 +1003,20 @@ function reportSnapshot(
             : null,
         }
       : null;
-  const { rows: external, claims } = projection
+  const {
+    rows: external,
+    claims,
+    quarantined,
+  } = projection
     ? projectExternalReport(projection, externalOwners, duration)
-    : { rows: [], claims: [] };
+    : { rows: [], claims: [], quarantined: [] };
   const expectedExecution = items.filter(
     ({ verifiedUnstarted }) => !verifiedUnstarted,
   );
   const snapshot: ReportSnapshot = {
     expected: [
-      ...expectedExecution.map(({ identity, assignment }) => ({
+      ...expectedExecution.map(({ identity, assignment, stop }) => ({
+        attemptStartedAt: stop?.observation.startedAt ?? null,
         identity,
         sessionId: assignment.sessionId,
       })),
@@ -996,6 +1033,8 @@ function reportSnapshot(
     reviews: attempts.reviews,
     checkCorrections: attempts.checkCorrections,
     historical: [],
+    quarantined,
+    rates,
     team: summary ? [{ runId: run.state.runId, summary }] : [],
   };
   return { snapshot, summary, claims, hasExecution: items.length > 0 };
@@ -1154,6 +1193,7 @@ export async function compareDeliveryReports(
     {
       async read() {
         return {
+          rates: sources[0]?.rates ?? [],
           expected: sources.flatMap(({ expected }) => expected),
           observations: sources.flatMap(({ observations }) => observations),
           records: sources.flatMap(({ records }) => records),

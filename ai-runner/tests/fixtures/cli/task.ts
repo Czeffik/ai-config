@@ -24,37 +24,41 @@ export function saveTask(fixture: Workspace) {
 }
 
 export function recordReview(
-  fixture: Workspace,
+  {
+    store,
+    operator,
+    runId = "task",
+  }: Pick<Workspace, "store" | "operator"> & { runId?: string },
   ref: string,
   receipt: string,
   reviewer: string,
   whileClaimed?: () => void,
   expected: "recorded" | "conflict" = "recorded",
 ) {
-  using db = openSqliteRunner(fixture.store);
-  const supervisor = db.claimSupervisor("task", null);
+  using db = openSqliteRunner(store);
+  const supervisor = db.claimSupervisor(runId, null);
   expect(supervisor).not.toBeNull();
   expect(
     db.run(supervisor!).recordPlanReview({
       id: receipt,
-      runId: "task",
+      runId,
       planRef: ref,
-      author: fixture.operator,
+      author: operator,
       reviewer,
       passed: true,
     }),
   ).toBe(expected);
   whileClaimed?.();
-  using raw = openStorage(fixture.store);
+  using raw = openStorage(store);
   expect(
     raw.write((tx) => {
-      tx.expect("supervisor", ["task"], supervisor);
-      tx.delete("supervisor", ["task"]);
+      tx.expect("supervisor", [runId], supervisor);
+      tx.delete("supervisor", [runId]);
     }),
   ).toBe("recorded");
   return [
     "plan-review",
-    "task",
+    runId,
     "--ref",
     ref,
     "--receipt",
@@ -75,13 +79,21 @@ export function approveTaskViaCli(fixture: Workspace) {
 
 // Repeated setup goes through the same plan commands as main, without starting
 // a CLI process for each prerequisite. No plan, approval or authority is copied.
-export async function approvedPrerequisite(fixture: Workspace) {
+export async function approvedPrerequisite(
+  fixture: ReturnType<typeof cliWorkspace>,
+  {
+    runId = "task",
+    draft = fixture.draft(),
+    receipt = "review-1",
+    reviewer = "independent-reviewer",
+  } = {},
+) {
   const { repository, head, operator, store } = fixture;
   {
     using db = openSqliteRunner(store);
     expect(
       db.registerRun({
-        runId: "task",
+        runId,
         repository,
         head,
         owner: operator,
@@ -97,18 +109,17 @@ export async function approvedPrerequisite(fixture: Workspace) {
     flags: Record<string, string>,
   ) =>
     planCommand(
-      { operation, args: ["task"], flags: { ...flags, authorize: true } },
+      { operation, args: [runId], flags: { ...flags, authorize: true } },
       operation,
       storage,
-      ownedRun(storage, "task", operator),
+      ownedRun(storage, runId, operator),
       operator,
-      async () => JSON.parse(fixture.draft()) as unknown,
+      async () => JSON.parse(draft) as unknown,
     );
   const { data } = await plan("save-plan", {});
   if (!data.planRef) throw new Error("Missing prerequisite plan reference");
   const ref = data.planRef;
-  const receipt = "review-1";
-  recordReview(fixture, ref, receipt, "independent-reviewer");
+  recordReview({ store, operator, runId }, ref, receipt, reviewer);
   await plan("plan-review", { ref, receipt });
   await plan("approve", { ref });
   return ref;

@@ -1,3 +1,4 @@
+import { verifiedUsageThread } from "./usage-thread.js";
 import { randomUUID } from "node:crypto";
 import { addAbortListener } from "node:events";
 import type { EffectSlot } from "../../domain/coordination/effects.js";
@@ -252,23 +253,7 @@ async function observedPrice(
     return null;
 
   const a = reservation.target.assignment;
-  const bound = c.store.read((tx) => {
-    const binding = tx.get<ThreadBinding>("codex-thread", [
-      a.runId,
-      reservation.id,
-    ]);
-    return (
-      binding?.threadId === threadId &&
-      binding.reservationId === reservation.id &&
-      binding.runId === a.runId &&
-      binding.planRef === a.planRef &&
-      binding.assignmentId === a.id &&
-      binding.attemptId === a.attemptId &&
-      binding.sessionId === a.sessionId &&
-      binding.role === a.role &&
-      tx.get<string>("codex-thread-id", [threadId]) === reservation.id
-    );
-  });
+  const bound = c.store.read((tx) => verifiedUsageThread(tx, reservation, sdk));
   if (!bound) return null;
 
   const observation: PricingObservation = {
@@ -317,7 +302,10 @@ export async function inventory(
   const a = reservation.target.assignment;
   const receiptId = randomUUID();
   const segmentId = `segment:${a.sessionId}`;
-  const { usage } = sdk;
+  const usage =
+    sdk.usage && c.store.read((tx) => verifiedUsageThread(tx, reservation, sdk))
+      ? sdk.usage
+      : null;
   const pricing = await observedPrice(c, reservation, sdk);
   const observed = usage !== null || pricing !== null;
   return {

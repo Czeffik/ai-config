@@ -153,7 +153,30 @@ Run each command with `bin/ai-runner --home "$store"` from the runner checkout, 
 | Hand off and accept | `ready ID --ref REF --authorize`, then inspect the HEAD and `evidence ID RECEIPT`. Only the owner runs `accept ID --ref REF --receipt RECEIPT --authorize` with the current verified receipt. | Handoff and acceptance use the trusted evidence for an exact local HEAD. They reject legacy text attestations. |
 | Reconcile and back up | `reconcile ID --ref REF --inspect`, `backup --to ABSOLUTE_NEW_DIRECTORY --authorize` | Follow [the recovery guide](runner-recovery.md) for individual effects and observed commits. |
 | Report and export | `report ID [--session SESSION \| --card CARD \| --role ROLE]`, `export ID --to ABSOLUTE_NEW_FILE --authorize` | Reports show recorded time, context, usage, charges, failures, retries and review outcomes by session, role, card and task where observed. Use `compare` for multiple runs. Export supports the same slice selectors. |
+| Check comparison prices | `prices`, `refresh-prices --authorize`, `import-prices --date YYYY-MM-DD --digest SHA256 --authorize < pricing.md` | [API equivalents](#token-usage-and-api-equivalents) use their own evidence in this store. |
 | Attach external usage | `import-usage ID --ref REF --file PATH --binding PATH --source SOURCE --digest SHA256 --authorize` | Usage is reporting evidence for an approved revision. See [source and scope requirements](#external-planning-and-coordinator-usage). |
+
+## Token usage and API equivalents
+
+After `start`, inspect the private store and explicitly capture the [OpenAI Standard text token table](https://developers.openai.com/api/docs/pricing/) for each UTC day on which attempts start. A retry starting after midnight needs a new capture. Only the refresh command contacts the [pricing endpoint](https://developers.openai.com/api/docs/pricing.md). It sends a public HTTPS GET with no model request, authentication or repository data. The runner includes eight GPT-6 family entries from 2026-12-27. It never uses that snapshot on another day.
+
+```bash
+bin/ai-runner --home "$store" prices
+bin/ai-runner --home "$store" refresh-prices --authorize
+bin/ai-runner --home "$store" --json report "$id"
+bin/ai-runner --home "$store" --json report "$id" --role implementer
+bin/ai-runner --home "$store" export "$id" --to "$private_dir/usage.json" --authorize
+```
+
+For offline recovery, use an archived, independently dated copy of the official Markdown. Verify its date and SHA-256 against the archive before importing. The operator attests the source day. A digest checks the bytes and cannot establish the date. Never assign today's table to an earlier day. The import accepts up to 256 KiB of UTF-8 and reads only the explicit Standard short-context columns. Identical evidence retains its original acquisition time. Conflicts for an existing model and day reject the entire batch.
+
+```bash
+bin/ai-runner --home "$store" import-prices --date "$utc_day" --digest "$archive_sha256" --authorize < "$private_dir/pricing.md"
+```
+
+Read `detail.totals` for input, cached input, output and reasoning tokens. Cached input is a subset of input. Reasoning is a subset of output. Missing measurements stay unknown. Select one session, card or role for its totals. The export contains the private detail object directly. `apiEquivalent.knownUsd` sums priced segments once. `totalUsd` stays null for incomplete coverage. Each priced segment shows its rate date, source, tier, rates, acquisition time, model basis and private aliases. `prices` lists the local catalog with the model IDs and source digests.
+
+For example, 100 input tokens including 20 cached, and 10 output tokens on GPT-6.2 Sol at the bundled rates yield `(80 × 2 + 20 × 0.10 + 10 × 10) / 1000000 = 0.000262 USD`. The comparison assumes Standard short context, excludes cache write surcharges, long-context uplifts and tools, and labels a requested-model fallback when the observed model is unavailable. It requires a verified stopped attempt with a start date and matching prices. Runner token counts require a matching SDK observation and both persisted thread bindings. Incomplete or quarantined coverage keeps the selected total unknown. Invalid price data leaves usage and charge reporting available. An unpriced segment can still show its token counts. A list-price comparison never determines actual charges, subscription credits, budget availability or permission to launch. Subscription execution remains unavailable without provider-enforced protection against extra charges and verified settlement.
 
 ## External planning and coordinator usage
 

@@ -1,3 +1,4 @@
+import { comparisonPrices, saveComparisonPrices } from "./comparison-prices.js";
 import { budgetStatus } from "../../domain/delivery/limits.js";
 import { consumer } from "../../interfaces/workers/protocol.js";
 import type { DeliveryIntent } from "../../domain/coordination/delivery.js";
@@ -284,6 +285,8 @@ async function execute(request: Request) {
   }
   const writable =
     [
+      "refresh-prices",
+      "import-prices",
       "save-plan",
       "plan-review",
       "approve",
@@ -298,6 +301,15 @@ async function execute(request: Request) {
     ["record", "ready", "accept", "import-usage"].includes(operation);
   if (writable) confirmation(request);
   using store = openCliStore(home, writable ? "existing" : "read-only");
+  if (operation === "prices")
+    return {
+      data: {
+        kind: "comparison-prices",
+        snapshots: store.inspect(comparisonPrices),
+      },
+    };
+  if (operation === "refresh-prices" || operation === "import-prices")
+    return { data: await saveComparisonPrices(request, store) };
   if (operation === "backup") {
     confirmation(request);
     const destination = normalizedHome(required(request, "to"));

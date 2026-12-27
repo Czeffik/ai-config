@@ -9,7 +9,14 @@ export function recordExecutionUsage(
     planRef: string;
     sessionId: string;
     assignmentId: string;
-    chargeUsd: string;
+    chargeUsd: string | null;
+    thread?:
+      | "verified"
+      | "missing"
+      | "unverified"
+      | "foreign"
+      | "mismatched-counts"
+      | "no-stop";
   },
 ) {
   const assignment = {
@@ -22,7 +29,7 @@ export function recordExecutionUsage(
     role: "implementer",
     scope: { kind: "card", cardId: "card-1" },
     generation: 1,
-    requested: { model: "fixture-code", effort: "low" },
+    requested: { model: "gpt-6.2-sol", effort: "low" },
   };
   const segmentId = `segment:${assignment.sessionId}`;
   const receipt = {
@@ -66,6 +73,52 @@ export function recordExecutionUsage(
         observations: [receipt],
       });
       tx.insert("usage-observation", [receipt.receiptId], receipt);
+      if (input.thread === "no-stop") return;
+      const { runId, planRef, repository, attemptId, sessionId, role } =
+        assignment;
+      const reservation = {
+        id: "runner-effect",
+        owner: { runId, planRef, repository },
+        target: { kind: "model", assignment },
+        expectedVersion: 2,
+      };
+      tx.insert("effect-key", [runId, "model", attemptId], reservation.id);
+      tx.insert("effect", [reservation.id], { reservation, state: "observed" });
+      const threadId = "sdk-thread";
+      tx.insert("runtime-stop", [reservation.id], {
+        reservation,
+        observation: {
+          exit: "stopped",
+          threadId,
+          threadIdentityVerified: input.thread !== "unverified",
+          startedAt: "2026-12-27T23:59:59Z",
+          endedAt: "2026-12-28T00:00:01Z",
+          observed: { model: null, effort: null },
+          usage: {
+            inputTokens: input.thread === "mismatched-counts" ? 21 : 20,
+            cachedInputTokens: 0,
+            outputTokens: 4,
+            reasoningOutputTokens: null,
+            cacheWriteInputTokens: null,
+          },
+        },
+      });
+      if (input.thread === "missing") return;
+      tx.insert(
+        "codex-thread-id",
+        [threadId],
+        input.thread === "foreign" ? "another-reservation" : reservation.id,
+      );
+      tx.insert("codex-thread", [runId, reservation.id], {
+        runId,
+        planRef,
+        threadId,
+        reservationId: reservation.id,
+        assignmentId: assignment.id,
+        attemptId,
+        sessionId,
+        role,
+      });
     }),
   ).toBe("recorded");
 }

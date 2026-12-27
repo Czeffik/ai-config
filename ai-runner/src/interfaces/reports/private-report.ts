@@ -13,6 +13,11 @@ import {
   type Observation,
   type UsageRecord,
 } from "../../domain/usage/accounting.js";
+import {
+  utcPriceDate,
+  type RateSnapshot,
+} from "../../domain/usage/api-equivalent.js";
+import { projectApiEquivalent } from "./api-equivalent-report.js";
 
 const role = z.enum([
   "planner",
@@ -54,7 +59,11 @@ const selectionSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 type Selection = Readonly<z.infer<typeof selectionSchema>>;
-type Expected = Readonly<{ identity: Identity; sessionId: string }>;
+type Expected = Readonly<{
+  identity: Identity;
+  sessionId: string;
+  attemptStartedAt?: string | null;
+}>;
 type AttemptIdentity = Omit<Identity, "segmentId">;
 type Attempt = Readonly<{
   identity: AttemptIdentity;
@@ -95,6 +104,8 @@ type CheckCorrection = Readonly<{
 
 export interface ReportSnapshot {
   readonly expected: readonly Expected[];
+  readonly quarantined?: readonly Expected[];
+  readonly rates?: readonly RateSnapshot[];
   readonly observations: readonly Observation[];
   readonly records: readonly UsageRecord[];
   readonly attempts: readonly Attempt[];
@@ -433,20 +444,23 @@ function indexDeclarations(declarations: readonly Expected[]) {
   const byIdentity = new Map<string, Map<string, Expected>>();
   const byAttempt = new Map<
     string,
-    { scopes: Set<string>; declarations: Expected[] }
+    { scopes: Set<string>; declarations: Expected[]; starts: Set<string> }
   >();
   for (const entry of declarations) {
-    const { identity: i, sessionId } = entry;
+    const { identity: i, sessionId, attemptStartedAt = null } = entry;
     const key = identityKey(i);
-    const owners = byIdentity.get(key) ?? new Map<string, Expected>();
-    if (owners.has(sessionId)) continue;
-    owners.set(sessionId, entry);
-    byIdentity.set(key, owners);
     const attempt = attemptKey(i);
     const linked = byAttempt.get(attempt) ?? {
       scopes: new Set<string>(),
       declarations: [],
+      starts: new Set<string>(),
     };
+    if (attemptStartedAt !== null && utcPriceDate(attemptStartedAt) !== null)
+      linked.starts.add(new Date(attemptStartedAt).toISOString());
+    const owners = byIdentity.get(key) ?? new Map<string, Expected>();
+    if (owners.has(sessionId)) continue;
+    owners.set(sessionId, entry);
+    byIdentity.set(key, owners);
     linked.scopes.add(roleKey(i));
     linked.declarations.push(entry);
     byAttempt.set(attempt, linked);
@@ -459,6 +473,10 @@ function indexDeclarations(declarations: readonly Expected[]) {
       if (owners?.size !== 1 || byAttempt.get(attemptKey(i))?.scopes.size !== 1)
         return null;
       return owners.values().next().value ?? null;
+    },
+    startedAt(i: Identity) {
+      const starts = byAttempt.get(attemptKey(i))?.starts;
+      return starts?.size === 1 ? (starts.values().next().value ?? null) : null;
     },
   };
 }
@@ -596,7 +614,7 @@ function summarizeSegments(
   snapshot: ReportSnapshot,
   alias: Alias,
 ) {
-  const { expected, inSelection } = selection;
+  const { expected, inSelection, authority } = selection;
   const byKey = reconcileSelectedReceipts(snapshot.observations, selection);
   if (!byKey) return null;
   const records = new Map<string, UsageRecord>();
@@ -660,7 +678,22 @@ function summarizeSegments(
     entries: input,
   });
   if (totals.kind !== "aggregated") return null;
-  return { totals, observedSegments: byKey.size };
+  const pricing = projectApiEquivalent(
+    expected.map(({ identity }) => {
+      const key = identityKey(identity);
+      const record = records.get(key);
+      return {
+        identity,
+        segment: byKey.get(key),
+        attemptStartedAt: authority.startedAt(identity),
+        observedModel: record?.observed.model ?? null,
+        requestedModel: record?.requested.model ?? null,
+      };
+    }),
+    snapshot.rates ?? [],
+    alias,
+  );
+  return { totals, pricing, observedSegments: byKey.size };
 }
 
 export async function privateReport(
@@ -688,7 +721,7 @@ export async function privateReport(
   if (!usage) return rejected;
 
   const { expected, authority } = segments;
-  const { totals, observedSegments } = usage;
+  const { totals, observedSegments, pricing } = usage;
   const result = projectAttempts(command, snapshot, expected, authority, alias);
   if (!result) return rejected;
   const { attempts, roster, unmetered, withoutSegments } = result;
@@ -732,6 +765,14 @@ export async function privateReport(
     missingRuns === 0 && attempts.every((attempt) => attempt.result !== null);
   const retryComplete =
     missingRuns === 0 && attempts.every((attempt) => attempt.retry !== null);
+  const pricingComplete =
+    pricing.complete &&
+    missingRuns === 0 &&
+    unmetered.length === 0 &&
+    !snapshot.quarantined?.some(({ identity, sessionId }) =>
+      selected(command, identity, sessionId),
+    ) &&
+    !inventoryCoverage?.quarantinedSegments;
   return freeze({
     version: 1 as const,
     kind: "reported" as const,
@@ -753,10 +794,16 @@ export async function privateReport(
             : null
           : { ...overall, ...unknownUsage }
         : overall,
+    apiEquivalent: {
+      ...pricing.summary,
+      complete: pricingComplete,
+      totalUsd: pricingComplete ? pricing.totalUsd : null,
+    },
     segments: expected.map((value, index) => ({
       identity: safeIdentity(value.identity, alias),
       sessionId: alias("session", value.sessionId),
       usage: totals.segments[index]!,
+      apiEquivalent: pricing.segments[index] ?? null,
     })),
     roles: incompleteGroups(totals.roles, unmetered.map(roleKey)),
     scopes: incompleteGroups(totals.scopes, unmetered.map(scopeKey)),

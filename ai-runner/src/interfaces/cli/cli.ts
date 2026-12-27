@@ -33,6 +33,9 @@ Execute an approved plan or request an individual trusted operation
   check|review|verify|fix ID --ref REF --live --authorize
   record|ready ID --ref REF --authorize
   accept ID --ref REF --receipt VERIFIED_HEAD_RECEIPT --authorize
+  prices
+  refresh-prices --authorize
+  import-prices --date YYYY-MM-DD --digest SHA256 --authorize < pricing.md
   report ID [--session SESSION | --card CARD | --role ROLE]
   export ID --to PATH [--session SESSION | --card CARD | --role ROLE] --authorize
   import-usage ID --ref REF --file PATH --binding PATH --source SOURCE --digest SHA256 --authorize
@@ -70,6 +73,9 @@ const synopsis = {
   execute: [1, 1, "ref", "preview", "live", "resume", "authorize"],
   reconcile: [1, 1, "ref", "inspect", "effect", "observation", "authorize"],
   backup: [0, 0, "to", "authorize"],
+  prices: [0, 0],
+  "refresh-prices": [0, 0, "authorize"],
+  "import-prices": [0, 0, "date", "digest", "authorize"],
   report: [1, 1, "session", "card", "role"],
   export: [1, 1, "to", "session", "card", "role", "authorize"],
   "import-usage": [

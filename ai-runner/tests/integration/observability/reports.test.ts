@@ -1,5 +1,10 @@
 import { expect, it } from "vitest";
 import {
+  RATE_SOURCE,
+  RATE_TIER,
+  type RateSnapshot,
+} from "../../../src/domain/usage/api-equivalent.js";
+import {
   privateReport,
   serializePrivateReport,
   type ReportSnapshot,
@@ -90,6 +95,258 @@ const snapshot: ReportSnapshot = {
   ],
 };
 
+const firstRate: RateSnapshot = {
+  version: 1,
+  priceDate: "2026-12-26",
+  model: "private-observed-model",
+  source: RATE_SOURCE,
+  tier: RATE_TIER,
+  acquiredAt: "2026-12-27T18:00:00Z",
+  evidenceDigest: "a".repeat(64),
+  inputUsdPerMillion: "2.50",
+  cachedInputUsdPerMillion: "0.25",
+  outputUsdPerMillion: "15",
+};
+const observationAtStart = { ...observation, reasoning: 4, chargeUsd: null };
+const start = "2026-12-27T00:30:00+01:00";
+const firstExpected = { identity, sessionId, attemptStartedAt: start };
+const firstRecord = {
+  ...record,
+  observed: { ...record.observed, model: firstRate.model },
+};
+
+it("exports dated API equivalents by session, card, role and run across retry days", async () => {
+  // Given a replayed receipt and a correction that started on a new UTC price day
+  const secondRate = {
+    ...firstRate,
+    priceDate: "2026-12-27",
+    model: record.requested.model!,
+    evidenceDigest: "b".repeat(64),
+    inputUsdPerMillion: "5",
+  };
+  const reading: ReportSnapshot = {
+    ...snapshot,
+    expected: [
+      firstExpected,
+      firstExpected,
+      { ...snapshot.expected[1]!, attemptStartedAt: "2026-12-27T00:30:00Z" },
+    ],
+    observations: [
+      observationAtStart,
+      observationAtStart,
+      {
+        ...observationAtStart,
+        identity: correction,
+        receiptId: "private-retry-receipt",
+        reasoning: null,
+      },
+    ],
+    records: [firstRecord, { ...record, identity: correction }],
+    rates: [firstRate, secondRate],
+  };
+  const reader = { read: async () => reading };
+  const select = (selection: object) =>
+    privateReport({ runId: identity.runId, ...selection }, reader, reportKey);
+
+  // When the operator exports each selection and reopens a session by its alias
+  const session = await select({ kind: "session", sessionId });
+  const card = await select({ kind: "card", cardId: identity.scopeId });
+  const role = await select({ kind: "role", role: "correction" });
+  const run = await select({ kind: "run" });
+  expect(session.kind).toBe("reported");
+  if (session.kind !== "reported") throw new Error("Missing session report");
+  const reopened = await select({
+    kind: "session",
+    sessionId: session.segments[0]!.sessionId,
+  });
+
+  // Then input includes cached input, output includes reasoning, and replays count once
+  expect(reopened).toEqual(session);
+  expect(session).toMatchObject({
+    totals: {
+      input: 100,
+      cachedInput: 20,
+      output: 10,
+      reasoning: 4,
+      chargeUsd: null,
+      knownChargeUsd: null,
+      historicalEstimates: [{ knownUsd: "0.000262", asOf: "2026-12-13" }],
+    },
+    apiEquivalent: {
+      basis: RATE_TIER,
+      knownUsd: "0.000355",
+      totalUsd: "0.000355",
+      complete: true,
+      estimatedSegments: 1,
+    },
+    segments: [
+      {
+        apiEquivalent: {
+          amountUsd: "0.000355",
+          modelBasis: "observed",
+          rateSnapshot: {
+            priceDate: firstRate.priceDate,
+            acquiredAt: firstRate.acquiredAt,
+            source: RATE_SOURCE,
+            tier: RATE_TIER,
+            inputUsdPerMillion: "2.50",
+            cachedInputUsdPerMillion: "0.25",
+            outputUsdPerMillion: "15",
+            model: expect.stringMatching(/^[a-f0-9]{32}$/),
+            evidenceDigest: expect.stringMatching(/^[a-f0-9]{32}$/),
+          },
+        },
+      },
+    ],
+  });
+  expect(role).toMatchObject({
+    totals: { reasoning: null, chargeUsd: null },
+    apiEquivalent: { totalUsd: "0.000555", complete: true },
+    segments: [
+      {
+        apiEquivalent: {
+          modelBasis: "requested",
+          rateSnapshot: { priceDate: secondRate.priceDate },
+        },
+      },
+    ],
+  });
+  for (const report of [card, run]) {
+    expect(report).toMatchObject({
+      totals: { chargeUsd: null, knownChargeUsd: null },
+      apiEquivalent: {
+        knownUsd: "0.00091",
+        totalUsd: "0.00091",
+        estimatedSegments: 2,
+        complete: true,
+      },
+      outcomes: { failed: 1, retries: 1, corrections: 1 },
+    });
+    expect(serializePrivateReport(report)).not.toMatch(
+      /private-|a{64}|b{64}|2026-12-27T00:30:00/,
+    );
+  }
+});
+
+it.each([
+  { missing: "start date", startedAt: null, cached: 20, observed: null },
+  {
+    missing: "valid start date",
+    startedAt: "unknown",
+    cached: 20,
+    observed: null,
+  },
+  {
+    missing: "matching price day",
+    startedAt: "2026-12-25T18:00:00Z",
+    cached: 20,
+    observed: null,
+  },
+  { missing: "cached count", startedAt: start, cached: null, observed: null },
+  {
+    missing: "observed model's rate",
+    startedAt: start,
+    cached: 20,
+    observed: "private-unpriced-model",
+  },
+])(
+  "preserves known estimates with a missing $missing",
+  async ({ startedAt, cached, observed }) => {
+    // Given a priced session and another with incomplete pricing evidence
+    const reading: ReportSnapshot = {
+      ...snapshot,
+      expected: [
+        firstExpected,
+        { ...snapshot.expected[1]!, attemptStartedAt: startedAt },
+      ],
+      observations: [
+        observationAtStart,
+        {
+          ...observationAtStart,
+          identity: correction,
+          receiptId: "private-partial-receipt",
+          cachedInput: cached,
+        },
+      ],
+      records: [
+        firstRecord,
+        {
+          ...record,
+          identity: correction,
+          requested: { ...record.requested, model: firstRate.model },
+          observed: { ...record.observed, model: observed },
+        },
+      ],
+      rates: [firstRate],
+    };
+
+    // When the private run report is exported from the same snapshot
+    const report = await privateReport(
+      { kind: "run", runId: identity.runId },
+      { read: async () => reading },
+      reportKey,
+    );
+
+    // Then the missing evidence leaves a known subtotal and the existing counters and charges
+    expect(JSON.parse(serializePrivateReport(report))).toMatchObject({
+      kind: "reported",
+      coverage: { expectedSegments: 2, observedSegments: 2 },
+      totals: {
+        input: 200,
+        cachedInput: cached === null ? null : 40,
+        chargeUsd: null,
+      },
+      apiEquivalent: {
+        knownUsd: "0.000355",
+        totalUsd: null,
+        estimatedSegments: 1,
+        complete: false,
+      },
+      segments: [
+        { apiEquivalent: { amountUsd: "0.000355" } },
+        { apiEquivalent: null },
+      ],
+    });
+  },
+);
+
+it("keeps existing report evidence when two price snapshots dispute the same model and day", async () => {
+  // Given conflicting evidence for the same rate binding
+  const reading: ReportSnapshot = {
+    ...snapshot,
+    expected: [firstExpected],
+    observations: [observation],
+    records: [firstRecord],
+    rates: [firstRate, { ...firstRate, inputUsdPerMillion: "3" }],
+  };
+
+  // When the selected session is reported with either ordering
+  for (const rates of [reading.rates!, [...reading.rates!].reverse()]) {
+    const report = await privateReport(
+      { kind: "session", runId: identity.runId, sessionId },
+      { read: async () => ({ ...reading, rates }) },
+      reportKey,
+    );
+
+    // Then the comparison estimate is unavailable and existing evidence is intact
+    expect(report).toMatchObject({
+      kind: "reported",
+      totals: {
+        input: 100,
+        chargeUsd: "3",
+        historicalEstimates: [{ knownUsd: "0.000262" }],
+      },
+      apiEquivalent: {
+        knownUsd: null,
+        totalUsd: null,
+        estimatedSegments: 0,
+        complete: false,
+      },
+      segments: [{ apiEquivalent: null }],
+    });
+  }
+});
+
 it("exports selected private session, card, role and run evidence while preserving coverage and uncertainty", async () => {
   // given: a replayed receipt and a known correction with missing usage
   const reader = { read: async () => snapshot };
@@ -134,6 +391,8 @@ it("exports selected private session, card, role and run evidence while preservi
       historicalEstimates: [{ knownUsd: "0.000262", asOf: "2026-12-13" }],
     },
     coverage: { expectedSegments: 1, observedSegments: 1 },
+    apiEquivalent: { knownUsd: null, totalUsd: null, complete: false },
+    segments: [{ apiEquivalent: null }],
   });
   expect(role).toMatchObject({ totals: { chargeUsd: "3" } });
   expect(card).toMatchObject({
@@ -333,8 +592,10 @@ it("retains a failed unmetered attempt and its retry link alongside observed usa
     {
       read: async () => ({
         ...snapshot,
-        expected: [{ identity, sessionId }],
+        expected: [firstExpected],
         attempts: [failed, retry],
+        records: [firstRecord],
+        rates: [firstRate],
       }),
     },
     reportKey,
@@ -345,6 +606,12 @@ it("retains a failed unmetered attempt and its retry link alongside observed usa
     coverage: { attemptsWithoutSegments: 1 },
     outcomes: { failed: 1, retries: 1 },
     totals: { chargeUsd: null, knownChargeUsd: "3" },
+    apiEquivalent: {
+      knownUsd: "0.000355",
+      totalUsd: null,
+      estimatedSegments: 1,
+      complete: false,
+    },
     roles: [expect.objectContaining({ chargeUsd: null, knownChargeUsd: "3" })],
     attempts: [
       expect.objectContaining({

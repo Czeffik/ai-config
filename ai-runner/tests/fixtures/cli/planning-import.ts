@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { currentRun } from "../../../src/infrastructure/sqlite/ledger.js";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
+import { approvedPrerequisite } from "./task.js";
 import type { cliWorkspace } from "./workspace.js";
-import { approve } from "../delivery/approved.js";
 
 type PlanningSegment = {
   sessionId: string;
@@ -18,15 +18,25 @@ type PlanningSegment = {
   chargeUsd: string | null;
 };
 
-export function preparePlanningComparison(
+export async function preparePlanningComparison(
   workspace: ReturnType<typeof cliWorkspace>,
 ) {
   const { cli, git, root, store } = workspace;
-  const first = approve(workspace, "first", workspace.draft());
+  const reviewer = "fixture-independent-plan-reviewer";
+  const first = await approvedPrerequisite(workspace, {
+    runId: "first",
+    receipt: "review-first",
+    reviewer,
+  });
   const draft = JSON.parse(workspace.draft());
   draft.profile.target.branch = "codex/alternate";
   draft.plan.goal = "A different approved plan";
-  const second = approve(workspace, "second", JSON.stringify(draft));
+  const second = await approvedPrerequisite(workspace, {
+    runId: "second",
+    draft: JSON.stringify(draft),
+    receipt: "review-second",
+    reviewer,
+  });
   expect(first).not.toBe(second);
 
   const importInvoice = (
