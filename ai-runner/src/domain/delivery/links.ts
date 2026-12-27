@@ -1,12 +1,15 @@
 import type { PlanState } from "../plans/lifecycle.js";
 import { conflicts } from "./selection.js";
 import { z } from "zod";
-import { checkRecipeId, freeze } from "../contracts.js";
+import { checkRecipeId, freeze, type DeepReadonly } from "../contracts.js";
 import {
   checkAttemptsByRecipe,
   checksEvidenceComplete,
+  jvmBuildContext,
   machineReceipt,
+  sameJvmBuildContext,
 } from "../evidence.js";
+import { jvmCheck, jvmMachineReceipt } from "../jvm-contracts.js";
 import { commitIntent, reviewEvidence } from "../operations.js";
 import { correctionFacts, validCorrection } from "./correction-binding.js";
 import {
@@ -15,6 +18,7 @@ import {
   validateContributors,
 } from "./contributors.js";
 import { passingCodeReview, reviewReceipt } from "./review-binding.js";
+import { reviewSubject, sameReviewedSubject } from "./subject.js";
 const id = z.string().refine((v) => v.trim().length > 0);
 const gitObject = z.string().regex(/^[a-f0-9]{40}$/);
 export const deliveryLink = z.strictObject({
@@ -46,9 +50,37 @@ export const observation = z.strictObject({
   clean: z.boolean(),
 });
 const integration = commitProof.extend({ observed: observation });
+const jvmCardProof = z.strictObject({
+  intent: commitIntent,
+  reviewedSubject: reviewSubject,
+  checks: z.array(
+    z.strictObject({
+      attemptId: id,
+      recipe: jvmCheck,
+      jvmBuild: jvmBuildContext,
+      receipt: jvmMachineReceipt,
+    }),
+  ),
+  git: z.discriminatedUnion("kind", [
+    z.strictObject({
+      kind: z.literal("candidate"),
+      taskHead: gitObject,
+      ref: id,
+      clean: z.literal(true),
+      build: jvmBuildContext,
+    }),
+    z.strictObject({
+      kind: z.literal("committed"),
+      taskHead: gitObject.optional(),
+      observed: observation,
+      build: jvmBuildContext,
+    }),
+  ]),
+});
+const parseJvmCardProof = jvmCardProof.safeParse;
 export function directChild(
   intent: z.infer<typeof commitIntent>,
-  observed: z.infer<typeof observation>,
+  observed: DeepReadonly<z.infer<typeof observation>>,
 ) {
   return (
     observed.clean &&
@@ -60,11 +92,26 @@ export function directChild(
 }
 type Link = z.infer<typeof deliveryLink>;
 export type CommitProof = z.infer<typeof commitProof>;
+export type JvmCardProof = DeepReadonly<z.infer<typeof jvmCardProof>>;
 type Active = PlanState["history"][number];
+type PendingMode = "prepare" | "recover";
+export type JvmCardProofQuery = Readonly<{
+  kind: "historical" | PendingMode;
+  runId: string;
+  planRef: string;
+  cardId: string;
+  integrationId: string;
+}>;
 /** A trusted integration read joins the actual direct child with its independently
  * recorded intent, checked F7a decision and complete contributor inventory. */
 export interface IntegrationLookup {
   integration?(id: string): unknown;
+  /** Read the intent, reviewed subject and settled checker attempts from
+   * custody, with independent Git observations. For preparation, use the
+   * sole current reviewed subject and the independently prepared intent. For
+   * recovery, verify the live task tip against the durable intent. Historical
+   * builds retain the original checked parent metadata. */
+  jvmCardProof?(query: JvmCardProofQuery): unknown;
 }
 
 // The schema normalizes named fields. Recipe keys are dynamic and can arrive in any order.
@@ -80,6 +127,91 @@ function sameLink(stored: Link, requested: Link) {
   );
 }
 
+function validJvmGit(
+  git: JvmCardProof["git"],
+  intent: CommitProof["intent"],
+  reviewedRef: string,
+  mode: JvmCardProofQuery["kind"],
+) {
+  const { build } = git;
+  if (
+    build.phase !== "ordinary-card" ||
+    build.runId !== intent.runId ||
+    build.planRef !== intent.planRef ||
+    build.head !== intent.parent ||
+    build.tree !== intent.tree
+  )
+    return false;
+  if (mode === "prepare")
+    return (
+      git.kind === "candidate" &&
+      git.taskHead === intent.parent &&
+      git.ref === reviewedRef
+    );
+  return (
+    git.kind === "committed" &&
+    directChild(intent, git.observed) &&
+    (mode === "historical" || git.taskHead === intent.commit)
+  );
+}
+
+function verifiedJvmCardBuild(
+  profile: Extract<Active["profile"], { version: 2 }>,
+  proof: CommitProof,
+  port: IntegrationLookup,
+  kind: JvmCardProofQuery["kind"],
+) {
+  const { intent, codeReview, link } = proof;
+  const { runId, planRef, cardId } = intent;
+  const found = parseJvmCardProof(
+    port.jvmCardProof?.({
+      kind,
+      runId,
+      planRef,
+      cardId,
+      integrationId: link.id,
+    }),
+  );
+  if (!found.success) return null;
+  const { git, reviewedSubject, checks } = found.data;
+  const jvmBuild = git.build;
+  if (
+    JSON.stringify(found.data.intent) !== JSON.stringify(intent) ||
+    !validJvmGit(git, intent, link.review.reviewedRef, kind) ||
+    reviewedSubject.runId !== runId ||
+    reviewedSubject.planRef !== planRef ||
+    reviewedSubject.phase !== "reviewed" ||
+    !sameReviewedSubject(
+      reviewedSubject,
+      { ...codeReview, jvmBuild },
+      proof.correction?.correctionAttemptId ?? null,
+    ) ||
+    checks.length !== link.checkReceipts.length
+  )
+    return null;
+  const byRecipe = new Map(
+    checks.map((record) => [record.recipe.recipeId, record]),
+  );
+  if (byRecipe.size !== checks.length) return null;
+  for (const receipt of link.checkReceipts) {
+    const record = byRecipe.get(receipt.recipeId);
+    const recipe = profile.checks.find(
+      (approved) => approved.recipeId === receipt.recipeId,
+    );
+    if (
+      !record ||
+      !recipe ||
+      !Object.hasOwn(link.attempts, receipt.recipeId) ||
+      record.attemptId !== link.attempts[receipt.recipeId] ||
+      !sameJvmBuildContext(record.jvmBuild, jvmBuild) ||
+      JSON.stringify(record.recipe) !== JSON.stringify(recipe) ||
+      JSON.stringify(record.receipt) !== JSON.stringify(receipt)
+    )
+      return null;
+  }
+  return jvmBuild;
+}
+
 /** Before requesting a commit and when reading its receipt, apply identical rules. */
 export function validateDeliveryChain(
   active: Active,
@@ -88,8 +220,13 @@ export function validateDeliveryChain(
   links: Link[],
   facts: IntegrationLookup,
   pending?: CommitProof,
+  pendingMode: PendingMode = "prepare",
 ) {
-  if (!active.review) return null;
+  if (
+    !active.review ||
+    (active.profile.version === 2 && active.ref !== planRef)
+  )
+    return null;
   let head = active.head;
   const authors: Contributor[] = [];
   const cards = new Set<string>(),
@@ -164,13 +301,26 @@ export function validateDeliveryChain(
         review,
         checkReceipts,
         contributors,
-      }) ||
+      })
+    )
+      return null;
+    const jvmBuild =
+      active.profile.version === 2
+        ? verifiedJvmCardBuild(
+            active.profile,
+            proof,
+            facts,
+            stored ? "historical" : pendingMode,
+          )
+        : undefined;
+    if (
+      jvmBuild === null ||
       !checksEvidenceComplete(
         active.profile,
         { scope: "card", cardId },
         checkBindings,
         checkReceipts,
-        { runId, planRef, candidate, attempts: entry.attempts },
+        { runId, planRef, candidate, attempts: entry.attempts, jvmBuild },
       )
     )
       return null;

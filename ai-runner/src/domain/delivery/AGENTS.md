@@ -18,6 +18,12 @@ Seal the parsed v1 [provision manifest](../jvm-contracts.ts) with `canonicalJvmP
 
 From `ai-runner`, run `./node_modules/.bin/vitest run tests/unit/delivery/jvm-selection.test.ts tests/unit/delivery/jvm-receipts.test.ts`. The cases supply independent facts and check that stale inputs fail before selection and each required recipe has a separate current passing receipt.
 
+## Verify the JVM card chain
+
+[Chain validation](links.ts) reads the intent, reviewed subject, exact settled check attempt and receipt for every recipe through `IntegrationLookup.jvmCardProof`. Supply them from trusted custody along with an independent Git observation. For example, a historical card checked tree B using parent A. Its commit C must have tree B and A as its only parent. Use the retained metadata for A from sealing. The current task tip can advance without changing that history.
+
+For commit preparation, verify the live reviewed candidate and task tip at A. For recovery, use `recover` mode and verify that the task tip is the observed child C. Missing or divergent provenance holds the pending link. An effect writer must recheck the same observations under its commit or recovery guard. Run [the chain cases](../../../tests/unit/delivery/jvm-links.test.ts) from `ai-runner` with `./node_modules/.bin/vitest run tests/unit/delivery/jvm-links.test.ts`.
+
 ## Single-request relay authority
 
 [Relay admission](relay-admission.ts) consumes a previously authorized hold for a single upstream request. Supply the verified current attempt and authenticated capability independently from the request. Include settled usage across every revision and all other open holds for both allocations. For example, a retry needs its own request identity and funded hold even when the previous operation timed out. A subscription, estimated amount or an unresolved effect cannot supply spending authority.
