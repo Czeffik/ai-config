@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createLocalTelemetry } from "../../../src/infrastructure/observability/local.js";
 import { readRecords } from "../../fixtures/observability/records.js";
+import { captureSinks } from "../../fixtures/observability/sinks.js";
 
 it("invokes OpenTelemetry provider instruments in an isolated worker even when provider code stalls synchronously", async () => {
   // given: an independently observable provider and separate diagnostics sinks
@@ -213,22 +214,20 @@ it("refuses out-of-contract provider output while preserving valid metrics and s
   }
 });
 
-it("persists only provider callbacks associated with offered samples or spans", async () => {
-  // given: a provider emitting unsolicited valid shapes and deferred valid instrument callbacks
-  const root = await mkdtemp(join(tmpdir(), "runner-provider-permits-"));
-  const metric = join(root, "metric.jsonl");
-  const span = join(root, "span.jsonl");
+it("persists only provider callbacks associated with offered samples or spans", async (context) => {
+  // given: a provider emitting unsolicited valid shapes and deferred callback replays
+  const { metric, span } = captureSinks(context).sinks;
   const providerModule = new URL(
     "../../fixtures/observability/unsolicited-provider.ts",
     import.meta.url,
   );
   const telemetry = createLocalTelemetry({
     key: Buffer.alloc(32, 90),
-    metric: { file: metric, providerModule },
-    span: { file: span, providerModule },
+    metric: { ...metric, providerModule },
+    span: { ...span, providerModule },
   });
   try {
-    // when: a different boundary runs and its provider completion is deferred
+    // when: both boundaries finish and each provider has attempted every replay
     await Promise.all([
       telemetry.observe(
         "process",
@@ -237,22 +236,25 @@ it("persists only provider callbacks associated with offered samples or spans", 
       ),
       telemetry.observe("queue", { runId: "authorized-run" }, () => "recorded"),
     ]);
-    await expect.poll(async () => (await readRecords(metric)).length).toBe(4);
-    await expect.poll(async () => (await readRecords(span)).length).toBe(2);
-
-    // then: unsolicited rows, forged correlation, and callback replays cannot enter either file
-    expect(
-      (await readRecords(metric)).map((r) => r.attributes.boundary).sort(),
-    ).toEqual(["process", "process", "queue", "queue"]);
-    expect((await readRecords(span)).map((r) => r.name).sort()).toEqual([
-      "runner.process",
-      "runner.queue",
-    ]);
-    expect(await readFile(span, "utf8")).not.toContain("a".repeat(32));
+    await context.expect
+      .poll(async () => [
+        (await readRecords(metric.file + ".replayed")).length,
+        (await readRecords(span.file + ".replayed")).length,
+      ])
+      .toEqual([4, 2]);
   } finally {
     await telemetry.close?.();
-    await rm(root, { recursive: true, force: true });
   }
+
+  // then: final files contain no unsolicited rows, forged correlation or duplicates
+  expect(
+    (await readRecords(metric.file)).map((r) => r.attributes.boundary).sort(),
+  ).toEqual(["process", "process", "queue", "queue"]);
+  expect((await readRecords(span.file)).map((r) => r.name).sort()).toEqual([
+    "runner.process",
+    "runner.queue",
+  ]);
+  expect(await readFile(span.file, "utf8")).not.toContain("a".repeat(32));
 });
 
 it("keeps private runner expectations immutable when a provider mutates offered attributes", async () => {

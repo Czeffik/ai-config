@@ -1,3 +1,5 @@
+import { appendFileSync } from "node:fs";
+import { workerData } from "node:worker_threads";
 import { ROOT_CONTEXT } from "@opentelemetry/api";
 import type { ProviderModule } from "../../../src/infrastructure/observability/providers.js";
 
@@ -7,6 +9,14 @@ const local: ProviderModule = await import(
     import.meta.url,
   ).href
 );
+
+function replay(emit: () => void) {
+  setImmediate(() => {
+    emit();
+    emit();
+    appendFileSync(workerData.file + ".replayed", "1\n");
+  });
+}
 
 export const createMeterProvider: ProviderModule["createMeterProvider"] = (
   write,
@@ -23,10 +33,7 @@ export const createMeterProvider: ProviderModule["createMeterProvider"] = (
       ...record,
       attributes: { ...record.attributes, result: "uncertain" },
     });
-    setImmediate(() => {
-      write(source, raw);
-      write(source, raw);
-    });
+    replay(() => write(source, raw));
   });
 };
 export const createTracerProvider: ProviderModule["createTracerProvider"] = (
@@ -51,9 +58,6 @@ export const createTracerProvider: ProviderModule["createTracerProvider"] = (
       ...record,
       attributes: { ...record.attributes, run: "a".repeat(32) },
     });
-    setImmediate(() => {
-      write(source, raw);
-      write(source, raw);
-    });
+    replay(() => write(source, raw));
   });
 };
