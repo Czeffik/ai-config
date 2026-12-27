@@ -29,6 +29,7 @@ import {
   commitId,
   exactIndex,
   filesAt,
+  filesAtCommit,
   inspectCommit,
   indexMatches,
   stage,
@@ -283,7 +284,7 @@ export class LocalGit {
     this.#custody(worktree, ["pending"]);
     this.#use(worktree, "inactive");
     before.ensurePathAvailable(worktree.path, worktree.ref);
-    filesAt(before, treeOf(before, worktree.head));
+    filesAtCommit(before, worktree.head);
     requireGit(
       !stat(this.#bindingPath(worktree, role)),
       "Worktree claim is already materialized",
@@ -299,8 +300,7 @@ export class LocalGit {
     this.#custody(worktree, ["pending", "linked"]);
     this.#use(worktree, "inactive");
     git.ensurePathAvailable(worktree.path, worktree.ref);
-    const tree = treeOf(git, worktree.head);
-    const files = filesAt(git, tree);
+    const { tree, files } = filesAtCommit(git, worktree.head);
     git.operate([
       "worktree",
       "add",
@@ -347,9 +347,7 @@ export class LocalGit {
     const git = this.#session();
     const link = this.#link(git, worktree, "worker", worktree.head);
     this.#use(worktree, "inactive");
-    const baseTree = treeOf(git, link.head);
-    const files = filesAt(git, baseTree);
-    exactIndex(git, link, baseTree);
+    const { tree: baseTree, files } = filesAtCommit(git, link.head, link);
     requireFiles(worktree.path, files, true);
     const path = managed
       ? this.#managedProjection(managed)
@@ -409,8 +407,7 @@ export class LocalGit {
       baseTree === treeOf(git, link.head),
       "Projection baseline is stale",
     );
-    const before = filesAt(git, baseTree);
-    exactIndex(git, link, baseTree);
+    const before = filesAt(git, baseTree, link);
     requireFiles(worktree.path, before, true);
 
     const projected = new Map(
@@ -473,8 +470,7 @@ export class LocalGit {
       treeOf(git, link.head) === baseTree,
       "Worker candidate has a stale base tree",
     );
-    exactIndex(git, link, baseTree);
-    const before = filesAt(git, baseTree);
+    const before = filesAt(git, baseTree, link);
     const files = filesAt(git, tree);
     const paths = changed(before, files);
     requireGit(
@@ -503,9 +499,8 @@ export class LocalGit {
   #observeTask(git: GitSession, integration: Worktree): TaskHead {
     const link = this.#link(git, integration, "integration");
     this.#use(integration, "inactive");
-    const tree = treeOf(git, link.head);
-    exactIndex(git, link, tree);
-    requireFiles(integration.path, filesAt(git, tree), true);
+    const { tree, files } = filesAtCommit(git, link.head, link);
+    requireFiles(integration.path, files, true);
     return snapshot({ ref: link.ref, head: link.head, tree });
   }
 
@@ -629,9 +624,8 @@ export class LocalGit {
     );
     const link = this.#link(git, integration, "integration", pin.taskHead);
     this.#use(integration, "inactive");
-    const currentTree = treeOf(git, pin.taskHead);
-    exactIndex(git, link, currentTree);
-    requireFiles(integration.path, filesAt(git, currentTree), true);
+    const current = filesAtCommit(git, pin.taskHead, link);
+    requireFiles(integration.path, current.files, true);
     filesAt(git, pin.tree);
     const parents = [pin.taskHead, pin.mainTip] as const;
     return snapshot({
@@ -662,8 +656,7 @@ export class LocalGit {
       observed.tree === update.tree && same(observed.parents, update.parents),
       "Git commit tree or parents differ from the durable intent",
     );
-    exactIndex(git, link, update.tree);
-    requireFiles(integration.path, filesAt(git, update.tree), true);
+    requireFiles(integration.path, filesAt(git, update.tree, link), true);
     return refResult(update);
   }
 
@@ -854,8 +847,7 @@ export class LocalGit {
         same(commit.parents, [worktree.head]),
       "Worker snapshot is not the exact incorporated content",
     );
-    exactIndex(git, link, receipt.update.tree);
-    requireFiles(worktree.path, filesAt(git, receipt.update.tree), true);
+    requireFiles(worktree.path, filesAt(git, receipt.update.tree, link), true);
   }
 
   #requireSnapshot(
@@ -1114,9 +1106,8 @@ export class LocalGit {
           "linked",
         ]);
         this.#use(worktree, "inactive");
-        const tree = treeOf(git, link.head);
-        exactIndex(git, link, tree);
-        requireFiles(worktree.path, filesAt(git, tree), true);
+        const { files } = filesAtCommit(git, link.head, link);
+        requireFiles(worktree.path, files, true);
         const result =
           intent.kind === "create"
             ? { kind: "worktree-created" as const, worktree }

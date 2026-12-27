@@ -116,6 +116,7 @@ export class GitSession {
     this.#env = {
       PATH: "/usr/bin:/bin",
       HOME: options.privateRoot,
+      TMPDIR: options.privateRoot,
       XDG_CONFIG_HOME: options.privateRoot,
       LC_ALL: "C",
       GIT_COMMON_DIR: options.gitCommonDirectory,

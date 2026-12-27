@@ -1,3 +1,5 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import type { Candidate } from "../../../src/infrastructure/git/index.js";
 import { repository } from "../../fixtures/git/repository.js";
@@ -66,4 +68,30 @@ export function incorporated(
   };
   f.receipts.set(receiptId, receipt);
   return receipt;
+}
+
+/** Record only the inventory commands and scratch directory. Every command
+ * still executes the real Git binary in the adapter's isolated environment. */
+export function traceInventory(f: Fixture) {
+  const script = join(f.root, "trace-inventory");
+  const calls = join(f.privateRoot, "inventory.log");
+  writeFileSync(
+    script,
+    `#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    ls-files|ls-tree)
+      printf '%s\\t%s\\n' "$arg" "$TMPDIR" >> "$HOME/inventory.log"
+      break
+      ;;
+  esac
+done
+exec git "$@"
+`,
+    { mode: 0o700 },
+  );
+  return {
+    git: f.adapter(script),
+    inventory: () => readFileSync(calls, "utf8").trimEnd().split("\n"),
+  };
 }

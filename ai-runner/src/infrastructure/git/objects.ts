@@ -70,21 +70,35 @@ export function attrs(git: GitSession, tree: string, paths: Iterable<string>) {
   }
 }
 
+/** Resolve and verify the exact tree type in one read before accessing its files. */
 export function treeOf(git: GitSession, commit: string) {
-  return oid(
-    text(
-      git.operate(["rev-parse", "--verify", `${oid(commit)}^{tree}`]).bytes,
-    ).trimEnd(),
+  const result = git.operate(
+    ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+    { input: Buffer.from(`${oid(commit)}^{tree}\n`) },
   );
+  const tree = /^([0-9a-f]{40}) tree\n$/u.exec(text(result.bytes))?.[1];
+  requireGit(tree, "Commit must resolve to an exact tree");
+  return tree;
 }
 
-export function filesAt(git: GitSession, tree: string) {
+export function filesAtCommit(git: GitSession, commit: string, index?: Link) {
+  const tree = treeOf(git, commit);
+  return { tree, files: readTree(git, tree, index) };
+}
+
+export function filesAt(git: GitSession, tree: string, index?: Link) {
   const object = git.operate(["cat-file", "-t", oid(tree)]);
   requireGit(
     text(object.bytes) === "tree\n",
     "Candidate must identify an exact tree",
   );
+  return readTree(git, tree, index);
+}
+
+function readTree(git: GitSession, tree: string, index?: Link) {
+  // Share this one validated inventory only within the current observation.
   const entries = treeEntries(git, tree);
+  if (index) requireMatchingIndex(git, index, entries);
   attrs(git, tree, entries.keys());
   const hashes = [...new Set([...entries.values()].map(({ id }) => id))];
   const blobs = new Map<string, Buffer>();
@@ -130,26 +144,44 @@ export function stage(git: GitSession, link: Link, tree: string) {
 }
 
 export function indexMatches(git: GitSession, link: Link, tree: string) {
-  const result = git.operate(["ls-files", "--stage", "-z"], { context: link });
-  const expected = treeEntries(git, tree);
+  return matchesEntries(git, link, treeEntries(git, tree));
+}
+
+function matchesEntries(
+  git: GitSession,
+  link: Link,
+  expected: ReadonlyMap<string, Entry>,
+) {
+  // -v marks skipped and assume-unchanged entries in the same staged record.
+  const result = git.operate(["ls-files", "--stage", "-v", "-z"], {
+    context: link,
+  });
   const rows = records(result.bytes);
   if (rows.length !== expected.size) return false;
+  const remaining = new Map(expected);
   for (const row of rows) {
-    const match = /^(\d+) ([0-9a-f]{40}) 0\t(.*)$/su.exec(row);
+    const match = /^H (\d+) ([0-9a-f]{40}) 0\t(.*)$/su.exec(row);
     const path = match?.[3];
     if (!path) return false;
-    const entry = expected.get(path);
+    const entry = remaining.get(path);
     if (!entry || entry.mode !== match[1] || entry.id !== match[2])
       return false;
-    expected.delete(path);
+    remaining.delete(path);
   }
-  const flags = git.operate(["ls-files", "-v", "-z"], { context: link });
-  return records(flags.bytes).every((row) => row.startsWith("H "));
+  return remaining.size === 0;
 }
 
 export function exactIndex(git: GitSession, link: Link, tree: string) {
+  requireMatchingIndex(git, link, treeEntries(git, tree));
+}
+
+function requireMatchingIndex(
+  git: GitSession,
+  link: Link,
+  entries: ReadonlyMap<string, Entry>,
+) {
   requireGit(
-    indexMatches(git, link, tree),
+    matchesEntries(git, link, entries),
     "Git index differs from the expected tree",
   );
 }

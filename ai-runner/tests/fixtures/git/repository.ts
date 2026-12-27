@@ -143,7 +143,8 @@ function initialize(root: string) {
       },
     };
   }
-  const adapter = () => new LocalGit(options());
+  const adapter = (gitExecutable = executable) =>
+    new LocalGit({ ...options(), executable: gitExecutable });
   const session = () => new GitSession(options());
   const claim = (runId: string, kind: "worker" | "integration") => {
     const id = `${runId}-${kind}`;
