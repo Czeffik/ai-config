@@ -59,8 +59,9 @@ export interface ClaimPort
     IntegrationLookup,
     PlanApprovalLookup,
     JvmTaskHeadLookup {
-  /** Read the sole current pending slot for the card with independent checkout
-   * custody at the reported version, including claim, generation, path and HEAD. */
+  /** Independently read the card's current pending or registered slot and
+   * checkout custody at the reported version. Each consumer requires the
+   * status appropriate to its decision. */
   currentJvmWorkerReservation?(
     runId: string,
     planRef: string,

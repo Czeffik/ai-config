@@ -1,13 +1,16 @@
 import { z } from "zod";
 import { freeze, type DeepReadonly } from "../contracts.js";
+import { replan, type PlanState } from "../plans/lifecycle.js";
 import {
-  evaluatePlanAuthorization,
-  replan,
-  type PlanState,
-} from "../plans/lifecycle.js";
+  approvedPlanSnapshot,
+  planSnapshot,
+  type PlanApprovalLookup,
+} from "./approval.js";
 import {
   deliveryLink,
+  matchesJvmTaskHead,
   type IntegrationLookup,
+  type JvmTaskHeadLookup,
   validateDeliveryChain,
   workerEffect,
 } from "./authorization.js";
@@ -50,6 +53,14 @@ const decision = z.strictObject({
     }),
   }),
 });
+const currentJvmQuestion = z.strictObject({
+  runId: id,
+  planRef: id,
+  version: command.shape.expectedVersion,
+  question: command.shape.question,
+  workerEffects: command.shape.workerEffects,
+});
+const parseCurrentJvmQuestion = currentJvmQuestion.safeParse;
 type Question = z.infer<typeof command>["question"];
 export type ExecutionAnswerIntent = DeepReadonly<{
   previousState: PlanState;
@@ -78,8 +89,12 @@ export type ExecutionAnswerIntent = DeepReadonly<{
 }>;
 /** Compare stored plan and question and authenticate owner within one transaction;
  * verify the exact reviewed commit chain, worker process outcomes and current Git head, then persist the answer,
- * invalidated plan when applicable, and their event together. */
-export interface ExecutionAnswerPort extends IntegrationLookup {
+ * invalidated plan when applicable, and their event together. For JVM, recheck
+ * the same verified approval, run version, clean task checkout and historical
+ * proofs. Release only this current generation on clarification and require
+ * all old plan effects to be settled before recording its invalidation. */
+export interface ExecutionAnswerPort
+  extends IntegrationLookup, PlanApprovalLookup, JvmTaskHeadLookup {
   /** Authenticate the owner and load the immutable decision and its original event.
    * Return null only for an unanswered generation. CAS that absence on apply. */
   recordedAnswer(
@@ -89,6 +104,13 @@ export interface ExecutionAnswerPort extends IntegrationLookup {
     generation: number,
     authority: Readonly<{ actor: string; proofId: string }>,
   ): unknown;
+  /** Independently read the current open generation and verified worker effects
+   * from one run version. Return null if no generation is open. */
+  currentJvmExecutionQuestion?(
+    runId: string,
+    planRef: string,
+    id: string,
+  ): unknown;
   apply(
     intent: ExecutionAnswerIntent,
   ): Promise<Readonly<{ kind: "recorded" | "conflict" }>>;
@@ -96,17 +118,17 @@ export interface ExecutionAnswerPort extends IntegrationLookup {
 export async function answerAndReplan(raw: unknown, port: ExecutionAnswerPort) {
   const input = validateAnswerInput(raw);
   if (input.kind === "rejected") return input;
-  const { c, state } = input;
+  const { c } = input;
   // A prior requirement change may already have invalidated this plan.
-  const prior = validateRecordedAnswer(c, state, port);
+  const prior = validateRecordedAnswer(c, input.state, port);
   if (prior) return prior;
-  const question = validateOpenQuestion(c, state, port);
-  if (question.kind === "rejected") return question;
-  const { chain } = question;
+  const open = validateOpenQuestion(c, port);
+  if (open.kind === "rejected") return open;
+  const { state, chain, question, workerEffects } = open;
 
   if (
     c.answerKind === "clarification" &&
-    c.question.affectedCards.some((id) => chain.cards.includes(id))
+    question.affectedCards.some((id) => chain.cards.includes(id))
   )
     return freeze({
       kind: "paused" as const,
@@ -129,9 +151,9 @@ export async function answerAndReplan(raw: unknown, port: ExecutionAnswerPort) {
     freeze({
       previousState: structuredClone(state),
       state: structuredClone(next),
-      previousQuestion: c.question,
+      previousQuestion: question,
       question: {
-        ...c.question,
+        ...question,
         answer: { text: c.answer, kind: c.answerKind, at: c.at },
       },
       expectedVersion: c.expectedVersion,
@@ -139,7 +161,7 @@ export async function answerAndReplan(raw: unknown, port: ExecutionAnswerPort) {
       planRef: c.planRef,
       observedHead: c.observedHead,
       links: c.links,
-      workerEffects: c.workerEffects,
+      workerEffects,
       event: {
         id: c.eventId,
         kind: "execution-question-answered",
@@ -233,42 +255,30 @@ function validateRecordedAnswer(
   return null;
 }
 
-function validateOpenQuestion(
-  c: Input,
-  state: PlanState,
-  port: IntegrationLookup,
-) {
-  const active = state.history.at(-1);
+function validateOpenQuestion(c: Input, port: ExecutionAnswerPort) {
+  const plan = approvedPlanSnapshot(planSnapshot(c.state), c, port);
+  if (!plan) return invalidState();
+  const { state, active } = plan;
+  const isJvm = active.profile.version === 2;
+  const stored = isJvm ? readCurrentJvmQuestion(c, state.runId, port) : c;
+  if (!stored) return invalidState();
+  const { question, workerEffects } = stored;
   if (
-    !active ||
-    evaluatePlanAuthorization({
-      state,
-      digest: c.digest,
-      planRef: c.planRef,
-      operator: c.operator,
-      repository: state.repository,
-      head: active.head,
-    }).kind !== "eligible" ||
-    !active.approval
-  )
-    return invalidState();
-  if (
-    Date.parse(c.at) < Date.parse(c.question.askedAt) ||
-    Date.parse(c.question.askedAt) < Date.parse(active.approval.at) ||
-    new Set(c.question.affectedCards).size !==
-      c.question.affectedCards.length ||
-    c.question.affectedCards.some(
+    Date.parse(c.at) < Date.parse(question.askedAt) ||
+    Date.parse(question.askedAt) < Date.parse(active.approval.at) ||
+    new Set(question.affectedCards).size !== question.affectedCards.length ||
+    question.affectedCards.some(
       (id) => !active.plan.cards.some((card: { id: string }) => card.id === id),
     )
   )
     return invalidState();
   if (
-    c.workerEffects.some(
+    workerEffects.some(
       (effect) => effect.status !== "blocked-and-verified-stopped",
     ) ||
-    new Set(c.workerEffects.map((effect) => effect.cardId)).size !==
-      c.workerEffects.length ||
-    c.workerEffects.some(
+    new Set(workerEffects.map((effect) => effect.cardId)).size !==
+      workerEffects.length ||
+    workerEffects.some(
       (effect) =>
         !active.plan.cards.some(
           (card: { id: string }) => card.id === effect.cardId,
@@ -283,8 +293,34 @@ function validateOpenQuestion(
     c.links,
     port,
   );
-  if (!chain || chain.head !== c.observedHead) return invalidState();
-  return { kind: "valid" as const, chain };
+  if (
+    !chain ||
+    chain.head !== c.observedHead ||
+    (isJvm && !matchesJvmTaskHead(port, state.runId, c, active.profile.target))
+  )
+    return invalidState();
+  return { kind: "valid" as const, state, chain, question, workerEffects };
+}
+
+function readCurrentJvmQuestion(
+  c: Input,
+  runId: string,
+  port: ExecutionAnswerPort,
+) {
+  const stored = parseCurrentJvmQuestion(
+    port.currentJvmExecutionQuestion?.(runId, c.planRef, c.question.id),
+  );
+  if (!stored.success) return null;
+  const current = stored.data;
+  if (
+    current.version !== c.expectedVersion ||
+    current.runId !== runId ||
+    current.planRef !== c.planRef ||
+    JSON.stringify(current.question) !== JSON.stringify(c.question) ||
+    JSON.stringify(current.workerEffects) !== JSON.stringify(c.workerEffects)
+  )
+    return null;
+  return current;
 }
 
 function invalidState() {

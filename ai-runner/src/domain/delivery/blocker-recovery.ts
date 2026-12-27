@@ -8,10 +8,18 @@ import {
 import { z } from "zod";
 import { freeze, type DeepReadonly } from "../contracts.js";
 import type { PlanState } from "../plans/lifecycle.js";
-import { isApprovedPlan, planSnapshot } from "./approval.js";
+import type { ClaimPort } from "./claim.js";
+import { readWorker, type WorkerReservation } from "./worker.js";
+import {
+  approvedPlanSnapshot,
+  planSnapshot,
+  type PlanApprovalLookup,
+} from "./approval.js";
 import {
   deliveryLink,
+  matchesJvmTaskHead,
   type IntegrationLookup,
+  type JvmTaskHeadLookup,
   validateDeliveryChain,
 } from "./authorization.js";
 const id = z.string().refine((value) => value.trim().length > 0);
@@ -61,14 +69,24 @@ export type BlockerRecoveryIntent = DeepReadonly<
     ReturnType<typeof questionDisposition> & {
       state: PlanState;
       blocker: Blocker;
+      jvmReservation?: WorkerReservation;
       planReviewId: string;
       approvalProofId: string;
     }
 >;
 /** CAS the current chain, observed HEAD, original claim base, stored claim generation, role result, stopped process, question generation and
  * current owner/plan. Persist a missing question and release only this exact claim in
- * one transaction; preserve the worker and never create an answer or start a role. */
-export interface BlockerRecoveryPort extends IntegrationLookup, BlockerLookup {
+ * one transaction; preserve the worker and never create an answer or start a role.
+ * For JVM, compare the verified approval at the expected version, require the
+ * exact registered worker and current question generation, and revalidate the
+ * task checkout and historical proofs. */
+export interface BlockerRecoveryPort
+  extends
+    IntegrationLookup,
+    BlockerLookup,
+    PlanApprovalLookup,
+    JvmTaskHeadLookup,
+    Pick<ClaimPort, "currentJvmWorkerReservation"> {
   apply(
     intent: BlockerRecoveryIntent,
   ): Promise<Readonly<{ kind: "recorded" | "conflict" }>>;
@@ -77,12 +95,12 @@ export async function recoverBlockedClaim(
   raw: unknown,
   port: BlockerRecoveryPort,
 ) {
-  const input = validateBlockerRecoveryInput(raw);
+  const input = validateBlockerRecoveryInput(raw, port);
   if (input.kind === "rejected") return input;
   const { c, state, active } = input;
   const evidence = validateBlockerEvidence(input, port);
   if (evidence.kind === "paused") return evidence;
-  const { blocker, chain } = evidence;
+  const { blocker, chain, jvmReservation } = evidence;
 
   const decision = questionDisposition(c.question.affectedIds, chain.cards);
   const { digest: _digest, ...rest } = c;
@@ -91,6 +109,7 @@ export async function recoverBlockedClaim(
       ...rest,
       ...decision,
       blocker,
+      ...(jvmReservation && { jvmReservation }),
       state: structuredClone(state),
       planReviewId: active.review.receiptId,
       approvalProofId: active.approval.proofId,
@@ -119,7 +138,7 @@ export async function recoverBlockedClaim(
     : freeze({ kind: "paused" as const, reason: "state-conflict" as const });
 }
 
-function validateBlockerRecoveryInput(raw: unknown) {
+function validateBlockerRecoveryInput(raw: unknown, port: PlanApprovalLookup) {
   const parsed = command.safeParse(raw);
   if (!parsed.success)
     return freeze({
@@ -127,9 +146,9 @@ function validateBlockerRecoveryInput(raw: unknown) {
       reason: "invalid-command" as const,
     });
   const c = parsed.data;
-  const plan = planSnapshot(c.state);
+  const plan = approvedPlanSnapshot(planSnapshot(c.state), c, port);
   if (
-    !isApprovedPlan(plan, c) ||
+    !plan ||
     new Set(c.question.affectedIds).size !== c.question.affectedIds.length ||
     !c.question.affectedIds.includes(c.claim.cardId) ||
     c.question.affectedIds.some(
@@ -150,7 +169,7 @@ type RecoveryInput = Extract<
 
 function validateBlockerEvidence(
   { c, state, active }: RecoveryInput,
-  port: IntegrationLookup & BlockerLookup,
+  port: BlockerRecoveryPort,
 ) {
   const chain = validateDeliveryChain(
     active,
@@ -171,12 +190,19 @@ function validateBlockerEvidence(
       c.claim,
       c.question,
     );
+  const isJvm = active.profile.version === 2;
+  const jvmReservation = isJvm
+    ? currentBlockedWorker(c, state.runId, port)
+    : null;
   if (
     !chain ||
     !blocker ||
     blocker.reservation.role !== c.role ||
     !independentExtension(active, c.claim.cardId, c.links, c.claim.head) ||
     chain.head !== c.observedHead ||
+    (isJvm &&
+      (!jvmReservation ||
+        !matchesJvmTaskHead(port, state.runId, c, active.profile.target))) ||
     c.workerStatus !== "verified-stopped" ||
     c.marker.claimId !== c.claim.id ||
     c.marker.claimGeneration !== c.claim.generation ||
@@ -193,5 +219,38 @@ function validateBlockerEvidence(
       kind: "paused" as const,
       reason: "blocker-unresolved" as const,
     });
-  return { kind: "valid" as const, blocker, chain };
+  return { kind: "valid" as const, blocker, chain, jvmReservation };
+}
+
+function currentBlockedWorker(
+  c: Input,
+  runId: string,
+  port: BlockerRecoveryPort,
+) {
+  const { claim, planRef, expectedVersion } = c;
+  const current = port.currentJvmWorkerReservation?.(
+    runId,
+    planRef,
+    claim.cardId,
+  );
+  if (current?.version !== expectedVersion) return null;
+  const reservation = readWorker(
+    { workerReservation: () => current.reservation },
+    {
+      runId,
+      planRef,
+      cardId: claim.cardId,
+      attemptId: claim.attemptId,
+      head: claim.head,
+      status: "registered",
+    },
+  );
+  if (
+    !reservation ||
+    reservation.claimId !== claim.id ||
+    reservation.generation !== claim.generation ||
+    reservation.path !== claim.path
+  )
+    return null;
+  return reservation;
 }

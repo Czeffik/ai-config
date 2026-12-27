@@ -8,10 +8,16 @@ import {
 import { z } from "zod";
 import { freeze, type DeepReadonly } from "../contracts.js";
 import type { PlanState } from "../plans/lifecycle.js";
-import { isApprovedPlan, planSnapshot } from "./approval.js";
+import {
+  approvedPlanSnapshot,
+  planSnapshot,
+  type PlanApprovalLookup,
+} from "./approval.js";
 import {
   deliveryLink,
+  matchesJvmTaskHead,
   type IntegrationLookup,
+  type JvmTaskHeadLookup,
   validateDeliveryChain,
 } from "./authorization.js";
 /** An answer must be composed with the approved plan and actual replan decision. */
@@ -64,15 +70,21 @@ export type AskIntent = DeepReadonly<
 >;
 /** CAS the full plan, chain, assignment, generation and existing blocks; verify the
  * trusted role output and owner authority, then store question and event atomically.
- * Notify only after the transaction succeeds. */
-export interface AskPort extends IntegrationLookup, BlockerLookup {
+ * For JVM, revalidate the task checkout and historical proofs against the same
+ * version and independently verified approval. Notify only after recording. */
+export interface AskPort
+  extends
+    IntegrationLookup,
+    BlockerLookup,
+    PlanApprovalLookup,
+    JvmTaskHeadLookup {
   claim?(id: string): unknown;
   apply(
     intent: AskIntent,
   ): Promise<Readonly<{ kind: "recorded" | "conflict" }>>;
 }
 export async function askExecutionQuestion(raw: unknown, port: AskPort) {
-  const input = validateQuestionInput(raw);
+  const input = validateQuestionInput(raw, port);
   if (input.kind === "rejected") return input;
   const { c, state, active } = input;
   const claimed = validateClaim(input, port);
@@ -107,6 +119,8 @@ export async function askExecutionQuestion(raw: unknown, port: AskPort) {
   if (
     !chain ||
     chain.head !== c.observedHead ||
+    (active.profile.version === 2 &&
+      !matchesJvmTaskHead(port, state.runId, c, active.profile.target)) ||
     !blocker ||
     JSON.stringify(blocker.result.affectedIds) !== JSON.stringify(c.affectedIds)
   )
@@ -164,7 +178,7 @@ export async function askExecutionQuestion(raw: unknown, port: AskPort) {
     : freeze({ kind: "rejected" as const, reason: "state-conflict" as const });
 }
 
-function validateQuestionInput(raw: unknown) {
+function validateQuestionInput(raw: unknown, port: PlanApprovalLookup) {
   const parsed = ask.safeParse(raw);
   if (!parsed.success)
     return freeze({
@@ -172,9 +186,9 @@ function validateQuestionInput(raw: unknown) {
       reason: "invalid-command" as const,
     });
   const c = parsed.data;
-  const plan = planSnapshot(c.state);
+  const plan = approvedPlanSnapshot(planSnapshot(c.state), c, port);
   if (
-    !isApprovedPlan(plan, c) ||
+    !plan ||
     c.existingOpen ||
     c.generation !== c.priorGeneration + 1 ||
     Date.parse(c.at) < Date.parse(plan.active.approval.at) ||

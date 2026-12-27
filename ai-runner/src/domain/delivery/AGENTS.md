@@ -47,3 +47,7 @@ Run [the decision cases](../../../tests/unit/delivery/jvm-finish.test.ts), [ordi
 ## JVM worker reservation and claim
 
 [Reservation](authorization.ts) and [claim registration](claim.ts) require the current approval and verified history plus an independent observation of the clean task checkout at the expected run version, repository, branch and commit. At registration read the current pending slot for the card and the worker checkout under trusted custody. For example, an earlier generation may still have the same commit but cannot register the claim. Both guarded writers recheck authority, approval, version and Git custody. Run [the JVM claim cases](../../../tests/unit/delivery/jvm-claim.test.ts) before connecting a storage adapter.
+
+## JVM execution questions
+
+[Asking](questions.ts) and [recovering a blocker](blocker-recovery.ts) require verified approval, run version, current clean task HEAD, historical proof and the exact blocker generation. Compare the registered worker reservation again at recovery. [Answering](answers.ts) requires the independently observed open question and stopped workers at the same version. A clarification releases only that generation. An integrated card requires replanning. Changed requirements invalidate the old plan and require a reviewed, newly approved replacement. Authenticated retries return their original event. Run [the JVM question tests](../../../tests/unit/delivery/jvm-questions.test.ts).
