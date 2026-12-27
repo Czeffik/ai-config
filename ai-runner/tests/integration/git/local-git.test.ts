@@ -1,5 +1,4 @@
-import { execFileSync, fork } from "node:child_process";
-import { once } from "node:events";
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -23,6 +22,7 @@ import {
   type Fixture,
   type Owned,
 } from "./fixtures.js";
+import { forkFixture } from "../../fixtures/workers/child.js";
 import { signature } from "../../fixtures/git/repository.js";
 
 // Each scenario synchronously runs real Git commands with fsync in a disposable repository.
@@ -900,6 +900,8 @@ it("refuses a declared common directory with its own common-directory marker", (
 });
 
 it("advances two independent processes through overlapping durable intents in one repository", async () => {
+  // Include repository setup and leave time to reap both writers before 30 s.
+  const deadline = performance.now() + 29_000;
   // given: two exact candidates, two per-run state records, and a dirty foreign checkout
   using f = gitFixture();
   const foreign = join(f.root, "foreign");
@@ -928,73 +930,60 @@ it("advances two independent processes through overlapping durable intents in on
   });
 
   // when: both child processes independently run real Git up to their recorded start
-  const children = jobs.map((job) => {
-    const child = fork(
-      new URL("../../fixtures/git/parallel-child.mjs", import.meta.url),
-      {
-        env: { HOME: f.home, PATH: "/usr/bin:/bin", TMPDIR: f.root },
-        execArgv: [],
-        stdio: ["ignore", "ignore", "inherit", "ipc"],
-      },
-    );
-    const exited = once(child, "exit");
-    const reserved = Promise.race([
-      once(child, "message"),
-      exited.then(([code]) => {
-        throw new Error(`Fixture child exited before reservation (${code})`);
-      }),
-    ]);
-    child.send(job);
-    return { child, reserved, exited };
-  });
-  try {
-    const reservations = await Promise.all(
-      children.map(({ reserved }) => reserved),
-    );
-    expect(reservations.map(([message]) => message)).toEqual(
-      children.map(({ child }) => ({ status: "reserved", pid: child.pid })),
-    );
-    expect(new Set(children.map(({ child }) => child.pid)).size).toBe(2);
-    for (const job of jobs) {
-      expect(JSON.parse(readFileSync(job.intentPath, "utf8"))).toMatchObject({
-        id: job.id,
-        kind: "advance",
-        update: job.prepared.update,
-      });
-      expect(f.git("rev-parse", job.integration.ref)).toBe(f.head);
-    }
-
-    // and: both independent executors are released to complete their exact ref changes
-    for (const { child } of children) child.send("advance");
-    expect(await Promise.all(children.map(({ exited }) => exited))).toEqual([
-      [0, null],
-      [0, null],
-    ]);
-
-    // then: each durable result matches its own branch and the unrelated state is intact
-    for (const job of jobs) {
-      expect(JSON.parse(readFileSync(job.receiptPath, "utf8"))).toEqual({
-        kind: "ref-updated",
-        clean: true,
-        update: job.prepared.update,
-      });
-      expect(f.git("rev-parse", job.integration.ref)).toBe(
-        job.prepared.update.commit,
-      );
-      expect(
-        f.git("show", "-s", "--format=%T %P", job.prepared.update.commit),
-      ).toBe(`${job.candidate.tree} ${f.head}`);
-      expect(f.gitAt(job.integration.path, "status", "--porcelain")).toBe("");
-    }
-    expect(f.git("rev-parse", "main", "foreign")).toBe(`${f.head}\n${f.head}`);
-    expect(readFileSync(join(foreign, "foreign.ignored"), "utf8")).toBe(
-      "keep foreign data",
-    );
-  } finally {
-    for (const { child } of children)
-      if (child.exitCode === null && child.signalCode === null) child.kill();
-    await Promise.allSettled(children.map(({ exited }) => exited));
+  const writer = () =>
+    forkFixture<
+      { status: string; pid: number },
+      (typeof jobs)[number] | "advance"
+    >(new URL("../../fixtures/git/parallel-child.mjs", import.meta.url), [], {
+      env: { HOME: f.home, PATH: "/usr/bin:/bin", TMPDIR: f.root },
+      execArgv: [],
+      timeout: Math.max(1, Math.floor(deadline - performance.now())),
+    });
+  await using first = writer();
+  await using second = writer();
+  const children = [first, second];
+  const reservations = await Promise.all(
+    children.map((child, i) => child.receive(jobs[i]!)),
+  );
+  expect(reservations).toEqual(
+    children.map(({ pid }) => ({ status: "reserved", pid })),
+  );
+  expect(new Set(children.map(({ pid }) => pid)).size).toBe(2);
+  for (const job of jobs) {
+    expect(JSON.parse(readFileSync(job.intentPath, "utf8"))).toMatchObject({
+      id: job.id,
+      kind: "advance",
+      update: job.prepared.update,
+    });
+    expect(f.git("rev-parse", job.integration.ref)).toBe(f.head);
   }
+
+  // and: both independent executors are released to complete their exact ref changes
+  for (const child of children) child.send("advance");
+  expect(await Promise.all(children.map(({ closed }) => closed))).toEqual([
+    [0, null],
+    [0, null],
+  ]);
+
+  // then: each durable result matches its own branch and the unrelated state is intact
+  for (const job of jobs) {
+    expect(JSON.parse(readFileSync(job.receiptPath, "utf8"))).toEqual({
+      kind: "ref-updated",
+      clean: true,
+      update: job.prepared.update,
+    });
+    expect(f.git("rev-parse", job.integration.ref)).toBe(
+      job.prepared.update.commit,
+    );
+    expect(
+      f.git("show", "-s", "--format=%T %P", job.prepared.update.commit),
+    ).toBe(`${job.candidate.tree} ${f.head}`);
+    expect(f.gitAt(job.integration.path, "status", "--porcelain")).toBe("");
+  }
+  expect(f.git("rev-parse", "main", "foreign")).toBe(`${f.head}\n${f.head}`);
+  expect(readFileSync(join(foreign, "foreign.ignored"), "utf8")).toBe(
+    "keep foreign data",
+  );
 }, 30_000);
 
 it.each([

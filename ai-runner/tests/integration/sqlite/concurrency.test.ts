@@ -1,5 +1,3 @@
-import { fork } from "node:child_process";
-import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { reserveStart } from "../../../src/domain/delivery/reservation.js";
@@ -7,45 +5,25 @@ import {
   openSqliteRunner,
   type Supervisor,
 } from "../../../src/infrastructure/sqlite/index.js";
+import { forkFixture } from "../../fixtures/workers/child.js";
 import { approvedRun, temporaryHome } from "./fixtures.js";
 
 function reservationProcess(home: string, fence: Supervisor, id: string) {
-  const child = fork(
-    fileURLToPath(new URL("./reserve-process.ts", import.meta.url)),
+  return forkFixture<
+    "open" | "ready" | Awaited<ReturnType<typeof reserveStart>>,
+    "prepare" | "reserve"
+  >(
+    new URL("./reserve-process.ts", import.meta.url),
     [home, JSON.stringify(fence), id],
     {
       execArgv: [
         "--import",
         fileURLToPath(new URL("./resolve-typescript.mjs", import.meta.url)),
       ],
-      stdio: ["ignore", "ignore", "inherit", "ipc"],
-      // End a stalled barrier before the test deadline, even if its peer fails.
-      timeout: 4_000,
-      killSignal: "SIGKILL",
+      env: {},
+      timeout: 4000,
     },
   );
-  const closed = new Promise<void>((resolve) =>
-    child.once("close", () => resolve()),
-  );
-  return {
-    async receive(command?: "prepare" | "reserve") {
-      const response = Promise.race([
-        once(child, "message"),
-        closed.then(() => {
-          throw Error(
-            `Reservation process ${id} closed before ${command ?? "open"} response`,
-          );
-        }),
-      ]);
-      if (command) child.send(command);
-      return (await response)[0];
-    },
-    async [Symbol.asyncDispose]() {
-      if (child.exitCode === null && child.signalCode === null)
-        child.kill("SIGKILL");
-      await closed;
-    },
-  };
 }
 
 it("one of two processes reserves a role and leaves unrelated writes available during the wait", async () => {
@@ -67,7 +45,11 @@ it("one of two processes reserves a role and leaves unrelated writes available d
       kind: "rejected",
       reason: "state-conflict",
     });
-    expect(outcomes.filter(({ kind }) => kind === "reserved")).toHaveLength(1);
+    expect(
+      outcomes.filter(
+        (result) => typeof result === "object" && result.kind === "reserved",
+      ),
+    ).toHaveLength(1);
     expect(store.registerRun({ ...initial, runId: "unrelated" })).toBe(
       "recorded",
     );

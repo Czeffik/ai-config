@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,8 @@ import {
 } from "../../../src/infrastructure/processes/local-supervisor.js";
 import { recordDelivery } from "../../../src/domain/coordination/delivery.js";
 import { openSqliteRunner } from "../../../src/infrastructure/sqlite/index.js";
+import type { Epoch } from "../../../src/interfaces/workers/protocol.js";
+import { forkFixture } from "../../fixtures/workers/child.js";
 import { temporaryHome } from "../sqlite/fixtures.js";
 import {
   seedAcceptedPhase,
@@ -42,6 +44,52 @@ function options(home: string, root: string, runId: string, planRef: string) {
       usage: { count: 1, handler, replay: "transactional" as const },
     },
     handlerEnvironment: { FIXTURE_ROOT: root },
+  };
+}
+
+function foreground(
+  temp: ReturnType<typeof temporaryHome>,
+  owner: ReturnType<typeof seedRun>,
+  flags: NodeJS.ProcessEnv,
+) {
+  const child = forkFixture<Epoch>(
+    new URL("../../fixtures/workers/supervisor-process.ts", import.meta.url),
+    [temp.home, owner.runId, owner.planRef],
+    { execArgv, env: { ...flags, FIXTURE_ROOT: temp.root }, timeout: 3000 },
+  );
+  return {
+    receive: child.receive,
+    async crash() {
+      await child.stop();
+      expect(await child.closed).toEqual([null, "SIGKILL"]);
+    },
+    async [Symbol.asyncDispose]() {
+      try {
+        await child.stop();
+      } finally {
+        // A crash can leave a worker holding its own lock until its gate opens.
+        await vi.waitFor(() => {
+          using workers = acquireCustody(
+            temp.home,
+            owner.runId,
+            "workers",
+            "exclusive",
+          );
+          expect(workers).toBeTruthy();
+        });
+      }
+    },
+  };
+}
+
+function ownedSupervisor(config: Parameters<typeof startLocalSupervisor>[0]) {
+  const run = startLocalSupervisor(config);
+  if (run.kind !== "started") throw Error(run.reason);
+  return {
+    ...run,
+    async [Symbol.asyncDispose]() {
+      await run.stop(run.epoch);
+    },
   };
 }
 
@@ -147,7 +195,7 @@ it("drains separate worker groups and isolates two runs in the same store", asyn
   const gated = join(temp.root, "candidate-a-gate");
   const started = join(temp.root, "candidate-a-1");
   const metric = join(temp.root, "metric.jsonl");
-  const one = startLocalSupervisor({
+  await using one = ownedSupervisor({
     ...options(temp.home, temp.root, first.runId, first.planRef),
     handlerEnvironment: { FIXTURE_ROOT: temp.root, FIXTURE_GATED: "a" },
     telemetry: {
@@ -161,14 +209,11 @@ it("drains separate worker groups and isolates two runs in the same store", asyn
       },
     },
   });
-  const two = startLocalSupervisor(
-    options(temp.home, temp.root, second.runId, second.planRef),
-  );
-  expect(one.kind).toBe("started");
-  expect(two.kind).toBe("started");
-  if (one.kind !== "started" || two.kind !== "started") throw Error("start");
-  using store = openSqliteRunner(temp.home);
   try {
+    await using two = ownedSupervisor(
+      options(temp.home, temp.root, second.runId, second.planRef),
+    );
+    using store = openSqliteRunner(temp.home);
     // when: one candidate process waits and the others drain independently
     await vi.waitFor(() => expect(existsSync(started)).toBe(true), {
       timeout: 3500,
@@ -198,7 +243,6 @@ it("drains separate worker groups and isolates two runs in the same store", asyn
       }),
     ).toMatchObject({ kind: "rejected", reason: "active-supervisor" });
     expect(await one.stop(two.epoch)).toMatchObject({ kind: "rejected" });
-    const { writeFile } = await import("node:fs/promises");
     await writeFile(metric + ".release", "");
     await writeFile(gated, "");
     // then: a verified checkpoint follows process exit and each effect is recorded once
@@ -221,7 +265,12 @@ it("drains separate worker groups and isolates two runs in the same store", asyn
     expect(store.readRun(first.runId)?.sessionsStarted).toBe(3);
     expect(store.readRun(second.runId)?.sessionsStarted).toBe(1);
   } finally {
-    await Promise.all([one.stop(one.epoch), two.stop(two.epoch)]);
+    // Also release the first epoch if its sibling could not start.
+    try {
+      await writeFile(metric + ".release", "");
+    } finally {
+      await writeFile(gated, "");
+    }
   }
 }, 12_000);
 
@@ -290,39 +339,25 @@ it("reconciles an inherited external delivery after it expires under continuous 
     until: Date.now() + 1,
   };
   const gate = join(temp.root, "candidate-orphan-gate");
-  const { fork } = await import("node:child_process");
-  const { once } = await import("node:events");
-  const { writeFile } = await import("node:fs/promises");
-  const child = fork(
-    fileURLToPath(
-      new URL("../../fixtures/workers/supervisor-process.ts", import.meta.url),
-    ),
-    [temp.home, owner.runId, owner.planRef],
-    {
-      execArgv,
-      env: {
-        FIXTURE_ROOT: temp.root,
-        FIXTURE_GATED: "orphan",
-        FIXTURE_IGNORE_ABORT: "yes",
-        FIXTURE_TIMEOUT_MS: "2500",
-        FIXTURE_EXTERNAL_RECEIPT: "yes",
-      },
-      stdio: ["ignore", "ignore", "inherit", "ipc"],
-    },
-  );
-  const closed = once(child, "close");
+  await using child = foreground(temp, owner, {
+    FIXTURE_GATED: "orphan",
+    FIXTURE_IGNORE_ABORT: "yes",
+    FIXTURE_TIMEOUT_MS: "2500",
+    FIXTURE_EXTERNAL_RECEIPT: "yes",
+  });
   try {
-    const [oldEpoch] = await once(child, "message");
+    const oldEpoch = await child.receive();
     await vi.waitFor(() =>
       expect(existsSync(join(temp.root, "candidate-orphan-1"))).toBe(true),
     );
     const inherited = store.outbox.facts(event)!.row!;
     expect(inherited.status).toBe("leased");
-    child.kill("SIGKILL");
-    await closed;
+    await child.crash();
     const config = options(temp.home, temp.root, owner.runId, owner.planRef);
     // when: two independent entry points try to take over while the worker still holds custody
-    expect(startLocalSupervisor(config)).toEqual({
+    const attempt = startLocalSupervisor(config);
+    if (attempt.kind === "started") await attempt.stop(attempt.epoch);
+    expect(attempt).toEqual({
       kind: "rejected",
       reason: "workers-still-owned",
     });
@@ -444,9 +479,6 @@ it("reconciles an inherited external delivery after it expires under continuous 
     expect(existsSync(join(temp.root, "candidate-orphan-2"))).toBe(false);
   } finally {
     await writeFile(gate, "");
-    if (child.exitCode === null && child.signalCode === null)
-      child.kill("SIGKILL");
-    await closed;
   }
 }, 12_000);
 
@@ -455,6 +487,7 @@ it("stops a non-cooperative worker within the bound and preserves independent us
   using temp = temporaryHome();
   const owner = seedRun(temp.home, "stopped", ["stop"]);
   const standard = options(temp.home, temp.root, owner.runId, owner.planRef);
+  using store = openSqliteRunner(temp.home);
   const started = startLocalSupervisor({
     ...standard,
     effectTimeoutMs: 5_000,
@@ -474,7 +507,6 @@ it("stops a non-cooperative worker within the bound and preserves independent us
     },
   });
   if (started.kind !== "started") throw Error(started.reason);
-  using store = openSqliteRunner(temp.home);
   try {
     // and: the candidate has started and independent deliveries have committed
     await vi.waitFor(() => {
@@ -582,80 +614,43 @@ it("reopens after the foreground process dies following acknowledgement without 
   // given: a foreground process that stays open after a durable acknowledgement
   using temp = temporaryHome();
   const owner = seedRun(temp.home, "acknowledged", ["acked"]);
-  const { fork } = await import("node:child_process");
-  const { once } = await import("node:events");
-  const child = fork(
-    fileURLToPath(
-      new URL("../../fixtures/workers/supervisor-process.ts", import.meta.url),
-    ),
-    [temp.home, owner.runId, owner.planRef],
-    {
-      execArgv,
-      env: {
-        FIXTURE_ROOT: temp.root,
-        FIXTURE_TRANSACTIONAL: "yes",
-        FIXTURE_KEEP_OPEN: "yes",
-      },
-      stdio: ["ignore", "ignore", "inherit", "ipc"],
-    },
-  );
-  const closed = once(child, "close");
+  await using child = foreground(temp, owner, {
+    FIXTURE_TRANSACTIONAL: "yes",
+    FIXTURE_KEEP_OPEN: "yes",
+  });
   using store = openSqliteRunner(temp.home);
-  try {
-    await once(child, "message");
-    await vi.waitFor(() =>
-      expect(
-        store.outbox.state("candidate", owner.runId, "acked"),
-      ).toBeTruthy(),
-    );
-    // when: the foreground process dies and the owner explicitly resumes
-    child.kill("SIGKILL");
-    await closed;
-    const resumed = startLocalSupervisor(
-      options(temp.home, temp.root, owner.runId, owner.planRef),
-    );
-    if (resumed.kind !== "started") throw Error(resumed.reason);
-    // then: the acknowledgement and first local effect remain unique
-    expect(await resumed.finished).toMatchObject({
-      kind: "checkpointed",
-      issues: [],
-    });
-    expect(store.outbox.pending("candidate")).toEqual([]);
-    expect(store.outbox.usage(owner.runId)).toHaveLength(1);
-    expect(existsSync(join(temp.root, "candidate-acked-2"))).toBe(false);
-  } finally {
-    if (child.exitCode === null && child.signalCode === null)
-      child.kill("SIGKILL");
-    await closed;
-  }
+  await child.receive();
+  await vi.waitFor(() =>
+    expect(store.outbox.state("candidate", owner.runId, "acked")).toBeTruthy(),
+  );
+  // when: the foreground process dies and the owner explicitly resumes
+  await child.crash();
+  const resumed = startLocalSupervisor(
+    options(temp.home, temp.root, owner.runId, owner.planRef),
+  );
+  if (resumed.kind !== "started") throw Error(resumed.reason);
+  // then: the acknowledgement and first local effect remain unique
+  expect(await resumed.finished).toMatchObject({
+    kind: "checkpointed",
+    issues: [],
+  });
+  expect(store.outbox.pending("candidate")).toEqual([]);
+  expect(store.outbox.usage(owner.runId)).toHaveLength(1);
+  expect(existsSync(join(temp.root, "candidate-acked-2"))).toBe(false);
 });
 
 it("retains worker custody after result IPC until the old process actually exits", async () => {
   // given: a prior consumer with a live handle after returning a result
   using temp = temporaryHome();
   const owner = seedRun(temp.home, "retained", ["retained"]);
-  const { fork } = await import("node:child_process");
-  const { once } = await import("node:events");
-  const { writeFile } = await import("node:fs/promises");
   const released = join(temp.root, "release-retained-worker");
   const disconnected = join(temp.root, "retained-worker-disconnected");
-  const child = fork(
-    fileURLToPath(
-      new URL("../../fixtures/workers/supervisor-process.ts", import.meta.url),
-    ),
-    [temp.home, owner.runId, owner.planRef],
-    {
-      execArgv,
-      env: { FIXTURE_ROOT: temp.root, FIXTURE_RETAIN_HANDLE: "yes" },
-      stdio: ["ignore", "ignore", "inherit", "ipc"],
-    },
-  );
-  const closed = once(child, "close");
+  await using child = foreground(temp, owner, { FIXTURE_RETAIN_HANDLE: "yes" });
   try {
+    await child.receive();
     await vi.waitFor(() => expect(existsSync(disconnected)).toBe(true));
     // when: result IPC has closed and the old foreground process dies
-    child.kill("SIGKILL");
-    await closed;
+    await child.crash();
     const config = options(temp.home, temp.root, owner.runId, owner.planRef);
     const attempt = startLocalSupervisor(config);
     if (attempt.kind === "started") await attempt.stop(attempt.epoch);
@@ -677,9 +672,6 @@ it("retains worker custody after result IPC until the old process actually exits
     );
   } finally {
     await writeFile(released, "");
-    if (child.exitCode === null && child.signalCode === null)
-      child.kill("SIGKILL");
-    await closed;
   }
 });
 
@@ -762,8 +754,7 @@ it("retains the managed epoch at shutdown until durable worker exit can be check
   const owner = seedRun(temp.home, "uncertain-shutdown", []);
   const config = options(temp.home, temp.root, owner.runId, owner.planRef);
   using ledger = openStorage(temp.home);
-  const started = startLocalSupervisor({ ...config, keepOpen: true });
-  if (started.kind !== "started") throw Error(started.reason);
+  await using started = ownedSupervisor({ ...config, keepOpen: true });
   const key = [owner.runId];
   {
     using worker = acquireCustody(
@@ -781,7 +772,9 @@ it("retains the managed epoch at shutdown until durable worker exit can be check
     expect(ledger.write((tx) => tx.expect("supervisor", key, null))).toBe(
       "conflict",
     );
-    expect(startLocalSupervisor(config)).toEqual({
+    const attempt = startLocalSupervisor(config);
+    if (attempt.kind === "started") await attempt.stop(attempt.epoch);
+    expect(attempt).toEqual({
       kind: "rejected",
       reason: "workers-still-owned",
     });
