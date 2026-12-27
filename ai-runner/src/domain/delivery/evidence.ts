@@ -14,16 +14,18 @@ import { z } from "zod";
 import { freeze, type DeepReadonly } from "../contracts.js";
 import { checkAttemptsByRecipe, machineReceipt } from "../evidence.js";
 import { commitIntent, reviewEvidence } from "../operations.js";
-import {
-  evaluatePlanAuthorization,
-  type PlanState,
-} from "../plans/lifecycle.js";
+import type { PlanState } from "../plans/lifecycle.js";
+import { isApprovedPlan, planSnapshot } from "./approval.js";
 import {
   correction,
   earlierCorrections,
   type CorrectionLookup,
 } from "./correction-binding.js";
-import { readContributors, type ContributorLookup } from "./contributors.js";
+import {
+  readContributors,
+  type Contributor,
+  type ContributorLookup,
+} from "./contributors.js";
 import { commitProof, type CommitProof } from "./links.js";
 import { type CodeReviewLookup } from "./review-binding.js";
 import {
@@ -87,38 +89,9 @@ export function decideCardCommit(
   raw: unknown,
   port: Omit<CardCommitPort, "apply">,
 ) {
-  const parsed = command.safeParse(raw);
-  if (!parsed.success)
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-command" as const,
-    });
-  const c = parsed.data;
-  const state = c.state as PlanState;
-  if (!state || typeof state !== "object" || !Array.isArray(state.history))
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
-  const active = state.history.at(-1);
-  if (
-    !active ||
-    evaluatePlanAuthorization({
-      state,
-      digest: c.digest,
-      planRef: c.planRef,
-      operator: c.operator,
-      repository: state.repository,
-      head: active.head,
-    }).kind !== "eligible" ||
-    !active.review ||
-    !active.approval ||
-    c.authority.actor !== c.operator
-  )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
+  const input = validateCardCommitInput(raw);
+  if (input.kind === "rejected") return input;
+  const { c, state, active } = input;
   const intent = c.intent;
   const priorCards = c.links.map((link) => link.cardId);
   const schedule = readSchedule(
@@ -147,44 +120,7 @@ export function decideCardCommit(
       kind: "rejected" as const,
       reason: "invalid-state" as const,
     });
-  const link = {
-    id: c.integrationId,
-    runId: intent.runId,
-    planRef: intent.planRef,
-    cardId: intent.cardId,
-    parent: intent.parent,
-    commit: intent.commit,
-    candidate: intent.tree,
-    checkBindings: [...intent.checkReceipts],
-    checkReceipts: c.checkReceipts,
-    attempts: c.attempts,
-    review: c.review,
-  };
-  const proof = commitProof.safeParse({
-    link,
-    intent,
-    contributors,
-    codeReview: port.codeReview(c.review.id),
-    correction: c.correction,
-    earlierCorrections: earlierCorrections(
-      port,
-      intent,
-      contributors
-        .filter(
-          (entry) =>
-            entry.cardId === intent.cardId &&
-            entry.role === "correction" &&
-            entry.attemptId !== c.correction?.correctionAttemptId,
-        )
-        .map((entry) => entry.attemptId),
-    ),
-    reservation: c.correction
-      ? port.correctionReservation?.(c.correction.correctionAttemptId)
-      : null,
-    recheck: c.correction?.recheckReceiptId
-      ? port.correctionRecheck?.(c.correction.recheckReceiptId)
-      : null,
-  });
+  const proof = validateCommitProof(c, contributors, port);
   const subject = readSubject(port, state.runId, c.planRef, c.phase);
   if (
     !proof.success ||
@@ -239,4 +175,67 @@ export async function prepareCardCommit(raw: unknown, port: CardCommitPort) {
         ],
       })
     : freeze({ kind: "rejected" as const, reason: "state-conflict" as const });
+}
+
+function validateCardCommitInput(raw: unknown) {
+  const parsed = command.safeParse(raw);
+  if (!parsed.success)
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-command" as const,
+    });
+  const c = parsed.data;
+  const plan = planSnapshot(c.state);
+  if (!isApprovedPlan(plan, c))
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-state" as const,
+    });
+  return { kind: "valid" as const, c, ...plan };
+}
+
+function validateCommitProof(
+  c: Input,
+  contributors: Contributor[],
+  port: Omit<CardCommitPort, "apply">,
+) {
+  const { intent } = c;
+  const link = {
+    id: c.integrationId,
+    runId: intent.runId,
+    planRef: intent.planRef,
+    cardId: intent.cardId,
+    parent: intent.parent,
+    commit: intent.commit,
+    candidate: intent.tree,
+    checkBindings: [...intent.checkReceipts],
+    checkReceipts: c.checkReceipts,
+    attempts: c.attempts,
+    review: c.review,
+  };
+  return commitProof.safeParse({
+    link,
+    intent,
+    contributors,
+    codeReview: port.codeReview(c.review.id),
+    correction: c.correction,
+    earlierCorrections: earlierCorrections(
+      port,
+      intent,
+      contributors
+        .filter(
+          (entry) =>
+            entry.cardId === intent.cardId &&
+            entry.role === "correction" &&
+            entry.attemptId !== c.correction?.correctionAttemptId,
+        )
+        .map((entry) => entry.attemptId),
+    ),
+    reservation: c.correction
+      ? port.correctionReservation?.(c.correction.correctionAttemptId)
+      : null,
+    recheck: c.correction?.recheckReceiptId
+      ? port.correctionRecheck?.(c.correction.recheckReceiptId)
+      : null,
+  });
 }

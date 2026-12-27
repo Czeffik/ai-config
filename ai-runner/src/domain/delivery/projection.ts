@@ -45,40 +45,22 @@ function rejected() {
     reason: "invalid-context" as const,
   });
 }
+const validateProjectionInput = command.safeParse;
+
 /** Join a trusted report to its own resolution before disclosing the prior output. */
 export function projectCard(raw: unknown, port: ContextLookup) {
-  const parsed = command.safeParse(raw);
+  const parsed = validateProjectionInput(raw);
   if (!parsed.success) return rejected();
   const { runId, planRef, cardId } = parsed.data;
-  const source = context.safeParse(port.context(runId, planRef));
-  if (!source.success) return rejected();
-  const sameScope = (item: { runId: string; planRef: string }) =>
-    item.runId === runId && item.planRef === planRef;
-  const { cards, receipts, reports, answers } = source.data;
-  const card = cards.find((entry) => entry.id === cardId);
-  if (
-    !sameScope(source.data) ||
-    !card ||
-    validateGraph({
-      cards: cards.map(({ id, dependsOn }) => ({ id, dependsOn })),
-    }).kind !== "valid"
-  )
-    return rejected();
-  const direct = card.dependsOn.map((dep) =>
-    receipts.filter((item) => sameScope(item) && item.cardId === dep),
-  );
-  if (
-    direct.some((group) => group.length !== 1) ||
-    new Set(direct.map((group) => group[0]!.receiptId)).size !== direct.length
-  )
-    return rejected();
+  const source = validateContext(port.context(runId, planRef), parsed.data);
+  if (source.kind === "rejected") return source;
+  const { card, direct, questions, answers } = source;
   const decisions = [];
-  const questions = reports.filter(sameScope);
   const key = (entry: { questionId: string; generation: number }) =>
     JSON.stringify([entry.questionId, entry.generation]);
   const pending = new Map(questions.map((item) => [key(item), item]));
   if (pending.size !== questions.length) return rejected();
-  for (const answer of answers.filter(sameScope)) {
+  for (const answer of answers) {
     const item = pending.get(key(answer));
     if (!item || answer.kind === "requirement-change") return rejected();
     pending.delete(key(item));
@@ -98,6 +80,44 @@ export function projectCard(raw: unknown, port: ContextLookup) {
     kind: "projected" as const,
     card,
     decisions,
-    receipts: direct.map((group) => group[0]!),
+    receipts: direct,
   });
+}
+
+function validateContext(
+  raw: unknown,
+  { runId, planRef, cardId }: z.infer<typeof command>,
+) {
+  const source = context.safeParse(raw);
+  if (!source.success) return rejected();
+  const sameScope = (item: { runId: string; planRef: string }) =>
+    item.runId === runId && item.planRef === planRef;
+  const { cards, receipts, reports, answers } = source.data;
+  const card = cards.find((entry) => entry.id === cardId);
+  if (
+    !sameScope(source.data) ||
+    !card ||
+    validateGraph({
+      cards: cards.map(({ id, dependsOn }) => ({ id, dependsOn })),
+    }).kind !== "valid"
+  )
+    return rejected();
+  const direct = [];
+  for (const dependency of card.dependsOn) {
+    const matches = receipts.filter(
+      (item) => sameScope(item) && item.cardId === dependency,
+    );
+    const [receipt] = matches;
+    if (!receipt || matches.length !== 1) return rejected();
+    direct.push(receipt);
+  }
+  if (new Set(direct.map((item) => item.receiptId)).size !== direct.length)
+    return rejected();
+  return {
+    kind: "valid" as const,
+    card,
+    direct,
+    questions: reports.filter(sameScope),
+    answers: answers.filter(sameScope),
+  };
 }

@@ -24,15 +24,15 @@ export interface SubjectLookup {
   /** Load the sole current subject by run, never by a caller-selected historic attempt. */
   currentSubject?(runId: string, planRef: string): unknown;
 }
+const parseReviewSubject = reviewSubject.safeParse;
+
 export function readSubject(
   port: SubjectLookup,
   runId: string,
   planRef: string,
   phase: Subject["phase"],
 ) {
-  const current = reviewSubject.safeParse(
-    port.currentSubject?.(runId, planRef),
-  );
+  const current = parseReviewSubject(port.currentSubject?.(runId, planRef));
   if (!current.success) return null;
   const s = current.data;
   if (

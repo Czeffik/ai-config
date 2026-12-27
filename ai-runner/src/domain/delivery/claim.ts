@@ -5,10 +5,8 @@ import {
 } from "./worker.js";
 import { z } from "zod";
 import { freeze, type DeepReadonly } from "../contracts.js";
-import {
-  evaluatePlanAuthorization,
-  type PlanState,
-} from "../plans/lifecycle.js";
+import type { PlanState } from "../plans/lifecycle.js";
+import { isApprovedPlan, planSnapshot } from "./approval.js";
 import {
   deliveryLink,
   type IntegrationLookup,
@@ -53,41 +51,9 @@ export interface ClaimPort extends WorkerLookup, IntegrationLookup {
   ): Promise<Readonly<{ kind: "recorded" | "conflict" }>>;
 }
 export async function registerClaim(raw: unknown, port: ClaimPort) {
-  const parsed = command.safeParse(raw);
-  if (!parsed.success)
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-command" as const,
-    });
-  const c = parsed.data;
-  const state = c.state as PlanState;
-  if (!state || typeof state !== "object" || !Array.isArray(state.history))
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
-  const active = state.history.at(-1);
-  if (
-    !active ||
-    evaluatePlanAuthorization({
-      state,
-      digest: c.digest,
-      planRef: c.planRef,
-      operator: c.operator,
-      repository: state.repository,
-      head: active.head,
-    }).kind !== "eligible" ||
-    !active.review ||
-    !active.approval ||
-    c.authority.actor !== c.operator ||
-    c.uncertain ||
-    c.generation !== c.observedGeneration ||
-    c.path !== c.observedPath
-  )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
+  const input = validateClaimInput(raw);
+  if (input.kind === "rejected") return input;
+  const { c, state, active } = input;
   const chain = validateDeliveryChain(
     active,
     state.runId,
@@ -146,4 +112,26 @@ export async function registerClaim(raw: unknown, port: ClaimPort) {
         attemptId: c.attemptId,
       })
     : freeze({ kind: "rejected" as const, reason: "state-conflict" as const });
+}
+
+function validateClaimInput(raw: unknown) {
+  const parsed = command.safeParse(raw);
+  if (!parsed.success)
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-command" as const,
+    });
+  const c = parsed.data;
+  const plan = planSnapshot(c.state);
+  if (
+    !isApprovedPlan(plan, c) ||
+    c.uncertain ||
+    c.generation !== c.observedGeneration ||
+    c.path !== c.observedPath
+  )
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-state" as const,
+    });
+  return { kind: "valid" as const, c, ...plan };
 }

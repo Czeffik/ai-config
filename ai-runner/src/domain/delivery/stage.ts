@@ -18,10 +18,8 @@ import {
   machineReceipt,
 } from "../evidence.js";
 import { reviewEvidence } from "../operations.js";
-import {
-  evaluatePlanAuthorization,
-  type PlanState,
-} from "../plans/lifecycle.js";
+import type { PlanState } from "../plans/lifecycle.js";
+import { isApprovedPlan, planSnapshot } from "./approval.js";
 import {
   readContributors,
   includesAuthors,
@@ -94,72 +92,12 @@ export function decideStageVerification(
   raw: unknown,
   port: Omit<StageVerificationPort, "apply">,
 ) {
-  const parsed = command.safeParse(raw);
-  if (!parsed.success)
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-command" as const,
-    });
-  const c = parsed.data;
-  const state = c.state as PlanState;
-  if (!state || typeof state !== "object" || !Array.isArray(state.history))
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
-  const active = state.history.at(-1);
-  if (
-    !active ||
-    evaluatePlanAuthorization({
-      state,
-      digest: c.digest,
-      planRef: c.planRef,
-      operator: c.operator,
-      repository: state.repository,
-      head: active.head,
-    }).kind !== "eligible" ||
-    !active.review ||
-    !active.approval ||
-    c.authority.actor !== c.operator ||
-    c.workerEffects.length !== 0
-  )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
-  const chain = validateDeliveryChain(
-    active,
-    state.runId,
-    c.planRef,
-    c.links,
-    port,
-  );
-  if (
-    !chain ||
-    chain.head !== c.observedHead ||
-    !c.clean ||
-    c.observedRef !== active.profile.target.branch ||
-    c.review.reviewedRef !== c.observedRef ||
-    c.observedTree !== c.candidate ||
-    c.links.at(-1)?.candidate !== c.observedTree ||
-    chain.cards.length !== active.plan.cards.length ||
-    !checksEvidenceComplete(
-      active.profile,
-      { scope: "stage" },
-      c.checkBindings,
-      c.checkReceipts,
-      {
-        runId: state.runId,
-        planRef: c.planRef,
-        candidate: c.candidate,
-        attempts: c.attempts,
-      },
-    )
-  )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
+  const input = validateStageVerificationInput(raw);
+  if (input.kind === "rejected") return input;
+  const { c, state, active } = input;
+  const verified = validateStageChain(input, port);
+  if (verified.kind === "rejected") return verified;
+  const { chain } = verified;
   const schedule = readSchedule(
     port,
     state.runId,
@@ -175,6 +113,67 @@ export function decideStageVerification(
       kind: "rejected" as const,
       reason: "invalid-state" as const,
     });
+  const review = validateStageReview(input, chain, port);
+  if (review.kind === "rejected") return review;
+  const { contributors, subject } = review;
+  const { digest: _digest, ...rest } = c;
+  const authorized: StageVerificationIntent = freeze({
+    ...rest,
+    state: structuredClone(state),
+    contributors,
+    subject,
+    schedule,
+    planReviewId: active.review.receiptId,
+    approvalProofId: active.approval.proofId,
+  });
+  return freeze({ kind: "eligible" as const, intent: authorized });
+}
+
+export async function verifyStage(raw: unknown, port: StageVerificationPort) {
+  const decision = decideStageVerification(raw, port);
+  if (decision.kind !== "eligible") return decision;
+  const c = decision.intent;
+  const result = await port.apply(c);
+  return result.kind === "recorded"
+    ? freeze({
+        kind: "verified" as const,
+        planRef: c.planRef,
+        verificationId: c.verificationId,
+        evidenceIds: [
+          ...c.checkBindings.map((binding) => binding.receiptId),
+          c.review.id,
+        ],
+      })
+    : freeze({ kind: "rejected" as const, reason: "state-conflict" as const });
+}
+
+function validateStageVerificationInput(raw: unknown) {
+  const parsed = command.safeParse(raw);
+  if (!parsed.success)
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-command" as const,
+    });
+  const c = parsed.data;
+  const plan = planSnapshot(c.state);
+  if (!isApprovedPlan(plan, c) || c.workerEffects.length !== 0)
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-state" as const,
+    });
+  return { kind: "valid" as const, c, ...plan };
+}
+
+type StageInput = Extract<
+  ReturnType<typeof validateStageVerificationInput>,
+  { kind: "valid" }
+>;
+
+function validateStageReview(
+  { c, state, active }: StageInput,
+  chain: NonNullable<ReturnType<typeof validateDeliveryChain>>,
+  port: Omit<StageVerificationPort, "apply">,
+) {
   const contributors = readContributors(
     port,
     state.runId,
@@ -217,33 +216,45 @@ export function decideStageVerification(
       kind: "rejected" as const,
       reason: "reviewer-not-independent" as const,
     });
-  const { digest: _digest, ...rest } = c;
-  const authorized: StageVerificationIntent = freeze({
-    ...rest,
-    state: structuredClone(state),
-    contributors,
-    subject,
-    schedule,
-    planReviewId: active.review.receiptId,
-    approvalProofId: active.approval.proofId,
-  });
-  return freeze({ kind: "eligible" as const, intent: authorized });
+  return { kind: "valid" as const, contributors, subject };
 }
 
-export async function verifyStage(raw: unknown, port: StageVerificationPort) {
-  const decision = decideStageVerification(raw, port);
-  if (decision.kind !== "eligible") return decision;
-  const c = decision.intent;
-  const result = await port.apply(c);
-  return result.kind === "recorded"
-    ? freeze({
-        kind: "verified" as const,
+function validateStageChain(
+  { c, state, active }: StageInput,
+  port: IntegrationLookup,
+) {
+  const chain = validateDeliveryChain(
+    active,
+    state.runId,
+    c.planRef,
+    c.links,
+    port,
+  );
+  if (
+    !chain ||
+    chain.head !== c.observedHead ||
+    !c.clean ||
+    c.observedRef !== active.profile.target.branch ||
+    c.review.reviewedRef !== c.observedRef ||
+    c.observedTree !== c.candidate ||
+    c.links.at(-1)?.candidate !== c.observedTree ||
+    chain.cards.length !== active.plan.cards.length ||
+    !checksEvidenceComplete(
+      active.profile,
+      { scope: "stage" },
+      c.checkBindings,
+      c.checkReceipts,
+      {
+        runId: state.runId,
         planRef: c.planRef,
-        verificationId: c.verificationId,
-        evidenceIds: [
-          ...c.checkBindings.map((binding) => binding.receiptId),
-          c.review.id,
-        ],
-      })
-    : freeze({ kind: "rejected" as const, reason: "state-conflict" as const });
+        candidate: c.candidate,
+        attempts: c.attempts,
+      },
+    )
+  )
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-state" as const,
+    });
+  return { kind: "valid" as const, chain };
 }

@@ -8,10 +8,8 @@ import {
   type IntegrationLookup,
 } from "./links.js";
 export { deliveryLink, validateDeliveryChain, type IntegrationLookup };
-import {
-  evaluatePlanAuthorization,
-  type PlanState,
-} from "../plans/lifecycle.js";
+import type { PlanState } from "../plans/lifecycle.js";
+import { isApprovedPlan, planSnapshot } from "./approval.js";
 import {
   workerEffect,
   selectedWork,
@@ -104,58 +102,9 @@ export async function reserveAuthorized(
   raw: unknown,
   port: DeliveryReservationPort,
 ) {
-  const parsed = command.safeParse(raw);
-  if (!parsed.success)
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-command" as const,
-    });
-  const c = parsed.data;
-  const state = c.state as PlanState;
-  if (!state || typeof state !== "object" || !Array.isArray(state.history))
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
-  const active = state.history.at(-1);
-  if (
-    !active ||
-    evaluatePlanAuthorization({
-      state,
-      digest: c.digest,
-      planRef: c.planRef,
-      operator: c.operator,
-      repository: state.repository,
-      head: active.head,
-    }).kind !== "eligible" ||
-    !active.review ||
-    !active.approval ||
-    c.authority.actor !== c.operator ||
-    c.uncertain ||
-    c.workerEffects.some(
-      (effect) => effect.status !== "blocked-and-verified-stopped",
-    ) ||
-    c.started >= active.profile.limits.sessions ||
-    !active.plan.cards.some((card: { id: string }) => card.id === c.cardId)
-  )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
-  if (c.baseline.kind === "unresolved")
-    return freeze({ kind: "paused" as const });
-  if (
-    (state.revision === 1 && c.baseline.kind !== "none") ||
-    (c.baseline.kind === "approved-baseline" &&
-      new Set(c.baseline.completedCards).size !==
-        c.baseline.completedCards.length)
-  )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
-  const baselineCards =
-    c.baseline.kind === "approved-baseline" ? c.baseline.completedCards : [];
+  const input = validateReservationInput(raw);
+  if (input.kind !== "valid") return input;
+  const { c, state, active } = input;
   const step = inspectStep(port, {
     runId: state.runId,
     planRef: c.planRef,
@@ -176,6 +125,92 @@ export async function reserveAuthorized(
           ? ("budget-unknown" as const)
           : ("budget-exhausted" as const),
     });
+  const selected = validateReservationSchedule(input, port);
+  if (selected.kind === "rejected") return selected;
+  const { schedule } = selected;
+
+  const result = await port.apply(
+    freeze({
+      state: structuredClone(state),
+      role: "implementer" as const,
+      expectedVersion: c.expectedVersion,
+      phase: c.phase,
+      authority: c.authority,
+      planReviewId: active.review.receiptId,
+      approvalProofId: active.approval.proofId,
+      observedHead: c.observedHead,
+      links: c.links,
+      started: c.started,
+      spentUsd: c.spentUsd,
+      baseline: c.baseline,
+      attemptId: c.attemptId,
+      step: step.step,
+      priorAttempt: step.priorAttempt,
+      schedule,
+      cardId: c.cardId,
+      blockedCards: c.blockedCards,
+      activeCards: c.activeCards,
+      workerEffects: c.workerEffects,
+    }),
+  );
+  return result.kind === "recorded"
+    ? freeze({
+        kind: "reserved" as const,
+        planRef: c.planRef,
+        attemptId: c.attemptId,
+        evidenceIds: c.links.map((link) => link.id),
+      })
+    : freeze({ kind: "rejected" as const, reason: "state-conflict" as const });
+}
+
+function validateReservationInput(raw: unknown) {
+  const parsed = command.safeParse(raw);
+  if (!parsed.success)
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-command" as const,
+    });
+  const c = parsed.data;
+  const plan = planSnapshot(c.state);
+  if (
+    !isApprovedPlan(plan, c) ||
+    c.uncertain ||
+    c.workerEffects.some(
+      (effect) => effect.status !== "blocked-and-verified-stopped",
+    ) ||
+    c.started >= plan.active.profile.limits.sessions ||
+    !plan.active.plan.cards.some((card) => card.id === c.cardId)
+  )
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-state" as const,
+    });
+  if (c.baseline.kind === "unresolved")
+    return freeze({ kind: "paused" as const });
+  if (
+    (plan.state.revision === 1 && c.baseline.kind !== "none") ||
+    (c.baseline.kind === "approved-baseline" &&
+      new Set(c.baseline.completedCards).size !==
+        c.baseline.completedCards.length)
+  )
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-state" as const,
+    });
+  const baselineCards =
+    c.baseline.kind === "approved-baseline" ? c.baseline.completedCards : [];
+  return { kind: "valid" as const, c, ...plan, baselineCards };
+}
+
+type ReservationInput = Extract<
+  ReturnType<typeof validateReservationInput>,
+  { kind: "valid" }
+>;
+
+function validateReservationSchedule(
+  { c, state, active, baselineCards }: ReservationInput,
+  port: IntegrationLookup & ScheduleLookup,
+) {
   const chain = validateDeliveryChain(
     active,
     state.runId,
@@ -213,36 +248,5 @@ export async function reserveAuthorized(
       kind: "rejected" as const,
       reason: "invalid-state" as const,
     });
-  const result = await port.apply(
-    freeze({
-      state: structuredClone(state),
-      role: "implementer" as const,
-      expectedVersion: c.expectedVersion,
-      phase: c.phase,
-      authority: c.authority,
-      planReviewId: active.review.receiptId,
-      approvalProofId: active.approval.proofId,
-      observedHead: c.observedHead,
-      links: c.links,
-      started: c.started,
-      spentUsd: c.spentUsd,
-      baseline: c.baseline,
-      attemptId: c.attemptId,
-      step: step.step,
-      priorAttempt: step.priorAttempt,
-      schedule,
-      cardId: c.cardId,
-      blockedCards: c.blockedCards,
-      activeCards: c.activeCards,
-      workerEffects: c.workerEffects,
-    }),
-  );
-  return result.kind === "recorded"
-    ? freeze({
-        kind: "reserved" as const,
-        planRef: c.planRef,
-        attemptId: c.attemptId,
-        evidenceIds: c.links.map((link) => link.id),
-      })
-    : freeze({ kind: "rejected" as const, reason: "state-conflict" as const });
+  return { kind: "valid" as const, schedule };
 }

@@ -18,10 +18,8 @@ import {
   type ContributorLookup,
   type Contributor,
 } from "./contributors.js";
-import {
-  evaluatePlanAuthorization,
-  type PlanState,
-} from "../plans/lifecycle.js";
+import type { PlanState } from "../plans/lifecycle.js";
+import { isApprovedPlan, planSnapshot } from "./approval.js";
 import {
   evaluateCorrection,
   evaluateReview,
@@ -95,6 +93,73 @@ export async function recordRoleReview(
   facts: ReviewFacts,
   port: ReviewResultPort,
 ) {
+  const input = validateReviewResultInput(raw);
+  if (input.kind === "rejected") return input;
+  const { c, state, active } = input;
+  const bound = validateAssignment(input, port);
+  if (bound.kind === "rejected") return bound;
+  const { a, subject } = bound;
+  const independent = validateReviewer(input, a, subject, port);
+  if (independent.kind === "rejected") return independent;
+  const { contributors } = independent;
+  const evidence =
+    c.kind === "review"
+      ? validateReviewSubmission(c.submission, a, facts)
+      : validateCorrectionSubmission(input, a, contributors, facts, port);
+  if (evidence.kind === "rejected") return evidence;
+
+  const result =
+    c.kind === "review"
+      ? evaluateReview(c.submission, facts)
+      : evaluateCorrection(c.submission, facts);
+  if (result.kind === "rejected") return invalidState();
+  const disposition =
+    result.kind === "paused" ||
+    result.kind === "replan" ||
+    (result.kind === "blocked" && a.scope === "stage")
+      ? ("pause" as const)
+      : ("continue" as const);
+  const recorded = await port.apply(
+    freeze({
+      state: structuredClone(state),
+      planRef: c.planRef,
+      authority: c.authority,
+      expectedVersion: c.expectedVersion,
+      phase: c.phase,
+      attemptId: c.attemptId,
+      eventId: c.eventId,
+      kind: c.kind,
+      submission: structuredClone(c.submission),
+      assignment: a,
+      subject,
+      contributors,
+      correctionReservation: evidence.reservation,
+      earlierCorrections: evidence.history,
+      result,
+      disposition,
+      planReviewId: active.review.receiptId,
+      approvalProofId: active.approval.proofId,
+    }),
+  );
+  return recorded.kind === "recorded"
+    ? freeze({
+        kind: disposition === "pause" ? ("paused" as const) : result.kind,
+        ...(disposition === "pause"
+          ? {
+              reason:
+                result.kind === "blocked"
+                  ? ("stage-review-blocked" as const)
+                  : ("review-decision-required" as const),
+            }
+          : {}),
+        planRef: c.planRef,
+        attemptId: c.attemptId,
+        eventId: c.eventId,
+      })
+    : freeze({ kind: "rejected" as const, reason: "state-conflict" as const });
+}
+
+function validateReviewResultInput(raw: unknown) {
   const parsed = command.safeParse(raw);
   if (!parsed.success)
     return freeze({
@@ -102,38 +167,27 @@ export async function recordRoleReview(
       reason: "invalid-command" as const,
     });
   const c = parsed.data;
-  const state = c.state as PlanState;
-  if (!state || typeof state !== "object" || !Array.isArray(state.history))
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
-  const active = state.history.at(-1);
+  const plan = planSnapshot(c.state);
   if (
-    !active ||
-    evaluatePlanAuthorization({
-      state,
-      digest: c.digest,
-      planRef: c.planRef,
-      operator: c.operator,
-      repository: state.repository,
-      head: active.head,
-    }).kind !== "eligible" ||
-    !active.review ||
-    !active.approval ||
-    c.authority.actor !== c.operator ||
+    !isApprovedPlan(plan, c) ||
     (c.kind === "review" ? c.phase !== "checked" : c.phase !== "fixing")
   )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
+    return invalidState();
+  return { kind: "valid" as const, c, ...plan };
+}
+
+type ReviewInput = Extract<
+  ReturnType<typeof validateReviewResultInput>,
+  { kind: "valid" }
+>;
+type Assignment = z.infer<typeof assignment>;
+
+function validateAssignment(
+  { c, state, active }: ReviewInput,
+  port: ReviewResultPort,
+) {
   const bound = assignment.safeParse(port.assignment(c.attemptId));
-  if (!bound.success)
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
+  if (!bound.success) return invalidState();
   const a = bound.data;
   const subject = readSubject(port, state.runId, c.planRef, c.phase);
   if (
@@ -157,21 +211,26 @@ export async function recordRoleReview(
     a.attemptId !== c.attemptId ||
     a.worker === a.reviewer ||
     (a.scope === "card"
-      ? !a.cardId ||
-        !active.plan.cards.some((card: { id: string }) => card.id === a.cardId)
+      ? !a.cardId || !active.plan.cards.some((card) => card.id === a.cardId)
       : a.cardId !== null) ||
     a.kind !==
       (c.kind === "review" ? "review-assignment" : "correction-assignment")
   )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
+    return invalidState();
+  return { kind: "valid" as const, a, subject };
+}
+
+function validateReviewer(
+  { c, state, active }: ReviewInput,
+  a: Assignment,
+  subject: Subject,
+  port: ContributorLookup,
+) {
   const contributors = readContributors(
     port,
     state.runId,
     c.planRef,
-    active.plan.cards.map((card: { id: string }) => card.id),
+    active.plan.cards.map((card) => card.id),
   );
   if (
     !contributors ||
@@ -196,165 +255,124 @@ export async function recordRoleReview(
       kind: "rejected" as const,
       reason: "reviewer-not-independent" as const,
     });
-  let history: CorrectionReservation[] = [];
-  let boundCorrection: CorrectionReservation | null = null;
-  if (c.kind === "review") {
-    const submission = z
-      .object({ reviewId: id, reviewer: id, ref: id, tree: id })
-      .safeParse(c.submission);
-    const f7aAssignment = facts.reviewAssignment(a.submissionId);
-    if (
-      !f7aAssignment ||
-      f7aAssignment.worker !== a.worker ||
-      f7aAssignment.reviewer !== a.reviewer ||
-      f7aAssignment.scope !== a.scope ||
-      f7aAssignment.ref !== a.ref ||
-      f7aAssignment.tree !== a.candidate
+  return { kind: "valid" as const, contributors };
+}
+
+function validateReviewSubmission(
+  raw: unknown,
+  a: Assignment,
+  facts: ReviewFacts,
+) {
+  const submission = z
+    .object({ reviewId: id, reviewer: id, ref: id, tree: id })
+    .safeParse(raw);
+  const f7aAssignment = facts.reviewAssignment(a.submissionId);
+  if (
+    !f7aAssignment ||
+    f7aAssignment.worker !== a.worker ||
+    f7aAssignment.reviewer !== a.reviewer ||
+    f7aAssignment.scope !== a.scope ||
+    f7aAssignment.ref !== a.ref ||
+    f7aAssignment.tree !== a.candidate
+  )
+    return invalidState();
+  if (
+    !submission.success ||
+    submission.data.reviewId !== a.submissionId ||
+    submission.data.reviewer !== a.reviewer ||
+    submission.data.ref !== a.ref ||
+    submission.data.tree !== a.candidate
+  )
+    return invalidState();
+
+  return { kind: "valid" as const, reservation: null, history: [] };
+}
+
+function validateCorrectionSubmission(
+  { c, state }: ReviewInput,
+  a: Assignment,
+  contributors: Contributor[],
+  facts: ReviewFacts,
+  port: CorrectionLookup,
+) {
+  const submission = z
+    .object({
+      correctionId: id,
+      worker: id,
+      tree: id,
+      recheck: z.object({ reviewer: id, tree: id }).optional(),
+    })
+    .safeParse(c.submission);
+  const f7aAssignment = facts.correctionAssignment(a.submissionId);
+  const reservation = correctionReservation.safeParse(
+    port.correctionReservation?.(c.attemptId),
+  );
+  if (
+    !reservation.success ||
+    reservation.data.runId !== state.runId ||
+    reservation.data.planRef !== c.planRef ||
+    reservation.data.cardId !== a.cardId ||
+    reservation.data.attemptId !== c.attemptId ||
+    reservation.data.recheckId !== a.submissionId ||
+    !f7aAssignment ||
+    reservation.data.originalTree !== f7aAssignment.originalTree ||
+    new Set(reservation.data.requiredFindingIds).size !==
+      reservation.data.requiredFindingIds.length ||
+    reservation.data.requiredFindingIds.length !==
+      f7aAssignment.requiredIds.length ||
+    reservation.data.requiredFindingIds.some(
+      (id) => !f7aAssignment.requiredIds.includes(id),
     )
-      return freeze({
-        kind: "rejected" as const,
-        reason: "invalid-state" as const,
-      });
-    if (
-      !submission.success ||
-      submission.data.reviewId !== a.submissionId ||
-      submission.data.reviewer !== a.reviewer ||
-      submission.data.ref !== a.ref ||
-      submission.data.tree !== a.candidate
-    )
-      return freeze({
-        kind: "rejected" as const,
-        reason: "invalid-state" as const,
-      });
-  } else {
-    const submission = z
-      .object({
-        correctionId: id,
-        worker: id,
-        tree: id,
-        recheck: z.object({ reviewer: id, tree: id }).optional(),
-      })
-      .safeParse(c.submission);
-    const f7aAssignment = facts.correctionAssignment(a.submissionId);
-    const reservation = correctionReservation.safeParse(
-      port.correctionReservation?.(c.attemptId),
-    );
-    if (
-      !reservation.success ||
-      reservation.data.runId !== state.runId ||
-      reservation.data.planRef !== c.planRef ||
-      reservation.data.cardId !== a.cardId ||
-      reservation.data.attemptId !== c.attemptId ||
-      reservation.data.recheckId !== a.submissionId ||
-      !f7aAssignment ||
-      reservation.data.originalTree !== f7aAssignment.originalTree ||
-      new Set(reservation.data.requiredFindingIds).size !==
-        reservation.data.requiredFindingIds.length ||
-      reservation.data.requiredFindingIds.length !==
-        f7aAssignment.requiredIds.length ||
-      reservation.data.requiredFindingIds.some(
-        (id) => !f7aAssignment.requiredIds.includes(id),
-      )
-    )
-      return freeze({
-        kind: "rejected" as const,
-        reason: "stale-correction" as const,
-      });
-    const previous = earlierCorrections(
-      port,
-      reservation.data,
-      contributors
-        .filter(
-          (entry) =>
-            entry.cardId === a.cardId &&
-            entry.role === "correction" &&
-            entry.attemptId !== c.attemptId,
-        )
-        .map((entry) => entry.attemptId),
-    );
-    if (!previous || !completeObligations(previous, reservation.data))
-      return freeze({
-        kind: "rejected" as const,
-        reason: "stale-correction" as const,
-      });
-    history = previous;
-    boundCorrection = reservation.data;
-    if (
-      !f7aAssignment ||
-      f7aAssignment.worker !== a.worker ||
-      f7aAssignment.reviewer !== a.reviewer ||
-      f7aAssignment.newTree !== a.candidate ||
-      a.scope !== "card"
-    )
-      return freeze({
-        kind: "rejected" as const,
-        reason: "invalid-state" as const,
-      });
-    if (
-      !submission.success ||
-      submission.data.correctionId !== a.submissionId ||
-      submission.data.worker !== a.worker ||
-      submission.data.tree !== a.candidate ||
-      (submission.data.recheck &&
-        (submission.data.recheck.reviewer !== a.reviewer ||
-          submission.data.recheck.tree !== a.candidate))
-    )
-      return freeze({
-        kind: "rejected" as const,
-        reason: "invalid-state" as const,
-      });
-  }
-  const result =
-    c.kind === "review"
-      ? evaluateReview(c.submission, facts)
-      : evaluateCorrection(c.submission, facts);
-  if (result.kind === "rejected")
+  )
     return freeze({
       kind: "rejected" as const,
-      reason: "invalid-state" as const,
+      reason: "stale-correction" as const,
     });
-  const disposition =
-    result.kind === "paused" ||
-    result.kind === "replan" ||
-    (result.kind === "blocked" && a.scope === "stage")
-      ? ("pause" as const)
-      : ("continue" as const);
-  const recorded = await port.apply(
-    freeze({
-      state: structuredClone(state),
-      planRef: c.planRef,
-      authority: c.authority,
-      expectedVersion: c.expectedVersion,
-      phase: c.phase,
-      attemptId: c.attemptId,
-      eventId: c.eventId,
-      kind: c.kind,
-      submission: structuredClone(c.submission),
-      assignment: a,
-      subject,
-      contributors,
-      correctionReservation: boundCorrection,
-      earlierCorrections: history,
-      result,
-      disposition,
-      planReviewId: active.review.receiptId,
-      approvalProofId: active.approval.proofId,
-    }),
+  const previous = earlierCorrections(
+    port,
+    reservation.data,
+    contributors
+      .filter(
+        (entry) =>
+          entry.cardId === a.cardId &&
+          entry.role === "correction" &&
+          entry.attemptId !== c.attemptId,
+      )
+      .map((entry) => entry.attemptId),
   );
-  return recorded.kind === "recorded"
-    ? freeze({
-        kind: disposition === "pause" ? ("paused" as const) : result.kind,
-        ...(disposition === "pause"
-          ? {
-              reason:
-                result.kind === "blocked"
-                  ? ("stage-review-blocked" as const)
-                  : ("review-decision-required" as const),
-            }
-          : {}),
-        planRef: c.planRef,
-        attemptId: c.attemptId,
-        eventId: c.eventId,
-      })
-    : freeze({ kind: "rejected" as const, reason: "state-conflict" as const });
+  if (!previous || !completeObligations(previous, reservation.data))
+    return freeze({
+      kind: "rejected" as const,
+      reason: "stale-correction" as const,
+    });
+  if (
+    f7aAssignment.worker !== a.worker ||
+    f7aAssignment.reviewer !== a.reviewer ||
+    f7aAssignment.newTree !== a.candidate ||
+    a.scope !== "card"
+  )
+    return invalidState();
+  if (
+    !submission.success ||
+    submission.data.correctionId !== a.submissionId ||
+    submission.data.worker !== a.worker ||
+    submission.data.tree !== a.candidate ||
+    (submission.data.recheck &&
+      (submission.data.recheck.reviewer !== a.reviewer ||
+        submission.data.recheck.tree !== a.candidate))
+  )
+    return invalidState();
+
+  return {
+    kind: "valid" as const,
+    reservation: reservation.data,
+    history: previous,
+  };
+}
+
+function invalidState() {
+  return freeze({
+    kind: "rejected" as const,
+    reason: "invalid-state" as const,
+  });
 }

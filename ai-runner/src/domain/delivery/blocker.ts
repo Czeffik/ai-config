@@ -38,6 +38,8 @@ export interface BlockerLookup {
   /** Join the producing attempt's reservation, immutable output, complete card contributor inventory and independent exit observation. */
   blocker?(attemptId: string): unknown;
 }
+const parseBlockerProof = proof.safeParse;
+
 export function readBlocker(
   port: BlockerLookup,
   runId: string,
@@ -55,7 +57,7 @@ export function readBlocker(
     affectedIds: readonly string[];
   },
 ) {
-  const parsed = proof.safeParse(port.blocker?.(attemptId));
+  const parsed = parseBlockerProof(port.blocker?.(attemptId));
   if (!parsed.success) return null;
   const { reservation: r, result: q, effect } = parsed.data;
   const authors = validateContributors(

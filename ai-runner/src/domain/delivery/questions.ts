@@ -7,10 +7,8 @@ import {
 } from "./blocker.js";
 import { z } from "zod";
 import { freeze, type DeepReadonly } from "../contracts.js";
-import {
-  evaluatePlanAuthorization,
-  type PlanState,
-} from "../plans/lifecycle.js";
+import type { PlanState } from "../plans/lifecycle.js";
+import { isApprovedPlan, planSnapshot } from "./approval.js";
 import {
   deliveryLink,
   type IntegrationLookup,
@@ -74,70 +72,11 @@ export interface AskPort extends IntegrationLookup, BlockerLookup {
   ): Promise<Readonly<{ kind: "recorded" | "conflict" }>>;
 }
 export async function askExecutionQuestion(raw: unknown, port: AskPort) {
-  const parsed = ask.safeParse(raw);
-  if (!parsed.success)
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-command" as const,
-    });
-  const c = parsed.data;
-  const state = c.state as PlanState;
-  if (!state || typeof state !== "object" || !Array.isArray(state.history))
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
-  const active = state.history.at(-1);
-  if (
-    !active ||
-    evaluatePlanAuthorization({
-      state,
-      digest: c.digest,
-      planRef: c.planRef,
-      operator: c.operator,
-      repository: state.repository,
-      head: active.head,
-    }).kind !== "eligible" ||
-    !active.review ||
-    !active.approval ||
-    c.authority.actor !== c.operator ||
-    c.existingOpen ||
-    c.generation !== c.priorGeneration + 1 ||
-    Date.parse(c.at) < Date.parse(active.approval.at) ||
-    new Set(c.affectedIds).size !== c.affectedIds.length ||
-    c.affectedIds.some(
-      (id) => !active.plan.cards.some((card: { id: string }) => card.id === id),
-    )
-  )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
-  const claimed = z
-    .strictObject({
-      id,
-      generation: z.number().int().positive().safe(),
-      runId: id,
-      planRef: id,
-      cardId: id,
-      attemptId: id,
-      head: gitObject,
-    })
-    .safeParse(port.claim?.(c.claimId));
-  if (
-    !claimed.success ||
-    claimed.data.id !== c.claimId ||
-    claimed.data.generation !== c.claimGeneration ||
-    claimed.data.runId !== state.runId ||
-    claimed.data.planRef !== c.planRef ||
-    !active.plan.cards.some(
-      (card: { id: string }) => card.id === claimed.data.cardId,
-    )
-  )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "stale-claim" as const,
-    });
+  const input = validateQuestionInput(raw);
+  if (input.kind === "rejected") return input;
+  const { c, state, active } = input;
+  const claimed = validateClaim(input, port);
+  if (claimed.kind === "rejected") return claimed;
   const affectedIds = [...new Set([claimed.data.cardId, ...c.affectedIds])];
   const chain = validateDeliveryChain(
     active,
@@ -223,4 +162,64 @@ export async function askExecutionQuestion(raw: unknown, port: AskPort) {
         affectedIds,
       })
     : freeze({ kind: "rejected" as const, reason: "state-conflict" as const });
+}
+
+function validateQuestionInput(raw: unknown) {
+  const parsed = ask.safeParse(raw);
+  if (!parsed.success)
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-command" as const,
+    });
+  const c = parsed.data;
+  const plan = planSnapshot(c.state);
+  if (
+    !isApprovedPlan(plan, c) ||
+    c.existingOpen ||
+    c.generation !== c.priorGeneration + 1 ||
+    Date.parse(c.at) < Date.parse(plan.active.approval.at) ||
+    new Set(c.affectedIds).size !== c.affectedIds.length ||
+    c.affectedIds.some(
+      (id) => !plan.active.plan.cards.some((card) => card.id === id),
+    )
+  )
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-state" as const,
+    });
+  return { kind: "valid" as const, c, ...plan };
+}
+
+type ValidatedQuestion = Extract<
+  ReturnType<typeof validateQuestionInput>,
+  { kind: "valid" }
+>;
+
+function validateClaim({ c, state, active }: ValidatedQuestion, port: AskPort) {
+  const claimed = z
+    .strictObject({
+      id,
+      generation: z.number().int().positive().safe(),
+      runId: id,
+      planRef: id,
+      cardId: id,
+      attemptId: id,
+      head: gitObject,
+    })
+    .safeParse(port.claim?.(c.claimId));
+  if (
+    !claimed.success ||
+    claimed.data.id !== c.claimId ||
+    claimed.data.generation !== c.claimGeneration ||
+    claimed.data.runId !== state.runId ||
+    claimed.data.planRef !== c.planRef ||
+    !active.plan.cards.some(
+      (card: { id: string }) => card.id === claimed.data.cardId,
+    )
+  )
+    return freeze({
+      kind: "rejected" as const,
+      reason: "stale-claim" as const,
+    });
+  return { kind: "valid" as const, data: claimed.data };
 }

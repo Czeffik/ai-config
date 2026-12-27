@@ -1,10 +1,8 @@
 import { z } from "zod";
 import { freeze, type DeepReadonly } from "../contracts.js";
 import { humanAttestation } from "../evidence.js";
-import {
-  evaluatePlanAuthorization,
-  type PlanState,
-} from "../plans/lifecycle.js";
+import type { PlanState } from "../plans/lifecycle.js";
+import { isApprovedPlan, planSnapshot } from "./approval.js";
 const id = z.string().refine((value) => value.trim().length > 0);
 const gitObject = z.string().regex(/^[a-f0-9]{40}$/);
 const command = z.strictObject({
@@ -48,50 +46,16 @@ export interface FinishPort {
   ): Promise<Readonly<{ kind: "recorded" | "conflict" }>>;
 }
 export async function finishStage(raw: unknown, port: FinishPort) {
-  const parsed = command.safeParse(raw);
-  if (!parsed.success)
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-command" as const,
-    });
-  const c = parsed.data;
-  const state = c.state as PlanState;
-  if (!state || typeof state !== "object" || !Array.isArray(state.history))
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
-  const active = state.history.at(-1);
-  const stored = command.shape.verification.safeParse(
+  const input = validateFinishInput(raw);
+  if (input.kind === "rejected") return input;
+  const { c, plan } = input;
+  const verified = validateStageReceipt(
     port.verification?.(c.verification.id),
+    c,
+    plan,
   );
-  if (
-    !active ||
-    evaluatePlanAuthorization({
-      state,
-      digest: c.digest,
-      planRef: c.planRef,
-      operator: c.operator,
-      repository: state.repository,
-      head: active.head,
-    }).kind !== "eligible" ||
-    !active.review ||
-    !active.approval ||
-    c.authority.actor !== c.operator ||
-    !stored.success ||
-    JSON.stringify(stored.data) !== JSON.stringify(c.verification) ||
-    c.verification.runId !== state.runId ||
-    c.verification.planRef !== c.planRef ||
-    c.verification.head !== c.observedHead ||
-    c.verification.candidate !== c.observedTree ||
-    c.observedRef !== active.profile.target.branch ||
-    !c.clean ||
-    (c.action === "ready" ? c.phase !== "verified" : c.phase !== "ready")
-  )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
+  if (verified.kind === "rejected") return verified;
+  const { state, active } = verified;
   if (
     c.action === "ready"
       ? c.acceptance !== null
@@ -123,4 +87,46 @@ export async function finishStage(raw: unknown, port: FinishPort) {
         eventId: c.eventId,
       })
     : freeze({ kind: "rejected" as const, reason: "state-conflict" as const });
+}
+
+function validateFinishInput(raw: unknown) {
+  const parsed = command.safeParse(raw);
+  if (!parsed.success)
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-command" as const,
+    });
+  const c = parsed.data;
+  const plan = planSnapshot(c.state);
+  if (!plan)
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-state" as const,
+    });
+  return { kind: "valid" as const, c, plan };
+}
+
+function validateStageReceipt(
+  raw: unknown,
+  c: Input,
+  plan: NonNullable<ReturnType<typeof planSnapshot>>,
+) {
+  const stored = command.shape.verification.safeParse(raw);
+  if (
+    !isApprovedPlan(plan, c) ||
+    !stored.success ||
+    JSON.stringify(stored.data) !== JSON.stringify(c.verification) ||
+    c.verification.runId !== plan.state.runId ||
+    c.verification.planRef !== c.planRef ||
+    c.verification.head !== c.observedHead ||
+    c.verification.candidate !== c.observedTree ||
+    c.observedRef !== plan.active.profile.target.branch ||
+    !c.clean ||
+    (c.action === "ready" ? c.phase !== "verified" : c.phase !== "ready")
+  )
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-state" as const,
+    });
+  return { kind: "valid" as const, ...plan };
 }

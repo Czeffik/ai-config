@@ -22,9 +22,11 @@ const command = z.strictObject({
     clean: z.boolean(),
   }),
 });
+const validateReconciliationInput = command.safeParse;
+
 /** Intent and observation must be independently loaded from trusted storage and Git. This decision does not itself record a receipt. */
 export function reconcileCommit(raw: unknown) {
-  const parsed = command.safeParse(raw);
+  const parsed = validateReconciliationInput(raw);
   if (!parsed.success)
     return freeze({
       kind: "rejected" as const,
@@ -44,10 +46,8 @@ export function reconcileCommit(raw: unknown) {
 
 import { type DeepReadonly } from "../contracts.js";
 import { commitIntent } from "../operations.js";
-import {
-  evaluatePlanAuthorization,
-  type PlanState,
-} from "../plans/lifecycle.js";
+import type { PlanState } from "../plans/lifecycle.js";
+import { isApprovedPlan, planSnapshot } from "./approval.js";
 import {
   deliveryLink,
   type IntegrationLookup,
@@ -89,63 +89,16 @@ export async function recoverInterruptedCommit(
   raw: unknown,
   port: RecoveryPort,
 ) {
-  const parsed = recover.safeParse(raw);
-  if (!parsed.success)
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-command" as const,
-    });
-  const c = parsed.data;
-  const state = c.state as PlanState;
-  if (!state || typeof state !== "object" || !Array.isArray(state.history))
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
-  const active = state.history.at(-1);
-  if (
-    !active ||
-    evaluatePlanAuthorization({
-      state,
-      digest: c.digest,
-      planRef: c.planRef,
-      operator: c.operator,
-      repository: state.repository,
-      head: active.head,
-    }).kind !== "eligible" ||
-    !active.review ||
-    !active.approval ||
-    c.authority.actor !== c.operator ||
-    c.intent.runId !== state.runId
-  )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
+  const input = validateRecoveryInput(raw);
+  if (input.kind === "rejected") return input;
+  const { c, state, active } = input;
   if (c.intent.planRef !== c.planRef)
     return freeze({
       kind: "paused" as const,
       reason: "reconciliation-required" as const,
     });
-  const proof = commitProof.safeParse(
-    port.pendingCommit?.(state.runId, c.planRef, c.intent.cardId),
-  );
-  if (
-    !proof.success ||
-    JSON.stringify(proof.data.intent) !== JSON.stringify(c.intent) ||
-    !validateDeliveryChain(
-      active,
-      state.runId,
-      c.planRef,
-      c.links,
-      port,
-      proof.data,
-    )
-  )
-    return freeze({
-      kind: "paused" as const,
-      reason: "reconciliation-required" as const,
-    });
+  const proof = validatePendingCommit(input, port);
+  if (proof.kind === "paused") return proof;
   if (!directChild(c.intent, c.observed))
     return freeze({
       kind: "paused" as const,
@@ -169,4 +122,52 @@ export async function recoverInterruptedCommit(
         commit: c.intent.commit,
       })
     : freeze({ kind: "paused" as const, reason: "state-conflict" as const });
+}
+
+function validateRecoveryInput(raw: unknown) {
+  const parsed = recover.safeParse(raw);
+  if (!parsed.success)
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-command" as const,
+    });
+  const c = parsed.data;
+  const plan = planSnapshot(c.state);
+  if (!isApprovedPlan(plan, c) || c.intent.runId !== plan.state.runId)
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-state" as const,
+    });
+  return { kind: "valid" as const, c, ...plan };
+}
+
+type ValidatedRecovery = Extract<
+  ReturnType<typeof validateRecoveryInput>,
+  { kind: "valid" }
+>;
+
+function validatePendingCommit(
+  { c, state, active }: ValidatedRecovery,
+  port: RecoveryPort,
+) {
+  const proof = commitProof.safeParse(
+    port.pendingCommit?.(state.runId, c.planRef, c.intent.cardId),
+  );
+  if (
+    !proof.success ||
+    JSON.stringify(proof.data.intent) !== JSON.stringify(c.intent) ||
+    !validateDeliveryChain(
+      active,
+      state.runId,
+      c.planRef,
+      c.links,
+      port,
+      proof.data,
+    )
+  )
+    return freeze({
+      kind: "paused" as const,
+      reason: "reconciliation-required" as const,
+    });
+  return { kind: "valid" as const, data: proof.data };
 }

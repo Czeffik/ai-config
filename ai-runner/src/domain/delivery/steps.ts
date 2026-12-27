@@ -33,21 +33,20 @@ export interface StepLookup {
     cardId: string | null,
   ): unknown;
 }
+type StepRequest = Readonly<{
+  runId: string;
+  planRef: string;
+  role: "implementer" | "reviewer" | "correction";
+  scope: "card" | "stage";
+  cardId: string | null;
+  attemptId: string;
+  generation: number;
+  previousAttemptId: string | null;
+}>;
+
 /** One trusted logical step may have one live attempt; retries require explicit eligibility. */
-export function inspectStep(
-  port: StepLookup,
-  expected: Readonly<{
-    runId: string;
-    planRef: string;
-    role: "implementer" | "reviewer" | "correction";
-    scope: "card" | "stage";
-    cardId: string | null;
-    attemptId: string;
-    generation: number;
-    previousAttemptId: string | null;
-  }>,
-) {
-  const parsed = step.safeParse(
+export function inspectStep(port: StepLookup, expected: StepRequest) {
+  const current = validateStep(
     port.step?.(
       expected.runId,
       expected.planRef,
@@ -55,7 +54,28 @@ export function inspectStep(
       expected.scope,
       expected.cardId,
     ),
+    expected,
   );
+  if (current.kind === "rejected") return current;
+  const s = current.step;
+  if (
+    s.status !== "eligible" ||
+    (s.previousAttemptId !== null && !s.retryAuthorized)
+  )
+    return {
+      kind: "paused" as const,
+      reason:
+        s.status === "uncertain"
+          ? ("effect-uncertain" as const)
+          : ("step-not-ready" as const),
+    };
+  if (!s.previousAttemptId)
+    return { kind: "eligible" as const, step: s, priorAttempt: null };
+  return validatePredecessor(port.priorAttempt?.(s.previousAttemptId), s);
+}
+
+function validateStep(raw: unknown, expected: StepRequest) {
+  const parsed = step.safeParse(raw);
   if (!parsed.success)
     return { kind: "rejected" as const, reason: "step-unavailable" as const };
   const s = parsed.data;
@@ -76,22 +96,11 @@ export function inspectStep(
       (!s.previousAttemptId || s.previousAttemptId === expected.attemptId))
   )
     return { kind: "rejected" as const, reason: "invalid-generation" as const };
-  if (
-    s.status !== "eligible" ||
-    (s.previousAttemptId !== null && !s.retryAuthorized)
-  )
-    return {
-      kind: "paused" as const,
-      reason:
-        s.status === "uncertain"
-          ? ("effect-uncertain" as const)
-          : ("step-not-ready" as const),
-    };
-  if (!s.previousAttemptId)
-    return { kind: "eligible" as const, step: s, priorAttempt: null };
-  const prior = priorAttempt.safeParse(
-    port.priorAttempt?.(s.previousAttemptId),
-  );
+  return { kind: "valid" as const, step: s };
+}
+
+function validatePredecessor(raw: unknown, s: StepSnapshot) {
+  const prior = priorAttempt.safeParse(raw);
   if (
     !prior.success ||
     prior.data.attemptId !== s.previousAttemptId ||

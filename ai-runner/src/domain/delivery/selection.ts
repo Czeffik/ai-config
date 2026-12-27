@@ -58,42 +58,9 @@ export function conflicts(first: EditScope, second: EditScope) {
 
 /** Select from already verified receipt facts; selection does not authorize a launch. */
 export function selectCard(raw: unknown) {
-  const parsed = z
-    .strictObject({
-      cards: z.array(card),
-      workerEffects: z.array(workerEffect).default([]),
-    })
-    .safeParse(raw);
-  if (!parsed.success)
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-command" as const,
-    });
-  const cards = parsed.data.cards;
-  if (
-    !workersAdmissible(cards, parsed.data.workerEffects) ||
-    validateGraph({
-      cards: cards.map(({ id, dependsOn }) => ({ id, dependsOn })),
-    }).kind !== "valid" ||
-    new Set(cards.map((item) => item.id)).size !== cards.length ||
-    cards.some(
-      (item) =>
-        (item.active && item.recorded) ||
-        (item.editConflicts ?? []).some(
-          (other) =>
-            other === item.id || !cards.some((entry) => entry.id === other),
-        ),
-    ) ||
-    cards.some((item) =>
-      item.dependsOn.some(
-        (dep) => dep === item.id || !cards.some((other) => other.id === dep),
-      ),
-    )
-  )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
+  const input = validateCardSelectionInput(raw);
+  if (input.kind === "rejected") return input;
+  const { cards } = input;
   const excluded = new Set(
     cards.filter((item) => item.blocked).map((item) => item.id),
   );
@@ -135,10 +102,7 @@ export function selectWork(c: {
   workerEffects: z.infer<typeof workerEffect>[];
 }) {
   const corrections = c.corrections ?? [];
-  if (
-    new Set(corrections).size !== corrections.length ||
-    corrections.some((id) => !c.cards.some((item) => item.id === id))
-  )
+  if (!validCorrectionTargets(c.cards, corrections))
     return freeze({
       kind: "rejected" as const,
       reason: "invalid-state" as const,
@@ -182,4 +146,54 @@ export function selectWork(c: {
   return selection.kind === "selected"
     ? freeze({ kind: "claim" as const, cardId: selection.cardId })
     : selection;
+}
+
+function validateCardSelectionInput(raw: unknown) {
+  const parsed = z
+    .strictObject({
+      cards: z.array(card),
+      workerEffects: z.array(workerEffect).default([]),
+    })
+    .safeParse(raw);
+  if (!parsed.success)
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-command" as const,
+    });
+  const cards = parsed.data.cards;
+  if (
+    !workersAdmissible(cards, parsed.data.workerEffects) ||
+    validateGraph({
+      cards: cards.map(({ id, dependsOn }) => ({ id, dependsOn })),
+    }).kind !== "valid" ||
+    new Set(cards.map((item) => item.id)).size !== cards.length ||
+    cards.some(
+      (item) =>
+        (item.active && item.recorded) ||
+        (item.editConflicts ?? []).some(
+          (other) =>
+            other === item.id || !cards.some((entry) => entry.id === other),
+        ),
+    ) ||
+    cards.some((item) =>
+      item.dependsOn.some(
+        (dep) => dep === item.id || !cards.some((other) => other.id === dep),
+      ),
+    )
+  )
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-state" as const,
+    });
+  return { kind: "valid" as const, cards };
+}
+
+function validCorrectionTargets(
+  cards: readonly z.infer<typeof card>[],
+  corrections: readonly string[],
+) {
+  return (
+    new Set(corrections).size === corrections.length &&
+    corrections.every((id) => cards.some((item) => item.id === id))
+  );
 }

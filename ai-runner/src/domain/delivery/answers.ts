@@ -94,6 +94,75 @@ export interface ExecutionAnswerPort extends IntegrationLookup {
   ): Promise<Readonly<{ kind: "recorded" | "conflict" }>>;
 }
 export async function answerAndReplan(raw: unknown, port: ExecutionAnswerPort) {
+  const input = validateAnswerInput(raw);
+  if (input.kind === "rejected") return input;
+  const { c, state } = input;
+  // A prior requirement change may already have invalidated this plan.
+  const prior = validateRecordedAnswer(c, state, port);
+  if (prior) return prior;
+  const question = validateOpenQuestion(c, state, port);
+  if (question.kind === "rejected") return question;
+  const { chain } = question;
+
+  if (
+    c.answerKind === "clarification" &&
+    c.question.affectedCards.some((id) => chain.cards.includes(id))
+  )
+    return freeze({
+      kind: "paused" as const,
+      reason: "owner-replan-required" as const,
+    });
+  let next = state;
+  if (c.answerKind === "requirement-change") {
+    const result = replan({
+      state,
+      digest: c.digest,
+      planRef: c.planRef,
+      operator: c.operator,
+      reason: c.answer,
+      at: c.at,
+    });
+    if (result.kind !== "replanned") return invalidState();
+    next = { ...result.state, head: chain.head };
+  }
+  const result = await port.apply(
+    freeze({
+      previousState: structuredClone(state),
+      state: structuredClone(next),
+      previousQuestion: c.question,
+      question: {
+        ...c.question,
+        answer: { text: c.answer, kind: c.answerKind, at: c.at },
+      },
+      expectedVersion: c.expectedVersion,
+      authority: c.authority,
+      planRef: c.planRef,
+      observedHead: c.observedHead,
+      links: c.links,
+      workerEffects: c.workerEffects,
+      event: {
+        id: c.eventId,
+        kind: "execution-question-answered",
+        runId: state.runId,
+        questionId: c.question.id,
+        generation: c.generation,
+      },
+    }),
+  );
+  return result.kind === "recorded"
+    ? freeze({
+        kind: "answered" as const,
+        planRef: c.planRef,
+        questionId: c.question.id,
+        generation: c.generation,
+        eventId: c.eventId,
+      })
+    : freeze({ kind: "rejected" as const, reason: "state-conflict" as const });
+}
+
+type Input = z.infer<typeof command>;
+
+function validateAnswerInput(raw: unknown) {
   const parsed = command.safeParse(raw);
   if (!parsed.success)
     return freeze({
@@ -101,23 +170,26 @@ export async function answerAndReplan(raw: unknown, port: ExecutionAnswerPort) {
       reason: "invalid-command" as const,
     });
   const c = parsed.data;
+  // Replay uses the original owner and reference even after the plan was
+  // invalidated. Only a new answer requires current plan authorization.
   const state = c.state as PlanState;
   if (!state || typeof state !== "object" || !Array.isArray(state.history))
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
+    return invalidState();
   if (
     c.authority.actor !== c.operator ||
     state.owner !== c.operator ||
     c.generation !== c.question.generation ||
     !state.history.some((plan) => plan?.ref === c.planRef)
   )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
-  // A prior requirement change may already have invalidated this plan.
+    return invalidState();
+  return { kind: "valid" as const, c, state };
+}
+
+function validateRecordedAnswer(
+  c: Input,
+  state: PlanState,
+  port: ExecutionAnswerPort,
+) {
   const prior = decision
     .nullable()
     .safeParse(
@@ -158,6 +230,14 @@ export async function answerAndReplan(raw: unknown, port: ExecutionAnswerPort) {
       eventId: recorded.eventId,
     });
   }
+  return null;
+}
+
+function validateOpenQuestion(
+  c: Input,
+  state: PlanState,
+  port: IntegrationLookup,
+) {
   const active = state.history.at(-1);
   if (
     !active ||
@@ -168,25 +248,20 @@ export async function answerAndReplan(raw: unknown, port: ExecutionAnswerPort) {
       operator: c.operator,
       repository: state.repository,
       head: active.head,
-    }).kind !== "eligible"
+    }).kind !== "eligible" ||
+    !active.approval
   )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
+    return invalidState();
   if (
     Date.parse(c.at) < Date.parse(c.question.askedAt) ||
-    Date.parse(c.question.askedAt) < Date.parse(active.approval!.at) ||
+    Date.parse(c.question.askedAt) < Date.parse(active.approval.at) ||
     new Set(c.question.affectedCards).size !==
       c.question.affectedCards.length ||
     c.question.affectedCards.some(
       (id) => !active.plan.cards.some((card: { id: string }) => card.id === id),
     )
   )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
+    return invalidState();
   if (
     c.workerEffects.some(
       (effect) => effect.status !== "blocked-and-verified-stopped",
@@ -200,10 +275,7 @@ export async function answerAndReplan(raw: unknown, port: ExecutionAnswerPort) {
         ),
     )
   )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
+    return invalidState();
   const chain = validateDeliveryChain(
     active,
     state.runId,
@@ -211,67 +283,13 @@ export async function answerAndReplan(raw: unknown, port: ExecutionAnswerPort) {
     c.links,
     port,
   );
-  if (!chain || chain.head !== c.observedHead)
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
-  if (
-    c.answerKind === "clarification" &&
-    c.question.affectedCards.some((id) => chain.cards.includes(id))
-  )
-    return freeze({
-      kind: "paused" as const,
-      reason: "owner-replan-required" as const,
-    });
-  let next = state;
-  if (c.answerKind === "requirement-change") {
-    const result = replan({
-      state,
-      digest: c.digest,
-      planRef: c.planRef,
-      operator: c.operator,
-      reason: c.answer,
-      at: c.at,
-    });
-    if (result.kind !== "replanned")
-      return freeze({
-        kind: "rejected" as const,
-        reason: "invalid-state" as const,
-      });
-    next = { ...result.state, head: chain.head };
-  }
-  const result = await port.apply(
-    freeze({
-      previousState: structuredClone(state),
-      state: structuredClone(next),
-      previousQuestion: c.question,
-      question: {
-        ...c.question,
-        answer: { text: c.answer, kind: c.answerKind, at: c.at },
-      },
-      expectedVersion: c.expectedVersion,
-      authority: c.authority,
-      planRef: c.planRef,
-      observedHead: c.observedHead,
-      links: c.links,
-      workerEffects: c.workerEffects,
-      event: {
-        id: c.eventId,
-        kind: "execution-question-answered",
-        runId: state.runId,
-        questionId: c.question.id,
-        generation: c.generation,
-      },
-    }),
-  );
-  return result.kind === "recorded"
-    ? freeze({
-        kind: "answered" as const,
-        planRef: c.planRef,
-        questionId: c.question.id,
-        generation: c.generation,
-        eventId: c.eventId,
-      })
-    : freeze({ kind: "rejected" as const, reason: "state-conflict" as const });
+  if (!chain || chain.head !== c.observedHead) return invalidState();
+  return { kind: "valid" as const, chain };
+}
+
+function invalidState() {
+  return freeze({
+    kind: "rejected" as const,
+    reason: "invalid-state" as const,
+  });
 }

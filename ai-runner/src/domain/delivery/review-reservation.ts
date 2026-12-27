@@ -37,10 +37,8 @@ import {
   checksEvidenceComplete,
   machineReceipt,
 } from "../evidence.js";
-import {
-  evaluatePlanAuthorization,
-  type PlanState,
-} from "../plans/lifecycle.js";
+import type { PlanState } from "../plans/lifecycle.js";
+import { isApprovedPlan, planSnapshot } from "./approval.js";
 import {
   deliveryLink,
   type IntegrationLookup,
@@ -121,59 +119,15 @@ export function decideReview(
   raw: unknown,
   port: Omit<ReviewReservationPort, "apply">,
 ) {
-  const parsed = command.safeParse(raw);
-  if (!parsed.success)
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-command" as const,
-    });
-  const c = parsed.data;
-  const state = c.state as PlanState;
-  if (!state || typeof state !== "object" || !Array.isArray(state.history))
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
-  const active = state.history.at(-1);
-  if (
-    !active ||
-    evaluatePlanAuthorization({
-      state,
-      digest: c.digest,
-      planRef: c.planRef,
-      operator: c.operator,
-      repository: state.repository,
-      head: active.head,
-    }).kind !== "eligible" ||
-    !active.review ||
-    !active.approval ||
-    c.authority.actor !== c.operator ||
-    c.uncertain ||
-    !c.workerExited ||
-    c.workerEffects.some(
-      (effect) => effect.status !== "blocked-and-verified-stopped",
-    ) ||
-    new Set(c.workerEffects.map((effect) => effect.cardId)).size !==
-      c.workerEffects.length ||
-    c.workerEffects.some(
-      (effect) =>
-        !active.plan.cards.some(
-          (card: { id: string }) => card.id === effect.cardId,
-        ),
-    ) ||
-    c.worker === c.reviewer ||
-    c.started >= active.profile.limits.sessions
-  )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
+  const input = validateReviewInput(raw);
+  if (input.kind === "rejected") return input;
+  const { c, state, active, cardId } = input;
   const step = inspectStep(port, {
     runId: state.runId,
     planRef: c.planRef,
     role: "reviewer",
     scope: c.scope.kind,
-    cardId: c.scope.kind === "card" ? c.scope.cardId : null,
+    cardId,
     attemptId: c.attemptId,
     generation: c.stepGeneration,
     previousAttemptId: c.previousAttemptId,
@@ -201,10 +155,7 @@ export function decideReview(
     c.candidateRef !== c.observedRef ||
     c.candidate !== c.observedTree
   )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
+    return invalidState();
   if (c.scope.kind === "stage" && c.workerEffects.length)
     return freeze({ kind: "paused" as const, reason: "blocked-work" as const });
   const schedule = readSchedule(
@@ -216,145 +167,25 @@ export function decideReview(
   );
   if (
     !schedule ||
-    !checkedSubject(
-      schedule,
-      active.plan.cards,
-      chain.cards,
-      c.scope.kind === "card" ? c.scope.cardId : null,
-    )
+    !checkedSubject(schedule, active.plan.cards, chain.cards, cardId)
   )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
-  const scope =
-    c.scope.kind === "stage"
-      ? { scope: "stage" as const }
-      : { scope: "card" as const, cardId: c.scope.cardId };
-  const contributors = readContributors(
+    return invalidState();
+  const independent = validateReviewerIndependence(input, chain, port);
+  if (independent.kind === "rejected") return independent;
+  const { contributors } = independent;
+  const target = validateReviewTarget(input, chain, contributors, port);
+  if (target.kind === "rejected") return target;
+  const { reservation } = target;
+  const checked = validateCheckedSubject(
+    input,
+    chain,
+    schedule,
+    reservation,
     port,
-    state.runId,
-    c.planRef,
-    active.plan.cards.map((card: { id: string }) => card.id),
   );
-  const cardId = c.scope.kind === "card" ? c.scope.cardId : null;
-  if (
-    !contributors ||
-    contributors.some(
-      (entry) =>
-        (cardId === null || entry.cardId === cardId) &&
-        entry.actor === c.reviewer,
-    ) ||
-    !includesAuthors(contributors, chain.authors)
-  )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "reviewer-not-independent" as const,
-    });
-  let reservation: WorkerReservation | null = null;
-  if (c.scope.kind === "stage") {
-    if (c.workerAttemptId !== null)
-      return freeze({
-        kind: "rejected" as const,
-        reason: "invalid-state" as const,
-      });
-    if (
-      chain.cards.length !== active.plan.cards.length ||
-      c.observedRef !== active.profile.target.branch ||
-      c.links.at(-1)?.candidate !== c.observedTree
-    )
-      return freeze({
-        kind: "rejected" as const,
-        reason: "invalid-state" as const,
-      });
-  } else {
-    if (!c.workerAttemptId)
-      return freeze({
-        kind: "rejected" as const,
-        reason: "unverified-worker-result" as const,
-      });
-    reservation = readWorker(port, {
-      runId: state.runId,
-      planRef: c.planRef,
-      cardId: c.scope.cardId,
-      attemptId: c.workerAttemptId,
-      head: chain.head,
-      status: "registered",
-    });
-    const completion = reservation && readCompletion(port, reservation);
-    if (
-      !reservation ||
-      !completion ||
-      completion.candidate !== c.candidate ||
-      completion.ref !== c.candidateRef ||
-      completion.worker !== c.worker ||
-      !contributors.some(
-        (entry) =>
-          entry.cardId === cardId &&
-          entry.actor === c.worker &&
-          entry.attemptId === c.workerAttemptId &&
-          entry.role === reservation?.step,
-      )
-    )
-      return freeze({
-        kind: "rejected" as const,
-        reason: "unverified-worker-result" as const,
-      });
-  }
-  const subject = readSubject(port, state.runId, c.planRef, c.phase);
-  const correctionAttemptId =
-    reservation?.step === "correction" ? reservation.attemptId : null;
-  if (
-    !subject ||
-    subject.reviewAttemptId !== null ||
-    (cardId !== null &&
-      schedule.corrections.includes(cardId) !==
-        (correctionAttemptId !== null)) ||
-    !sameCheckedSubject(subject, {
-      cardId,
-      head: chain.head,
-      candidate: c.candidate,
-      ref: c.candidateRef,
-      worker: c.worker,
-      workerAttemptId: c.workerAttemptId,
-      workerGeneration: reservation?.generation ?? null,
-      correctionAttemptId,
-      checkReceipts: c.checkReceipts,
-    })
-  )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "stale-subject" as const,
-    });
-  const attempts = [
-    c.attemptId,
-    ...c.checkReceipts.map((check) => check.attemptId),
-  ];
-  if (
-    new Set(attempts).size !== attempts.length ||
-    attempts.some(
-      (id) =>
-        chain.attempts.includes(id) ||
-        contributors.some((author) => author.attemptId === id),
-    ) ||
-    c.checkReceipts.some((check) => chain.receipts.includes(check.id)) ||
-    !checksEvidenceComplete(
-      active.profile,
-      scope,
-      c.checkBindings,
-      c.checkReceipts,
-      {
-        runId: state.runId,
-        planRef: c.planRef,
-        candidate: c.candidate,
-        attempts: c.attempts,
-      },
-    )
-  )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
+  if (checked.kind === "rejected") return checked;
+  const { subject } = checked;
+  if (!validateReviewChecks(input, chain, contributors)) return invalidState();
   const { digest: _digest, ...rest } = c;
   const authorized: ReviewReservationIntent = freeze({
     ...rest,
@@ -385,4 +216,201 @@ export async function reserveReview(raw: unknown, port: ReviewReservationPort) {
         evidenceIds: c.checkBindings.map((binding) => binding.receiptId),
       })
     : freeze({ kind: "rejected" as const, reason: "state-conflict" as const });
+}
+
+function validateReviewInput(raw: unknown) {
+  const parsed = command.safeParse(raw);
+  if (!parsed.success)
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-command" as const,
+    });
+  const c = parsed.data;
+  const plan = planSnapshot(c.state);
+  if (
+    !isApprovedPlan(plan, c) ||
+    c.uncertain ||
+    !c.workerExited ||
+    c.workerEffects.some(
+      (effect) => effect.status !== "blocked-and-verified-stopped",
+    ) ||
+    new Set(c.workerEffects.map((effect) => effect.cardId)).size !==
+      c.workerEffects.length ||
+    c.workerEffects.some(
+      (effect) =>
+        !plan.active.plan.cards.some((card) => card.id === effect.cardId),
+    ) ||
+    c.worker === c.reviewer ||
+    c.started >= plan.active.profile.limits.sessions
+  )
+    return invalidState();
+  return {
+    kind: "valid" as const,
+    c,
+    ...plan,
+    cardId: c.scope.kind === "card" ? c.scope.cardId : null,
+  };
+}
+
+type ReviewInput = Extract<
+  ReturnType<typeof validateReviewInput>,
+  { kind: "valid" }
+>;
+type Chain = NonNullable<ReturnType<typeof validateDeliveryChain>>;
+
+function validateReviewerIndependence(
+  { c, state, active, cardId }: ReviewInput,
+  chain: Chain,
+  port: ContributorLookup,
+) {
+  const contributors = readContributors(
+    port,
+    state.runId,
+    c.planRef,
+    active.plan.cards.map((card) => card.id),
+  );
+  if (
+    !contributors ||
+    contributors.some(
+      (entry) =>
+        (cardId === null || entry.cardId === cardId) &&
+        entry.actor === c.reviewer,
+    ) ||
+    !includesAuthors(contributors, chain.authors)
+  )
+    return freeze({
+      kind: "rejected" as const,
+      reason: "reviewer-not-independent" as const,
+    });
+  return { kind: "valid" as const, contributors };
+}
+
+function validateReviewTarget(
+  { c, active, state }: ReviewInput,
+  chain: Chain,
+  contributors: Contributor[],
+  port: CompletionLookup,
+) {
+  if (c.scope.kind === "stage") {
+    if (c.workerAttemptId !== null) return invalidState();
+    if (
+      chain.cards.length !== active.plan.cards.length ||
+      c.observedRef !== active.profile.target.branch ||
+      c.links.at(-1)?.candidate !== c.observedTree
+    )
+      return invalidState();
+    return { kind: "valid" as const, reservation: null };
+  }
+  if (!c.workerAttemptId)
+    return freeze({
+      kind: "rejected" as const,
+      reason: "unverified-worker-result" as const,
+    });
+  const cardId = c.scope.cardId;
+  const reservation = readWorker(port, {
+    runId: state.runId,
+    planRef: c.planRef,
+    cardId,
+    attemptId: c.workerAttemptId,
+    head: chain.head,
+    status: "registered",
+  });
+  const completion = reservation && readCompletion(port, reservation);
+  if (
+    !reservation ||
+    !completion ||
+    completion.candidate !== c.candidate ||
+    completion.ref !== c.candidateRef ||
+    completion.worker !== c.worker ||
+    !contributors.some(
+      (entry) =>
+        entry.cardId === cardId &&
+        entry.actor === c.worker &&
+        entry.attemptId === c.workerAttemptId &&
+        entry.role === reservation.step,
+    )
+  )
+    return freeze({
+      kind: "rejected" as const,
+      reason: "unverified-worker-result" as const,
+    });
+  return { kind: "valid" as const, reservation };
+}
+
+function validateCheckedSubject(
+  { c, state, cardId }: ReviewInput,
+  chain: Chain,
+  schedule: Schedule,
+  reservation: WorkerReservation | null,
+  port: SubjectLookup,
+) {
+  const subject = readSubject(port, state.runId, c.planRef, c.phase);
+  const correctionAttemptId =
+    reservation?.step === "correction" ? reservation.attemptId : null;
+  if (
+    !subject ||
+    subject.reviewAttemptId !== null ||
+    (cardId !== null &&
+      schedule.corrections.includes(cardId) !==
+        (correctionAttemptId !== null)) ||
+    !sameCheckedSubject(subject, {
+      cardId,
+      head: chain.head,
+      candidate: c.candidate,
+      ref: c.candidateRef,
+      worker: c.worker,
+      workerAttemptId: c.workerAttemptId,
+      workerGeneration: reservation?.generation ?? null,
+      correctionAttemptId,
+      checkReceipts: c.checkReceipts,
+    })
+  )
+    return freeze({
+      kind: "rejected" as const,
+      reason: "stale-subject" as const,
+    });
+  return { kind: "valid" as const, subject };
+}
+
+function validateReviewChecks(
+  { c, state, active }: ReviewInput,
+  chain: Chain,
+  contributors: Contributor[],
+) {
+  const scope =
+    c.scope.kind === "stage"
+      ? { scope: "stage" as const }
+      : { scope: "card" as const, cardId: c.scope.cardId };
+  const attempts = [
+    c.attemptId,
+    ...c.checkReceipts.map((check) => check.attemptId),
+  ];
+  return (
+    new Set(attempts).size === attempts.length &&
+    !attempts.some(
+      (id) =>
+        chain.attempts.includes(id) ||
+        contributors.some((author) => author.attemptId === id),
+    ) &&
+    !c.checkReceipts.some((check) => chain.receipts.includes(check.id)) &&
+    checksEvidenceComplete(
+      active.profile,
+      scope,
+      c.checkBindings,
+      c.checkReceipts,
+      {
+        runId: state.runId,
+        planRef: c.planRef,
+        candidate: c.candidate,
+        attempts: c.attempts,
+      },
+    )
+  );
+}
+
+function invalidState() {
+  return freeze({
+    kind: "rejected" as const,
+    reason: "invalid-state" as const,
+  });
 }

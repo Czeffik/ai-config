@@ -97,6 +97,30 @@ function eligibleProposal(c: z.infer<typeof command>, proposal?: Proposal) {
 }
 
 export function selectAction(raw: unknown, proposal?: Proposal) {
+  const input = validateActionInput(raw);
+  if (input.kind === "rejected") return input;
+  const { c } = input;
+  if (c.phase === "checked" || c.phase === "reviewed") {
+    if (!eligibleProposal(c, proposal))
+      return freeze({
+        kind: "rejected" as const,
+        reason: "invalid-state" as const,
+      });
+    return c.phase === "checked"
+      ? freeze({ kind: "review" as const })
+      : freeze({ kind: "record" as const });
+  }
+  if (c.phase === "verified") return freeze({ kind: "ready" as const });
+  if (c.phase === "ready")
+    return freeze({
+      kind: "wait" as const,
+      reason: "human-acceptance" as const,
+    });
+  if (c.phase === "accepted") return freeze({ kind: "finished" as const });
+  return selectWork(c);
+}
+
+function validateActionInput(raw: unknown) {
   const parsed = command.safeParse(raw);
   if (!parsed.success)
     return freeze({
@@ -116,22 +140,5 @@ export function selectAction(raw: unknown, proposal?: Proposal) {
       kind: "rejected" as const,
       reason: "invalid-state" as const,
     });
-  if (c.phase === "checked" || c.phase === "reviewed") {
-    if (!eligibleProposal(c, proposal))
-      return freeze({
-        kind: "rejected" as const,
-        reason: "invalid-state" as const,
-      });
-    return c.phase === "checked"
-      ? freeze({ kind: "review" as const })
-      : freeze({ kind: "record" as const });
-  }
-  if (c.phase === "verified") return freeze({ kind: "ready" as const });
-  if (c.phase === "ready")
-    return freeze({
-      kind: "wait" as const,
-      reason: "human-acceptance" as const,
-    });
-  if (c.phase === "accepted") return freeze({ kind: "finished" as const });
-  return selectWork(c);
+  return { kind: "valid" as const, c };
 }

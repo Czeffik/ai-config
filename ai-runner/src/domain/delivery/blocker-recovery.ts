@@ -7,10 +7,8 @@ import {
 } from "./blocker.js";
 import { z } from "zod";
 import { freeze, type DeepReadonly } from "../contracts.js";
-import {
-  evaluatePlanAuthorization,
-  type PlanState,
-} from "../plans/lifecycle.js";
+import type { PlanState } from "../plans/lifecycle.js";
+import { isApprovedPlan, planSnapshot } from "./approval.js";
 import {
   deliveryLink,
   type IntegrationLookup,
@@ -79,6 +77,49 @@ export async function recoverBlockedClaim(
   raw: unknown,
   port: BlockerRecoveryPort,
 ) {
+  const input = validateBlockerRecoveryInput(raw);
+  if (input.kind === "rejected") return input;
+  const { c, state, active } = input;
+  const evidence = validateBlockerEvidence(input, port);
+  if (evidence.kind === "paused") return evidence;
+  const { blocker, chain } = evidence;
+
+  const decision = questionDisposition(c.question.affectedIds, chain.cards);
+  const { digest: _digest, ...rest } = c;
+  const result = await port.apply(
+    freeze({
+      ...rest,
+      ...decision,
+      blocker,
+      state: structuredClone(state),
+      planReviewId: active.review.receiptId,
+      approvalProofId: active.approval.proofId,
+    }),
+  );
+  if (
+    result.kind === "recorded" &&
+    decision.disposition === "owner-replan-required"
+  )
+    return freeze({
+      kind: "paused" as const,
+      reason: decision.disposition,
+      questionId: c.question.id,
+      generation: c.question.generation,
+      eventId: c.eventId,
+    });
+  return result.kind === "recorded"
+    ? freeze({
+        kind: "recovered" as const,
+        planRef: c.planRef,
+        claimId: c.claim.id,
+        generation: c.claim.generation,
+        questionId: c.question.id,
+        eventId: c.eventId,
+      })
+    : freeze({ kind: "paused" as const, reason: "state-conflict" as const });
+}
+
+function validateBlockerRecoveryInput(raw: unknown) {
   const parsed = command.safeParse(raw);
   if (!parsed.success)
     return freeze({
@@ -86,36 +127,31 @@ export async function recoverBlockedClaim(
       reason: "invalid-command" as const,
     });
   const c = parsed.data;
-  const state = c.state as PlanState;
-  if (!state || typeof state !== "object" || !Array.isArray(state.history))
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
-  const active = state.history.at(-1);
+  const plan = planSnapshot(c.state);
   if (
-    !active ||
-    evaluatePlanAuthorization({
-      state,
-      digest: c.digest,
-      planRef: c.planRef,
-      operator: c.operator,
-      repository: state.repository,
-      head: active.head,
-    }).kind !== "eligible" ||
-    !active.review ||
-    !active.approval ||
-    c.authority.actor !== c.operator ||
+    !isApprovedPlan(plan, c) ||
     new Set(c.question.affectedIds).size !== c.question.affectedIds.length ||
     !c.question.affectedIds.includes(c.claim.cardId) ||
     c.question.affectedIds.some(
-      (id) => !active.plan.cards.some((card: { id: string }) => card.id === id),
+      (id) => !plan.active.plan.cards.some((card) => card.id === id),
     )
   )
     return freeze({
       kind: "rejected" as const,
       reason: "invalid-state" as const,
     });
+  return { kind: "valid" as const, c, ...plan };
+}
+
+type RecoveryInput = Extract<
+  ReturnType<typeof validateBlockerRecoveryInput>,
+  { kind: "valid" }
+>;
+
+function validateBlockerEvidence(
+  { c, state, active }: RecoveryInput,
+  port: IntegrationLookup & BlockerLookup,
+) {
   const chain = validateDeliveryChain(
     active,
     state.runId,
@@ -157,37 +193,5 @@ export async function recoverBlockedClaim(
       kind: "paused" as const,
       reason: "blocker-unresolved" as const,
     });
-  const decision = questionDisposition(c.question.affectedIds, chain.cards);
-  const { digest: _digest, ...rest } = c;
-  const result = await port.apply(
-    freeze({
-      ...rest,
-      ...decision,
-      blocker,
-      state: structuredClone(state),
-      planReviewId: active.review.receiptId,
-      approvalProofId: active.approval.proofId,
-    }),
-  );
-  if (
-    result.kind === "recorded" &&
-    decision.disposition === "owner-replan-required"
-  )
-    return freeze({
-      kind: "paused" as const,
-      reason: decision.disposition,
-      questionId: c.question.id,
-      generation: c.question.generation,
-      eventId: c.eventId,
-    });
-  return result.kind === "recorded"
-    ? freeze({
-        kind: "recovered" as const,
-        planRef: c.planRef,
-        claimId: c.claim.id,
-        generation: c.claim.generation,
-        questionId: c.question.id,
-        eventId: c.eventId,
-      })
-    : freeze({ kind: "paused" as const, reason: "state-conflict" as const });
+  return { kind: "valid" as const, blocker, chain };
 }

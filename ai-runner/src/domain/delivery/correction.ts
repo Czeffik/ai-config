@@ -23,10 +23,8 @@ import {
 import { checkRecipeId, freeze, type DeepReadonly } from "../contracts.js";
 import { machineReceipt, receiptMatchesCheck } from "../evidence.js";
 import { reviewEvidence } from "../operations.js";
-import {
-  evaluatePlanAuthorization,
-  type PlanState,
-} from "../plans/lifecycle.js";
+import type { PlanState } from "../plans/lifecycle.js";
+import { isApprovedPlan, planSnapshot } from "./approval.js";
 import {
   deliveryLink,
   type IntegrationLookup,
@@ -111,38 +109,9 @@ export async function requestAuthorizedCorrection(
   raw: unknown,
   port: AuthorizedCorrectionPort,
 ) {
-  const parsed = command.safeParse(raw);
-  if (!parsed.success)
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-command" as const,
-    });
-  const c = parsed.data;
-  const state = c.state as PlanState;
-  if (!state || typeof state !== "object" || !Array.isArray(state.history))
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
-  const active = state.history.at(-1);
-  if (
-    !active ||
-    evaluatePlanAuthorization({
-      state,
-      digest: c.digest,
-      planRef: c.planRef,
-      operator: c.operator,
-      repository: state.repository,
-      head: active.head,
-    }).kind !== "eligible" ||
-    !active.review ||
-    !active.approval ||
-    c.authority.actor !== c.operator
-  )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
+  const input = validateCorrectionInput(raw);
+  if (input.kind === "rejected") return input;
+  const { c, state, active } = input;
   const chain = validateDeliveryChain(
     active,
     state.runId,
@@ -158,76 +127,12 @@ export async function requestAuthorizedCorrection(
     !card ||
     chain.cards.includes(c.cardId) ||
     card.dependsOn.some((dep: string) => !chain.cards.includes(dep)) ||
-    chain.head !== c.observedHead ||
-    !!c.review === !!c.failedCheck ||
-    (c.review !== null &&
-      (c.failedAttemptId !== null || c.recheckId === null)) ||
-    (c.failedCheck !== null && c.failedAttemptId === null)
+    chain.head !== c.observedHead
   )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
-  if (
-    c.review &&
-    (c.review.planRef !== c.planRef ||
-      c.review.scope !== "card" ||
-      c.review.candidate !== c.candidate ||
-      new Set(c.review.findings.map((f) => f.id)).size !==
-        c.review.findings.length)
-  )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
-  if (c.failedCheck) {
-    const attempt = z
-      .strictObject({
-        id,
-        kind: z.literal("check-attempt"),
-        runId: id,
-        planRef: id,
-        cardId: id,
-        candidate: gitObject,
-        recipeId: checkRecipeId,
-      })
-      .safeParse(port.checkAttempt?.(c.failedAttemptId!));
-    if (
-      !attempt.success ||
-      attempt.data.id !== c.failedAttemptId ||
-      attempt.data.runId !== state.runId ||
-      attempt.data.planRef !== c.planRef ||
-      attempt.data.cardId !== c.cardId ||
-      attempt.data.candidate !== c.candidate ||
-      attempt.data.recipeId !== c.failedCheck.recipeId
-    )
-      return freeze({
-        kind: "rejected" as const,
-        reason: "invalid-state" as const,
-      });
-    const check = active.profile.checks.find(
-      (entry: { recipeId: string }) =>
-        entry.recipeId === c.failedCheck!.recipeId,
-    );
-    if (
-      !check ||
-      c.failedCheck.passed ||
-      c.failedCheck.scope !== "card" ||
-      c.failedCheck.cardId !== c.cardId ||
-      !receiptMatchesCheck(c.failedCheck, check, {
-        runId: state.runId,
-        planRef: c.planRef,
-        attemptId: c.failedAttemptId!,
-        candidate: c.candidate,
-        checkerDigest: active.profile.checker.digest,
-        imageId: active.profile.checker.imageId,
-      })
-    )
-      return freeze({
-        kind: "rejected" as const,
-        reason: "invalid-state" as const,
-      });
-  }
+    return invalidState();
+
+  const trigger = validateCorrectionTrigger(input, port);
+  if (!trigger) return invalidState();
   const schedule = readSchedule(
     port,
     state.runId,
@@ -239,11 +144,166 @@ export async function requestAuthorizedCorrection(
     !schedule ||
     !selectedWork(schedule, active.plan.cards, chain.cards, c.cardId, true)
   )
+    return invalidState();
+  const stored = validateCurrentCorrection(input, chain, trigger, port);
+  if (stored.kind === "rejected") return stored;
+  const newFindings = (c.review?.findings ?? [])
+    .filter((f) => f.severity !== "nice-to-have")
+    .map((f) => f.id);
+  if (c.review && !newFindings.length)
+    return freeze({ kind: "advisory" as const });
+  if (correctionUnavailable(input))
+    return freeze({
+      kind: "paused" as const,
+      reason: "correction-unavailable" as const,
+    });
+  const obligations = validateCorrectionHistory(
+    input,
+    trigger,
+    newFindings,
+    port,
+  );
+  if (obligations.kind !== "valid") return obligations;
+  const { history, starts, requiredFindings } = obligations;
+
+  const budget = budgetStatus(c.spentUsd, active.profile.limits.budgetUsd);
+  if (budget !== "available")
+    return freeze({
+      kind: "paused" as const,
+      reason:
+        budget === "unknown"
+          ? ("budget-unknown" as const)
+          : ("budget-exhausted" as const),
+    });
+  const step = inspectStep(port, {
+    runId: state.runId,
+    planRef: c.planRef,
+    role: "correction",
+    scope: "card",
+    cardId: c.cardId,
+    attemptId: c.attemptId,
+    generation: c.stepGeneration,
+    previousAttemptId: c.previousAttemptId,
+  });
+  if (step.kind !== "eligible") return freeze(step);
+  const { digest: _digest, ...rest } = c;
+  const result = await port.apply(
+    freeze({
+      ...rest,
+      state: structuredClone(state),
+      role: "implementer" as const,
+      step: step.step,
+      priorAttempt: step.priorAttempt,
+      schedule,
+      planReviewId: active.review.receiptId,
+      approvalProofId: active.approval.proofId,
+      requiredFindings,
+      sourceFindingIds: newFindings,
+      trigger: stored.source,
+      earlierCorrections: history,
+      correctionStarts: starts,
+    }),
+  );
+  return result.kind === "recorded"
+    ? freeze({
+        kind: "requested" as const,
+        planRef: c.planRef,
+        attemptId: c.attemptId,
+        evidenceIds: [trigger.id],
+      })
+    : freeze({ kind: "rejected" as const, reason: "state-conflict" as const });
+}
+export { requestAuthorizedCorrection as requestCorrection };
+export type CorrectionPort = AuthorizedCorrectionPort;
+
+function validateCorrectionInput(raw: unknown) {
+  const parsed = command.safeParse(raw);
+  if (!parsed.success)
     return freeze({
       kind: "rejected" as const,
-      reason: "invalid-state" as const,
+      reason: "invalid-command" as const,
     });
-  const trigger = c.review ?? c.failedCheck!;
+  const c = parsed.data;
+  const plan = planSnapshot(c.state);
+  if (!isApprovedPlan(plan, c)) return invalidState();
+  return { kind: "valid" as const, c, ...plan };
+}
+
+type CorrectionInput = Extract<
+  ReturnType<typeof validateCorrectionInput>,
+  { kind: "valid" }
+>;
+type Chain = NonNullable<ReturnType<typeof validateDeliveryChain>>;
+type Trigger = z.infer<typeof source>["evidence"];
+
+function validateCorrectionTrigger(
+  { c, state, active }: CorrectionInput,
+  port: AuthorizedCorrectionPort,
+) {
+  const { review, failedCheck, failedAttemptId } = c;
+  if (review) {
+    if (
+      failedCheck ||
+      failedAttemptId !== null ||
+      c.recheckId === null ||
+      review.planRef !== c.planRef ||
+      review.scope !== "card" ||
+      review.candidate !== c.candidate ||
+      new Set(review.findings.map((f) => f.id)).size !== review.findings.length
+    )
+      return null;
+    return review;
+  }
+  if (!failedCheck || !failedAttemptId) return null;
+  const attempt = z
+    .strictObject({
+      id,
+      kind: z.literal("check-attempt"),
+      runId: id,
+      planRef: id,
+      cardId: id,
+      candidate: gitObject,
+      recipeId: checkRecipeId,
+    })
+    .safeParse(port.checkAttempt?.(failedAttemptId));
+  if (
+    !attempt.success ||
+    attempt.data.id !== failedAttemptId ||
+    attempt.data.runId !== state.runId ||
+    attempt.data.planRef !== c.planRef ||
+    attempt.data.cardId !== c.cardId ||
+    attempt.data.candidate !== c.candidate ||
+    attempt.data.recipeId !== failedCheck.recipeId
+  )
+    return null;
+  const check = active.profile.checks.find(
+    (entry: { recipeId: string }) => entry.recipeId === failedCheck.recipeId,
+  );
+  if (
+    !check ||
+    failedCheck.passed ||
+    failedCheck.scope !== "card" ||
+    failedCheck.cardId !== c.cardId ||
+    !receiptMatchesCheck(failedCheck, check, {
+      runId: state.runId,
+      planRef: c.planRef,
+      attemptId: failedAttemptId,
+      candidate: c.candidate,
+      checkerDigest: active.profile.checker.digest,
+      imageId: active.profile.checker.imageId,
+    })
+  )
+    return null;
+
+  return failedCheck;
+}
+
+function validateCurrentCorrection(
+  { c, state, active }: CorrectionInput,
+  chain: Chain,
+  trigger: Trigger,
+  port: AuthorizedCorrectionPort,
+) {
   const stored = source.safeParse(
     port.currentCorrection?.(state.runId, c.planRef, c.cardId),
   );
@@ -262,12 +322,11 @@ export async function requestAuthorizedCorrection(
       kind: "rejected" as const,
       reason: "unverified-trigger" as const,
     });
-  const newFindings = (c.review?.findings ?? [])
-    .filter((f) => f.severity !== "nice-to-have")
-    .map((f) => f.id);
-  if (c.review && !newFindings.length)
-    return freeze({ kind: "advisory" as const });
-  if (
+  return { kind: "valid" as const, source: stored.data };
+}
+
+function correctionUnavailable({ c, active }: CorrectionInput) {
+  return (
     c.uncertain ||
     c.workerEffects.some(
       (effect) =>
@@ -281,11 +340,15 @@ export async function requestAuthorizedCorrection(
       c.workerEffects.length ||
     c.completed >= active.profile.limits.corrections ||
     c.started >= active.profile.limits.sessions
-  )
-    return freeze({
-      kind: "paused" as const,
-      reason: "correction-unavailable" as const,
-    });
+  );
+}
+
+function validateCorrectionHistory(
+  { c, state, active }: CorrectionInput,
+  trigger: Trigger,
+  newFindings: string[],
+  port: AuthorizedCorrectionPort,
+) {
   const starts = correctionStarts.safeParse(
     port.correctionStarts?.(state.runId, c.planRef, c.cardId),
   );
@@ -329,52 +392,17 @@ export async function requestAuthorizedCorrection(
       kind: "rejected" as const,
       reason: "invalid-recheck" as const,
     });
-  const budget = budgetStatus(c.spentUsd, active.profile.limits.budgetUsd);
-  if (budget !== "available")
-    return freeze({
-      kind: "paused" as const,
-      reason:
-        budget === "unknown"
-          ? ("budget-unknown" as const)
-          : ("budget-exhausted" as const),
-    });
-  const step = inspectStep(port, {
-    runId: state.runId,
-    planRef: c.planRef,
-    role: "correction",
-    scope: "card",
-    cardId: c.cardId,
-    attemptId: c.attemptId,
-    generation: c.stepGeneration,
-    previousAttemptId: c.previousAttemptId,
-  });
-  if (step.kind !== "eligible") return freeze(step);
-  const { digest: _digest, ...rest } = c;
-  const result = await port.apply(
-    freeze({
-      ...rest,
-      state: structuredClone(state),
-      role: "implementer" as const,
-      step: step.step,
-      priorAttempt: step.priorAttempt,
-      schedule,
-      planReviewId: active.review.receiptId,
-      approvalProofId: active.approval.proofId,
-      requiredFindings,
-      sourceFindingIds: newFindings,
-      trigger: stored.data,
-      earlierCorrections: history,
-      correctionStarts: starts.data,
-    }),
-  );
-  return result.kind === "recorded"
-    ? freeze({
-        kind: "requested" as const,
-        planRef: c.planRef,
-        attemptId: c.attemptId,
-        evidenceIds: [c.review?.id ?? c.failedCheck!.id],
-      })
-    : freeze({ kind: "rejected" as const, reason: "state-conflict" as const });
+  return {
+    kind: "valid" as const,
+    starts: starts.data,
+    history,
+    requiredFindings,
+  };
 }
-export { requestAuthorizedCorrection as requestCorrection };
-export type CorrectionPort = AuthorizedCorrectionPort;
+
+function invalidState() {
+  return freeze({
+    kind: "rejected" as const,
+    reason: "invalid-state" as const,
+  });
+}

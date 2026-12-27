@@ -1,9 +1,7 @@
 import { z } from "zod";
 import { freeze, type DeepReadonly } from "../contracts.js";
-import {
-  evaluatePlanAuthorization,
-  type PlanState,
-} from "../plans/lifecycle.js";
+import type { PlanState } from "../plans/lifecycle.js";
+import { isApprovedPlan, planSnapshot } from "./approval.js";
 const id = z.string().refine((value) => value.trim().length > 0);
 const command = z.strictObject({
   state: z.unknown(),
@@ -66,61 +64,10 @@ async function applyNotification(
   port: NotificationPort,
   action: "reserve" | "finish",
 ) {
-  const parsed = (
-    action === "reserve"
-      ? command
-      : command.extend({ result: z.enum(["failed", "delivered"]) })
-  ).safeParse(raw);
-  if (!parsed.success)
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-command" as const,
-    });
-  const c = parsed.data;
-  const state = c.state as PlanState;
-  if (!state || typeof state !== "object" || !Array.isArray(state.history))
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
-  const active = state.history.at(-1);
-  if (
-    !active ||
-    evaluatePlanAuthorization({
-      state,
-      digest: c.digest,
-      planRef: c.planRef,
-      operator: c.operator,
-      repository: state.repository,
-      head: active.head,
-    }).kind !== "eligible" ||
-    !active.review ||
-    !active.approval ||
-    c.authority.actor !== c.operator ||
-    !c.question.open ||
-    c.question.generation !== c.generation ||
-    c.priorDrains.length !== c.attempts.length ||
-    c.attempts.length > active.profile.limits.notificationAttempts ||
-    new Set(c.priorDrains).size !== c.priorDrains.length ||
-    new Set(c.attempts.map((attempt) => attempt.id)).size !== c.attempts.length
-  )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-state" as const,
-    });
-  const snapshot = z
-    .strictObject({
-      question: command.shape.question,
-      attempts: command.shape.attempts,
-      priorDrains: command.shape.priorDrains,
-    })
-    .safeParse(port.notification?.(state.runId, c.question.id, c.generation));
-  if (
-    !snapshot.success ||
-    JSON.stringify(snapshot.data.question) !== JSON.stringify(c.question) ||
-    JSON.stringify(snapshot.data.attempts) !== JSON.stringify(c.attempts) ||
-    JSON.stringify(snapshot.data.priorDrains) !== JSON.stringify(c.priorDrains)
-  )
+  const input = validateNotificationInput(raw, action);
+  if (input.kind === "rejected") return input;
+  const { c, state, active } = input;
+  if (!matchesNotification(c, state, port))
     return freeze({
       kind: "rejected" as const,
       reason: "stale-notification" as const,
@@ -138,28 +85,9 @@ async function applyNotification(
       kind: "rejected" as const,
       reason: "missing-reservation" as const,
     });
-  const observed = fakeReceipt
-    .nullable()
-    .safeParse(port.fakeDelivery?.(state.runId, c.question.id, c.generation));
-  if (!observed.success)
-    return freeze({ kind: "paused" as const, reason: "uncertain" as const });
-  const priorDelivery = observed.data;
-  if (
-    priorDelivery &&
-    (priorDelivery.runId !== state.runId ||
-      priorDelivery.planRef !== c.planRef ||
-      JSON.stringify(priorDelivery.question) !== JSON.stringify(c.question) ||
-      !c.attempts.some(
-        (attempt) =>
-          attempt.id === priorDelivery.attemptId && attempt.result !== "failed",
-      ))
-  )
-    return freeze({ kind: "paused" as const, reason: "uncertain" as const });
-  const delivered = c.attempts.some(
-    (attempt) => attempt.result === "delivered",
-  );
-  if (delivered && !priorDelivery)
-    return freeze({ kind: "paused" as const, reason: "uncertain" as const });
+  const prior = validatePriorDelivery(c, state, port);
+  if (prior.kind === "paused") return prior;
+  const { priorDelivery, delivered } = prior;
   if (action === "reserve") {
     if (delivered)
       return freeze({
@@ -212,4 +140,83 @@ export function reserveFakeNotification(raw: unknown, port: NotificationPort) {
 }
 export function finishFakeNotification(raw: unknown, port: NotificationPort) {
   return applyNotification(raw, port, "finish");
+}
+
+function validateNotificationInput(raw: unknown, action: "reserve" | "finish") {
+  const parsed = (
+    action === "reserve"
+      ? command
+      : command.extend({ result: z.enum(["failed", "delivered"]) })
+  ).safeParse(raw);
+  if (!parsed.success)
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-command" as const,
+    });
+  const c = parsed.data;
+  const plan = planSnapshot(c.state);
+  if (
+    !isApprovedPlan(plan, c) ||
+    !c.question.open ||
+    c.question.generation !== c.generation ||
+    c.priorDrains.length !== c.attempts.length ||
+    c.attempts.length > plan.active.profile.limits.notificationAttempts ||
+    new Set(c.priorDrains).size !== c.priorDrains.length ||
+    new Set(c.attempts.map((attempt) => attempt.id)).size !== c.attempts.length
+  )
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-state" as const,
+    });
+  return { kind: "valid" as const, c, ...plan };
+}
+
+function matchesNotification(
+  c: Input,
+  state: PlanState,
+  port: NotificationPort,
+) {
+  const snapshot = z
+    .strictObject({
+      question: command.shape.question,
+      attempts: command.shape.attempts,
+      priorDrains: command.shape.priorDrains,
+    })
+    .safeParse(port.notification?.(state.runId, c.question.id, c.generation));
+  return (
+    snapshot.success &&
+    JSON.stringify(snapshot.data.question) === JSON.stringify(c.question) &&
+    JSON.stringify(snapshot.data.attempts) === JSON.stringify(c.attempts) &&
+    JSON.stringify(snapshot.data.priorDrains) === JSON.stringify(c.priorDrains)
+  );
+}
+
+function validatePriorDelivery(
+  c: Input,
+  state: PlanState,
+  port: NotificationPort,
+) {
+  const observed = fakeReceipt
+    .nullable()
+    .safeParse(port.fakeDelivery?.(state.runId, c.question.id, c.generation));
+  if (!observed.success)
+    return freeze({ kind: "paused" as const, reason: "uncertain" as const });
+  const priorDelivery = observed.data;
+  if (
+    priorDelivery &&
+    (priorDelivery.runId !== state.runId ||
+      priorDelivery.planRef !== c.planRef ||
+      JSON.stringify(priorDelivery.question) !== JSON.stringify(c.question) ||
+      !c.attempts.some(
+        (attempt) =>
+          attempt.id === priorDelivery.attemptId && attempt.result !== "failed",
+      ))
+  )
+    return freeze({ kind: "paused" as const, reason: "uncertain" as const });
+  const delivered = c.attempts.some(
+    (attempt) => attempt.result === "delivered",
+  );
+  if (delivered && !priorDelivery)
+    return freeze({ kind: "paused" as const, reason: "uncertain" as const });
+  return { kind: "valid" as const, priorDelivery, delivered };
 }

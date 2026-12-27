@@ -35,6 +35,10 @@ type Request = {
   planRef: string;
   workerEffects: Schedule["workerEffects"];
 };
+const parseSchedule = schedule.safeParse;
+
+const parseWorkerEffects = z.array(workerEffect).safeParse;
+
 export function readSchedule(
   port: ScheduleLookup,
   runId: string,
@@ -42,8 +46,8 @@ export function readSchedule(
   cards: readonly PlanCard[],
   recorded: readonly string[],
 ) {
-  const parsed = schedule.safeParse(port.schedule?.(runId, request.planRef));
-  const observed = z.array(workerEffect).safeParse(port.activeEffects?.(runId));
+  const parsed = parseSchedule(port.schedule?.(runId, request.planRef));
+  const observed = parseWorkerEffects(port.activeEffects?.(runId));
   if (!parsed.success || !observed.success) return null;
   const s = parsed.data;
   const active = s.workerEffects.map((effect) => effect.cardId);

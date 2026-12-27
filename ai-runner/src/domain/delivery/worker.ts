@@ -40,6 +40,10 @@ export interface CompletionLookup extends WorkerLookup {
   workerCompletion?(attemptId: string): unknown;
 }
 
+const parseReservation = worker.safeParse;
+
+const parseCompletion = completion.safeParse;
+
 export function readWorker(
   port: WorkerLookup,
   expected: Pick<
@@ -47,7 +51,7 @@ export function readWorker(
     "runId" | "planRef" | "cardId" | "attemptId" | "head" | "status"
   >,
 ) {
-  const parsed = worker.safeParse(port.workerReservation?.(expected.attemptId));
+  const parsed = parseReservation(port.workerReservation?.(expected.attemptId));
   if (!parsed.success) return null;
   const r = parsed.data;
   return r.runId === expected.runId &&
@@ -64,7 +68,7 @@ export function readCompletion(
   port: CompletionLookup,
   reservation: WorkerReservation,
 ) {
-  const parsed = completion.safeParse(
+  const parsed = parseCompletion(
     port.workerCompletion?.(reservation.attemptId),
   );
   if (!parsed.success) return null;

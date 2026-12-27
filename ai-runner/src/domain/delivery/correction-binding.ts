@@ -83,6 +83,8 @@ function validFindingIds(reservation: CorrectionReservation) {
   );
 }
 
+const parseReservation = correctionReservation.safeParse;
+
 export function earlierCorrections(
   port: CorrectionLookup,
   scope: Scope,
@@ -90,9 +92,7 @@ export function earlierCorrections(
 ) {
   const history = [];
   for (const attempt of attempts) {
-    const record = correctionReservation.safeParse(
-      port.correctionReservation?.(attempt),
-    );
+    const record = parseReservation(port.correctionReservation?.(attempt));
     if (
       !record.success ||
       record.data.attemptId !== attempt ||
