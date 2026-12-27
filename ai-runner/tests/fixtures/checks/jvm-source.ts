@@ -42,7 +42,7 @@ const hash = (value: string | Buffer) =>
   createHash("sha256").update(value).digest("hex");
 const seal = (value: string | Buffer) => `sha256:${hash(value)}`;
 
-type SourceOptions = {
+export type JvmSourceFixtureOptions = {
   destinationRoot?: string;
   rootDigest?: string;
   attemptId?: string;
@@ -51,9 +51,10 @@ type SourceOptions = {
   presentIds?: readonly string[];
   engineBytes?: Buffer;
   maxDurationMs?: number;
+  nowMs?: () => number;
 };
 
-export function createJvmSourceFixture(options: SourceOptions = {}) {
+export function createJvmSourceFixture(options: JvmSourceFixtureOptions = {}) {
   const raw = jvmProvisionManifestFixture();
   const releaseRoot = options.releaseRoot ?? gradle;
   raw.origins = [central, releaseRoot];
@@ -189,7 +190,7 @@ export function createJvmSourceFixture(options: SourceOptions = {}) {
       snapshotDigest: preview.snapshotDigest,
     },
   };
-  const nowMs = Date.now;
+  const nowMs = options.nowMs ?? Date.now;
   const validFromMs = nowMs();
   const usage = {
     items: preview.collection.length,

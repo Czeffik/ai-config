@@ -52,10 +52,17 @@ type Stage<Reference, Context extends JvmSourceStageContext> = (
   context: Context,
 ) => Promise<Reference | null>;
 
+export type JvmSourceStageTiming = Readonly<{
+  startedAt: number;
+  observedStart: number;
+}>;
+
 type StageOptions = Pick<
   JvmSourceTransferPort,
   "observe" | "nowMs" | "signal"
 > & {
+  /** Shared with private assembly so the elapsed budget starts once. */
+  timing?: JvmSourceStageTiming;
   /** Bind this sink exclusively to the winner's already allocated private directory. */
   openSink(claim: Claim, directory: string): JvmSourcePrivateSink;
 };
@@ -297,7 +304,7 @@ function createStage<Reference, Context extends JvmSourceStageContext>(
       return stageCollection(claim, inspectClaim, consumeTransfer, context);
 
     // Anchor every request to the same elapsed-time budget, even if UTC stalls.
-    const stageStartedAt = performance.now();
+    const stageStartedAt = options.timing?.startedAt ?? performance.now();
     let observedStageStart: number;
     let sink: JvmSourcePrivateSink | undefined;
     let quarantined = false;
@@ -346,7 +353,7 @@ function createStage<Reference, Context extends JvmSourceStageContext>(
     let reference: Reference | null = null;
     options.signal.addEventListener("abort", quarantine, { once: true });
     try {
-      observedStageStart = options.nowMs();
+      observedStageStart = options.timing?.observedStart ?? options.nowMs();
       if (!Number.isSafeInteger(observedStageStart)) return null;
       const completed = await stage(
         claim,

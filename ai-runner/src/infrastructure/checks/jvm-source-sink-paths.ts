@@ -4,6 +4,7 @@ import {
   opendirSync,
   realpathSync,
   type BigIntStats,
+  type Dirent,
 } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import type { OfflinePublicationPathIdentity } from "../sqlite/offline-publication.js";
@@ -12,6 +13,7 @@ export type StagingRootPin = OfflinePublicationPathIdentity &
   Readonly<{ ownerUid: number }>;
 
 const allocationName = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+export const jvmSourceDigestName = /^sha256:[a-f0-9]{64}$/;
 const blobDirectoryName = "jvm-source-blobs";
 
 export function requirePrivateSource(condition: unknown): asserts condition {
@@ -47,8 +49,7 @@ function privateDirectory(stat: BigIntStats, owner: bigint, device: bigint) {
   );
 }
 
-export function createPrivateSourcePaths(
-  directory: string,
+export function pinPrivateSourceRoot(
   pin: StagingRootPin,
   checkpoint: () => void,
 ) {
@@ -58,9 +59,7 @@ export function createPrivateSourcePaths(
       path !== sep &&
       path === resolve(path) &&
       path === path.normalize("NFC") &&
-      ownerUid === process.getuid?.() &&
-      allocationName.test(basename(directory)) &&
-      directory === join(path, basename(directory)),
+      ownerUid === process.getuid?.(),
   );
   checkpoint();
   requirePrivateSource(realpathSync.native(path) === path);
@@ -87,67 +86,164 @@ export function createPrivateSourcePaths(
   }
   ancestors.reverse();
 
-  function verifyPaths(check: () => void) {
-    for (const [entry, expected] of ancestors) {
-      const current = directoryStat(entry, check);
-      requirePrivateSource(
-        samePhysicalFile(expected, current) &&
-          current.uid === expected.uid &&
-          current.mode === expected.mode,
+  verifyDirectories(ancestors, checkpoint);
+  return {
+    path,
+    owner,
+    device: root.dev,
+    verifyPaths: (check: () => void) => verifyDirectories(ancestors, check),
+    isWithin(candidate: StagingRootPin) {
+      return ancestors.some(
+        ([, stat]) =>
+          String(stat.dev) === candidate.device &&
+          String(stat.ino) === candidate.inode &&
+          String(stat.birthtimeNs) === candidate.birthtime,
       );
-    }
+    },
+  };
+}
+
+function verifyDirectories(
+  directories: readonly (readonly [string, BigIntStats])[],
+  check: () => void,
+) {
+  for (const [entry, expected] of directories) {
+    const current = directoryStat(entry, check);
+    requirePrivateSource(
+      samePhysicalFile(expected, current) &&
+        current.uid === expected.uid &&
+        current.gid === expected.gid &&
+        current.mode === expected.mode,
+    );
+  }
+}
+
+export function sourcePathIdentity(path: string, stat: BigIntStats) {
+  return {
+    path,
+    device: String(stat.dev),
+    inode: String(stat.ino),
+    birthtime: String(stat.birthtimeNs),
+  } satisfies OfflinePublicationPathIdentity;
+}
+
+export function createPrivateSourcePaths(
+  directory: string,
+  root: ReturnType<typeof pinPrivateSourceRoot>,
+  checkpoint: () => void,
+  hasBlobs: boolean,
+) {
+  requirePrivateSource(
+    allocationName.test(basename(directory)) &&
+      directory === join(root.path, basename(directory)),
+  );
+  const { owner, device } = root;
+  const directories: [string, BigIntStats][] = [];
+  const blobs = join(directory, blobDirectoryName);
+
+  function verifyPaths(check: () => void) {
+    root.verifyPaths(check);
+    verifyDirectories(directories, check);
   }
 
-  // This custody excludes other writers and renames of every held ancestor.
-  // Exclusive creation still rejects an occupied name without touching it.
-  const blobs = join(directory, blobDirectoryName);
-  for (const entry of [directory, blobs]) {
-    verifyPaths(checkpoint);
-    mkdirSync(entry, { mode: 0o700 });
-    const stat = directoryStat(entry, checkpoint);
-    requirePrivateSource(privateDirectory(stat, owner, root.dev));
-    ancestors.push([entry, stat]);
+  function createDirectory(path: string, check: () => void) {
+    // Independent custody protects held parents. Exclusive creation also
+    // refuses an occupied leaf without touching it.
+    verifyPaths(check);
+    mkdirSync(path, { mode: 0o700 });
+    const stat = directoryStat(path, check);
+    requirePrivateSource(privateDirectory(stat, owner, device));
+    directories.push([path, stat]);
+    return sourcePathIdentity(path, stat);
+  }
+
+  createDirectory(directory, checkpoint);
+  if (hasBlobs) createDirectory(blobs, checkpoint);
+
+  function verifyAllocation(digest: string | null, check: () => void) {
+    verifyPaths(check);
+    const expected = new Set(hasBlobs ? [blobDirectoryName] : []);
+    if (digest) expected.add(digest);
+    visitDirectory(directory, expected, check, (entry) => {
+      requirePrivateSource(entry.isDirectory());
+    });
   }
 
   return {
     blobs,
     owner,
-    device: root.dev,
+    device,
     verifyPaths,
+    createCollection(digest: string, check: () => void) {
+      requirePrivateSource(jvmSourceDigestName.test(digest));
+      verifyAllocation(null, check);
+      return createDirectory(join(directory, digest), check);
+    },
+    verifyAllocation,
     verifyPrivateBlobs(
       confirmed: ReadonlyMap<string, BigIntStats>,
       check: () => void,
       activeDigest?: string,
     ) {
-      check();
-      const contents = opendirSync(blobs, { bufferSize: 16 });
-      try {
-        const remaining = new Set(confirmed.keys());
-        for (;;) {
-          check();
-          const entry = contents.readSync();
-          if (!entry) break;
-          requirePrivateSource(entry.isFile());
-          if (entry.name === activeDigest) continue;
-          requirePrivateSource(remaining.delete(entry.name));
-          const previous = confirmed.get(entry.name)!;
-          check();
-          const current = lstatSync(join(blobs, entry.name), { bigint: true });
-          requirePrivateSource(
-            current.isFile() &&
-              samePhysicalFile(previous, current) &&
-              current.uid === previous.uid &&
-              current.gid === previous.gid &&
-              current.mode === previous.mode &&
-              current.size === previous.size &&
-              current.nlink === 1n &&
-              sameFileTimes(previous, current),
-          );
-        }
-        requirePrivateSource(remaining.size === 0);
-      } finally {
-        contents.closeSync();
-      }
+      verifyBlobDirectory(blobs, confirmed, check, activeDigest);
     },
   };
+}
+
+function visitDirectory(
+  path: string,
+  remaining: Set<string>,
+  check: () => void,
+  verify: (entry: Dirent) => void,
+) {
+  check();
+  const contents = opendirSync(path, { bufferSize: 16 });
+  try {
+    for (;;) {
+      check();
+      const entry = contents.readSync();
+      if (!entry) break;
+      requirePrivateSource(remaining.delete(entry.name));
+      verify(entry);
+    }
+    requirePrivateSource(remaining.size === 0);
+  } finally {
+    contents.closeSync();
+  }
+}
+
+export function verifyBlobDirectory(
+  path: string,
+  identities: ReadonlyMap<string, BigIntStats>,
+  check: () => void,
+  activeDigest?: string,
+) {
+  const expected = new Set(identities.keys());
+  if (activeDigest) expected.add(activeDigest);
+  visitDirectory(path, expected, check, (entry) => {
+    requirePrivateSource(entry.isFile());
+    if (entry.name !== activeDigest) {
+      check();
+      verifyBlobIdentity(
+        identities.get(entry.name)!,
+        lstatSync(join(path, entry.name), { bigint: true }),
+      );
+    }
+  });
+}
+
+export function verifyBlobIdentity(
+  previous: BigIntStats,
+  current: BigIntStats,
+) {
+  requirePrivateSource(
+    current.isFile() &&
+      samePhysicalFile(previous, current) &&
+      current.uid === previous.uid &&
+      current.gid === previous.gid &&
+      current.mode === previous.mode &&
+      current.size === previous.size &&
+      current.nlink === 1n &&
+      sameFileTimes(previous, current),
+  );
 }

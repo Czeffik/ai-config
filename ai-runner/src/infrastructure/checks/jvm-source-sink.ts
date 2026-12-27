@@ -14,26 +14,53 @@ import {
   snapshot,
   validVersion,
 } from "../../domain/coordination/identity.js";
-import type { OfflinePublicationLookup } from "../../domain/coordination/offline-publication.js";
+import type {
+  OfflinePublicationLookup,
+  OfflinePublicationObservation,
+} from "../../domain/coordination/offline-publication.js";
+import { prepareJvmSourceBlobs } from "../../domain/delivery/jvm-provision.js";
 import { canonicalJvmProvisionRecord } from "../../domain/delivery/jvm-provision-authority.js";
 import type { JvmSourceTransferFacts } from "../../domain/delivery/jvm-transfer.js";
 import type {
   OfflinePublicationStager,
   OfflinePublicationStaging,
+  OfflinePublicationPathIdentity,
 } from "../sqlite/offline-publication.js";
-import type { JvmSourcePrivateSink } from "./jvm-source.js";
+import {
+  createJvmSourceHttpsStage,
+  createJvmSourceLoopbackFixtureStage,
+  type JvmSourcePrivateSink,
+  type JvmSourceStageTiming,
+} from "./jvm-source.js";
+import {
+  copyJvmSourceBlob,
+  jvmSourceChunkBytes as chunkBytes,
+  readPrivateBlobIdentity,
+} from "./jvm-source-collection-file.js";
 import {
   createPrivateSourcePaths,
+  jvmSourceDigestName,
   permissionBits,
+  pinPrivateSourceRoot,
   requirePrivateSource,
   sameFileTimes,
   samePhysicalFile,
+  sourcePathIdentity,
+  verifyBlobDirectory,
+  verifyBlobIdentity,
   type StagingRootPin,
 } from "./jvm-source-sink-paths.js";
 
 type Claim = Parameters<OfflinePublicationStager>[0];
 type Preview = JvmSourceTransferFacts["sealedPreview"];
 type Measurement = Parameters<JvmSourcePrivateSink["begin"]>[0];
+
+export type JvmSourceStoreCustody = Readonly<{
+  kind: "exclusive-local";
+  root: StagingRootPin;
+  /** Custody of the canonical private namespace, its ancestors and inputs. */
+  isHeld(): boolean;
+}>;
 
 export type JvmSourceSinkOptions = Readonly<{
   claim: Claim;
@@ -42,24 +69,20 @@ export type JvmSourceSinkOptions = Readonly<{
   /** Read independently from trusted custody for this exact approved claim. */
   sealedPreview: Preview;
   observePublication: OfflinePublicationLookup["observe"];
-  custody: Readonly<{
-    kind: "exclusive-local";
-    root: StagingRootPin;
-    /** Held independently over the private local namespace and its ancestors. */
-    isHeld(): boolean;
-  }>;
+  custody: JvmSourceStoreCustody;
   nowMs(): number;
   signal: AbortSignal;
 }>;
 
-const chunkBytes = 64 * 1024;
 const guarded = constants.O_NOFOLLOW | constants.O_NONBLOCK;
 const readOnly = guarded | constants.O_RDONLY;
 const writeOnly = guarded | constants.O_WRONLY;
-const digestName = /^sha256:[a-f0-9]{64}$/;
+
+const hash = (value: string) =>
+  createHash("sha256").update(value).digest("hex");
 
 function seal(value: object) {
-  return `sha256:${createHash("sha256").update(canonicalJvmProvisionRecord(value)).digest("hex")}`;
+  return `sha256:${hash(canonicalJvmProvisionRecord(value))}`;
 }
 
 function bindPreview(claim: Claim, preview: Preview) {
@@ -77,6 +100,7 @@ function bindPreview(claim: Claim, preview: Preview) {
       body.authorityDigest === scope.authorityDigest &&
       body.snapshotDigest === scope.snapshotDigest &&
       seal(body) === previewDigest &&
+      jvmSourceDigestName.test(scope.collectionDigest) &&
       seal(collection) === scope.collectionDigest &&
       collection.length === usage.items &&
       totalBytes === usage.totalBytes &&
@@ -84,12 +108,26 @@ function bindPreview(claim: Claim, preview: Preview) {
       totalBytes <=
         Math.min(limits.maxTotalBytes, approval.limits.maxTotalBytes),
   );
+  let previousDigest = "";
+  let measuredTotal = 0;
+  for (const { digest, bytes } of collection) {
+    requirePrivateSource(
+      jvmSourceDigestName.test(digest) &&
+        digest > previousDigest &&
+        validVersion(bytes) &&
+        bytes > 0,
+    );
+    measuredTotal += bytes;
+    previousDigest = digest;
+  }
   const largest = collection.reduce(
     (max, blob) => Math.max(max, blob.bytes),
     0,
   );
   requirePrivateSource(
-    largest === usage.largestItemBytes &&
+    validVersion(measuredTotal) &&
+      measuredTotal === totalBytes &&
+      largest === usage.largestItemBytes &&
       largest <= Math.min(limits.maxBlobBytes, approval.limits.maxItemBytes) &&
       missingBlobs.reduce((sum, blob) => sum + blob.bytes, 0) ===
         missingBytes &&
@@ -97,10 +135,10 @@ function bindPreview(claim: Claim, preview: Preview) {
   );
 
   let index = 0;
-  let previousDigest = "";
+  previousDigest = "";
   return missingBlobs.map(({ digest, bytes }) => {
     requirePrivateSource(
-      digestName.test(digest) &&
+      jvmSourceDigestName.test(digest) &&
         digest > previousDigest &&
         validVersion(bytes) &&
         bytes > 0 &&
@@ -117,6 +155,13 @@ function bindPreview(claim: Claim, preview: Preview) {
 
 /** Make a lazy, one-use factory in the trusted ledger's winning callback. */
 export function createJvmSourceFileSink(options: JvmSourceSinkOptions) {
+  return createSinkSession(options).openSink;
+}
+
+function createSinkSession(
+  options: JvmSourceSinkOptions,
+  timing?: JvmSourceStageTiming,
+) {
   const {
     claim,
     inspectClaim,
@@ -130,18 +175,23 @@ export function createJvmSourceFileSink(options: JvmSourceSinkOptions) {
   const pin = snapshot(custody.root);
   const original = snapshot(claim);
   const preview = snapshot(options.sealedPreview);
-  const startedAt = performance.now();
+  const startedAt = timing?.startedAt ?? performance.now();
 
   let opened = false;
   let revoked = false;
-  let previousMs = original.claimedAtMs;
-  let monotonicDeadline: number | undefined;
+  let previousMs = Math.max(original.claimedAtMs, timing?.observedStart ?? 0);
+  let paths: ReturnType<typeof createPrivateSourcePaths> | undefined;
+  let root: ReturnType<typeof pinPrivateSourceRoot> | undefined;
+  let approved: ReturnType<typeof bindPreview> | undefined;
+  const confirmed = new Map<string, BigIntStats>();
   const { approval } = original;
   const deadline = Math.min(
     approval.expiresAtMs,
     original.claimedAtMs + approval.limits.maxDurationMs,
     original.claimedAtMs + preview.limits.maxSeconds * 1_000,
   );
+  let monotonicDeadline =
+    timing && startedAt + (deadline - timing.observedStart);
 
   function quarantine() {
     // Operations own their descriptor until an already submitted syscall settles.
@@ -175,7 +225,13 @@ export function createJvmSourceFileSink(options: JvmSourceSinkOptions) {
       same(claim, original) && same(inspectClaim(), original),
     );
     checkpoint(phase);
-    const observed = observePublication(original.command);
+    return checkPublication(observePublication(original.command), phase);
+  }
+
+  function checkPublication(
+    observed: OfflinePublicationObservation | null,
+    phase?: AbortSignal,
+  ) {
     const now = checkpoint(phase);
     requirePrivateSource(
       observed &&
@@ -196,33 +252,388 @@ export function createJvmSourceFileSink(options: JvmSourceSinkOptions) {
         observed.nowMs <= now &&
         now - observed.observedAtMs <= approval.limits.maxObservationMs,
     );
+    return observed.observedAtMs;
   }
 
-  return (candidate: Claim, allocation: string): JvmSourcePrivateSink => {
+  function identifyStagingRoot() {
+    root ??= pinPrivateSourceRoot(pin, checkpoint);
+    root.verifyPaths(checkpoint);
+    return root;
+  }
+
+  function openSink(
+    candidate: Claim,
+    allocation: string,
+  ): JvmSourcePrivateSink {
     try {
       requirePrivateSource(
         !opened && candidate === claim && allocation === directory,
       );
       opened = true;
       checkClaim();
-      const approved = bindPreview(original, preview);
-      const paths = createPrivateSourcePaths(directory, pin, checkpoint);
-      return privateSink(paths, approved, checkClaim, checkpoint, quarantine);
+      approved ??= bindPreview(original, preview);
+      paths = createPrivateSourcePaths(
+        directory,
+        identifyStagingRoot(),
+        checkpoint,
+        true,
+      );
+      return privateSink(
+        paths,
+        approved,
+        confirmed,
+        checkClaim,
+        checkpoint,
+        quarantine,
+      );
     } catch (error) {
       quarantine();
       throw error;
     }
+  }
+
+  function finishTransfers() {
+    checkClaim();
+    approved ??= bindPreview(original, preview);
+    requirePrivateSource(confirmed.size === approved.length);
+    if (paths) {
+      paths.verifyPaths(checkpoint);
+      paths.verifyPrivateBlobs(confirmed, checkpoint);
+    } else {
+      requirePrivateSource(approved.length === 0 && !opened);
+      opened = true;
+      paths = createPrivateSourcePaths(
+        directory,
+        identifyStagingRoot(),
+        checkpoint,
+        false,
+      );
+    }
+    return { paths, confirmed };
+  }
+
+  return {
+    original,
+    preview,
+    pin,
+    directory,
+    deadline,
+    checkpoint,
+    checkClaim,
+    checkPublication,
+    identifyStagingRoot,
+    openSink,
+    finishTransfers,
+    quarantine,
   };
+}
+
+type JvmSourceAssemblyOptions = Omit<
+  JvmSourceSinkOptions,
+  "claim" | "inspectClaim" | "staging"
+> & {
+  /** One independent read of the original preview inputs and their source
+   * namespace. Never derive this authority from the staging allocation. */
+  observeSource(
+    command: Claim["command"],
+  ):
+    | (JvmSourceTransferFacts &
+        Readonly<{ sourceStore: JvmSourceStoreCustody | null }>)
+    | null;
+};
+
+export type JvmSourceAssemblyHandoff = Readonly<{
+  claim: Claim;
+  allocation: string;
+  collectionDigest: string;
+  location: OfflinePublicationPathIdentity;
+  deadlineMs: number;
+  monotonicDeadline: number;
+  inventory: readonly (Measurement &
+    Readonly<{
+      location: OfflinePublicationPathIdentity;
+      source: OfflinePublicationPathIdentity;
+    }>)[];
+}>;
+
+type Handoff = (collection: JvmSourceAssemblyHandoff) => void | Promise<void>;
+type Transport = typeof createJvmSourceHttpsStage<
+  null,
+  OfflinePublicationStaging
+>;
+
+/** Compose under the winning SQLite callback. The handoff attests measured
+ * private work. Durable sealing and immutable custody require a separate stage. */
+export function createJvmSourceHttpsAssemblyStage(
+  options: JvmSourceAssemblyOptions,
+  handoff: Handoff,
+) {
+  return composeAssemblyStage(createJvmSourceHttpsStage, options, handoff);
+}
+
+/** Test-only transport redirection through the same successful continuation. */
+export function createJvmSourceLoopbackFixtureAssemblyStage(
+  endpoint: Parameters<typeof createJvmSourceLoopbackFixtureStage>[0],
+  options: JvmSourceAssemblyOptions,
+  handoff: Handoff,
+) {
+  return composeAssemblyStage(
+    (transport, next) =>
+      createJvmSourceLoopbackFixtureStage(endpoint, transport, next),
+    options,
+    handoff,
+  );
+}
+
+function composeAssemblyStage(
+  transport: Transport,
+  options: JvmSourceAssemblyOptions,
+  handoff: Handoff,
+): OfflinePublicationStager {
+  return async (claim, inspectClaim, consumeTransfer, staging) => {
+    // The generic transfer stage also forwards non-JVM publications.
+    if (claim.command.scope.kind !== "jvm-source-collection") return null;
+    try {
+      const timing = {
+        startedAt: performance.now(),
+        observedStart: options.nowMs(),
+      };
+      requirePrivateSource(
+        validVersion(timing.observedStart) &&
+          timing.observedStart >= claim.claimedAtMs,
+      );
+      const session = createSinkSession(
+        { ...options, claim, inspectClaim, staging },
+        timing,
+      );
+      const source = observeOriginalSource(session, (command) =>
+        options.observeSource(command),
+      );
+      const stage = transport(
+        {
+          observe: source.observe,
+          nowMs: options.nowMs,
+          signal: options.signal,
+          timing,
+          openSink: session.openSink,
+        },
+        async () => {
+          await assembleCollection(session, source, timing, handoff);
+          return null;
+        },
+      );
+      try {
+        return await stage(claim, inspectClaim, consumeTransfer, staging);
+      } finally {
+        session.quarantine();
+      }
+    } catch {
+      return null;
+    }
+  };
+}
+
+type SinkSession = ReturnType<typeof createSinkSession>;
+
+function observeOriginalSource(
+  session: SinkSession,
+  readSource: JvmSourceAssemblyOptions["observeSource"],
+) {
+  const { original, preview, checkpoint } = session;
+  const missing = new Set(preview.missingBlobs.map(({ digest }) => digest));
+  const available = preview.collection.filter(
+    ({ digest }) => !missing.has(digest),
+  );
+  let store: ReturnType<typeof bindOriginalStore> | undefined;
+
+  function observe(command: Claim["command"]) {
+    session.checkClaim();
+    const facts = readSource(command);
+    requirePrivateSource(facts && same(facts.sealedPreview, preview));
+    session.checkPublication(facts.publication);
+    requirePrivateSource(
+      same(
+        prepareJvmSourceBlobs(facts.sourceCommand, facts.sourceFacts, hash),
+        preview,
+      ),
+    );
+    const stagingRoot = session.identifyStagingRoot();
+    if (available.length) {
+      const custody = facts.sourceStore;
+      requirePrivateSource(custody?.kind === "exclusive-local");
+      store ??= bindOriginalStore(
+        custody,
+        available,
+        { root: stagingRoot, pin: session.pin },
+        checkpoint,
+      );
+      requirePrivateSource(
+        same(store.pin, custody.root) && custody.isHeld() === true,
+      );
+      store.verifyInputs(checkpoint);
+    }
+    return facts;
+  }
+
+  return {
+    observe,
+    refresh: () => observe(original.command),
+    verifyPaths(check: () => void) {
+      store?.verifyPaths(check);
+    },
+    verifyInputs(check: () => void) {
+      store?.verifyInputs(check);
+    },
+    input(digest: string) {
+      return store?.inputs.get(digest);
+    },
+  };
+}
+
+function bindOriginalStore(
+  custody: JvmSourceStoreCustody,
+  available: readonly Measurement[],
+  staging: Readonly<{
+    pin: StagingRootPin;
+    root: ReturnType<typeof pinPrivateSourceRoot>;
+  }>,
+  checkpoint: () => void,
+) {
+  const pin = snapshot(custody.root);
+  const isHeld = custody.isHeld;
+  function checkCustody(check: () => void) {
+    check();
+    requirePrivateSource(isHeld() === true);
+    check();
+  }
+  const root = pinPrivateSourceRoot(pin, () => checkCustody(checkpoint));
+  requirePrivateSource(
+    !staging.root.isWithin(pin) && !root.isWithin(staging.pin),
+  );
+  const inputs = new Map(
+    available.map(({ digest, bytes }) => {
+      requirePrivateSource(jvmSourceDigestName.test(digest));
+      const path = join(root.path, digest);
+      const identity = readPrivateBlobIdentity(path, root, bytes, () =>
+        checkCustody(checkpoint),
+      );
+      return [digest, { path, identity }];
+    }),
+  );
+
+  function verifyPaths(check: () => void) {
+    root.verifyPaths(() => checkCustody(check));
+  }
+
+  return {
+    pin,
+    inputs,
+    verifyPaths,
+    verifyInputs(check: () => void) {
+      verifyPaths(check);
+      for (const { path, identity } of inputs.values()) {
+        checkCustody(check);
+        verifyBlobIdentity(identity, lstatSync(path, { bigint: true }));
+      }
+    },
+  };
+}
+
+async function assembleCollection(
+  session: SinkSession,
+  source: ReturnType<typeof observeOriginalSource>,
+  timing: JvmSourceStageTiming,
+  handoff: Handoff,
+) {
+  const { original, preview, checkpoint, deadline } = session;
+  const { scope } = original.command;
+  requirePrivateSource(scope.kind === "jvm-source-collection");
+  source.refresh();
+  const { paths, confirmed } = session.finishTransfers();
+  function checkPaths() {
+    paths.verifyPaths(checkpoint);
+    source.verifyPaths(checkpoint);
+  }
+  const { collectionDigest } = scope;
+  const location = paths.createCollection(collectionDigest, checkpoint);
+  const outputs = new Map<string, BigIntStats>();
+  const inventory = [];
+  const physicalFiles = new Set<string>();
+
+  function requireDistinct(stat: BigIntStats) {
+    const key = `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+    requirePrivateSource(!physicalFiles.has(key));
+    physicalFiles.add(key);
+  }
+
+  for (const { digest, bytes } of preview.collection) {
+    // Both maps are keyed by their disjoint classes in the original preview.
+    const transferred = confirmed.get(digest);
+    const input = transferred
+      ? { path: join(paths.blobs, digest), identity: transferred }
+      : source.input(digest);
+    requirePrivateSource(input);
+    requireDistinct(input.identity);
+    const output = join(location.path, digest);
+    const { identity, measurement } = await copyJvmSourceBlob(
+      input,
+      output,
+      paths,
+      { digest, bytes },
+      checkPaths,
+      session.checkClaim,
+    );
+    requireDistinct(identity);
+    outputs.set(digest, identity);
+    inventory.push({
+      ...measurement,
+      location: sourcePathIdentity(output, identity),
+      source: sourcePathIdentity(input.path, input.identity),
+    });
+  }
+
+  const sourceObservedAtMs = source.refresh().publication.observedAtMs;
+  session.checkClaim();
+  const measuredCollection = inventory.map(({ digest, bytes }, index) => ({
+    ...preview.collection[index]!,
+    digest,
+    bytes,
+  }));
+  requirePrivateSource(seal(measuredCollection) === collectionDigest);
+  const evidence = snapshot({
+    claim: original,
+    allocation: session.directory,
+    collectionDigest,
+    location,
+    inventory,
+    deadlineMs: deadline,
+    monotonicDeadline: timing.startedAt + (deadline - timing.observedStart),
+  });
+  const publicationObservedAtMs = session.checkClaim();
+  paths.verifyAllocation(collectionDigest, checkpoint);
+  if (confirmed.size) paths.verifyPrivateBlobs(confirmed, checkpoint);
+  source.verifyInputs(checkpoint);
+  verifyBlobDirectory(location.path, outputs, checkpoint);
+  checkPaths();
+  const oldestObservationMs = Math.min(
+    sourceObservedAtMs,
+    publicationObservedAtMs,
+  );
+  requirePrivateSource(
+    checkpoint() - oldestObservationMs <=
+      original.approval.limits.maxObservationMs,
+  );
+  await handoff(evidence);
 }
 
 function privateSink(
   paths: ReturnType<typeof createPrivateSourcePaths>,
   approved: readonly Measurement[],
+  confirmed: Map<string, BigIntStats>,
   checkClaim: (phase?: AbortSignal) => void,
   checkpoint: (phase?: AbortSignal) => void,
   quarantine: () => void,
 ): JvmSourcePrivateSink {
-  const confirmed = new Map<string, BigIntStats>();
   let writerActive = false;
   return {
     begin(candidate) {

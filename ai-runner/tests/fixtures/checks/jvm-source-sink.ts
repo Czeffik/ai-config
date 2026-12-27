@@ -18,7 +18,10 @@ import {
   type OfflinePublicationStager,
 } from "../../../src/infrastructure/sqlite/offline-publication.js";
 import { disposablePublication } from "../../integration/sqlite/offline-publication-fixture.js";
-import { createJvmSourceFixture } from "./jvm-source.js";
+import {
+  createJvmSourceFixture,
+  type JvmSourceFixtureOptions,
+} from "./jvm-source.js";
 
 export const privateBlobDirectory = "jvm-source-blobs";
 
@@ -26,12 +29,19 @@ export function privateBlobPath(allocation: string, digest: string) {
   return join(allocation, privateBlobDirectory, digest);
 }
 
-export function disposableJvmSourceSink(engineBytes?: Buffer) {
+export function disposableJvmSourceSink(
+  engineBytes?: Buffer,
+  sourceOptions?: Pick<
+    JvmSourceFixtureOptions,
+    "presentIds" | "maxDurationMs" | "nowMs"
+  >,
+) {
   const ledger = disposablePublication();
   try {
     const { ownerId, ownerUid, stagingRoot, publicationRoot } =
       ledger.installation;
     const source = createJvmSourceFixture({
+      ...sourceOptions,
       ownerId,
       destinationRoot: publicationRoot.path,
       ...(engineBytes ? { engineBytes } : {}),
