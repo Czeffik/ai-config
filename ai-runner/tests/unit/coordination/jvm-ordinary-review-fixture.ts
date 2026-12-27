@@ -10,7 +10,10 @@ import type {
   OrdinaryVerificationPort,
   OrdinaryVerificationRecord,
 } from "../../../src/domain/coordination/ordinary-delivery.js";
-import type { ReviewResultIntent } from "../../../src/domain/delivery/review-result.js";
+import {
+  reviewResultEvidence,
+  type ReviewResultIntent,
+} from "../../../src/domain/delivery/review-result.js";
 import {
   machineReceipt,
   type JvmBuildFacts,
@@ -204,7 +207,7 @@ export async function jvmOrdinaryReviewFixture(scope: "card" | "stage") {
     ...checkedCommand(),
     phase: "reviewed",
     clean: true,
-    review,
+    review: codeReview?.review ?? review,
     verificationId: "verified-stage",
     eventId: "stage-verified",
   });
@@ -231,7 +234,7 @@ export async function jvmOrdinaryReviewFixture(scope: "card" | "stage") {
     expected: OrdinaryReviewReservation["expected"];
     recordedVersion: number;
   } | null = null;
-  let codeReview: unknown = null;
+  let codeReview: OrdinaryVerificationRecord["review"] | null = null;
   let verification: OrdinaryVerificationRecord | null = null;
   function updateRun(phase: "checked" | "reviewed" | "paused" | "verified") {
     f.updateRun({ phase, version: f.run().version + 1 });
@@ -248,7 +251,7 @@ export async function jvmOrdinaryReviewFixture(scope: "card" | "stage") {
   const port = {
     ...checks,
     currentSubject: vi.fn(() => current),
-    contributors: () =>
+    contributors: vi.fn((): unknown =>
       origin
         ? [
             {
@@ -261,6 +264,7 @@ export async function jvmOrdinaryReviewFixture(scope: "card" | "stage") {
             },
           ]
         : contributors,
+    ),
     activeEffects: () => [],
     schedule: () => ({
       phase: f.run().phase,
@@ -280,8 +284,9 @@ export async function jvmOrdinaryReviewFixture(scope: "card" | "stage") {
       previousAttemptId: null,
       retryAuthorized: false,
     }),
-    ordinaryReview: (id: string) =>
+    ordinaryReview: vi.fn((id: string) =>
       reservation?.intent.attemptId === id ? reservation : null,
+    ),
     ordinaryReviewSettlement: vi.fn((id: string) =>
       settlement?.intent.attemptId === id ? settlement : null,
     ),
@@ -300,9 +305,10 @@ export async function jvmOrdinaryReviewFixture(scope: "card" | "stage") {
         worker,
         reviewer,
       },
-    codeReview: () => codeReview,
-    ordinaryVerification: (id: string) =>
+    codeReview: vi.fn(() => codeReview),
+    ordinaryVerification: vi.fn((id: string) =>
       verification?.verification.id === id ? verification : null,
+    ),
     verificationPosition: () => ({
       currentId: verification?.verification.id ?? null,
       readyId: null,
@@ -322,9 +328,12 @@ export async function jvmOrdinaryReviewFixture(scope: "card" | "stage") {
       ) => {
         if (f.run().version !== intent.expectedVersion)
           return { kind: "conflict" as const };
+        const evidence = reviewResultEvidence(intent);
+        if (intent.result.kind === "passed" && !evidence)
+          return { kind: "conflict" as const };
         updateRun(intent.result.kind === "passed" ? "reviewed" : "paused");
         settlement = { intent, expected, recordedVersion: f.run().version };
-        if (intent.result.kind === "passed") {
+        if (intent.result.kind === "passed" && evidence) {
           current = { ...current, phase: "reviewed" };
           codeReview = {
             kind: "code-review",
@@ -333,8 +342,8 @@ export async function jvmOrdinaryReviewFixture(scope: "card" | "stage") {
             head: subject.head,
             workerAttemptId: current.workerAttemptId,
             workerGeneration: current.workerGeneration,
-            review,
-            checkReceipts: [check],
+            review: evidence,
+            checkReceipts: intent.subject.checkReceipts,
             outcome: "passed",
           };
         }
@@ -356,6 +365,7 @@ export async function jvmOrdinaryReviewFixture(scope: "card" | "stage") {
     port,
     facts,
     subject,
+    contributors,
     reserveRequest,
     resultRequest,
     stageRequest,

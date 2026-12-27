@@ -1,176 +1,60 @@
 import { expect, it, vi } from "vitest";
 import {
   finishOrdinaryStage,
+  recordOrdinaryReview,
+  recordOrdinaryVerification,
+  reserveOrdinaryReview,
   type OrdinaryFinishPort,
   type OrdinaryVerificationPosition,
-  type OrdinaryVerificationRecord,
 } from "../../../src/domain/coordination/ordinary-delivery.js";
-import {
-  ordinaryCheckProof,
-  recordOrdinaryCheck,
-  reserveOrdinaryCheck,
-  type OrdinaryCheckSubject,
-} from "../../../src/domain/coordination/ordinary-checks.js";
 import { same } from "../../../src/domain/coordination/identity.js";
-import {
-  machineReceipt,
-  type JvmBuildFacts,
-} from "../../../src/domain/evidence.js";
-import { jvmReceiptFixture } from "../../fixtures/jvm-contracts.js";
-import { jvmChainFixture } from "../delivery/jvm-links-fixture.js";
-import { jvmOrdinaryChecks } from "./jvm-ordinary-check-fixture.js";
+import { finding } from "../review/fixtures.js";
+import { jvmOrdinaryReviewFixture } from "./jvm-ordinary-review-fixture.js";
+
+const advisory = finding({
+  id: "document-health-endpoint",
+  scope: "stage",
+  severity: "minor",
+  priority: "nice-to-have",
+});
 
 async function handoff() {
-  const f = jvmOrdinaryChecks();
-  const { link, historical, proof: cardProof } = jvmChainFixture();
-  const ref = f.profile.target.branch;
-  const subject: OrdinaryCheckSubject = {
-    owner: f.owner,
-    phase: "ordinary-stage",
-    origin: null,
-    clean: true,
-    sourceId: "committed-stage",
-    generation: 6,
-    head: link.commit,
-    tree: link.candidate,
-    ref,
-  };
-  const { head, tree } = subject;
-  const build: JvmBuildFacts = {
-    ...f.facts,
-    phase: subject.phase,
-    generation: subject.generation,
-    sourceId: subject.sourceId,
-    head,
-    tree,
-    source: {
-      kind: "verified-commit",
-      revision: head,
-      abbreviatedRevision: head.slice(0, 7),
-      revisionCount: 21,
-    },
-  };
-  const mainTip = f.profile.target.mainTip;
-  f.updateRun({
+  const {
+    f,
+    port: reviewPort,
+    facts: build,
     subject,
-    phase: "checking",
-    links: [link],
-    target: {
-      owner: f.owner,
-      observedVersion: f.run().version,
-      branches: {
-        repository: f.owner.repository,
-        taskRef: `refs/heads/${ref}`,
-        taskHead: head,
-        mainRef: "refs/heads/main",
-        mainTip,
-      },
-      pin: null,
-      ancestors: { taskHead: head, mainTip, base: mainTip },
-    },
-  });
-  f.port.ordinaryJvmBuildFacts.mockReturnValue(build);
-  const source = { ...f.port, ...historical };
-  const request = { ...f.request(), subject, recipeId: "stage-build" };
-  const checked = await reserveOrdinaryCheck(request, f.digest, source);
-  if (checked.kind !== "reserved") throw Error("No stage checker reserved");
-  const done = f.observe();
-  const { cardId: _card, ...raw } = jvmReceiptFixture();
-  const receipt = machineReceipt.parse({
-    ...raw,
-    id: "stage-pass",
-    attemptId: done.attemptId,
-    planRef: f.owner.planRef,
-    runId: f.owner.runId,
-    scope: "stage",
-    recipeId: request.recipeId,
-    candidateKind: "head",
-    candidate: head,
-    source: build.source,
-    artifact: {
-      ...raw.artifact,
-      applicationVersion: `1.21.${head.slice(0, 7)}`,
-    },
-  });
-  f.updateExecution({ subject, receipt });
-  if ((await recordOrdinaryCheck(done, source, f.digest)).kind !== "recorded")
-    throw Error("No stage checker recorded");
-  const passing = ordinaryCheckProof(
-    f.owner,
-    f.run().version,
-    f.digest,
-    source,
-  );
-  if (!passing?.proof.jvmBuild) throw Error("No verified JVM stage proof");
-  f.updateRun({ phase: "verified", version: f.run().version + 2 });
-  const verification = {
-    id: "latest-stage-verification",
-    runId: f.owner.runId,
-    planRef: f.owner.planRef,
-    head,
-    candidate: tree,
-  };
-  const review: OrdinaryVerificationRecord["review"] = {
-    kind: "code-review" as const,
-    runId: f.owner.runId,
-    cardId: null,
-    head,
-    workerAttemptId: null,
-    workerGeneration: null,
-    outcome: "passed" as const,
-    review: {
-      version: 1 as const,
-      id: "recorded-stage-review",
-      planRef: f.owner.planRef,
-      attemptId: "independent-review-attempt",
-      candidate: tree,
-      reviewedRef: ref,
-      scope: "stage" as const,
-      worker: f.run().state.owner,
-      reviewer: "independent-reviewer",
-      findings: [],
-    },
-    checkReceipts: [receipt],
-  };
-  const record: OrdinaryVerificationRecord = {
+    contributors,
+    reserveRequest,
+    resultRequest,
+    stageRequest,
+    reviewFacts,
     verification,
-    proof: passing.proof,
-    links: f.run().links,
-    subject: {
-      runId: f.owner.runId,
-      planRef: f.owner.planRef,
-      phase: "reviewed",
-      cardId: null,
-      head,
-      candidate: tree,
-      ref,
-      worker: review.review.worker,
-      workerAttemptId: null,
-      workerGeneration: null,
-      correctionAttemptId: null,
-      reviewAttemptId: review.review.attemptId,
-      reviewId: review.review.id,
-      checkReceipts: [receipt],
-      jvmBuild: passing.proof.jvmBuild,
-    },
-    review,
-    recordedVersion: f.run().version,
-    eventId: "verified-event",
-  };
-  let position: OrdinaryVerificationPosition = {
-    currentId: verification.id,
-    readyId: null,
-  };
+  } = await jvmOrdinaryReviewFixture("stage");
+  expect(
+    (await reserveOrdinaryReview(reserveRequest(), f.digest, reviewPort)).kind,
+  ).toBe("reserved");
+  expect(
+    (
+      await recordOrdinaryReview(
+        resultRequest([advisory]),
+        f.digest,
+        reviewFacts,
+        reviewPort,
+      )
+    ).kind,
+  ).toBe("passed");
+  expect(
+    (await recordOrdinaryVerification(stageRequest(), f.digest, reviewPort))
+      .kind,
+  ).toBe("verified");
+  const record = verification()!;
+  const { head, tree, ref } = subject;
+  let position: OrdinaryVerificationPosition =
+    reviewPort.verificationPosition();
   const port = {
-    ...source,
-    contributors: vi.fn((): unknown => cardProof.contributors),
-    ordinaryReview: () => null,
-    ordinaryVerification: vi.fn((id: string) =>
-      id === verification.id ? record : null,
-    ),
+    ...reviewPort,
     verificationPosition: vi.fn(() => position),
-    currentSubject: vi.fn(() => record.subject),
-    codeReview: vi.fn(() => review),
     acceptance: vi.fn(() => null),
     authenticatedAcceptance: vi.fn<
       NonNullable<OrdinaryFinishPort["authenticatedAcceptance"]>
@@ -181,7 +65,7 @@ async function handoff() {
         !same(intent.position, position) ||
         !same(
           intent.expected.proof.jvmBuild,
-          source.ordinaryJvmBuildFacts(f.run().subject),
+          reviewPort.ordinaryJvmBuildFacts(f.run().subject),
         )
       )
         return { kind: "conflict" };
@@ -198,7 +82,7 @@ async function handoff() {
     digest: f.digest,
     planRef: f.owner.planRef,
     operator: f.run().state.owner,
-    authority: request.authority,
+    authority: f.request().authority,
     expectedVersion: f.run().version,
     phase: "verified" as const,
     observedHead: head,
@@ -206,18 +90,61 @@ async function handoff() {
     observedRef: ref,
     clean: true,
     action: "ready" as const,
-    verification,
+    verification: record.verification,
     acceptance: null,
     eventId: "handoff-event",
   });
-  return { f, port, record, command, subject, build, cardProof };
+  const acceptCommand = () => {
+    const ready = command();
+    return {
+      ...ready,
+      phase: "ready" as const,
+      action: "accept" as const,
+      acceptance: {
+        version: 1 as const,
+        kind: "acceptance" as const,
+        id: "human-acceptance",
+        planRef: ready.planRef,
+        operator: ready.operator,
+        head: ready.observedHead,
+        verificationReceiptId: ready.verification.id,
+      },
+      eventId: "acceptance-event",
+    };
+  };
+  return {
+    f,
+    port,
+    record,
+    command,
+    acceptCommand,
+    subject,
+    build,
+    contributors,
+  };
 }
 
 it("ordinarily hands off only the complete current stage and exact authenticated owner decision", async () => {
   // given a complete checked and independently reviewed ordinary JVM stage
-  const { f, port, record, command, subject, build, cardProof } =
-    await handoff();
+  const {
+    f,
+    port,
+    record,
+    command,
+    acceptCommand,
+    subject,
+    build,
+    contributors,
+  } = await handoff();
   const ready = command();
+  const { attemptId, findings } = record.review.review;
+  expect(findings).toMatchObject([
+    { id: advisory.id, severity: "nice-to-have" },
+  ]);
+  expect(record.jvmReview).toEqual({
+    reservation: port.ordinaryReview(attemptId),
+    settlement: port.ordinaryReviewSettlement(attemptId),
+  });
   // when the live checkout, chain, review or current verification pointer disagrees
   f.updateRun({ subject: { ...subject, clean: false } });
   expect((await finishOrdinaryStage(ready, f.digest, port)).kind).toBe(
@@ -241,7 +168,7 @@ it("ordinarily hands off only the complete current stage and exact authenticated
     ).kind,
   ).toBe("rejected");
   port.currentSubject.mockReturnValueOnce({
-    ...record.subject,
+    ...port.currentSubject(),
     reviewId: "stale-review",
   });
   expect((await finishOrdinaryStage(ready, f.digest, port)).kind).toBe(
@@ -257,22 +184,7 @@ it("ordinarily hands off only the complete current stage and exact authenticated
   expect(port.finish).not.toHaveBeenCalled();
   // then only the current checked commit can become ready
   expect((await finishOrdinaryStage(ready, f.digest, port)).kind).toBe("ready");
-  const acceptance = {
-    version: 1 as const,
-    kind: "acceptance" as const,
-    id: "human-acceptance",
-    planRef: ready.planRef,
-    operator: ready.operator,
-    head: ready.observedHead,
-    verificationReceiptId: ready.verification.id,
-  };
-  const accept = {
-    ...command(),
-    phase: "ready" as const,
-    action: "accept" as const,
-    acceptance,
-    eventId: "acceptance-event",
-  };
+  const accept = acceptCommand();
   // when a caller fabricates a decision from the ready receipt or repeats the old version
   expect((await finishOrdinaryStage(accept, f.digest, port)).kind).toBe(
     "rejected",
@@ -281,7 +193,7 @@ it("ordinarily hands off only the complete current stage and exact authenticated
     runId: f.owner.runId,
     version: accept.expectedVersion,
     authority: accept.authority,
-    attestation: acceptance,
+    attestation: accept.acceptance,
   });
   expect(
     (
@@ -313,7 +225,7 @@ it("ordinarily hands off only the complete current stage and exact authenticated
   expect(f.run().phase).toBe("accepted");
   expect(port.finish).toHaveBeenCalledTimes(2);
   expect(port.finish).toHaveBeenLastCalledWith(
-    expect.objectContaining({ contributors: cardProof.contributors }),
+    expect.objectContaining({ contributors }),
   );
 });
 
@@ -335,11 +247,12 @@ it.each([
   "foreign run and plan",
   "card review",
   "historical author",
+  "missing advisory finding",
 ] as const)(
   "rejects a matching stored verification and current review with a %s",
   async (change) => {
     // given the stage verification and the live code review use the same receipt ID
-    const { f, port, record, command, cardProof } = await handoff();
+    const { f, port, record, command, contributors } = await handoff();
     const stored = record.review;
     const review = stored.review;
     const altered = {
@@ -358,7 +271,11 @@ it.each([
       },
       "historical author": {
         ...stored,
-        review: { ...review, reviewer: cardProof.contributors[0]!.actor },
+        review: { ...review, reviewer: contributors[0]!.actor },
+      },
+      "missing advisory finding": {
+        ...stored,
+        review: { ...review, findings: [] },
       },
     }[change];
     // when both records agree on the invalid replacement
@@ -373,8 +290,8 @@ it.each([
 
 it("requires a current contributor inventory that retains the historical card author", async () => {
   // given a complete handoff but an unverifiable contributor inventory
-  const { f, port, command, cardProof } = await handoff();
-  const author = cardProof.contributors[0]!;
+  const { f, port, command, contributors } = await handoff();
+  const author = contributors[0]!;
   // when the current inventory is missing or replaces the actual historical author
   for (const inventory of [
     null,
@@ -388,3 +305,68 @@ it("requires a current contributor inventory that retains the historical card au
   // then neither current inventory can authorize a write
   expect(port.finish).not.toHaveBeenCalled();
 });
+
+it.each(["ready", "accept"] as const)(
+  "requires the exact settled stage review at %s",
+  async (action) => {
+    // given the stage was verified with an independently reserved and settled review
+    const { f, port, record, command, acceptCommand } = await handoff();
+    if (action === "accept") {
+      expect((await finishOrdinaryStage(command(), f.digest, port)).kind).toBe(
+        "ready",
+      );
+      const { expectedVersion, authority, acceptance } = acceptCommand();
+      port.authenticatedAcceptance.mockReturnValue({
+        runId: f.owner.runId,
+        version: expectedVersion,
+        authority,
+        attestation: acceptance,
+      });
+    }
+    const request = action === "ready" ? command() : acceptCommand();
+    const before = f.run();
+    const position = port.verificationPosition();
+    const writes = port.finish.mock.calls.length;
+    const { attemptId } = record.review.review;
+    const reservation = port.ordinaryReview(attemptId)!;
+    const settlement = port.ordinaryReviewSettlement(attemptId)!;
+
+    // when trusted lookups lose the binding or substitute an otherwise valid record
+    const { jvmReview: _binding, ...unbound } = record;
+    expect(
+      (
+        await finishOrdinaryStage(request, f.digest, {
+          ...port,
+          ordinaryVerification: () => unbound,
+        })
+      ).kind,
+    ).toBe("rejected");
+    port.ordinaryReview.mockReturnValueOnce(null);
+    expect((await finishOrdinaryStage(request, f.digest, port)).kind).toBe(
+      "rejected",
+    );
+    port.ordinaryReviewSettlement.mockReturnValueOnce(null);
+    expect((await finishOrdinaryStage(request, f.digest, port)).kind).toBe(
+      "rejected",
+    );
+    port.ordinaryReviewSettlement.mockReturnValueOnce({
+      ...settlement,
+      intent: { ...settlement.intent, eventId: "other-settlement-event" },
+    });
+    expect((await finishOrdinaryStage(request, f.digest, port)).kind).toBe(
+      "rejected",
+    );
+    port.ordinaryReview.mockReturnValueOnce({
+      ...reservation,
+      intent: { ...reservation.intent, eventId: "other-reservation-event" },
+    });
+    expect((await finishOrdinaryStage(request, f.digest, port)).kind).toBe(
+      "rejected",
+    );
+
+    // then neither the run nor its current verification advances
+    expect(port.finish).toHaveBeenCalledTimes(writes);
+    expect(f.run()).toEqual(before);
+    expect(port.verificationPosition()).toEqual(position);
+  },
+);

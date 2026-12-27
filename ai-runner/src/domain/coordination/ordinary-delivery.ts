@@ -644,6 +644,14 @@ function evaluateOrdinaryFailurePlan(
 
 type Verification = FinishIntent["verification"];
 type StageReview = DeepReadonly<ReturnType<typeof reviewReceipt.parse>>;
+type JvmStageReview = Readonly<{
+  reservation: OrdinaryReviewReservation;
+  settlement: OrdinaryReviewSettlement;
+}>;
+type StageReviewBasis = Pick<
+  StageVerificationIntent,
+  "review" | "subject" | "contributors" | "planReviewId" | "approvalProofId"
+>;
 export type OrdinaryVerificationPosition = Readonly<{
   currentId: string | null;
   readyId: string | null;
@@ -654,6 +662,7 @@ export type OrdinaryVerificationRecord = Readonly<{
   links: OrdinaryRun["links"];
   subject: StageVerificationIntent["subject"];
   review: StageReview;
+  jvmReview?: JvmStageReview;
   recordedVersion: number;
   eventId: string;
 }>;
@@ -667,10 +676,6 @@ export type OrdinaryVerificationIntent = Readonly<{
   record: OrdinaryVerificationRecord;
   position: OrdinaryVerificationPosition;
   nextPosition: OrdinaryVerificationPosition;
-  jvmReview?: Readonly<{
-    reservation: OrdinaryReviewReservation;
-    settlement: OrdinaryReviewSettlement;
-  }>;
 }>;
 export interface OrdinaryVerificationPort
   extends OrdinaryVerificationLookup, Omit<StageVerificationPort, "apply"> {
@@ -742,11 +747,11 @@ function validateStageVerification(
 }
 
 function validateJvmStageReview(
-  verification: StageVerificationIntent,
+  verification: StageReviewBasis,
   current: Evidence,
   reservation: OrdinaryReviewReservation,
   port: OrdinaryReviewLookup,
-) {
+): JvmStageReview | null {
   const settlement = port.ordinaryReviewSettlement?.(
     verification.review.attemptId,
   );
@@ -808,6 +813,7 @@ export function decideOrdinaryVerification(
     review,
     recordedVersion: c.expectedVersion + 1,
     eventId: c.eventId,
+    ...(jvmReview ? { jvmReview } : {}),
   };
   const intent: OrdinaryVerificationIntent = {
     intent: c,
@@ -815,7 +821,6 @@ export function decideOrdinaryVerification(
     record,
     position,
     nextPosition: { currentId: verification.id, readyId: null },
-    ...(jvmReview ? { jvmReview } : {}),
   };
   return snapshot({ kind: "eligible" as const, intent });
 }
@@ -852,7 +857,8 @@ export interface OrdinaryFinishPort
     Pick<FinishPort, "authenticatedAcceptance"> {
   acceptance(id: string): unknown;
   /** Compare the current record, evidence and position under the run guard.
-   * For JVM recheck the contributor inventory, verified approval, Git observations and decision proof. */
+   * For JVM recheck the exact review reservation and settlement, contributor
+   * inventory, verified approval, Git observations and decision proof. */
   finish(intent: OrdinaryFinishIntent): ReturnType<FinishPort["apply"]>;
 }
 function validateStageFinish(
@@ -894,7 +900,7 @@ function validateStageFinish(
   )
     return null;
   const contributors = intent.jvm
-    ? validateJvmFinishReview(intent, expected, subject, review, port)
+    ? validateJvmFinishReview(intent, expected, subject, review, record, port)
     : null;
   if (intent.jvm && !contributors) return null;
   return {
@@ -910,6 +916,7 @@ function validateJvmFinishReview(
   expected: Evidence,
   subject: Subject,
   review: ReturnType<typeof reviewReceipt.parse>,
+  record: OrdinaryVerificationRecord,
   port: OrdinaryFinishPort,
 ) {
   const { run, proof } = expected;
@@ -921,6 +928,8 @@ function validateJvmFinishReview(
       observeJvmOrdinaryFinish(run, intent, port),
     ) ||
     !proof.jvmBuild ||
+    !record.jvmReview ||
+    record.jvmReview.settlement.recordedVersion >= record.recordedVersion ||
     !isCurrentSubject(expected, subject) ||
     !sameReviewedSubject(subject, { ...review, jvmBuild: proof.jvmBuild }, null)
   )
@@ -966,7 +975,24 @@ function validateJvmFinishReview(
     })
   )
     return null;
-  return contributors;
+
+  const reservation = port.ordinaryReview(review.review.attemptId);
+  if (!reservation) return null;
+  const currentReview = validateJvmStageReview(
+    {
+      review: review.review,
+      subject,
+      contributors,
+      planReviewId: intent.planReviewId,
+      approvalProofId: intent.approvalProofId,
+    },
+    expected,
+    reservation,
+    port,
+  );
+  return currentReview && same(record.jvmReview, currentReview)
+    ? contributors
+    : null;
 }
 
 /** Keep the projection accepted by F3b while requiring the current checked and
