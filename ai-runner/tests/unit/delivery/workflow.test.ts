@@ -1,3 +1,4 @@
+import type { StageVerificationIntent } from "../../../src/domain/delivery/stage.js";
 import { selectAction } from "../../../src/domain/delivery/action.js";
 import { blockerFacts } from "./fixtures.js";
 import { reviewed, checked } from "./fixtures.js";
@@ -1884,9 +1885,11 @@ it("requires complete stage evidence and separate human acceptance", async () =>
     verificationId: "verification",
     eventId: "verified-event",
   };
-  const applyStage = vi.fn<
-    import("../../../src/domain/delivery/stage.js").StageVerificationPort["apply"]
-  >(async () => ({ kind: "recorded" }));
+  const verifications: StageVerificationIntent[] = [];
+  const applyStage = async (intent: StageVerificationIntent) => {
+    verifications.push(intent);
+    return { kind: "recorded" as const };
+  };
   // given: a newly blocked receipt invalidates the previously selected stage action
   const blockedStage = {
     apply: applyStage,
@@ -1900,7 +1903,7 @@ it("requires complete stage evidence and separate human acceptance", async () =>
   // when: an otherwise exact reviewed stage is submitted
   expect((await verifyStage(stageCommand, blockedStage)).kind).toBe("rejected");
   // then: no verification before owner resolution
-  expect(applyStage).not.toHaveBeenCalled();
+  expect(verifications).toEqual([]);
   expect(
     (
       await verifyStage(stageCommand, {
@@ -2035,7 +2038,9 @@ it("requires complete stage evidence and separate human acceptance", async () =>
     ).kind,
   ).toBe("rejected");
   expect(reservePort).not.toHaveBeenCalled();
-  expect(applyStage).toHaveBeenCalledOnce();
+  expect(verifications).toMatchObject([
+    { verificationId: "verification", observedHead: hb, candidate: hb },
+  ]);
   const terminalTree = "1".repeat(40);
   const terminal = {
     ...b,
@@ -2161,7 +2166,10 @@ it("requires complete stage evidence and separate human acceptance", async () =>
   }
   // then: preview did not reserve or verify anything
   expect(reservePort).not.toHaveBeenCalled();
-  expect(applyStage).toHaveBeenCalledTimes(2);
+  expect(verifications.map((intent) => intent.candidate)).toEqual([
+    hb,
+    terminalTree,
+  ]);
   expect((await reserveReview(terminalRequest, terminalPort)).kind).toBe(
     "rejected",
   );

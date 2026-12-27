@@ -1,9 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { finding, port as reviewPort } from "../review/fixtures.js";
-import {
-  reserveStart,
-  type ReservationPort,
-} from "../../../src/domain/delivery/reservation.js";
+import { reserveStart } from "../../../src/domain/delivery/reservation.js";
+import type { DeliveryReservationIntent } from "../../../src/domain/delivery/authorization.js";
 import {
   decideRoleLaunch,
   recordRoleCompletion,
@@ -20,18 +18,22 @@ import {
 async function setup() {
   const f = fixture();
   const profile = f.state.history[0]!.profile;
-  const apply = vi.fn<ReservationPort["apply"]>(async () => ({
-    kind: "recorded",
-  }));
+  const approvals: DeliveryReservationIntent[] = [];
   expect(
     await reserveStart(f, {
       step: readyStep(),
       schedule: () => scheduling(),
       activeEffects: () => [],
-      apply,
+      async apply(intent) {
+        approvals.push(intent);
+        return { kind: "recorded" };
+      },
     }),
   ).toMatchObject({ kind: "reserved" });
-  const approval = apply.mock.calls[0]![0];
+  expect(approvals).toMatchObject([
+    { attemptId: f.attemptId, cardId: f.cardId },
+  ]);
+  const approval = approvals[0]!;
   const owner = {
     runId: "run",
     planRef: f.planRef,
