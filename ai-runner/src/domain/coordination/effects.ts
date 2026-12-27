@@ -1,3 +1,4 @@
+import type { PlanState } from "../plans/lifecycle.js";
 import type { ConflictPacket } from "../operations.js";
 import {
   gitObject,
@@ -35,6 +36,7 @@ import {
   ordinaryCheckCurrent,
   ordinaryRefAvailable,
   ordinaryCheckerMayStart,
+  ordinaryCheckKey,
   pendingOrdinaryChecker,
   settleAbsentOrdinaryChecker,
   type OrdinaryCheckAttempt,
@@ -44,6 +46,7 @@ import {
   type OrdinaryCheckProof,
   type OrdinaryCheckerHold,
   type OrdinaryCheckObservation,
+  type OrdinaryCheckLookup,
 } from "./ordinary-checks.js";
 
 export type RefUpdate = Readonly<{
@@ -193,6 +196,10 @@ type EffectCommand = Readonly<
 >;
 export type EffectIntent = Readonly<{
   expected: EffectState;
+  verifiedApproval?: Readonly<{
+    state: PlanState;
+    stateVersion: number;
+  }>;
   observation: Observation | null;
   at?: number;
   nextCheckerGate?: OrdinaryCheckGate;
@@ -379,12 +386,17 @@ function validateEffectInput(
   return { kind: "validated" as const, facts };
 }
 
+interface EffectLookup extends ConflictChainLookup {
+  /** Independent observations for the ordinary JVM checker, supplied by the caller. */
+  ordinaryCheckLookup?: OrdinaryCheckLookup;
+}
+
 /** A lease acquisition/redelivery cannot change this state. Recovery consumes an independent
  * inspection of the exact effect. Verified absence retires this reservation without granting a retry. */
 export function decideEffect(
   command: EffectCommand,
   facts: EffectState | null,
-  source?: ConflictChainLookup,
+  source?: EffectLookup,
 ) {
   const input = validateEffectInput(command, facts);
   if (input.kind === "rejected") return input;
@@ -488,8 +500,14 @@ function settleUnstarted(
 function decideStart(
   command: Extract<EffectCommand, { kind: "start" }>,
   facts: EffectState,
-  source?: ConflictChainLookup,
+  source?: EffectLookup,
 ) {
+  const checker = checkerStartEvidence(facts, source);
+  if (!checker)
+    return snapshot({
+      kind: "rejected" as const,
+      reason: "ordinary-check-source-stale" as const,
+    });
   const blocked =
     startActivityBlock(facts) ?? startEvidenceBlock(facts, source);
   if (blocked) return blocked;
@@ -514,6 +532,7 @@ function decideStart(
       expected: facts,
       observation: null,
       at: command.now,
+      ...checker,
       ...checkerTransition(facts, "executing"),
       ...refHoldChange(facts, "executing"),
       next: "executing" as const,
@@ -522,18 +541,38 @@ function decideStart(
   });
 }
 
+function checkerStartEvidence(
+  facts: EffectState,
+  source: EffectLookup | undefined,
+): Pick<EffectIntent, "verifiedApproval"> | null {
+  const { target } = facts.reservation;
+  if (target.kind !== "ordinary-check" || facts.state !== "reserved") return {};
+
+  const checker = facts.ordinaryChecker;
+  if (!checker) return null;
+  const { run, gate } = checker;
+  const { attempt } = target;
+  if (run.state.history.at(-1)?.profile.version === 1)
+    return ordinaryCheckerMayStart(attempt, checker) ? {} : null;
+
+  const lookup = source?.ordinaryCheckLookup;
+  const digest = source?.digest?.bind(source);
+  if (
+    !lookup ||
+    !digest ||
+    !same(run, lookup.ordinaryRun(facts.reservation.owner)) ||
+    !same(gate, lookup.ordinaryCheckGate(ordinaryCheckKey(attempt.subject))) ||
+    !same(attempt, lookup.ordinaryCheckAttempt(attempt.id)) ||
+    !ordinaryCheckerMayStart(attempt, checker, { digest, source: lookup })
+  )
+    return null;
+
+  // The trusted approval replay matched this exact state at the effect's version.
+  return { verifiedApproval: { state: run.state, stateVersion: run.version } };
+}
+
 function startActivityBlock(facts: EffectState) {
   const target = facts.reservation.target;
-  const checker = facts.ordinaryChecker;
-  if (
-    target.kind === "ordinary-check" &&
-    facts.state === "reserved" &&
-    (!checker || !ordinaryCheckerMayStart(target.attempt, checker))
-  )
-    return snapshot({
-      kind: "rejected" as const,
-      reason: "ordinary-check-source-stale" as const,
-    });
   if (
     (target.kind === "commit" || target.kind === "sync") &&
     facts.state !== "reserved"
@@ -748,11 +787,13 @@ function refHoldChange(facts: EffectState, state: EffectStatus) {
  * Write verified absence and its observation atomically without granting a retry, recording a
  * role result, or changing usage. Compare exact checker snapshots and write
  * any next checker gate, effect generation and shared checker/task-ref holds
- * with the same effect slot transition. Ref starts compare verified absence
- * of an executing or uncertain checker in the same transaction.
+ * with the same effect slot transition. For JVM checker starts, compare the verified
+ * approval at the expected run version, exact held attempt and gate, and revalidate
+ * current Git and worker or historical proof under the same guard. Ref starts compare
+ * verified absence of an executing or uncertain checker in the same transaction.
  * Only a reserved-to-executing winner can invoke the effect.
  * A technical failure with an unknown transaction result requires reconciliation. */
-export interface EffectPort extends ConflictChainLookup {
+export interface EffectPort extends EffectLookup {
   apply(intent: EffectIntent): Promise<"recorded" | "conflict">;
 }
 export async function recordEffect(
