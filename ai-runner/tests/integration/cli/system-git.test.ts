@@ -36,21 +36,27 @@ it.runIf(process.platform === "darwin")(
       timeout: 2_000,
     }).trim();
     expect(isSystemTool(realpathSync("/usr/bin/git"))).toBe(true);
-    // When the system selection passes the ownership checks
-    // Then repeated reads invoke that tool directly and never a project executable
-    expect(systemGit()).toBe(
+    // When the runner resolves its Git executable
+    const selected = systemGit();
+    // Then only a trusted tool can replace the system launcher
+    expect(selected).toBe(
       isSystemTool(path) ? path : realpathSync("/usr/bin/git"),
     );
   },
 );
 
 it("rejects a project-owned executable even when it is named git", () => {
+  // Given a project-controlled executable named git
   const directory = mkdtempSync(join(realpathSync(tmpdir()), "git-selection-"));
   try {
     const file = join(directory, "git");
     writeFileSync(file, "", { mode: 0o755 });
-    expect(isSystemTool(file)).toBe(false);
-    expect(isSystemTool("git")).toBe(false);
+    // When checking its absolute path and an unqualified name
+    const projectPath = isSystemTool(file);
+    const relativePath = isSystemTool("git");
+    // Then neither can be selected as a trusted system tool
+    expect(projectPath).toBe(false);
+    expect(relativePath).toBe(false);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
