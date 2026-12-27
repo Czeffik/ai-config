@@ -5,3 +5,9 @@ Extend this area for role launches, worktree custody, ordinary checker provenanc
 Compare the reserved attempt and current evidence again at effect start. A lease schedules a consumer read. Never treat its expiry as permission to repeat a model launch or ref update. Link a stopped role observation, transition and outbox event in one intent.
 
 In the [coordination tests](../../../tests/unit/coordination), compete for one slot, change the checked subject before start and replay a completion. Verify a single start and independent acknowledgements.
+
+For JVM ordinary checks, [the lookup](ordinary-checks.ts) supplies both the current approval at the independently observed run version and Git build facts for the exact subject. A card builds its candidate tree with verified parent metadata. A stage builds the verified committed HEAD and keeps its tree as the review subject. Compare the sealed attempt again before start, when recording the result, and when reading passing proof. A failed stage receipt can authorize a retry only for its exact subject and recipe, with separate owner authority. The reservation and settlement writers compare the verified approval under their guard and reobserve Git before updating the current gate.
+
+An exact replay can return its historical receipt after the run advances. To exercise current proof, change the observed version, commit or revision metadata after sealing and verify that the gate refuses to promote the receipt. See the [JVM ordinary check cases](../../../tests/unit/coordination/jvm-ordinary-checks.test.ts).
+
+Recheck worker exit or the complete card history at checker start. An earlier reservation cannot supply missing provenance. The [stage cases](../../../tests/unit/coordination/jvm-stage-chain.test.ts) exercise a lost historical observation, a changed commit with identical tree and an authorized retry.

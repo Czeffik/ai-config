@@ -1,4 +1,5 @@
 import {
+  checkAttemptMatchesBuild,
   checkBinding,
   executionMatches,
   matchingCheckRecord,
@@ -28,8 +29,10 @@ import {
   type CompletionLookup,
 } from "../delivery/worker.js";
 import { checksEvidenceComplete, type MachineReceipt } from "../evidence.js";
+import type { JvmBuildContext, JvmBuildFacts } from "../jvm-build-context.js";
 import {
   evaluatePlanAuthorization,
+  type CurrentDraftPlanApprovalReader,
   type PlanState,
 } from "../plans/lifecycle.js";
 import {
@@ -299,6 +302,9 @@ export interface OrdinaryCheckLookup
   ordinaryExecution(observationId: string): OrdinaryCheckExecution | null;
   retryDecision(id: string): OrdinaryRetryDecision | null;
   workerExit(attemptId: string): WorkerExit | null;
+  readCurrentApproval?: CurrentDraftPlanApprovalReader;
+  /** Observe the exact checked tree and its parent or HEAD independently of the attempt and receipt. */
+  ordinaryJvmBuildFacts?(subject: OrdinaryCheckSubject): JvmBuildFacts | null;
 }
 type Reserve = Readonly<{
   owner: Owner;
@@ -317,7 +323,17 @@ type Complete = Readonly<{
   observationId: string;
   eventId: string;
 }>;
-type Expected = Readonly<{ run: OrdinaryRun; gate: OrdinaryCheckGate | null }>;
+type VerifiedApproval = NonNullable<
+  Extract<
+    ReturnType<typeof evaluatePlanAuthorization>,
+    { kind: "eligible" }
+  >["verifiedApproval"]
+>;
+type Expected = Readonly<{
+  run: OrdinaryRun;
+  gate: OrdinaryCheckGate | null;
+  verifiedApproval?: VerifiedApproval;
+}>;
 export type OrdinaryCheckIntent = DeepReadonly<{
   expected: Expected;
   next: OrdinaryCheckGate;
@@ -342,12 +358,16 @@ export type OrdinaryCheckCompletion = Readonly<{
 export interface OrdinaryCheckPort extends OrdinaryCheckLookup {
   /** CAS run, source/claim and role state, stable gate, authority and decision.
    * Insert the globally unused attempt, reserved checker effect slot and event
-   * together. Only the effect start transition can authorize execution. */
+   * together. For JVM compare the exact verified approval state/version and
+   * revalidate the sealed build against live Git under the guard. Only the
+   * effect start transition can authorize execution. */
   reserve(intent: OrdinaryCheckIntent): Promise<"recorded" | "conflict">;
   /** CAS run, gate, executing or uncertain checker slot and independent observation.
    * Mark the effect observed in the same transaction. Uniquely bind attempt,
    * observation, receipt and event. Keep history and persist the failure pause
-   * or a current card correction trigger in the same transaction. */
+   * or a current card correction trigger in the same transaction. For JVM
+   * compare the verified approval and revalidate the sealed build against
+   * live Git before updating the current gate. */
   record(intent: OrdinaryCheckCompletion): Promise<"recorded" | "conflict">;
 }
 
@@ -377,33 +397,56 @@ export function authenticOrdinaryAuthority(
   );
 }
 
-function validateCheckBasis(
+type OrdinaryCheckEvidence = Pick<
+  OrdinaryCheckLookup,
+  "readCurrentApproval" | "ordinaryJvmBuildFacts"
+>;
+
+function authorizeOrdinaryPlan(
+  run: OrdinaryRun,
   owner: Owner,
   digest: Digest,
-  source: OrdinaryCheckLookup,
+  source: OrdinaryCheckEvidence,
 ) {
-  const run = source.ordinaryRun(owner);
-  if (
-    !run ||
-    !sameOwner(run.subject.owner, owner) ||
-    run.state.runId !== owner.runId ||
-    !validVersion(run.version) ||
-    !validSubject(run.subject, run.version)
-  )
-    return null;
   const active = run.state.history.at(-1);
-  if (
-    !active ||
-    evaluatePlanAuthorization({
+  if (!active || run.state.runId !== owner.runId) return null;
+  const readCurrentApproval = source.readCurrentApproval?.bind(source);
+  const authorization = evaluatePlanAuthorization(
+    {
       state: run.state,
       operator: run.state.owner,
       digest,
       planRef: owner.planRef,
       head: active.head,
       repository: owner.repository,
-    }).kind !== "eligible"
+    },
+    readCurrentApproval
+      ? { expectedStateVersion: run.version, readCurrentApproval }
+      : undefined,
+  );
+  return authorization.kind === "eligible"
+    ? { active, verifiedApproval: authorization.verifiedApproval }
+    : null;
+}
+
+function validateCheckBasis(
+  owner: Owner,
+  version: number,
+  digest: Digest,
+  source: OrdinaryCheckLookup,
+  run = source.ordinaryRun(owner),
+) {
+  if (
+    !run ||
+    !sameOwner(run.subject.owner, owner) ||
+    !validVersion(run.version) ||
+    run.version !== version ||
+    !validSubject(run.subject, run.version)
   )
     return null;
+  const authorization = authorizeOrdinaryPlan(run, owner, digest, source);
+  if (!authorization) return null;
+  const { active } = authorization;
   const links = z.array(deliveryLink).safeParse(run.links);
   if (!links.success) return null;
   const chain = validateDeliveryChain(
@@ -414,7 +457,7 @@ function validateCheckBasis(
     source,
   );
   if (!chain || chain.head !== run.subject.head) return null;
-  return { run, active, chain };
+  return { run, ...authorization, chain };
 }
 
 function checkableCard(
@@ -528,6 +571,13 @@ function validateRetry(
   c: Reserve,
   gate: OrdinaryCheckGate,
   source: OrdinaryCheckLookup,
+  jvm:
+    | Readonly<{
+        recipe: OrdinaryCheckAttempt["recipe"];
+        target: OrdinaryCheckAttempt["target"];
+        facts: JvmBuildFacts;
+      }>
+    | undefined,
 ) {
   const retry = c.retry;
   const failed = gate.failures
@@ -552,6 +602,11 @@ function validateRetry(
     previous.execution.receipt.id !== failed.receiptId ||
     previous.execution.receipt.recipeId !== failed.recipeId ||
     previous.execution.receipt.passed ||
+    (jvm &&
+      (previous.attempt.id !== failed.attemptId ||
+        !same(previous.attempt.subject, c.subject) ||
+        !same(previous.attempt.recipe, jvm.recipe) ||
+        !same(previous.attempt.target, jvm.target))) ||
     !same(
       ordinaryCheckKey(previous.attempt.subject),
       ordinaryCheckKey(c.subject),
@@ -561,6 +616,7 @@ function validateRetry(
       previous.execution.receipt,
       c.expectedVersion,
       previous,
+      jvm?.facts,
     )
   )
     return null;
@@ -580,10 +636,9 @@ function validateOrdinaryCheckInput(
   digest: Digest,
   source: OrdinaryCheckLookup,
 ) {
-  const basis = validateCheckBasis(c.owner, digest, source);
+  const basis = validateCheckBasis(c.owner, c.expectedVersion, digest, source);
   if (
     !basis ||
-    basis.run.version !== c.expectedVersion ||
     !same(basis.run.subject, c.subject) ||
     !authenticOrdinaryAuthority(basis.run, c.authority, source) ||
     basis.run.liveRole !== "none" ||
@@ -621,6 +676,11 @@ export function decideOrdinaryCheck(
         : entry.scope === "stage"),
   );
   if (!recipe) return rejected("ordinary-check-recipe-unapproved");
+  const facts = basis.verifiedApproval
+    ? source.ordinaryJvmBuildFacts?.(basis.run.subject)
+    : undefined;
+  if (basis.verifiedApproval && !facts)
+    return rejected("ordinary-check-build-unverified");
   const key = ordinaryCheckKey(c.subject);
   const expectedGate = source.ordinaryCheckGate(key);
   let gate = expectedGate ?? newCheckGate(c.subject);
@@ -633,7 +693,12 @@ export function decideOrdinaryCheck(
     return rejected("ordinary-check-subject-stale");
   let correction: ReturnType<typeof validateCorrection> = null;
   if (c.retry) {
-    const retry = validateRetry(c, gate, source);
+    const retry = validateRetry(
+      c,
+      gate,
+      source,
+      facts ? { recipe, target, facts } : undefined,
+    );
     if (!retry) return rejected("ordinary-check-retry-unverified");
     gate = {
       ...gate,
@@ -649,10 +714,13 @@ export function decideOrdinaryCheck(
   }
   gate = {
     ...gate,
-    current: gate.current.filter((entry) => {
-      const recorded = source.ordinaryCheckRecord(entry.attemptId);
-      return !!recorded && same(recorded.attempt.target, target);
-    }),
+    current: currentOrdinaryCheckBindings(
+      gate,
+      basis.run,
+      target,
+      source,
+      facts,
+    ),
   };
   const prepared = prepareCheckAttempt(
     c.attemptId,
@@ -661,13 +729,20 @@ export function decideOrdinaryCheck(
     recipe,
     basis.active.profile.checker,
     c.retry?.id ?? null,
+    facts,
   );
   const attempt = prepared && snapshot({ ...prepared, target });
-  const next = attempt && reserveCheck(gate, attempt, true);
+  const next = attempt && reserveCheck(gate, attempt, true, facts);
   if (!attempt || !next)
     return rejected("ordinary-check-reservation-unavailable");
   const intent: OrdinaryCheckIntent = {
-    expected: { run: basis.run, gate: expectedGate },
+    expected: {
+      run: basis.run,
+      gate: expectedGate,
+      ...(basis.verifiedApproval
+        ? { verifiedApproval: basis.verifiedApproval }
+        : {}),
+    },
     next,
     attempt,
     effect: checkerReservation(attempt),
@@ -753,6 +828,71 @@ function validateCheckerStart(
   return { kind: "validated" as const, run, gate, start, attempt, execution };
 }
 
+function currentOrdinaryCheckBindings(
+  gate: OrdinaryCheckGate,
+  run: OrdinaryRun,
+  target: ReadyTarget | null,
+  source: OrdinaryCheckLookup,
+  facts: JvmBuildFacts | null | undefined,
+) {
+  const profile = run.state.history.at(-1)?.profile;
+  return gate.current.filter((binding) => {
+    const record = source.ordinaryCheckRecord(binding.attemptId);
+    if (!record || !same(record.attempt.target, target)) return false;
+    if (!facts) return true;
+    const { attempt, execution } = record;
+    return (
+      profile?.version === 2 &&
+      execution.receipt.passed &&
+      same(attempt.checker, profile.checker) &&
+      profile.checks.some((recipe) => same(recipe, attempt.recipe)) &&
+      same(checkBinding(record), binding) &&
+      matchingCheckRecord(
+        run.subject,
+        execution.receipt,
+        run.version,
+        record,
+        facts,
+      )
+    );
+  });
+}
+
+function validateJvmSettlement(
+  run: OrdinaryRun,
+  gate: OrdinaryCheckGate,
+  attempt: OrdinaryCheckAttempt,
+  digest: Digest | undefined,
+  source: OrdinaryCheckLookup,
+) {
+  if (
+    !digest ||
+    attempt.recipe.name === "npm-test" ||
+    !same(run.subject, attempt.subject) ||
+    !same(gate.subject, attempt.subject) ||
+    run.liveRole !== "none" ||
+    !ordinaryRefAvailable(run) ||
+    run.phase === "accepted" ||
+    !same(attempt.target, validateReadyTarget(run))
+  )
+    return null;
+  const owner = attempt.subject.owner;
+  const basis = validateCheckBasis(owner, run.version, digest, source, run);
+  if (
+    !basis?.verifiedApproval ||
+    !same(basis.active.profile.checker, attempt.checker) ||
+    !basis.active.profile.checks.some((recipe) =>
+      same(recipe, attempt.recipe),
+    ) ||
+    (run.subject.origin ? !checkableCard(basis, source) : !stageMatches(basis))
+  )
+    return null;
+  const facts = source.ordinaryJvmBuildFacts?.(run.subject);
+  return facts && checkAttemptMatchesBuild(attempt, facts)
+    ? { facts, verifiedApproval: basis.verifiedApproval }
+    : null;
+}
+
 function settleOrdinaryCheck(
   c: Complete,
   record: OrdinaryCheckRecord,
@@ -760,6 +900,8 @@ function settleOrdinaryCheck(
     ReturnType<typeof validateCheckerStart>,
     { kind: "validated" }
   >,
+  jvm: ReturnType<typeof validateJvmSettlement>,
+  source: OrdinaryCheckLookup,
 ): OrdinaryCheckCompletion {
   const { run, gate, start, attempt, execution } = verified;
   const active = run.state.history.at(-1);
@@ -781,7 +923,19 @@ function settleOrdinaryCheck(
     ordinaryRefAvailable(run) &&
     same(run.subject, attempt.subject) &&
     same(attempt.target, validateReadyTarget(run));
-  const next = settleCheck(record, gate, current);
+  const currentGate = jvm
+    ? {
+        ...gate,
+        current: currentOrdinaryCheckBindings(
+          gate,
+          run,
+          attempt.target,
+          source,
+          jvm.facts,
+        ),
+      }
+    : gate;
+  const next = settleCheck(record, currentGate, current, jvm?.facts);
   const complete =
     !next.pending.length &&
     recipes?.every((entry) =>
@@ -815,7 +969,11 @@ function settleOrdinaryCheck(
             ? "checking"
             : run.phase;
   return snapshot({
-    expected: { run, gate },
+    expected: {
+      run,
+      gate,
+      ...(jvm ? { verifiedApproval: jvm.verifiedApproval } : {}),
+    },
     next,
     record,
     start,
@@ -829,6 +987,7 @@ function settleOrdinaryCheck(
 export async function recordOrdinaryCheck(
   c: Complete,
   port: OrdinaryCheckPort,
+  digest?: Digest,
 ) {
   const observation = validateCheckObservation(c, port);
   if (!observation) return rejected("ordinary-check-observation-unverified");
@@ -849,7 +1008,16 @@ export async function recordOrdinaryCheck(
       : rejected("ordinary-check-observation-conflicts");
   const currentStart = validateCheckerStart(c, attempt, execution, port);
   if (currentStart.kind === "rejected") return currentStart;
-  const intent = settleOrdinaryCheck(c, record, currentStart);
+  const { run, gate } = currentStart;
+  const requiresJvm =
+    attempt.recipe.name !== "npm-test" ||
+    run.state.history.at(-1)?.profile.version === 2;
+  const jvm = requiresJvm
+    ? validateJvmSettlement(run, gate, attempt, digest, port)
+    : null;
+  if (requiresJvm && !jvm)
+    return rejected("ordinary-check-settlement-unverified");
+  const intent = settleOrdinaryCheck(c, record, currentStart, jvm, port);
   return (await port.record(intent)) === "recorded"
     ? snapshot({
         kind: "recorded" as const,
@@ -863,6 +1031,7 @@ export type OrdinaryCheckProof = Readonly<{
   gate: OrdinaryCheckGate;
   records: readonly OrdinaryCheckRecord[];
   target: ReadyTarget | null;
+  jvmBuild?: JvmBuildContext;
 }>;
 
 /** Current provenance is required in addition to the F3b receipt coverage. */
@@ -872,8 +1041,8 @@ export function ordinaryCheckProof(
   digest: Digest,
   source: OrdinaryCheckLookup,
 ) {
-  const basis = validateCheckBasis(owner, digest, source);
-  if (!basis || basis.run.version !== version) return null;
+  const basis = validateCheckBasis(owner, version, digest, source);
+  if (!basis) return null;
   const { run, active, chain } = basis;
   const target = validateReadyTarget(run);
   if (
@@ -882,6 +1051,10 @@ export function ordinaryCheckProof(
     run.checkerEffect !== null
   )
     return null;
+  const facts = basis.verifiedApproval
+    ? source.ordinaryJvmBuildFacts?.(run.subject)
+    : undefined;
+  if (basis.verifiedApproval && !facts) return null;
   if (run.subject.origin ? !checkableCard(basis, source) : !stageMatches(basis))
     return null;
   const gate = source.ordinaryCheckGate(ordinaryCheckKey(run.subject));
@@ -908,6 +1081,7 @@ export function ordinaryCheckProof(
         record.execution.receipt,
         version,
         record,
+        facts,
       )
     )
       return null;
@@ -917,6 +1091,7 @@ export function ordinaryCheckProof(
     ? { scope: "card", cardId: run.subject.origin.cardId }
     : { scope: "stage" };
   const receipts = records.map((entry) => entry.execution.receipt);
+  const jvmBuild = records[0]?.attempt.jvmBuild;
   if (
     !checksEvidenceComplete(
       active.profile,
@@ -927,6 +1102,7 @@ export function ordinaryCheckProof(
         runId: owner.runId,
         planRef: owner.planRef,
         candidate: run.subject.tree,
+        jvmBuild,
         attempts: Object.fromEntries(
           gate.current.map(({ recipeId, attemptId }) => [recipeId, attemptId]),
         ),
@@ -934,7 +1110,12 @@ export function ordinaryCheckProof(
     )
   )
     return null;
-  const proof: OrdinaryCheckProof = { gate, records, target };
+  const proof: OrdinaryCheckProof = {
+    gate,
+    records,
+    target,
+    ...(jvmBuild ? { jvmBuild } : {}),
+  };
   return snapshot({ run, proof });
 }
 
@@ -1001,9 +1182,35 @@ export function pendingOrdinaryChecker(
   );
 }
 
+function currentJvmChecker(
+  run: OrdinaryRun,
+  attempt: OrdinaryCheckAttempt,
+  digest: Digest,
+  source: OrdinaryCheckLookup,
+) {
+  const basis = validateCheckBasis(
+    attempt.subject.owner,
+    run.version,
+    digest,
+    source,
+    run,
+  );
+  if (!basis?.verifiedApproval) return false;
+  return (
+    (run.subject.origin
+      ? !!checkableCard(basis, source)
+      : stageMatches(basis)) &&
+    checkAttemptMatchesBuild(
+      attempt,
+      source.ordinaryJvmBuildFacts?.(run.subject),
+    )
+  );
+}
+
 export function ordinaryCheckerMayStart(
   attempt: OrdinaryCheckAttempt,
   facts: OrdinaryCheckerObservation,
+  trusted?: Readonly<{ digest: Digest; source: OrdinaryCheckLookup }>,
 ) {
   const { run, gate } = facts;
   const active = run.state.history.at(-1);
@@ -1022,7 +1229,11 @@ export function ordinaryCheckerMayStart(
     !run.state.questions.some((question) => !question.answer) &&
     active.ref === attempt.subject.owner.planRef &&
     same(active.profile.checker, attempt.checker) &&
-    active.profile.checks.some((recipe) => same(recipe, attempt.recipe))
+    active.profile.checks.some((recipe) => same(recipe, attempt.recipe)) &&
+    (active.profile.version === 1 ||
+      (!!trusted &&
+        pendingOrdinaryChecker(attempt, facts, run.version) &&
+        currentJvmChecker(run, attempt, trusted.digest, trusted.source)))
   );
 }
 
