@@ -16,10 +16,19 @@ import {
   checkAttemptsByRecipe,
   checksEvidenceComplete,
   machineReceipt,
+  type JvmBuildContext,
 } from "../evidence.js";
 import { reviewEvidence } from "../operations.js";
 import type { PlanState } from "../plans/lifecycle.js";
-import { isApprovedPlan, planSnapshot } from "./approval.js";
+import {
+  approvedPlanSnapshot,
+  planSnapshot,
+  type PlanApprovalLookup,
+} from "./approval.js";
+import {
+  verifiedJvmReviewBuild,
+  type JvmReviewCheckReader,
+} from "./review-reservation.js";
 import {
   readContributors,
   includesAuthors,
@@ -83,7 +92,8 @@ export interface StageVerificationPort
     ScheduleLookup,
     CodeReviewLookup,
     IntegrationLookup,
-    ContributorLookup {
+    ContributorLookup,
+    PlanApprovalLookup {
   apply(
     intent: StageVerificationIntent,
   ): Promise<Readonly<{ kind: "recorded" | "conflict" }>>;
@@ -91,8 +101,9 @@ export interface StageVerificationPort
 export function decideStageVerification(
   raw: unknown,
   port: Omit<StageVerificationPort, "apply">,
+  readJvmReviewChecks?: JvmReviewCheckReader,
 ) {
-  const input = validateStageVerificationInput(raw);
+  const input = validateStageVerificationInput(raw, port);
   if (input.kind === "rejected") return input;
   const { c, state, active } = input;
   const verified = validateStageChain(input, port);
@@ -113,7 +124,7 @@ export function decideStageVerification(
       kind: "rejected" as const,
       reason: "invalid-state" as const,
     });
-  const review = validateStageReview(input, chain, port);
+  const review = validateStageReview(input, chain, port, readJvmReviewChecks);
   if (review.kind === "rejected") return review;
   const { contributors, subject } = review;
   const { digest: _digest, ...rest } = c;
@@ -126,11 +137,19 @@ export function decideStageVerification(
     planReviewId: active.review.receiptId,
     approvalProofId: active.approval.proofId,
   });
-  return freeze({ kind: "eligible" as const, intent: authorized });
+  return freeze({
+    kind: "eligible" as const,
+    intent: authorized,
+    review: review.receipt,
+  });
 }
 
-export async function verifyStage(raw: unknown, port: StageVerificationPort) {
-  const decision = decideStageVerification(raw, port);
+export async function verifyStage(
+  raw: unknown,
+  port: StageVerificationPort,
+  readJvmReviewChecks?: JvmReviewCheckReader,
+) {
+  const decision = decideStageVerification(raw, port, readJvmReviewChecks);
   if (decision.kind !== "eligible") return decision;
   const c = decision.intent;
   const result = await port.apply(c);
@@ -147,7 +166,10 @@ export async function verifyStage(raw: unknown, port: StageVerificationPort) {
     : freeze({ kind: "rejected" as const, reason: "state-conflict" as const });
 }
 
-function validateStageVerificationInput(raw: unknown) {
+function validateStageVerificationInput(
+  raw: unknown,
+  port: PlanApprovalLookup,
+) {
   const parsed = command.safeParse(raw);
   if (!parsed.success)
     return freeze({
@@ -155,8 +177,8 @@ function validateStageVerificationInput(raw: unknown) {
       reason: "invalid-command" as const,
     });
   const c = parsed.data;
-  const plan = planSnapshot(c.state);
-  if (!isApprovedPlan(plan, c) || c.workerEffects.length !== 0)
+  const plan = approvedPlanSnapshot(planSnapshot(c.state), c, port);
+  if (!plan || c.workerEffects.length !== 0)
     return freeze({
       kind: "rejected" as const,
       reason: "invalid-state" as const,
@@ -170,10 +192,12 @@ type StageInput = Extract<
 >;
 
 function validateStageReview(
-  { c, state, active }: StageInput,
+  input: StageInput,
   chain: NonNullable<ReturnType<typeof validateDeliveryChain>>,
   port: Omit<StageVerificationPort, "apply">,
+  readJvmReviewChecks: JvmReviewCheckReader | undefined,
 ) {
+  const { c, state, active } = input;
   const contributors = readContributors(
     port,
     state.runId,
@@ -181,6 +205,18 @@ function validateStageReview(
     active.plan.cards.map((card: { id: string }) => card.id),
   );
   const subject = readSubject(port, state.runId, c.planRef, c.phase);
+  const jvmBuild =
+    subject && active.profile.version === 2
+      ? verifiedJvmReviewBuild({ ...c, state }, subject, readJvmReviewChecks)
+      : undefined;
+  if (
+    active.profile.version === 2 &&
+    (!jvmBuild || !stageChecksComplete(input, jvmBuild))
+  )
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-state" as const,
+    });
   const stored = reviewReceipt.safeParse(port.codeReview(c.review.id));
   const receipts = [
     c.review.id,
@@ -195,7 +231,11 @@ function validateStageReview(
     !contributors ||
     !stored.success ||
     !subject ||
-    !sameReviewedSubject(subject, stored.data, null) ||
+    !sameReviewedSubject(
+      subject,
+      { ...stored.data, jvmBuild: jvmBuild ?? undefined },
+      null,
+    ) ||
     new Set(receipts).size !== receipts.length ||
     receipts.some((id) => chain.receipts.includes(id)) ||
     new Set(attempts).size !== attempts.length ||
@@ -216,13 +256,16 @@ function validateStageReview(
       kind: "rejected" as const,
       reason: "reviewer-not-independent" as const,
     });
-  return { kind: "valid" as const, contributors, subject };
+  return {
+    kind: "valid" as const,
+    contributors,
+    subject,
+    receipt: stored.data,
+  };
 }
 
-function validateStageChain(
-  { c, state, active }: StageInput,
-  port: IntegrationLookup,
-) {
+function validateStageChain(input: StageInput, port: IntegrationLookup) {
+  const { c, state, active } = input;
   const chain = validateDeliveryChain(
     active,
     state.runId,
@@ -239,22 +282,30 @@ function validateStageChain(
     c.observedTree !== c.candidate ||
     c.links.at(-1)?.candidate !== c.observedTree ||
     chain.cards.length !== active.plan.cards.length ||
-    !checksEvidenceComplete(
-      active.profile,
-      { scope: "stage" },
-      c.checkBindings,
-      c.checkReceipts,
-      {
-        runId: state.runId,
-        planRef: c.planRef,
-        candidate: c.candidate,
-        attempts: c.attempts,
-      },
-    )
+    (active.profile.version === 1 && !stageChecksComplete(input))
   )
     return freeze({
       kind: "rejected" as const,
       reason: "invalid-state" as const,
     });
   return { kind: "valid" as const, chain };
+}
+
+function stageChecksComplete(
+  { c, state, active }: StageInput,
+  jvmBuild?: JvmBuildContext,
+) {
+  return checksEvidenceComplete(
+    active.profile,
+    { scope: "stage" },
+    c.checkBindings,
+    c.checkReceipts,
+    {
+      runId: state.runId,
+      planRef: c.planRef,
+      candidate: c.candidate,
+      attempts: c.attempts,
+      jvmBuild,
+    },
+  );
 }

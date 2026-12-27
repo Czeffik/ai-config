@@ -11,11 +11,13 @@ import {
 } from "../delivery/finish.js";
 import {
   decideReview,
+  type JvmReviewCheckReader,
   type ReviewReservationIntent,
   type ReviewReservationPort,
 } from "../delivery/review-reservation.js";
 import {
   recordRoleReview,
+  reviewResultEvidence,
   type ReviewResultIntent,
   type ReviewResultPort,
 } from "../delivery/review-result.js";
@@ -24,6 +26,7 @@ import {
   sameReviewedSubject,
   type Subject,
 } from "../delivery/subject.js";
+import { sameJvmBuildContext } from "../evidence.js";
 import {
   decideStageVerification,
   type StageVerificationIntent,
@@ -109,20 +112,52 @@ function isCurrentSubject(
     subject.workerAttemptId === (s.origin?.attemptId ?? null) &&
     subject.workerGeneration === (s.origin?.generation ?? null) &&
     (!s.origin || subject.worker === s.origin.worker) &&
+    sameJvmBuildContext(evidence.proof.jvmBuild, subject.jvmBuild) &&
     sameOrdinaryCheckReceipts(evidence.proof, subject.checkReceipts)
   );
+}
+
+function readJvmReviewChecks(
+  digest: Digest,
+  source: OrdinaryCheckLookup,
+): JvmReviewCheckReader {
+  return (request) => {
+    const expected = currentEvidence(request, digest, source);
+    if (
+      !expected ||
+      expected.run.phase !== request.phase ||
+      !expected.proof.jvmBuild
+    )
+      return null;
+    return {
+      version: expected.run.version,
+      ref: expected.run.subject.ref,
+      build: expected.proof.jvmBuild,
+      receipts: expected.proof.records.map(
+        (record) => record.execution.receipt,
+      ),
+    };
+  };
 }
 
 export type OrdinaryReviewReservation = Readonly<{
   intent: ReviewReservationIntent;
   expected: Evidence;
 }>;
-interface OrdinaryReviewLookup extends OrdinaryCheckLookup {
+export type OrdinaryReviewSettlement = Readonly<{
+  intent: ReviewResultIntent;
+  expected: Evidence;
+  recordedVersion: number;
+}>;
+export interface OrdinaryReviewLookup extends OrdinaryCheckLookup {
   ordinaryReview(attemptId: string): OrdinaryReviewReservation | null;
+  /** Load the exact independently settled full review by attempt. */
+  ordinaryReviewSettlement?(attemptId: string): OrdinaryReviewSettlement | null;
 }
 export interface OrdinaryReviewPort
   extends OrdinaryReviewLookup, Omit<ReviewReservationPort, "apply"> {
-  /** CAS the F3b reservation and the authoritative current checker provenance. */
+  /** Compare the current approval, checker proof and run under the reservation
+   * guard. For JVM also reobserve Git against the exact sealed build. */
   reserveReview(
     intent: OrdinaryReviewReservation,
   ): ReturnType<ReviewReservationPort["apply"]>;
@@ -151,7 +186,11 @@ export function decideOrdinaryReview(
   digest: Digest,
   source: Omit<OrdinaryReviewPort, "reserveReview">,
 ) {
-  const decision = decideReview(raw, source);
+  const decision = decideReview(
+    raw,
+    source,
+    readJvmReviewChecks(digest, source),
+  );
   if (decision.kind !== "eligible") return decision;
   const { intent } = decision;
   const expected = validateReviewReservation(intent, digest, source);
@@ -179,9 +218,12 @@ export async function reserveOrdinaryReview(
 
 export interface OrdinaryReviewResultPort
   extends OrdinaryReviewLookup, Omit<ReviewResultPort, "apply"> {
+  /** Compare the current approval, run and review assignment before writing. For
+   * JVM revalidate the sealed Git build and compare the durable reservation. */
   recordReview(
     intent: ReviewResultIntent,
     expected: Evidence,
+    reservation?: OrdinaryReviewReservation,
   ): ReturnType<ReviewResultPort["apply"]>;
 }
 function validateReviewResult(
@@ -199,10 +241,46 @@ function validateReviewResult(
     !same(review.expected.proof, expected.proof) ||
     review.intent.attemptId !== intent.attemptId ||
     review.intent.reviewer !== intent.assignment.reviewer ||
-    !isCurrentSubject(expected, intent.subject)
+    !isCurrentSubject(expected, intent.subject) ||
+    (expected.proof.jvmBuild &&
+      (expected.run.liveRole !== "none" ||
+        !sameJvmReviewReservation(review, intent, expected)))
   )
     return null;
-  return expected;
+  return { expected, review };
+}
+
+function sameJvmReviewReservation(
+  review: OrdinaryReviewReservation,
+  result: ReviewResultIntent,
+  expected: Evidence,
+) {
+  const { intent, expected: reserved } = review;
+  return (
+    validVersion(reserved.run.version) &&
+    reserved.run.version === intent.expectedVersion &&
+    reserved.run.version < result.expectedVersion &&
+    reserved.run.phase === "checked" &&
+    reserved.run.liveRole === "none" &&
+    same(reserved.run.state, expected.run.state) &&
+    same(reserved.run.links, expected.run.links) &&
+    same(reserved.proof, expected.proof) &&
+    same(intent.state, expected.run.state) &&
+    same(intent.links, expected.run.links) &&
+    intent.planRef === result.planRef &&
+    intent.planReviewId === result.planReviewId &&
+    intent.approvalProofId === result.approvalProofId &&
+    intent.attemptId === result.attemptId &&
+    intent.scope.kind === result.assignment.scope &&
+    intent.worker === result.assignment.worker &&
+    intent.reviewer === result.assignment.reviewer &&
+    same(intent.contributors, result.contributors) &&
+    same(intent.subject, {
+      ...result.subject,
+      reviewAttemptId: null,
+      reviewId: null,
+    })
+  );
 }
 
 /** F3b evaluates and binds the independent review. The CAS also compares the
@@ -213,17 +291,28 @@ export async function recordOrdinaryReview(
   facts: ReviewFacts,
   port: OrdinaryReviewResultPort,
 ) {
-  return recordRoleReview(raw, facts, {
-    assignment: (id) => port.assignment(id),
-    contributors: (runId, planRef) => port.contributors?.(runId, planRef),
-    currentSubject: (runId, planRef) => port.currentSubject?.(runId, planRef),
-    correctionReservation: (id) => port.correctionReservation?.(id),
-    async apply(intent) {
-      const expected = validateReviewResult(intent, digest, port);
-      if (!expected) return { kind: "conflict" };
-      return port.recordReview(intent, expected);
+  return recordRoleReview(
+    raw,
+    facts,
+    {
+      ...(port.readCurrentApproval
+        ? { readCurrentApproval: port.readCurrentApproval.bind(port) }
+        : {}),
+      assignment: (id) => port.assignment(id),
+      contributors: (runId, planRef) => port.contributors?.(runId, planRef),
+      currentSubject: (runId, planRef) => port.currentSubject?.(runId, planRef),
+      correctionReservation: (id) => port.correctionReservation?.(id),
+      async apply(intent) {
+        const evidence = validateReviewResult(intent, digest, port);
+        if (!evidence) return { kind: "conflict" };
+        const { expected, review } = evidence;
+        return expected.proof.jvmBuild
+          ? port.recordReview(intent, expected, review)
+          : port.recordReview(intent, expected);
+      },
     },
-  });
+    readJvmReviewChecks(digest, port),
+  );
 }
 
 type FailedCardBasis = Readonly<{
@@ -377,11 +466,16 @@ export type OrdinaryVerificationIntent = Readonly<{
   record: OrdinaryVerificationRecord;
   position: OrdinaryVerificationPosition;
   nextPosition: OrdinaryVerificationPosition;
+  jvmReview?: Readonly<{
+    reservation: OrdinaryReviewReservation;
+    settlement: OrdinaryReviewSettlement;
+  }>;
 }>;
 export interface OrdinaryVerificationPort
   extends OrdinaryVerificationLookup, Omit<StageVerificationPort, "apply"> {
-  /** Compare exact F3b evidence and previous position. Preserve all prior
-   * verification receipts and move the current pointer and readiness together. */
+  /** Compare the exact evidence and previous position under the writer guard.
+   * For JVM compare the current approval and exact review settlement and reobserve
+   * Git against the sealed check. Preserve prior verification receipts. */
   recordVerification(
     intent: OrdinaryVerificationIntent,
   ): ReturnType<StageVerificationPort["apply"]>;
@@ -410,12 +504,12 @@ function verificationPosition(c: Basis, source: OrdinaryVerificationLookup) {
 
 function validateStageVerification(
   c: StageVerificationIntent,
+  review: StageReview,
   digest: Digest,
   port: Omit<OrdinaryVerificationPort, "recordVerification">,
 ) {
   const expected = currentEvidence(c, digest, port);
   const position = verificationPosition(c, port);
-  const review = reviewReceipt.safeParse(port.codeReview(c.review.id));
   const approval = port.ordinaryReview(c.review.attemptId);
   if (
     !expected ||
@@ -427,16 +521,60 @@ function validateStageVerification(
     approval.intent.attemptId !== c.review.attemptId ||
     !same(approval.expected.proof, expected.proof) ||
     !same(approval.expected.run.links, expected.run.links) ||
-    !review.success ||
     !position ||
     !validVersion(c.expectedVersion + 1) ||
     port.ordinaryVerification(c.verificationId) !== null ||
     (position.previous &&
       same(position.previous.proof, expected.proof) &&
-      same(position.previous.review, review.data))
+      same(position.previous.review, review))
   )
     return null;
-  return { expected, position: position.position, review: review.data };
+  const jvmReview = expected.proof.jvmBuild
+    ? validateJvmStageReview(c, expected, approval, port)
+    : undefined;
+  if (expected.proof.jvmBuild && !jvmReview) return null;
+  return {
+    expected,
+    position: position.position,
+    jvmReview,
+  };
+}
+
+function validateJvmStageReview(
+  verification: StageVerificationIntent,
+  current: Evidence,
+  reservation: OrdinaryReviewReservation,
+  port: OrdinaryReviewLookup,
+) {
+  const settlement = port.ordinaryReviewSettlement?.(
+    verification.review.attemptId,
+  );
+  if (!settlement) return null;
+  const { intent, expected, recordedVersion } = settlement;
+  if (
+    !validVersion(recordedVersion) ||
+    recordedVersion !== intent.expectedVersion + 1 ||
+    recordedVersion > current.run.version ||
+    expected.run.version !== intent.expectedVersion ||
+    expected.run.phase !== "checked" ||
+    expected.run.liveRole !== "none" ||
+    !same(expected.run.state, current.run.state) ||
+    !same(expected.run.links, current.run.links) ||
+    !same(expected.proof, current.proof) ||
+    intent.kind !== "review" ||
+    intent.phase !== "checked" ||
+    intent.disposition !== "continue" ||
+    intent.result.kind !== "passed" ||
+    intent.planReviewId !== verification.planReviewId ||
+    intent.approvalProofId !== verification.approvalProofId ||
+    !same(intent.state, current.run.state) ||
+    !same(intent.contributors, verification.contributors) ||
+    !sameJvmReviewReservation(reservation, intent, current) ||
+    !same(verification.subject, { ...intent.subject, phase: "reviewed" }) ||
+    !same(reviewResultEvidence(intent), verification.review)
+  )
+    return null;
+  return { reservation, settlement };
 }
 
 export function decideOrdinaryVerification(
@@ -444,12 +582,16 @@ export function decideOrdinaryVerification(
   digest: Digest,
   port: Omit<OrdinaryVerificationPort, "recordVerification">,
 ) {
-  const result = decideStageVerification(raw, port);
+  const result = decideStageVerification(
+    raw,
+    port,
+    readJvmReviewChecks(digest, port),
+  );
   if (result.kind !== "eligible") return result;
-  const c = result.intent;
-  const evidence = validateStageVerification(c, digest, port);
+  const { intent: c, review } = result;
+  const evidence = validateStageVerification(c, review, digest, port);
   if (!evidence) return rejected("ordinary-stage-evidence-unverified");
-  const { expected, position, review } = evidence;
+  const { expected, position, jvmReview } = evidence;
   const verification: Verification = {
     id: c.verificationId,
     runId: c.state.runId,
@@ -472,6 +614,7 @@ export function decideOrdinaryVerification(
     record,
     position,
     nextPosition: { currentId: verification.id, readyId: null },
+    ...(jvmReview ? { jvmReview } : {}),
   };
   return snapshot({ kind: "eligible" as const, intent });
 }

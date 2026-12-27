@@ -11,3 +11,9 @@ For JVM ordinary checks, [the lookup](ordinary-checks.ts) supplies both the curr
 An exact replay can return its historical receipt after the run advances. To exercise current proof, change the observed version, commit or revision metadata after sealing and verify that the gate refuses to promote the receipt. See the [JVM ordinary check cases](../../../tests/unit/coordination/jvm-ordinary-checks.test.ts).
 
 Recheck worker exit or the complete card history at checker start. An earlier reservation cannot supply missing provenance. The [stage cases](../../../tests/unit/coordination/jvm-stage-chain.test.ts) exercise a lost historical observation, a changed commit with identical tree and an authorized retry.
+
+## JVM review and stage verification
+
+A reviewer reservation and its result each require a current approval, verified Git observations and every passing check for the same subject. Match the independent assignment and current subject against the reservation. Store the result with the version and complete checked proof under the same guard.
+
+For example, an older stage review for the same tree cannot verify a new commit. Rebuild the current proof and compare it with the original reservation and settled review before advancing the verification pointer. Preserve the previous record and reject stale writes. Run [the card and stage review tests](../../../tests/unit/coordination/jvm-ordinary-review.test.ts).

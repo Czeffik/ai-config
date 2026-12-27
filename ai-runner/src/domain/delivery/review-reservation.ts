@@ -36,9 +36,16 @@ import {
   checkAttemptsByRecipe,
   checksEvidenceComplete,
   machineReceipt,
+  sameJvmBuildContext,
+  type JvmBuildContext,
+  type MachineReceipt,
 } from "../evidence.js";
 import type { PlanState } from "../plans/lifecycle.js";
-import { isApprovedPlan, planSnapshot } from "./approval.js";
+import {
+  approvedPlanSnapshot,
+  planSnapshot,
+  type PlanApprovalLookup,
+} from "./approval.js";
 import {
   deliveryLink,
   type IntegrationLookup,
@@ -110,16 +117,67 @@ export interface ReviewReservationPort
     StepLookup,
     CompletionLookup,
     SubjectLookup,
-    ContributorLookup {
+    ContributorLookup,
+    PlanApprovalLookup {
   apply(
     intent: ReviewReservationIntent,
   ): Promise<Readonly<{ kind: "recorded" | "conflict" }>>;
 }
+export type JvmReviewCheckRequest = Pick<
+  ReviewReservationIntent,
+  "state" | "planRef" | "expectedVersion" | "authority"
+> & { phase: Subject["phase"] };
+
+/** Read verified current Git and check settlements from trusted custody for the
+ * requested run. The build seal and receipts must come from the same observation. */
+export type JvmReviewCheckReader = (
+  request: JvmReviewCheckRequest,
+) => Readonly<{
+  version: number;
+  ref: string;
+  build: JvmBuildContext;
+  receipts: readonly MachineReceipt[];
+}> | null;
+
+export function verifiedJvmReviewBuild(
+  request: JvmReviewCheckRequest,
+  subject: Subject,
+  read: JvmReviewCheckReader | undefined,
+) {
+  const { state, planRef, expectedVersion, authority, phase } = request;
+  const evidence = read?.({
+    state,
+    planRef,
+    expectedVersion,
+    authority,
+    phase,
+  });
+  if (
+    !evidence ||
+    evidence.version !== expectedVersion ||
+    evidence.ref !== subject.ref ||
+    !sameJvmBuildContext(evidence.build, subject.jvmBuild)
+  )
+    return null;
+  const receipts = new Map(
+    evidence.receipts.map((receipt) => [receipt.id, receipt]),
+  );
+  return receipts.size === evidence.receipts.length &&
+    receipts.size === subject.checkReceipts.length &&
+    subject.checkReceipts.every(
+      (receipt) =>
+        JSON.stringify(receipts.get(receipt.id)) === JSON.stringify(receipt),
+    )
+    ? evidence.build
+    : null;
+}
+
 export function decideReview(
   raw: unknown,
   port: Omit<ReviewReservationPort, "apply">,
+  readJvmReviewChecks?: JvmReviewCheckReader,
 ) {
-  const input = validateReviewInput(raw);
+  const input = validateReviewInput(raw, port);
   if (input.kind === "rejected") return input;
   const { c, state, active, cardId } = input;
   const step = inspectStep(port, {
@@ -182,10 +240,12 @@ export function decideReview(
     schedule,
     reservation,
     port,
+    readJvmReviewChecks,
   );
   if (checked.kind === "rejected") return checked;
   const { subject } = checked;
-  if (!validateReviewChecks(input, chain, contributors)) return invalidState();
+  if (!validateReviewChecks(input, chain, contributors, checked.jvmBuild))
+    return invalidState();
   const { digest: _digest, ...rest } = c;
   const authorized: ReviewReservationIntent = freeze({
     ...rest,
@@ -203,8 +263,12 @@ export function decideReview(
   return freeze({ kind: "eligible" as const, intent: authorized });
 }
 
-export async function reserveReview(raw: unknown, port: ReviewReservationPort) {
-  const decision = decideReview(raw, port);
+export async function reserveReview(
+  raw: unknown,
+  port: ReviewReservationPort,
+  readJvmReviewChecks?: JvmReviewCheckReader,
+) {
+  const decision = decideReview(raw, port, readJvmReviewChecks);
   if (decision.kind !== "eligible") return decision;
   const c = decision.intent;
   const result = await port.apply(c);
@@ -218,7 +282,7 @@ export async function reserveReview(raw: unknown, port: ReviewReservationPort) {
     : freeze({ kind: "rejected" as const, reason: "state-conflict" as const });
 }
 
-function validateReviewInput(raw: unknown) {
+function validateReviewInput(raw: unknown, port: PlanApprovalLookup) {
   const parsed = command.safeParse(raw);
   if (!parsed.success)
     return freeze({
@@ -226,9 +290,9 @@ function validateReviewInput(raw: unknown) {
       reason: "invalid-command" as const,
     });
   const c = parsed.data;
-  const plan = planSnapshot(c.state);
+  const plan = approvedPlanSnapshot(planSnapshot(c.state), c, port);
   if (
-    !isApprovedPlan(plan, c) ||
+    !plan ||
     c.uncertain ||
     !c.workerExited ||
     c.workerEffects.some(
@@ -338,17 +402,23 @@ function validateReviewTarget(
 }
 
 function validateCheckedSubject(
-  { c, state, cardId }: ReviewInput,
+  { c, state, active, cardId }: ReviewInput,
   chain: Chain,
   schedule: Schedule,
   reservation: WorkerReservation | null,
   port: SubjectLookup,
+  readJvmReviewChecks: JvmReviewCheckReader | undefined,
 ) {
   const subject = readSubject(port, state.runId, c.planRef, c.phase);
+  const jvmBuild =
+    subject && active.profile.version === 2
+      ? verifiedJvmReviewBuild({ ...c, state }, subject, readJvmReviewChecks)
+      : undefined;
   const correctionAttemptId =
     reservation?.step === "correction" ? reservation.attemptId : null;
   if (
     !subject ||
+    (active.profile.version === 2 && !jvmBuild) ||
     subject.reviewAttemptId !== null ||
     (cardId !== null &&
       schedule.corrections.includes(cardId) !==
@@ -363,19 +433,21 @@ function validateCheckedSubject(
       workerGeneration: reservation?.generation ?? null,
       correctionAttemptId,
       checkReceipts: c.checkReceipts,
+      jvmBuild: jvmBuild ?? undefined,
     })
   )
     return freeze({
       kind: "rejected" as const,
       reason: "stale-subject" as const,
     });
-  return { kind: "valid" as const, subject };
+  return { kind: "valid" as const, subject, jvmBuild: jvmBuild ?? undefined };
 }
 
 function validateReviewChecks(
   { c, state, active }: ReviewInput,
   chain: Chain,
   contributors: Contributor[],
+  jvmBuild: JvmBuildContext | undefined,
 ) {
   const scope =
     c.scope.kind === "stage"
@@ -403,6 +475,7 @@ function validateReviewChecks(
         planRef: c.planRef,
         candidate: c.candidate,
         attempts: c.attempts,
+        jvmBuild,
       },
     )
   );

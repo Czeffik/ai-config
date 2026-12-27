@@ -19,12 +19,23 @@ import {
   type Contributor,
 } from "./contributors.js";
 import type { PlanState } from "../plans/lifecycle.js";
-import { isApprovedPlan, planSnapshot } from "./approval.js";
+import {
+  approvedPlanSnapshot,
+  planSnapshot,
+  type PlanApprovalLookup,
+} from "./approval.js";
+import { checksEvidenceComplete } from "../evidence.js";
+import { reviewEvidence } from "../operations.js";
+import {
+  verifiedJvmReviewBuild,
+  type JvmReviewCheckReader,
+} from "./review-reservation.js";
 import {
   evaluateCorrection,
   evaluateReview,
   type ReviewFacts,
 } from "../review/contract.js";
+const parseReviewEvidence = reviewEvidence.safeParse;
 const id = z.string().refine((value) => value.trim().length > 0);
 const assignment = z.strictObject({
   subject: reviewSubject,
@@ -82,7 +93,11 @@ export type ReviewResultIntent = DeepReadonly<{
  * one transaction; changed facts have no effects. A replan signal pauses for a human
  * decision and never impersonates an owner or invalidates approval on its own. */
 export interface ReviewResultPort
-  extends SubjectLookup, ContributorLookup, CorrectionLookup {
+  extends
+    SubjectLookup,
+    ContributorLookup,
+    CorrectionLookup,
+    PlanApprovalLookup {
   assignment(attemptId: string): unknown;
   apply(
     intent: ReviewResultIntent,
@@ -92,13 +107,19 @@ export async function recordRoleReview(
   raw: unknown,
   facts: ReviewFacts,
   port: ReviewResultPort,
+  readJvmReviewChecks?: JvmReviewCheckReader,
 ) {
-  const input = validateReviewResultInput(raw);
+  const input = validateReviewResultInput(raw, port);
   if (input.kind === "rejected") return input;
   const { c, state, active } = input;
   const bound = validateAssignment(input, port);
   if (bound.kind === "rejected") return bound;
   const { a, subject } = bound;
+  if (
+    active.profile.version === 2 &&
+    !validateJvmReviewChecks(input, subject, readJvmReviewChecks)
+  )
+    return invalidState();
   const independent = validateReviewer(input, a, subject, port);
   if (independent.kind === "rejected") return independent;
   const { contributors } = independent;
@@ -159,7 +180,7 @@ export async function recordRoleReview(
     : freeze({ kind: "rejected" as const, reason: "state-conflict" as const });
 }
 
-function validateReviewResultInput(raw: unknown) {
+function validateReviewResultInput(raw: unknown, port: PlanApprovalLookup) {
   const parsed = command.safeParse(raw);
   if (!parsed.success)
     return freeze({
@@ -167,9 +188,9 @@ function validateReviewResultInput(raw: unknown) {
       reason: "invalid-command" as const,
     });
   const c = parsed.data;
-  const plan = planSnapshot(c.state);
+  const plan = approvedPlanSnapshot(planSnapshot(c.state), c, port);
   if (
-    !isApprovedPlan(plan, c) ||
+    !plan ||
     (c.kind === "review" ? c.phase !== "checked" : c.phase !== "fixing")
   )
     return invalidState();
@@ -218,6 +239,76 @@ function validateAssignment(
   )
     return invalidState();
   return { kind: "valid" as const, a, subject };
+}
+
+function validateJvmReviewChecks(
+  { c, state, active }: ReviewInput,
+  subject: Subject,
+  readJvmReviewChecks: JvmReviewCheckReader | undefined,
+) {
+  const jvmBuild = verifiedJvmReviewBuild(
+    { ...c, state },
+    subject,
+    readJvmReviewChecks,
+  );
+  if (!jvmBuild) return false;
+  const { checkReceipts, cardId } = subject;
+  if (
+    checkReceipts.some(
+      (receipt) =>
+        receipt.attemptId === c.attemptId || receipt.id === subject.reviewId,
+    )
+  )
+    return false;
+  const scope =
+    cardId === null ? { scope: "stage" } : { scope: "card", cardId };
+  return checksEvidenceComplete(
+    active.profile,
+    scope,
+    checkReceipts.map(({ recipeId, id }) => ({ recipeId, receiptId: id })),
+    checkReceipts,
+    {
+      runId: state.runId,
+      planRef: c.planRef,
+      candidate: subject.candidate,
+      attempts: Object.fromEntries(
+        checkReceipts.map(({ recipeId, attemptId }) => [recipeId, attemptId]),
+      ),
+      jvmBuild,
+    },
+  );
+}
+
+/** Derive the exact evidence envelope from an independently settled full review. */
+export function reviewResultEvidence(intent: ReviewResultIntent) {
+  if (intent.kind !== "review" || !("findings" in intent.result)) return null;
+  const { worker, reviewer, ref, submissionId, scope } = intent.assignment;
+  const parsed = parseReviewEvidence({
+    version: 1,
+    id: submissionId,
+    planRef: intent.planRef,
+    attemptId: intent.attemptId,
+    candidate: intent.subject.candidate,
+    scope,
+    reviewedRef: ref,
+    worker,
+    reviewer,
+    findings: intent.result.findings.flatMap(({ reports }) =>
+      reports.map((finding) => ({
+        id: finding.id,
+        location: finding.location,
+        severity: finding.priority,
+        priority: finding.severity,
+        rule: finding.rule,
+        trigger: finding.trigger,
+        impact: finding.impact,
+        evidence: [finding.evidence],
+        reproduction: finding.reproduction,
+        expectedResolution: finding.resolution,
+      })),
+    ),
+  });
+  return parsed.success ? parsed.data : null;
 }
 
 function validateReviewer(
