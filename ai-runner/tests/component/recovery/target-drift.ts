@@ -544,6 +544,10 @@ it.skipIf(!hasRecoveryImage).each(variants)(
       if (outcome === "conflicted verified")
         expect(initial.phase).toBe("verified");
       else if (outcome !== "ambiguous") expect(initial.phase).toBe("ready");
+      if (outcome === "moved" || outcome === "exhausted") {
+        expect(initial.readyReceipt).toMatch(/\S/);
+        expect(initial.verificationReceipt).toBe(initial.readyReceipt);
+      }
       const priorReceipt = initial.readyReceipt ?? initial.verificationReceipt;
       const priorVerification = priorReceipt
         ? recoveryReads(
