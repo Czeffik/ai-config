@@ -24,9 +24,15 @@ it("restores the open question twice and commits C, A and B through ordinary evi
   expect(checkpoint.slots.get("update-C")?.state).toBe("observed");
 
   // when: fresh runtimes restore durable C and the still unanswered generation
+  const retired = [];
   for (const restart of [1, 2]) {
-    runtime = openRun(runtime.store, restart);
-    expect(runtime.store).not.toBe(checkpoint);
+    const previous = runtime.store;
+    retired.push(previous);
+    runtime = openRun(previous, restart);
+    expect(runtime.store).not.toBe(previous);
+    expect(runtime.store.links).not.toBe(previous.links);
+    expect(runtime.store.checks).not.toBe(previous.checks);
+    expect(runtime.store.events).not.toBe(previous.events);
     await runtime.resume();
     expect(runtime.preview(), `restart ${restart}`).toEqual({
       kind: "waiting",
@@ -68,6 +74,8 @@ it("restores the open question twice and commits C, A and B through ordinary evi
     "reviewer-B",
   ]);
   await runtime.handoff();
+  // and: later writes have not changed the state owned by either retired runtime
+  expect(retired).toEqual([checkpoint, checkpoint]);
   expect(runtime.store.starts.at(-1)).toBe("reviewer-stage");
   expect(runtime.store.starts).toHaveLength(8);
   expect(runtime.store.verification).toMatchObject({
