@@ -164,6 +164,117 @@ function correctionOutcome(
     : null;
 }
 
+type ReportCorrection = Readonly<{
+  position: number;
+  reservation: CorrectionReservation;
+  obligations: readonly CorrectionReservation[] | null;
+  outcome: StoredCorrectionOutcome | null;
+}>;
+
+type ReportReview = Extract<
+  RoleCompletionIntent["evidence"]["review"],
+  { findings: unknown }
+>;
+
+function verifiedBlockingReview(
+  receiptId: string,
+  assignment: ModelAssignment,
+  source: ReviewEvidence | undefined,
+) {
+  if (
+    source?.id !== receiptId ||
+    source.attemptId !== assignment.attemptId ||
+    source.planRef !== assignment.planRef ||
+    source.scope !== "card" ||
+    source.candidate !== assignment.input ||
+    source.reviewer !== assignment.actor
+  )
+    return null;
+  return {
+    receiptId,
+    tree: assignment.input,
+    ids: new Set(
+      source.findings
+        .filter(({ severity }) => severity !== "nice-to-have")
+        .map(({ id }) => id),
+    ),
+  };
+}
+
+function cardCorrections(
+  assignment: ModelAssignment,
+  corrections: Iterable<ReportCorrection>,
+) {
+  return [...corrections]
+    .filter(
+      ({ reservation }) =>
+        reservation.runId === assignment.runId &&
+        reservation.planRef === assignment.planRef &&
+        assignment.scope.kind === "card" &&
+        reservation.cardId === assignment.scope.cardId,
+    )
+    .sort((a, b) => a.position - b.position);
+}
+
+function groupDecision(
+  ids: readonly string[],
+  submission: StoredCorrectionOutcome["submission"],
+) {
+  const includes = ({ id }: { id: string }) => ids.includes(id);
+  const responses = submission.responses.filter(includes);
+  const rechecks = submission.recheck?.findings.filter(includes) ?? [];
+  if (responses.some(({ decision }) => decision === "disputed"))
+    return "disputed";
+  if (rechecks.some(({ decision }) => decision === "reopened"))
+    return "reopened";
+  if (
+    ids.every(
+      (id) =>
+        responses.some((response) => response.id === id) &&
+        rechecks.some((recheck) => recheck.id === id),
+    )
+  )
+    return "resolved";
+  return null;
+}
+
+function findingDisposition(
+  { reports, priority }: ReportReview["findings"][number],
+  blocking: ReturnType<typeof verifiedBlockingReview>,
+  related: readonly ReportCorrection[],
+) {
+  const id = reports[0]!.id;
+  const ids = reports.map(({ id }) => id);
+  let result: FindingDisposition = {
+    id,
+    decision: "reported",
+    evidenceId: null,
+  };
+  if (
+    priority === "nice-to-have" ||
+    !blocking ||
+    !ids.every((id) => blocking.ids.has(id))
+  )
+    return result;
+
+  for (const { reservation, obligations, outcome } of related) {
+    if (
+      !outcome ||
+      !reservation.recheckId ||
+      !obligations?.some(
+        ({ sourceReceiptId, originalTree, sourceFindingIds }) =>
+          sourceReceiptId === blocking.receiptId &&
+          originalTree === blocking.tree &&
+          ids.every((id) => sourceFindingIds.includes(id)),
+      )
+    )
+      continue;
+    const decision = groupDecision(ids, outcome.submission);
+    if (decision) result = { id, decision, evidenceId: reservation.recheckId };
+  }
+  return result;
+}
+
 function priorApprovalAttempt(tx: Reader, assignment: ModelAssignment) {
   const approval = tx.get<RoleApproval>("role-approval", [
     assignment.attemptId,
@@ -646,74 +757,14 @@ export function reportAttemptEvidence(
         const source = tx.get<{ evidence: ReviewEvidence }>("blocking-review", [
           receiptId,
         ])?.evidence;
-        const blockingIds = new Set(
-          review.kind === "blocked" &&
-            source?.id === receiptId &&
-            source.attemptId === assignment.attemptId &&
-            source.planRef === assignment.planRef &&
-            source.scope === "card" &&
-            source.candidate === assignment.input &&
-            source.reviewer === assignment.actor
-            ? source.findings
-                .filter(({ severity }) => severity !== "nice-to-have")
-                .map(({ id }) => id)
-            : [],
+        const blocking = verifiedBlockingReview(
+          receiptId,
+          assignment,
+          review.kind === "blocked" ? source : undefined,
         );
-        const related = [...corrections.values()]
-          .filter(
-            ({ reservation }) =>
-              reservation.runId === assignment.runId &&
-              reservation.planRef === assignment.planRef &&
-              assignment.scope.kind === "card" &&
-              reservation.cardId === assignment.scope.cardId,
-          )
-          .sort((a, b) => a.position - b.position);
-        const dispositions: FindingDisposition[] = review.findings.map(
-          ({ reports, priority }) => {
-            const id = reports[0]!.id;
-            const ids = reports.map(({ id }) => id);
-            let result: FindingDisposition = {
-              id,
-              decision: "reported",
-              evidenceId: null,
-            };
-            if (
-              priority === "nice-to-have" ||
-              !ids.every((id) => blockingIds.has(id))
-            )
-              return result;
-            for (const { reservation, obligations, outcome } of related) {
-              if (
-                !outcome ||
-                !reservation.recheckId ||
-                !obligations?.some(
-                  ({ sourceReceiptId, originalTree, sourceFindingIds }) =>
-                    sourceReceiptId === receiptId &&
-                    originalTree === assignment.input &&
-                    ids.every((id) => sourceFindingIds.includes(id)),
-                )
-              )
-                continue;
-              const includes = ({ id }: { id: string }) => ids.includes(id);
-              const responses = outcome.submission.responses.filter(includes);
-              const rechecks =
-                outcome.submission.recheck?.findings.filter(includes) ?? [];
-              const evidenceId = reservation.recheckId;
-              if (responses.some(({ decision }) => decision === "disputed"))
-                result = { id, decision: "disputed", evidenceId };
-              else if (rechecks.some(({ decision }) => decision === "reopened"))
-                result = { id, decision: "reopened", evidenceId };
-              else if (
-                ids.every(
-                  (id) =>
-                    responses.some((response) => response.id === id) &&
-                    rechecks.some((recheck) => recheck.id === id),
-                )
-              )
-                result = { id, decision: "resolved", evidenceId };
-            }
-            return result;
-          },
+        const related = cardCorrections(assignment, corrections.values());
+        const dispositions = review.findings.map((group) =>
+          findingDisposition(group, blocking, related),
         );
         const correction = corrections.get(
           assignment.reviewSubject?.workerAttemptId ?? "",
