@@ -564,6 +564,161 @@ function projectAttempts(
   return { roster, attempts, unmetered, withoutSegments };
 }
 
+type SegmentSelection = Readonly<{
+  expected: readonly Expected[];
+  inSelection: (entry: { identity: Identity }) => boolean;
+  authority: ReturnType<typeof indexDeclarations>;
+}>;
+
+function selectSegments(
+  command: Selection,
+  snapshot: ReportSnapshot,
+): SegmentSelection | null {
+  const authority = indexDeclarations(snapshot.expected);
+  const scope = new Map<string, Expected>();
+  for (const claim of snapshot.expected) {
+    if (!selected(command, claim.identity, claim.sessionId)) continue;
+    const owner = authority.owner(claim.identity);
+    if (!owner) return null;
+    scope.set(identityKey(owner.identity), owner);
+  }
+  const expected = [...scope.values()];
+  const inSelection = (entry: { identity: Identity }) =>
+    scope.has(identityKey(entry.identity));
+  const linked = new Map(
+    expected.map(({ identity }) => [
+      linkedSegmentKey(identity),
+      roleKey(identity),
+    ]),
+  );
+  const isConflicting = ({ identity }: { identity: Identity }) => {
+    const declaredRole = linked.get(linkedSegmentKey(identity));
+    return declaredRole !== undefined && roleKey(identity) !== declaredRole;
+  };
+  if (
+    [snapshot.observations, snapshot.records, snapshot.historical].some(
+      (rows) => rows.some(isConflicting),
+    )
+  )
+    return null;
+  return { expected, inSelection, authority };
+}
+
+function reconcileSelectedReceipts(
+  entries: readonly Observation[],
+  { inSelection, authority }: SegmentSelection,
+) {
+  const selectedReceipts = new Set(
+    entries.filter(inSelection).map(({ receiptId }) => receiptId),
+  );
+  const observations = [];
+  const receiptOwners = new Map<string, Expected>();
+  // Check all declared owners of each selected receipt, even outside the slice.
+  for (const o of entries) {
+    if (
+      !selectedReceipts.has(o.receiptId) ||
+      !authority.byIdentity.has(identityKey(o.identity))
+    )
+      continue;
+    const owner = authority.owner(o.identity);
+    const prior = receiptOwners.get(o.receiptId);
+    if (!owner || (prior && prior !== owner)) return null;
+    receiptOwners.set(o.receiptId, owner);
+    observations.push({
+      identity: identity(owner.identity),
+      receiptId: o.receiptId,
+      mode: o.mode,
+      epoch: o.epoch,
+      sequence: o.sequence,
+      input: o.input,
+      cachedInput: o.cachedInput,
+      output: o.output,
+      reasoning: o.reasoning,
+      context: o.context,
+      chargeUsd: o.chargeUsd,
+    });
+  }
+  const usage = reconcileSegments({ observations });
+  if (usage.kind !== "reconciled") return null;
+  return new Map(
+    usage.segments
+      .filter(inSelection)
+      .map((value) => [identityKey(value.identity), value]),
+  );
+}
+
+function summarizeSegments(
+  selection: SegmentSelection,
+  snapshot: ReportSnapshot,
+  alias: Alias,
+) {
+  const { expected, inSelection } = selection;
+  const byKey = reconcileSelectedReceipts(snapshot.observations, selection);
+  if (!byKey) return null;
+  const records = new Map<string, UsageRecord>();
+  for (const value of snapshot.records.filter(inSelection)) {
+    const key = identityKey(value.identity);
+    const record = observedRecord(
+      identity(value.identity),
+      value,
+      value.contextHighWater,
+    );
+    if (
+      records.has(key) &&
+      JSON.stringify(records.get(key)) !== JSON.stringify(record)
+    )
+      return null;
+    records.set(key, record);
+  }
+  const estimates = new Map<
+    string,
+    Extract<ReturnType<typeof estimateHistorical>, { kind: "estimated" }>
+  >();
+  for (const value of snapshot.historical.filter(inSelection)) {
+    const key = identityKey(value.identity);
+    const estimate = estimateHistorical(value.trace);
+    if (estimate.kind !== "estimated") continue;
+    if (
+      estimates.has(key) &&
+      JSON.stringify(estimates.get(key)) !== JSON.stringify(estimate)
+    )
+      return null;
+    estimates.set(key, estimate);
+  }
+  const input = [];
+  for (const { identity: i } of expected) {
+    const key = identityKey(i);
+    const segment = byKey.get(key);
+    const record = records.get(key);
+    const ownContext = record?.contextHighWater ?? null;
+    const partialContext = segment?.observedContextHighWater ?? null;
+    if (
+      ownContext !== null &&
+      partialContext !== null &&
+      ownContext < partialContext
+    )
+      return null;
+    const context = ownContext ?? segment?.contextHighWater ?? null;
+    input.push({
+      record: observedRecord(safeIdentity(i, alias), record, context),
+      input: segment?.input ?? null,
+      cachedInput: segment?.cachedInput ?? null,
+      output: segment?.output ?? null,
+      reasoning: segment?.reasoning ?? null,
+      chargeUsd: segment?.chargeUsd ?? null,
+      knownChargeUsd: segment?.knownChargeUsd ?? null,
+      observedContextHighWater: context ?? partialContext,
+      estimate: estimates.get(key) ?? null,
+    });
+  }
+  const totals = aggregateUsage({
+    expected: expected.map(({ identity }) => safeIdentity(identity, alias)),
+    entries: input,
+  });
+  if (totals.kind !== "aggregated") return null;
+  return { totals, observedSegments: byKey.size };
+}
+
 export async function privateReport(
   rawSelection: unknown,
   reader: PrivateReportReader,
@@ -603,130 +758,13 @@ export async function privateReport(
     const [resolved] = matches;
     if (resolved) command = { ...command, sessionId: resolved };
   }
-  const authority = indexDeclarations(snapshot.expected);
-  const scope = new Map<string, Expected>();
-  for (const claim of snapshot.expected) {
-    if (!selected(command, claim.identity, claim.sessionId)) continue;
-    const owner = authority.owner(claim.identity);
-    if (!owner) return rejected;
-    scope.set(identityKey(owner.identity), owner);
-  }
-  const expected = [...scope.values()];
-  const inSelection = (entry: { identity: Identity }) =>
-    scope.has(identityKey(entry.identity));
-  const linked = new Map(
-    expected.map(({ identity }) => [
-      linkedSegmentKey(identity),
-      roleKey(identity),
-    ]),
-  );
-  const isConflicting = ({ identity }: { identity: Identity }) => {
-    const authority = linked.get(linkedSegmentKey(identity));
-    return authority !== undefined && roleKey(identity) !== authority;
-  };
-  if (
-    [snapshot.observations, snapshot.records, snapshot.historical].some(
-      (rows) => rows.some(isConflicting),
-    )
-  )
-    return rejected;
-  const selectedReceipts = new Set(
-    snapshot.observations.filter(inSelection).map(({ receiptId }) => receiptId),
-  );
-  const observations = [];
-  const receiptOwners = new Map<string, Expected>();
-  for (const o of snapshot.observations) {
-    if (
-      !selectedReceipts.has(o.receiptId) ||
-      !authority.byIdentity.has(identityKey(o.identity))
-    )
-      continue;
-    const owner = authority.owner(o.identity);
-    const prior = receiptOwners.get(o.receiptId);
-    if (!owner || (prior && prior !== owner)) return rejected;
-    receiptOwners.set(o.receiptId, owner);
-    observations.push({
-      identity: identity(owner.identity),
-      receiptId: o.receiptId,
-      mode: o.mode,
-      epoch: o.epoch,
-      sequence: o.sequence,
-      input: o.input,
-      cachedInput: o.cachedInput,
-      output: o.output,
-      reasoning: o.reasoning,
-      context: o.context,
-      chargeUsd: o.chargeUsd,
-    });
-  }
-  const usage = reconcileSegments({ observations });
-  if (usage.kind !== "reconciled") return rejected;
-  const byKey = new Map(
-    usage.segments
-      .filter(inSelection)
-      .map((value) => [identityKey(value.identity), value]),
-  );
-  const records = new Map<string, UsageRecord>();
-  for (const value of snapshot.records.filter(inSelection)) {
-    const key = identityKey(value.identity);
-    const record = observedRecord(
-      identity(value.identity),
-      value,
-      value.contextHighWater,
-    );
-    if (
-      records.has(key) &&
-      JSON.stringify(records.get(key)) !== JSON.stringify(record)
-    )
-      return rejected;
-    records.set(key, record);
-  }
-  const estimates = new Map<
-    string,
-    Extract<ReturnType<typeof estimateHistorical>, { kind: "estimated" }>
-  >();
-  for (const value of snapshot.historical.filter(inSelection)) {
-    const key = identityKey(value.identity);
-    const estimate = estimateHistorical(value.trace);
-    if (estimate.kind !== "estimated") continue;
-    if (
-      estimates.has(key) &&
-      JSON.stringify(estimates.get(key)) !== JSON.stringify(estimate)
-    )
-      return rejected;
-    estimates.set(key, estimate);
-  }
-  const input = [];
-  for (const { identity: i } of expected) {
-    const key = identityKey(i);
-    const segment = byKey.get(key);
-    const record = records.get(key);
-    const ownContext = record?.contextHighWater ?? null;
-    const partialContext = segment?.observedContextHighWater ?? null;
-    if (
-      ownContext !== null &&
-      partialContext !== null &&
-      ownContext < partialContext
-    )
-      return rejected;
-    const context = ownContext ?? segment?.contextHighWater ?? null;
-    input.push({
-      record: observedRecord(safeIdentity(i, alias), record, context),
-      input: segment?.input ?? null,
-      cachedInput: segment?.cachedInput ?? null,
-      output: segment?.output ?? null,
-      reasoning: segment?.reasoning ?? null,
-      chargeUsd: segment?.chargeUsd ?? null,
-      knownChargeUsd: segment?.knownChargeUsd ?? null,
-      observedContextHighWater: context ?? partialContext,
-      estimate: estimates.get(key) ?? null,
-    });
-  }
-  const totals = aggregateUsage({
-    expected: expected.map(({ identity }) => safeIdentity(identity, alias)),
-    entries: input,
-  });
-  if (totals.kind !== "aggregated") return rejected;
+  const segments = selectSegments(command, snapshot);
+  if (!segments) return rejected;
+  const usage = summarizeSegments(segments, snapshot, alias);
+  if (!usage) return rejected;
+
+  const { expected, authority } = segments;
+  const { totals, observedSegments } = usage;
   const result = projectAttempts(command, snapshot, expected, authority, alias);
   if (!result) return rejected;
   const { attempts, roster, unmetered, withoutSegments } = result;
@@ -790,7 +828,7 @@ export async function privateReport(
     selection: command.kind,
     coverage: {
       expectedSegments: expected.length,
-      observedSegments: byKey.size,
+      observedSegments,
       missingRuns,
       attemptsWithoutSegments: withoutSegments,
       ...(inventoryCoverage?.quarantinedSegments
