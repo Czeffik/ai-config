@@ -28,6 +28,14 @@ Supply exactly one scoped observation per reviewed source digest. Confirmed abse
 
 From `ai-runner`, run `./node_modules/.bin/vitest run tests/unit/delivery/jvm-provision.test.ts --maxWorkers=1`.
 
+## Admit missing JVM source transfers
+
+Install [the transfer stage](jvm-transfer.ts) only in the trusted publication stager. The winning callback supplies a one-use grant for the exact live claim and a guarded reader for the durable claim under both unique keys. Consume the grant before any JVM source observation. The writer refuses cloned claims and keeps the grant spent after uncertainty. Pass the original grant and any stage context through to collection assembly. Open a transfer sink only from the admitted single-blob effect. Reload approval, destination, source inputs and the retained preview before sending. Recompute the sealed preview and ordered collection, including the same plan, input revision, full usage and missing list. Use independent, fixed canonical HTTPS prefixes ending in a slash. A missing blob must match one prefix on complete path segments. An approved Maven artifact under `/maven2/` cannot use a different host, port or sibling path.
+
+Send each missing digest once, in preview order, within the earliest source, claim or approval deadline. A verified existing blob uses no transfer. Keep the original source store separate from private staging so a download leaves the observed missing set unchanged. Recheck after each result, including the last, before handing off to collection assembly. For example, another writer filling a missing source path changes the preview and holds the original claim. An uncertain transfer leaves the claim held and the sink responsible for quarantine. Complete inventory verification and sealing belong to the separate collection stage.
+
+From `ai-runner`, run `./node_modules/.bin/vitest run tests/unit/delivery/jvm-transfer.test.ts --maxWorkers=1`. The in-memory ports exercise competing wrappers sharing one live grant, cloned claims, uncertain results, deduplication and changed authority between blobs.
+
 ## Verify the JVM card chain
 
 [Chain validation](links.ts) reads the intent, reviewed subject, exact settled check attempt and receipt for every recipe through `IntegrationLookup.jvmCardProof`. Supply them from trusted custody along with an independent Git observation. For example, a historical card checked tree B using parent A. Its commit C must have tree B and A as its only parent. Use the retained metadata for A from sealing. The current task tip can advance without changing that history.
