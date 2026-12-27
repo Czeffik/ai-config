@@ -68,14 +68,11 @@ export function pendingEffects(store: Storage, run: Run) {
   );
 }
 
-export function executionInputs(
+function validateExecutionPlan(
   store: Storage,
   run: Run,
   operator: string,
   ref: string,
-  allowPendingCommit = false,
-  allowSync: boolean | "refresh" = false,
-  stoppedSync: EffectReservation | null = null,
 ) {
   const active = currentPlan(run, ref);
   assertApproval(store, run, operator);
@@ -93,6 +90,33 @@ export function executionInputs(
       "conflict",
       "The current profile, plan and owner authorization do not match this run.",
     );
+  return active;
+}
+
+function validateExecutionChain(
+  chain: ExecutionAnswerIntent["links"],
+  active: ReturnType<typeof currentPlan>,
+  runId: string,
+  ref: string,
+  store: Storage,
+) {
+  const chainParsed = z.array(deliveryLink).safeParse(chain);
+  if (!chainParsed.success) return false;
+  return validateDeliveryChain(active, runId, ref, chainParsed.data, {
+    integration: (id) => store.read((tx) => tx.get("integration", [id])),
+  });
+}
+
+export function executionInputs(
+  store: Storage,
+  run: Run,
+  operator: string,
+  ref: string,
+  allowPendingCommit = false,
+  allowSync: boolean | "refresh" = false,
+  stoppedSync: EffectReservation | null = null,
+) {
+  const active = validateExecutionPlan(store, run, operator, ref);
   const owner = runOwner(run);
   const key = [owner.runId, owner.planRef];
   const {
@@ -130,12 +154,13 @@ export function executionInputs(
           sync ? undefined : active.profile.target.mainTip,
           expected,
         );
-  const chainParsed = z.array(deliveryLink).safeParse(chain);
-  const chainProof =
-    chainParsed.success &&
-    validateDeliveryChain(active, owner.runId, ref, chainParsed.data, {
-      integration: (id) => store.read((tx) => tx.get("integration", [id])),
-    });
+  const chainProof = validateExecutionChain(
+    chain,
+    active,
+    owner.runId,
+    ref,
+    store,
+  );
   const syncs =
     synced && chainProof
       ? store.read((tx) =>
@@ -293,12 +318,7 @@ export async function approveExecutionBaseline(
   });
 }
 
-export function prepareExecution(
-  request: Request,
-  store: Storage,
-  run: Run,
-  operator: string,
-) {
+function validateExecutionMode(request: Request) {
   if (
     (request.flags.preview === true) === (request.flags.live === true) ||
     (request.flags.resume === true && request.flags.live !== true)
@@ -309,6 +329,15 @@ export function prepareExecution(
       2,
     );
   if (request.flags.live === true) confirmation(request);
+}
+
+export function prepareExecution(
+  request: Request,
+  store: Storage,
+  run: Run,
+  operator: string,
+) {
+  validateExecutionMode(request);
   const plan = run.state.history.at(-1);
   if (
     request.operation === "execute" &&

@@ -108,14 +108,11 @@ export type RejectedCorrectionOutput = Readonly<{
   requiredFindingIds: readonly string[];
 }>;
 
-/** Check the independently observed output against the reservation before settling. */
-export function assessCorrectionOutput(
+function validateCorrectionInput(
   tx: Reader,
   observation: Observation,
   received: unknown,
-):
-  | Readonly<{ kind: "verified"; output: CorrectionOutput }>
-  | Readonly<{ kind: "rejected"; rejection: RejectedCorrectionOutput }> {
+) {
   const { assignment, reservationId } = observation;
   const binding = reservedCorrection(tx, assignment);
   const identity = outputIdentity.safeParse(received);
@@ -137,6 +134,22 @@ export function assessCorrectionOutput(
   );
   const parsed = output.safeParse(received);
   const { requiredIds } = binding;
+  return { parsed, requiredIds };
+}
+
+/** Check the independently observed output against the reservation before settling. */
+export function assessCorrectionOutput(
+  tx: Reader,
+  observation: Observation,
+  received: unknown,
+):
+  | Readonly<{ kind: "verified"; output: CorrectionOutput }>
+  | Readonly<{ kind: "rejected"; rejection: RejectedCorrectionOutput }> {
+  const { parsed, requiredIds } = validateCorrectionInput(
+    tx,
+    observation,
+    received,
+  );
   const reject = (reason: RejectedCorrectionOutput["reason"]) => ({
     kind: "rejected" as const,
     rejection: { reason, output: received, requiredFindingIds: requiredIds },

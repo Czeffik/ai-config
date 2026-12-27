@@ -112,13 +112,11 @@ export function reserveAttempt(
   tx.insert("attempt", [attempt], { owner, type });
 }
 
-export function reserveRole(
+function validateRoleReservation(
   tx: Transaction,
   run: Run,
   owner: Owner,
   intent: Reservation,
-  approval: RoleApproval,
-  eventId: string,
 ) {
   const active = run.state.history.at(-1);
   requireCurrent(
@@ -148,6 +146,18 @@ export function reserveRole(
       [intent.priorAttempt.attemptId],
       intent.priorAttempt,
     );
+  return key;
+}
+
+export function reserveRole(
+  tx: Transaction,
+  run: Run,
+  owner: Owner,
+  intent: Reservation,
+  approval: RoleApproval,
+  eventId: string,
+) {
+  const key = validateRoleReservation(tx, run, owner, intent);
   reserveAttempt(tx, owner, intent.attemptId, "role");
   tx.insert("role-approval", [intent.attemptId], approval);
   tx.insert("role-step", [intent.attemptId], key);

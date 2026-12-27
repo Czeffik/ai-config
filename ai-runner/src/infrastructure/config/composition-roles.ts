@@ -806,6 +806,15 @@ export async function reviewCandidate(c: Context, signal: AbortSignal) {
   return runRole(c, a, approval, repository, signal, correction);
 }
 
+function validateRecheckReservation(c: Context, a: ModelAssignment) {
+  const original = a.reviewSubject?.workerAttemptId;
+  const slot = original
+    ? c.ports.ordinary.port.correctionReservation?.(original)
+    : null;
+  const parsed = correctionReservation.safeParse(slot);
+  return parsed.success && parsed.data.recheckId ? parsed.data : null;
+}
+
 async function settleReview(
   c: Context,
   a: ModelAssignment,
@@ -839,19 +848,15 @@ async function settleReview(
     );
     if (result.kind === "rejected") blocked(result.reason);
   }
-  const original = a.reviewSubject?.workerAttemptId;
-  const slot = original
-    ? c.ports.ordinary.port.correctionReservation?.(original)
-    : null;
-  const parsed = correctionReservation.safeParse(slot);
-  if (parsed.success && parsed.data.recheckId) {
-    const workerResult = c.ports.roles.result(a, parsed.data.attemptId);
+  const recheck = validateRecheckReservation(c, a);
+  if (recheck) {
+    const workerResult = c.ports.roles.result(a, recheck.attemptId);
     if (!workerResult) blocked("corrective-worker-observation-unavailable");
     recorded(
       c.ports.ordinary.recordCorrectionRecheck({
         owner: f.owner,
         expectedVersion: c.run().version,
-        correctionAttemptId: parsed.data.attemptId,
+        correctionAttemptId: recheck.attemptId,
         workerObservationId: workerResult.evidence.observation.observationId,
         reviewerAttemptId: a.attemptId,
         reviewerObservationId: observed.observationId,
@@ -937,9 +942,11 @@ function correctionBasis(
   return basis;
 }
 
+const parseCorrectionReservation = correctionReservation.parse;
+
 export function correctionProof(c: Context, attemptId: string) {
   const basis = correctionBasis(c, attemptId, true);
-  const slot = correctionReservation.parse(basis.reservation);
+  const slot = parseCorrectionReservation(basis.reservation);
   const common = {
     correctionAttemptId: attemptId,
     originalTree: slot.originalTree,

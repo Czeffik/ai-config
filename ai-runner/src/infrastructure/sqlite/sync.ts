@@ -125,6 +125,17 @@ type CheckRetirementTarget = Readonly<{
 type ObservedCheck = Extract<OfflineCheckResult, { kind: "observed" }>;
 type BlockedCheck = Extract<OfflineCheckResult, { kind: "blocked" }>;
 
+function diagnosticMatchesExecution(
+  diagnostic: ObservedCheck,
+  execution: SyncCheckRecord["execution"],
+) {
+  return (
+    diagnostic.kind === "observed" &&
+    diagnostic.cleanup === "confirmed" &&
+    same(diagnostic.receipt, execution.receipt)
+  );
+}
+
 function saveCheckExecution(
   tx: Transaction,
   execution: SyncCheckRecord["execution"],
@@ -388,6 +399,34 @@ export function captureStoppedSyncCheck(
     tx.insert("sync-check-stopped-custody", key, stopped);
 }
 
+function validMainAdvancement(
+  binding: TargetBranches,
+  observed: TargetBranches,
+  advancement: Pin["expected"]["advancement"],
+) {
+  return (
+    gitObject.safeParse(observed.mainTip).success &&
+    observed.mainTip !== binding.mainTip &&
+    advancement.ancestry === "forward" &&
+    advancement.from === binding.mainTip &&
+    advancement.to === observed.mainTip
+  );
+}
+
+function validUndispatchedDiagnostic(
+  diagnostic: BlockedCheck,
+  generation: number | null,
+) {
+  return (
+    generation !== null &&
+    diagnostic.kind === "blocked" &&
+    diagnostic.reason === "unverified-start" &&
+    diagnostic.cleanup === "not-needed" &&
+    !diagnostic.containers.length &&
+    !diagnostic.names.length
+  );
+}
+
 function retirePendingCheck(
   tx: Transaction,
   held: ReturnType<typeof pendingCheckDispatch>,
@@ -403,18 +442,8 @@ function retirePendingCheck(
   const next = retireUndispatchedSyncCheck(gate, attempt);
   requireCurrent(
     next &&
-      gitObject.safeParse(observed.mainTip).success &&
-      observed.mainTip !== binding.mainTip &&
-      advancement.ancestry === "forward" &&
-      advancement.from === binding.mainTip &&
-      advancement.to === observed.mainTip &&
-      (!diagnostic ||
-        (generation !== null &&
-          diagnostic.kind === "blocked" &&
-          diagnostic.reason === "unverified-start" &&
-          diagnostic.cleanup === "not-needed" &&
-          !diagnostic.containers.length &&
-          !diagnostic.names.length)) &&
+      validMainAdvancement(binding, observed, advancement) &&
+      (!diagnostic || validUndispatchedDiagnostic(diagnostic, generation)) &&
       sameTargetBranches(binding, {
         ...observed,
         mainTip: binding.mainTip,
@@ -484,6 +513,15 @@ type StoppedSyncAbsence = Readonly<{
   advance: SyncWriterMainAdvance;
 }>;
 
+function validSyncWriterMainAdvance(advance: SyncWriterMainAdvance) {
+  return (
+    advance &&
+    gitObject.safeParse(advance.observedMain).success &&
+    (advance.rejectedMain === null ||
+      gitObject.safeParse(advance.rejectedMain).success)
+  );
+}
+
 export function syncWriterExit(tx: Reader, reservation: EffectReservation) {
   const { id, target } = reservation;
   if (
@@ -509,10 +547,7 @@ export function syncWriterExit(tx: Reader, reservation: EffectReservation) {
   return same(exit.reservation, reservation) &&
     Number.isSafeInteger(exit.startedVersion) &&
     tx.get("effect-start", [id]) === exit.startedVersion &&
-    advance &&
-    gitObject.safeParse(advance.observedMain).success &&
-    (advance.rejectedMain === null ||
-      gitObject.safeParse(advance.rejectedMain).success)
+    validSyncWriterMainAdvance(advance)
     ? exit
     : null;
 }
@@ -786,9 +821,7 @@ export function sync(store: Storage, supervisor: Supervisor) {
         !stage.expected.pending.some((entry) => same(entry, attempt)) ||
         !same(settleCheck(record, stage.expected, stage.live), stage.next) ||
         (observation &&
-          (observation.diagnostic.kind !== "observed" ||
-            observation.diagnostic.cleanup !== "confirmed" ||
-            !same(observation.diagnostic.receipt, execution.receipt)))
+          !diagnosticMatchesExecution(observation.diagnostic, execution))
       )
         return "conflict";
       return write((tx) => {

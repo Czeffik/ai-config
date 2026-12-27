@@ -123,8 +123,10 @@ export type OfflineCheckRequest = Readonly<{
   }>;
 }>;
 
+const parseCheckerProfile = approvedProfile.parse;
+
 export function checkerProfileDigest(profile: ApprovedProfile) {
-  return hash(JSON.stringify(approvedProfile.parse(profile)));
+  return hash(JSON.stringify(parseCheckerProfile(profile)));
 }
 
 type StartIdentity = OfflineCheckRequest["effect"];
@@ -274,7 +276,7 @@ export function checkContainerName(
   return `ai-runner-check-${suffix}-${phase}`;
 }
 
-function approvedInputs(
+function validateApprovedInputs(
   request: OfflineCheckRequest,
   harnesses: ReadonlyMap<string, CheckHarness>,
 ) {
@@ -321,6 +323,29 @@ function approvedInputs(
   };
 }
 
+function validateDockerConfig(options: DockerConfig) {
+  const { dockerExecutable, dockerSocket } = options;
+  if (
+    ![dockerExecutable, dockerSocket].every(
+      (path) =>
+        isAbsolute(path) && normalize(path) === path && !/[\p{Cc}]/u.test(path),
+    )
+  )
+    throw new Error(
+      "Absolute trusted Docker executable and local socket paths are required",
+    );
+  return Object.freeze({ dockerExecutable, dockerSocket });
+}
+
+function validateHarnesses(harnesses: readonly CheckHarness[]) {
+  return new Map(
+    harnesses.map((entry) => {
+      const parsed = manifest.parse(entry);
+      return [harnessDigest(parsed), parsed] as const;
+    }),
+  );
+}
+
 export class OfflineChecker {
   readonly #options: DockerConfig;
   readonly #harnesses: ReadonlyMap<string, CheckHarness>;
@@ -333,26 +358,9 @@ export class OfflineChecker {
         authority: CheckerAuthority;
       }>,
   ) {
-    const { dockerExecutable, dockerSocket } = options;
-    if (
-      ![dockerExecutable, dockerSocket].every(
-        (path) =>
-          isAbsolute(path) &&
-          normalize(path) === path &&
-          !/[\p{Cc}]/u.test(path),
-      )
-    )
-      throw new Error(
-        "Absolute trusted Docker executable and local socket paths are required",
-      );
-    this.#options = Object.freeze({ dockerExecutable, dockerSocket });
+    this.#options = validateDockerConfig(options);
     this.#authority = options.authority;
-    this.#harnesses = new Map(
-      options.harnesses.map((entry) => {
-        const parsed = manifest.parse(entry);
-        return [harnessDigest(parsed), parsed];
-      }),
-    );
+    this.#harnesses = validateHarnesses(options.harnesses);
   }
 
   async run(
@@ -368,7 +376,7 @@ export class OfflineChecker {
       start: { attempt, generation },
       approval: { profile },
     } = verified;
-    const approved = approvedInputs(
+    const approved = validateApprovedInputs(
       { ...request, attempt, profile },
       this.#harnesses,
     );
@@ -497,9 +505,11 @@ export class OfflineChecker {
   }
 }
 
+const parseCheckReceipt = machineReceipt.parse;
+
 function observation(
   attempt: Attempt,
-  { recipe, checker }: NonNullable<ReturnType<typeof approvedInputs>>,
+  { recipe, checker }: NonNullable<ReturnType<typeof validateApprovedInputs>>,
   disposition: Disposition,
   exitCode: number,
   observedDigest: string | null,
@@ -507,7 +517,7 @@ function observation(
   effects: Effects,
 ): OfflineCheckResult {
   const { owner, tree } = attempt.subject;
-  const receipt = machineReceipt.parse({
+  const receipt = parseCheckReceipt({
     version: 1,
     kind: "check",
     id: randomUUID(),

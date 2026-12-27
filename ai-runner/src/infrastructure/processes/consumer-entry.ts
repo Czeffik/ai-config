@@ -45,11 +45,17 @@ function send(message: Parameters<NonNullable<typeof process.send>>[0]) {
   );
 }
 
-async function receive(raw: unknown) {
+const parseHandlerResult = effectResult.parse;
+
+function validateParentMessage(raw: unknown) {
   const parsed = parentMessage.safeParse(raw);
   if (!parsed.success || !process.connected)
     throw Error("Invalid worker command");
-  const message = parsed.data;
+  return parsed.data;
+}
+
+async function receive(raw: unknown) {
+  const message = validateParentMessage(raw);
   if (message.kind === "admit" && !admission) {
     using store = openStorage(message.home);
     custody = acquireCustody(
@@ -142,7 +148,7 @@ async function receive(raw: unknown) {
       throw Error("Invalid delivery handler");
     if (abort.signal.aborted || !process.connected || !authorized())
       throw Error("Delivery lease is stale");
-    result = effectResult.parse(await module.handle(job, abort.signal));
+    result = parseHandlerResult(await module.handle(job, abort.signal));
   } catch (error) {
     if (!(error instanceof HandlerUnavailable)) throw error;
     result = { kind: "handler-unavailable" };

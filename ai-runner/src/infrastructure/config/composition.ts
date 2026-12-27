@@ -113,6 +113,30 @@ async function checkRuntimeImage(runtime: Runtime, profile: ApprovedProfile) {
 
 const preflight = (reason: string) => new CliError("preflight", reason);
 
+function validateRuntimeProfile(runtime: Runtime, profile: ApprovedProfile) {
+  if (
+    runtime.version !== profile.runtimeVersion ||
+    typeof runtime.verifyBoundary !== "function" ||
+    typeof runtime.readScopedCredential !== "function" ||
+    typeof runtime.observeArtifactExit !== "function" ||
+    harnessDigest(runtime.harness) !== profile.checker.digest ||
+    !Object.values(profile.roles).every(
+      ({ provider, client }) => provider === "openai" && client === "codex",
+    ) ||
+    Object.values(profile.consumers).some((count) => count > 32) ||
+    profile.checks.some(
+      (recipe) =>
+        !runtime.harness.probes.some(
+          (probe) =>
+            probe.recipeId === recipe.recipeId &&
+            probe.artifact === recipe.assertions[1].path &&
+            probe.expectedArtifactDigest === recipe.assertions[1].digest,
+        ),
+    )
+  )
+    throw Error("unverified local configuration");
+}
+
 async function getRuntime(
   store: Storage,
   repository: string,
@@ -129,25 +153,8 @@ async function getRuntime(
     const { default: runtime } = (await import(pathToFileURL(path).href)) as {
       default: Runtime;
     };
+    validateRuntimeProfile(runtime, profile);
     if (
-      runtime.version !== profile.runtimeVersion ||
-      typeof runtime.verifyBoundary !== "function" ||
-      typeof runtime.readScopedCredential !== "function" ||
-      typeof runtime.observeArtifactExit !== "function" ||
-      harnessDigest(runtime.harness) !== profile.checker.digest ||
-      !Object.values(profile.roles).every(
-        ({ provider, client }) => provider === "openai" && client === "codex",
-      ) ||
-      Object.values(profile.consumers).some((count) => count > 32) ||
-      profile.checks.some(
-        (recipe) =>
-          !runtime.harness.probes.some(
-            (probe) =>
-              probe.recipeId === recipe.recipeId &&
-              probe.artifact === recipe.assertions[1].path &&
-              probe.expectedArtifactDigest === recipe.assertions[1].digest,
-          ),
-      ) ||
       !(await runtime.verify(profile)) ||
       !(await checkRuntimeImage(runtime, profile))
     )

@@ -149,7 +149,7 @@ function toolAccess(request: CodexRoleRequest) {
     : request.assignment.worktree.access;
 }
 
-function promptFor(request: CodexRoleRequest) {
+function validateRolePrompt(request: CodexRoleRequest) {
   const { assignment, profile, projection } = request;
   if (
     !outputModeMatches(assignment, request.outputMode) ||
@@ -292,6 +292,57 @@ function artifactAttempt(request: CodexRoleRequest) {
   };
 }
 
+function decodeStreamEvent(raw: unknown) {
+  if (
+    raw &&
+    typeof raw === "object" &&
+    "type" in raw &&
+    raw.type === "runner.invalid-event"
+  ) {
+    return {
+      success: false as const,
+      issue: "invalid-event",
+      threadAmbiguous: false,
+    };
+  }
+  const event = eventSchema.safeParse(raw);
+  if (!event.success) {
+    const knownFields = [
+      "type",
+      "thread_id",
+      "usage",
+      "error",
+      "message",
+      "item",
+      "id",
+      "phase",
+    ];
+    const field = event.error.issues[0]?.path
+      .filter((part) => typeof part === "string" && knownFields.includes(part))
+      .join(".");
+    const tag = z
+      .object({
+        type: z.enum([
+          "thread.started",
+          "turn.started",
+          "turn.completed",
+          "turn.failed",
+          "item.started",
+          "item.updated",
+          "item.completed",
+          "error",
+        ]),
+      })
+      .safeParse(raw);
+    return {
+      success: false as const,
+      threadAmbiguous: tag.success && tag.data.type === "thread.started",
+      issue: `invalid-event:${tag.success ? tag.data.type : "unknown"}:${field || "shape"}`,
+    };
+  }
+  return event;
+}
+
 async function consume(
   events: AsyncGenerator<unknown>,
   stream: Stream,
@@ -299,49 +350,10 @@ async function consume(
 ) {
   for await (const raw of events) {
     stream.frames++;
-    if (
-      raw &&
-      typeof raw === "object" &&
-      "type" in raw &&
-      raw.type === "runner.invalid-event"
-    ) {
-      stream.issue ??= "invalid-event";
-      continue;
-    }
-    const event = eventSchema.safeParse(raw);
+    const event = decodeStreamEvent(raw);
     if (!event.success) {
-      const knownFields = [
-        "type",
-        "thread_id",
-        "usage",
-        "error",
-        "message",
-        "item",
-        "id",
-        "phase",
-      ];
-      const field = event.error.issues[0]?.path
-        .filter(
-          (part) => typeof part === "string" && knownFields.includes(part),
-        )
-        .join(".");
-      const tag = z
-        .object({
-          type: z.enum([
-            "thread.started",
-            "turn.started",
-            "turn.completed",
-            "turn.failed",
-            "item.started",
-            "item.updated",
-            "item.completed",
-            "error",
-          ]),
-        })
-        .safeParse(raw);
-      if (tag.success && tag.data.type === "thread.started")
-        stream.threadAmbiguous = true;
-      stream.issue ??= `invalid-event:${tag.success ? tag.data.type : "unknown"}:${field || "shape"}`;
+      if (event.threadAmbiguous) stream.threadAmbiguous = true;
+      stream.issue ??= event.issue;
       continue;
     }
     const e = event.data;
@@ -456,12 +468,14 @@ async function createProcessFiles(
   };
 }
 
+function decodeExit(contents: string) {
+  return finished.parse(JSON.parse(contents));
+}
+
 async function readExit(directory: string) {
   for (let checks = 0; checks < 20; checks++) {
     try {
-      return finished.parse(
-        JSON.parse(await readFile(join(directory, "exit.json"), "utf8")),
-      );
+      return decodeExit(await readFile(join(directory, "exit.json"), "utf8"));
     } catch {
       await delay(20);
     }
@@ -619,7 +633,7 @@ function createRoleAdapter(transport: Transport) {
     const request = transport.custody
       ? command
       : freeze(structuredClone(command));
-    const prompt = promptFor(request);
+    const prompt = validateRolePrompt(request);
     if (prompt === null) return noStart("invalid-request");
     if (request.outputMode?.kind === "conflict" && !conflictOutputSchema)
       return noStart("conflict-schema-unavailable");
@@ -878,6 +892,23 @@ function createRoleAdapter(transport: Transport) {
   return { start, release };
 }
 
+function validLaunchBoundary(
+  boundary: CodexRoleBoundary | null,
+  request: CodexRoleRequest,
+): boundary is CodexRoleBoundary {
+  return (
+    !!boundary &&
+    boundary.version === "0.180.0" &&
+    boundary.reservationId === request.reservationId &&
+    same(boundary.assignment, request.assignment) &&
+    same(boundary.outputMode, request.outputMode) &&
+    same(boundary.profile, request.profile) &&
+    same(boundary.projection, request.projection) &&
+    isAbsolute(boundary.executable) &&
+    isAbsolute(boundary.temporaryDirectory)
+  );
+}
+
 /** Compose only with trusted infrastructure, after independent host verification. */
 export function createLiveCodexAdapter(ports?: CodexLivePorts) {
   const conflictOutputSchema = conflictSchemaFor(ports?.conflictOutputSchema);
@@ -887,7 +918,8 @@ export function createLiveCodexAdapter(ports?: CodexLivePorts) {
       signal?: AbortSignal,
     ): Promise<CodexObservation> {
       const request = freeze(structuredClone(command));
-      if (promptFor(request) === null) return noStart("invalid-request");
+      if (validateRolePrompt(request) === null)
+        return noStart("invalid-request");
       if (signal?.aborted) return noStart("cancelled");
       if (!ports) return noStart("isolation-unverified");
       if (request.outputMode?.kind === "conflict" && !conflictOutputSchema)
@@ -895,17 +927,7 @@ export function createLiveCodexAdapter(ports?: CodexLivePorts) {
       const boundary = await Promise.resolve()
         .then(() => ports.verifyBoundary(request))
         .catch(() => null);
-      if (
-        !boundary ||
-        boundary.version !== "0.180.0" ||
-        boundary.reservationId !== request.reservationId ||
-        !same(boundary.assignment, request.assignment) ||
-        !same(boundary.outputMode, request.outputMode) ||
-        !same(boundary.profile, request.profile) ||
-        !same(boundary.projection, request.projection) ||
-        !isAbsolute(boundary.executable) ||
-        !isAbsolute(boundary.temporaryDirectory)
-      )
+      if (!validLaunchBoundary(boundary, request))
         return noStart("isolation-unverified");
       if (signal?.aborted) return noStart("cancelled");
       const intent = await planArtifactHome(

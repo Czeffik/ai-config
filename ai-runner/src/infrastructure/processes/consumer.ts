@@ -13,6 +13,13 @@ export type ProcessOutcome =
   | { kind: "completed"; work: LocalWork }
   | { kind: "failed" | "uncertain" | "handler-unavailable" };
 
+function validateWorkerMessage(raw: unknown, epoch: Epoch) {
+  const decoded = workerMessage.safeParse(raw);
+  return decoded.success && same(decoded.data.epoch, epoch)
+    ? decoded.data
+    : null;
+}
+
 export function executeDelivery(
   options: Readonly<{
     home: string;
@@ -99,16 +106,11 @@ export function executeDelivery(
     });
     child.on("message", (raw) => {
       if (stopping) return;
-      const decoded = workerMessage.safeParse(raw);
-      if (
-        !decoded.success ||
-        !same(decoded.data.epoch, epoch) ||
-        !options.current()
-      ) {
+      const message = validateWorkerMessage(raw, epoch);
+      if (!message || !options.current()) {
         stop();
         return;
       }
-      const message = decoded.data;
       if (message.kind === "ready" && !ready) {
         ready = true;
         child.send({ kind: "deliver", epoch, job }, (error) => {

@@ -31,6 +31,8 @@ const decisionFields = z.strictObject({
   answer: z.string().refine((text) => text.trim().length > 0),
 });
 
+const validateDecisionInput = decisionFields.safeParse;
+
 export type OperatorDecision = Readonly<z.infer<typeof decisionFields>>;
 export type Answered = Extract<
   Awaited<ReturnType<typeof answerAndReplan>>,
@@ -92,7 +94,7 @@ export async function submitOperatorAnswer(
   store: Storage,
   raw: OperatorDecision,
 ) {
-  const parsed = decisionFields.safeParse(raw);
+  const parsed = validateDecisionInput(raw);
   if (!parsed.success)
     return conflict(
       "The question or execution evidence does not admit that decision.",
@@ -156,6 +158,38 @@ export async function submitOperatorAnswer(
   }
 }
 
+function validateQueuedDecision(
+  pending: Pending,
+  epoch: Supervisor,
+  planRef: string,
+) {
+  const parsed = validateDecisionInput(pending.decision);
+  if (
+    !parsed.success ||
+    parsed.data.runId !== epoch.runId ||
+    parsed.data.planRef !== planRef
+  )
+    return null;
+  return parsed.data;
+}
+
+function validateAnswerIntent(
+  intent: ExecutionAnswerIntent,
+  decision: OperatorDecision,
+  pendingId: string,
+) {
+  requireCurrent(
+    intent.event.runId === decision.runId &&
+      intent.planRef === decision.planRef &&
+      intent.question.id === decision.questionId &&
+      intent.question.generation === decision.generation &&
+      intent.question.answer.text === decision.answer &&
+      intent.question.answer.kind === decision.answerKind &&
+      intent.authority.actor === decision.operator &&
+      intent.event.id === pendingId,
+  );
+}
+
 /** Publish a request route only after acquiring exclusive foreground custody. */
 export function foregroundAnswerRoute(
   store: Storage,
@@ -183,29 +217,16 @@ export function foregroundAnswerRoute(
         writeRun(store, epoch, epoch.runId, (tx) =>
           complete(tx, pending, outcome),
         );
-      const parsed = decisionFields.safeParse(pending.decision);
-      if (
-        !parsed.success ||
-        parsed.data.runId !== epoch.runId ||
-        parsed.data.planRef !== planRef
-      ) {
+      const decision = validateQueuedDecision(pending, epoch, planRef);
+      if (!decision) {
         finish(
           conflict("The queued decision does not belong to this foreground."),
         );
         return;
       }
       try {
-        const outcome = await handle(parsed.data, pending.id, (tx, intent) => {
-          requireCurrent(
-            intent.event.runId === parsed.data.runId &&
-              intent.planRef === parsed.data.planRef &&
-              intent.question.id === parsed.data.questionId &&
-              intent.question.generation === parsed.data.generation &&
-              intent.question.answer.text === parsed.data.answer &&
-              intent.question.answer.kind === parsed.data.answerKind &&
-              intent.authority.actor === parsed.data.operator &&
-              intent.event.id === pending.id,
-          );
+        const outcome = await handle(decision, pending.id, (tx, intent) => {
+          validateAnswerIntent(intent, decision, pending.id);
           complete(tx, pending, {
             kind: "answered",
             planRef,

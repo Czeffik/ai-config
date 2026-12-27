@@ -471,7 +471,7 @@ function inventoryCharge(
     : addUsd(amounts.filter((a): a is string => a !== null));
 }
 
-function rejectedInventory(inventory: UsageInventory): UsageProjection {
+function validateRejectedInventory(inventory: UsageInventory) {
   const { assignment: a, observations, segments } = inventory;
   requireCurrent(
     a.scope.kind !== "sync" &&
@@ -508,6 +508,11 @@ function rejectedInventory(inventory: UsageInventory): UsageProjection {
           byId.has(identity.segmentId),
       ),
   );
+  return { observations, segments };
+}
+
+function rejectedInventory(inventory: UsageInventory): UsageProjection {
+  const { observations, segments } = validateRejectedInventory(inventory);
   const result = reconcileSegments({ observations });
   requireCurrent(result.kind === "reconciled");
   return {
@@ -551,6 +556,31 @@ function executionSpend(tx: Reader, owner: Owner) {
   return addUsd(
     charges.flatMap(({ charge }) => (charge === null ? [] : [charge])),
   );
+}
+
+function validateStoppedObservation(
+  tx: Transaction,
+  observation: Observation,
+  slot: EffectSlot,
+) {
+  const { assignment: a, observed, result } = observation;
+  const previous = tx.get<RoleCompletionIntent>("role-result", [
+    a.runId,
+    a.attemptId,
+  ]);
+  requireCurrent(
+    (!previous ||
+      (previous.state === "uncertain" &&
+        same(previous.expected.reservation, slot.reservation))) &&
+      observation.exit === "stopped" &&
+      (observed.model === null || observed.model === a.requested.model) &&
+      (observed.effort === null || observed.effort === a.requested.effort),
+  );
+  if (result.kind === "candidate")
+    requireCurrent(
+      gitObject.safeParse(result.tree).success &&
+        pathsWithinScope(a.files, result.changedPaths),
+    );
 }
 
 export function roles(store: Storage, supervisor: Supervisor) {
@@ -890,31 +920,13 @@ export function roles(store: Storage, supervisor: Supervisor) {
         }
         tx.expect("role-stopped-output", [observation.reservationId], null);
         const mode = requiredOutputMode(tx, observation);
-        const { observed, result } = observation;
+        const { result } = observation;
         const reviewChecks =
           a.role === "reviewer" && result.kind === "review"
             ? slot.reservation.target.ordinaryChecks
             : undefined;
         if (mode || reviewChecks) {
-          const previous = tx.get<RoleCompletionIntent>("role-result", [
-            a.runId,
-            a.attemptId,
-          ]);
-          requireCurrent(
-            (!previous ||
-              (previous.state === "uncertain" &&
-                same(previous.expected.reservation, slot.reservation))) &&
-              observation.exit === "stopped" &&
-              (observed.model === null ||
-                observed.model === a.requested.model) &&
-              (observed.effort === null ||
-                observed.effort === a.requested.effort),
-          );
-          if (result.kind === "candidate")
-            requireCurrent(
-              gitObject.safeParse(result.tree).success &&
-                pathsWithinScope(a.files, result.changedPaths),
-            );
+          validateStoppedObservation(tx, observation, slot);
         }
         const assessment =
           structuredOutput === undefined

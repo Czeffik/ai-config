@@ -84,6 +84,23 @@ export function decisionFields(
   };
 }
 
+function validatePlanInput(raw: unknown, repository: string) {
+  const parsed = input.safeParse(raw);
+  if (!parsed.success)
+    throw new CliError(
+      "usage",
+      "Provide a version-1 profile and a plan in the JSON document.",
+      2,
+    );
+  const { target } = parsed.data.profile;
+  if (target.repository !== repository)
+    throw new CliError(
+      "git-state",
+      "The profile repository differs from the recorded run.",
+    );
+  return parsed.data;
+}
+
 export async function planCommand(
   request: Request,
   action: Action,
@@ -112,22 +129,11 @@ export async function planCommand(
       const previous = state.history.at(-1);
       if (previous || request.flags.ref !== undefined)
         currentPlan(run, required(request, "ref"));
-      const parsed = input.safeParse(await readInput());
-      if (!parsed.success)
-        throw new CliError(
-          "usage",
-          "Provide a version-1 profile and a plan in the JSON document.",
-          2,
-        );
-      const { target } = parsed.data.profile;
-      if (target.repository !== state.repository)
-        throw new CliError(
-          "git-state",
-          "The profile repository differs from the recorded run.",
-        );
+      const document = validatePlanInput(await readInput(), state.repository);
+      const { target } = document.profile;
       observe = () =>
         observePlanBaseline(store, run, target.branch, target.mainTip);
-      fields = { ...base, ...parsed.data };
+      fields = { ...base, ...document };
       result = savePlan(fields);
       break;
     }

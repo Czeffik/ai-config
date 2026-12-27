@@ -101,7 +101,9 @@ const span = z
   .refine((value) => value.name === `runner.${value.attributes.boundary}`);
 
 /** Parse the wire format into fresh records. Provider-supplied objects never reach JSON serialization. */
-export function providerRecord(signal: "metric" | "span", value: unknown) {
+function decodeProviderRecord(signal: "metric" | "span", value: unknown) {
   const decoded = (signal === "metric" ? metric : span).safeParse(value);
   return decoded.success ? decoded.data : null;
 }
+
+export { decodeProviderRecord as providerRecord };

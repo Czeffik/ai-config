@@ -170,7 +170,7 @@ function importRows(
   if (
     declarations.size !== binding.inventory.length ||
     bound.size !== binding.segments.length ||
-    !scopedTeam(binding) ||
+    !hasTeamScope(binding) ||
     !binding.verifiedPlans.some(
       (plan) =>
         plan.runId === binding.plan.runId &&
@@ -264,17 +264,7 @@ function totalsMatch(raw: Export, segments: Set<string>) {
   );
 }
 
-/** The trusted local admission layer supplies the operator and independently verified binding.
- * The selected file supplies observations only. No path discovery, alternate source or retries. */
-export async function importLocalUsage(
-  command: Readonly<{ file: string; operator: string }>,
-  authorize: Authorize,
-  store: ReportingUsageStore,
-) {
-  const binding = await authorize(command.operator);
-  if (!binding) return rejected("unauthorized");
-  const bytes = await selectedBytes(command.file);
-  if (!bytes) return rejected("unreadable");
+function validateUsageExport(bytes: Buffer, binding: OperatorUsageBinding) {
   if (
     createHash("sha256").update(bytes).digest("hex") !== binding.source.digest
   )
@@ -289,6 +279,23 @@ export async function importLocalUsage(
   if (!parsed.success) return rejected("invalid-evidence");
   const entries = importRows(parsed.data, binding);
   if (!entries) return rejected("invalid-evidence");
+  return { kind: "validated" as const, entries };
+}
+
+/** The trusted local admission layer supplies the operator and independently verified binding.
+ * The selected file supplies observations only. No path discovery, alternate source or retries. */
+export async function importLocalUsage(
+  command: Readonly<{ file: string; operator: string }>,
+  authorize: Authorize,
+  store: ReportingUsageStore,
+) {
+  const binding = await authorize(command.operator);
+  if (!binding) return rejected("unauthorized");
+  const bytes = await selectedBytes(command.file);
+  if (!bytes) return rejected("unreadable");
+  const validated = validateUsageExport(bytes, binding);
+  if (validated.kind === "rejected") return validated;
+  const { entries } = validated;
   const result = await store.append(entries);
   return result === "conflict"
     ? rejected("conflict")
@@ -336,7 +343,7 @@ function reportWindow(binding: TeamBinding, inventory = binding.inventory) {
   };
 }
 
-function scopedTeam(binding: TeamBinding) {
+function hasTeamScope(binding: TeamBinding) {
   return (
     !!binding.runId &&
     binding.verifiedPlans.length > 0 &&
@@ -389,7 +396,7 @@ interface ExecutionEvidence {
   execution(entry: ExecutionEntry): boolean;
 }
 
-function verifiedExecution(
+function validateExecutionEntries(
   evidence: ExecutionEvidence,
   inventory: TeamBinding["inventory"],
   binding: TeamBinding,
@@ -463,7 +470,7 @@ function verifiedExecution(
 
 function observedExecutionSubtotal(
   binding: TeamBinding,
-  receipts: ReturnType<typeof verifiedExecution>,
+  receipts: ReturnType<typeof validateExecutionEntries>,
 ) {
   const observed = receipts.observed;
   if (!observed.length) return null;
@@ -508,6 +515,21 @@ function invalidProjection(
   };
 }
 
+function validateImportedEntry(
+  imported: ImportedUsage,
+  declarations: ReadonlyMap<string, TeamBinding["inventory"][number]>,
+) {
+  const entry = externalEntry(imported);
+  const declaration = declarations.get(entry.segmentId);
+  if (
+    !declaration ||
+    !matchesDeclaration(entry, declaration) ||
+    !label.safeParse(imported.assignmentId).success
+  )
+    return null;
+  return entry;
+}
+
 // A later trusted execution can claim an identity that was free at import time.
 function reconcileImports(
   declarations: ReadonlyMap<string, TeamBinding["inventory"][number]>,
@@ -537,14 +559,8 @@ function reconcileImports(
 
   const entries: Entry[] = [];
   for (const imported of imports) {
-    const entry = externalEntry(imported);
-    const declaration = declarations.get(entry.segmentId);
-    if (
-      !declaration ||
-      !matchesDeclaration(entry, declaration) ||
-      !label.safeParse(imported.assignmentId).success
-    )
-      return null;
+    const entry = validateImportedEntry(imported, declarations);
+    if (!entry) return null;
     if (
       assignmentIds === undefined ||
       runnerAssignments.has(imported.assignmentId)
@@ -555,13 +571,11 @@ function reconcileImports(
   return { entries, quarantined };
 }
 
-export function projectTeamUsageWithRows(
+function validateProjectionInput(
   binding: TeamBinding,
-  imports: readonly ImportedUsage[],
   execution: ExecutionEvidence,
-  comparison?: ReadonlyMap<string, ExternalDisposition>,
 ) {
-  if (!scopedTeam(binding)) return invalidProjection();
+  if (!hasTeamScope(binding)) return null;
   const runner = binding.inventory.filter(
     ({ category }) => category === "execution",
   );
@@ -586,13 +600,25 @@ export function projectTeamUsageWithRows(
     !Array.isArray(execution.entries) ||
     !z.array(label).safeParse(execution.assignmentIds ?? []).success
   )
-    return invalidProjection();
+    return null;
 
+  return { runner, external, declarations };
+}
+
+export function projectTeamUsageWithRows(
+  binding: TeamBinding,
+  imports: readonly ImportedUsage[],
+  execution: ExecutionEvidence,
+  comparison?: ReadonlyMap<string, ExternalDisposition>,
+) {
+  const input = validateProjectionInput(binding, execution);
+  if (!input) return invalidProjection();
+  const { runner, external, declarations } = input;
   const verifiedUnstarted = new Set(execution.verifiedUnstartedSegments);
   const expectedRunner = runner.filter(
     ({ segmentId }) => !verifiedUnstarted.has(segmentId),
   );
-  const receipts = verifiedExecution(execution, expectedRunner, binding);
+  const receipts = validateExecutionEntries(execution, expectedRunner, binding);
   const reconciled = reconcileImports(
     declarations,
     imports,

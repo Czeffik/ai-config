@@ -346,7 +346,7 @@ type BlockingReview = Readonly<{
   proof: Proof["proof"];
 }>;
 
-function projection(
+function validateReviewEvidence(
   intent: Parameters<OrdinaryReviewResultPort["recordReview"]>[0],
   owner: Owner,
 ) {
@@ -496,12 +496,8 @@ type RecheckBinding = Readonly<{
   proof: Proof["proof"];
 }>;
 
-function publishPassingReview(
-  tx: Transaction,
-  owner: Owner,
-  intent: ReviewIntent,
-) {
-  const receipt = reviewReceipt.parse({
+function validatePassingReview(intent: ReviewIntent, owner: Owner) {
+  return reviewReceipt.parse({
     kind: "code-review",
     runId: owner.runId,
     cardId: intent.subject.cardId,
@@ -510,8 +506,16 @@ function publishPassingReview(
     workerGeneration: intent.subject.workerGeneration,
     checkReceipts: intent.subject.checkReceipts,
     outcome: "passed",
-    review: projection(intent, owner),
+    review: validateReviewEvidence(intent, owner),
   });
+}
+
+function publishPassingReview(
+  tx: Transaction,
+  owner: Owner,
+  intent: ReviewIntent,
+) {
+  const receipt = validatePassingReview(intent, owner);
   uniqueEvidence(tx, "code-review", receipt.review.id, receipt);
   tx.put("review-subject", scope(owner), {
     ...intent.subject,
@@ -530,7 +534,7 @@ function publishBlockingReview(
 ) {
   const card = intent.subject.cardId;
   requireCurrent(card);
-  const evidence = projection(intent, owner);
+  const evidence = validateReviewEvidence(intent, owner);
   uniqueEvidence(tx, "blocking-review", evidence.id, {
     evidence,
     proof: basis.proof,
@@ -554,6 +558,25 @@ function publishBlockingReview(
     tx.put("blocking-review-step", [...scope(owner), card], intent.attemptId);
   }
 }
+
+function validateStoredRecheck(
+  tx: Transaction,
+  id: string,
+  intent: ReviewIntent,
+  correction: CorrectionReservation,
+) {
+  const receipt = correctionRecheck.safeParse(
+    tx.get("correction-recheck", [id]),
+  );
+  requireCurrent(
+    receipt.success &&
+      receipt.data.candidate === intent.subject.candidate &&
+      receipt.data.attemptId === correction.attemptId &&
+      same(receipt.data.requiredFindingIds, correction.requiredFindingIds),
+  );
+}
+
+const parseCorrectionReceipt = correctionRecheck.parse;
 
 /** Combine two independently durable decisions before changing the checked
  * subject or granting another attempt. The caller records the second input
@@ -588,7 +611,7 @@ function finishFindingReview(
       same(binding.submission, canonical.submission),
   );
   if (intent.result.kind === "blocked" && intent.disposition === "continue") {
-    const evidence = projection(intent, owner);
+    const evidence = validateReviewEvidence(intent, owner);
     const starts = tx.get<readonly string[]>("correction-start", [
       ...scope(owner),
       correction.cardId,
@@ -623,15 +646,7 @@ function finishFindingReview(
       id,
     );
   requireCurrent(canonical.outcome.kind === "passed");
-  const receipt = correctionRecheck.safeParse(
-    tx.get("correction-recheck", [id]),
-  );
-  requireCurrent(
-    receipt.success &&
-      receipt.data.candidate === intent.subject.candidate &&
-      receipt.data.attemptId === correction.attemptId &&
-      same(receipt.data.requiredFindingIds, correction.requiredFindingIds),
-  );
+  validateStoredRecheck(tx, id, intent, correction);
   const row = schedule(tx, run);
   requireCurrent(row);
   tx.put("schedule", scope(owner), {
@@ -641,6 +656,42 @@ function finishFindingReview(
   tx.delete("current-correction", [...scope(owner), correction.cardId]);
   publishPassingReview(tx, owner, intent);
   return "reviewed";
+}
+
+function validateAcceptance(
+  tx: Transaction,
+  supervisor: Supervisor,
+  attestation: Acceptance,
+  proof: Authority,
+) {
+  const valid = humanAttestation.safeParse(attestation);
+  const run = currentRun(tx, supervisor.runId);
+  requireCurrent(
+    valid.success &&
+      run?.phase === "ready" &&
+      attestation.kind === "acceptance" &&
+      attestation.operator === run.state.owner &&
+      proof.actor === run.state.owner &&
+      runOwner(run).planRef === attestation.planRef,
+  );
+  tx.expect("authority", [supervisor.runId, proof.proofId], proof);
+  const position = verificationPosition(
+    tx,
+    supervisor.runId,
+    attestation.planRef,
+  );
+  const id = attestation.verificationReceiptId;
+  requireCurrent(position?.readyId === id && position.currentId === id);
+  const record =
+    tx.get<OrdinaryVerificationRecord>("ordinary-verification", [id]) ??
+    tx.get<{ verification: OrdinaryVerificationRecord["verification"] }>(
+      "synced-verification",
+      [id],
+    );
+  requireCurrent(
+    record?.verification.head === attestation.head &&
+      record.verification.runId === supervisor.runId,
+  );
 }
 
 type OrdinaryPort = Readonly<{ correctionRecheck(id: string): unknown }> &
@@ -1410,7 +1461,7 @@ export function ordinary(store: Storage, supervisor: Supervisor) {
           proof: basis.proof,
         } satisfies RecheckBinding);
         if (outcome.kind === "passed") {
-          const receipt = correctionRecheck.parse({
+          const receipt = parseCorrectionReceipt({
             kind: "correction-recheck",
             id: recheckId,
             runId: owner.runId,
@@ -1484,34 +1535,7 @@ export function ordinary(store: Storage, supervisor: Supervisor) {
     },
     recordAcceptance(attestation: Acceptance, proof: Authority) {
       return write((tx) => {
-        const valid = humanAttestation.safeParse(attestation);
-        const run = currentRun(tx, supervisor.runId);
-        requireCurrent(
-          valid.success &&
-            run?.phase === "ready" &&
-            attestation.kind === "acceptance" &&
-            attestation.operator === run.state.owner &&
-            proof.actor === run.state.owner &&
-            runOwner(run).planRef === attestation.planRef,
-        );
-        tx.expect("authority", [supervisor.runId, proof.proofId], proof);
-        const position = verificationPosition(
-          tx,
-          supervisor.runId,
-          attestation.planRef,
-        );
-        const id = attestation.verificationReceiptId;
-        requireCurrent(position?.readyId === id && position.currentId === id);
-        const record =
-          tx.get<OrdinaryVerificationRecord>("ordinary-verification", [id]) ??
-          tx.get<{ verification: OrdinaryVerificationRecord["verification"] }>(
-            "synced-verification",
-            [id],
-          );
-        requireCurrent(
-          record?.verification.head === attestation.head &&
-            record.verification.runId === supervisor.runId,
-        );
+        validateAcceptance(tx, supervisor, attestation, proof);
         uniqueEvidence(tx, "human-acceptance", attestation.id, attestation);
       });
     },

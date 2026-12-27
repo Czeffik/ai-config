@@ -123,6 +123,24 @@ function stoppedReview(tx: Reader, run: Run, id: string) {
   return { assignment, role, findings };
 }
 
+function validateOrdinaryReview(
+  tx: Reader,
+  id: string,
+  assignment: RoleCompletionIntent["evidence"]["observation"]["assignment"],
+) {
+  const ordinary = reviewReceipt.safeParse(tx.get("code-review", [id]));
+  if (
+    ordinary.success &&
+    ordinary.data.runId === assignment.runId &&
+    ordinary.data.review.id === id &&
+    ordinary.data.review.planRef === assignment.planRef &&
+    ordinary.data.review.attemptId === assignment.attemptId &&
+    ordinary.data.review.candidate === assignment.input
+  )
+    return ordinary.data;
+  return null;
+}
+
 export function localReviewEvidence(tx: Reader, run: Run, id: string) {
   const verified = stoppedReview(tx, run, id);
   if (!verified) return null;
@@ -136,16 +154,8 @@ export function localReviewEvidence(tx: Reader, run: Run, id: string) {
     sync.effect.state === "observed"
   )
     return { kind: "sync-review", receipt: sync, findings };
-  const ordinary = reviewReceipt.safeParse(tx.get("code-review", [id]));
-  if (
-    ordinary.success &&
-    ordinary.data.runId === assignment.runId &&
-    ordinary.data.review.id === id &&
-    ordinary.data.review.planRef === assignment.planRef &&
-    ordinary.data.review.attemptId === assignment.attemptId &&
-    ordinary.data.review.candidate === assignment.input
-  )
-    return { kind: "code-review", receipt: ordinary.data, findings };
+  const ordinary = validateOrdinaryReview(tx, id, assignment);
+  if (ordinary) return { kind: "code-review", receipt: ordinary, findings };
   return { kind: "review-observation", receipt: role, findings };
 }
 
@@ -556,7 +566,7 @@ function projectUsage(tx: Reader, run: Run, externalBinding?: UsageBinding) {
     run.state.history.find(({ approval }) => approval)?.approval?.at ??
       "1970-01-01T00:00:00Z",
   );
-  const acceptedAt = acceptedTime(tx, run);
+  const acceptedAt = validateAcceptanceTime(tx, run);
   const window =
     acceptedAt !== null && acceptedAt > approvalStart
       ? { start: approvalStart, end: acceptedAt }
@@ -587,6 +597,12 @@ function projectUsage(tx: Reader, run: Run, externalBinding?: UsageBinding) {
   };
 }
 
+function decodeUsageBinding(bytes: Uint8Array) {
+  return usageBinding.parse(
+    JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+  );
+}
+
 async function importBinding(path: string) {
   if (!isAbsolute(path))
     throw new CliError(
@@ -611,13 +627,7 @@ async function importBinding(path: string) {
         throw Error();
       const { bytesRead } = await file.read(bytes);
       if (bytesRead !== entry.size) throw Error();
-      return usageBinding.parse(
-        JSON.parse(
-          new TextDecoder("utf-8", { fatal: true }).decode(
-            bytes.subarray(0, bytesRead),
-          ),
-        ),
-      );
+      return decodeUsageBinding(bytes.subarray(0, bytesRead));
     } finally {
       await file.close();
     }
@@ -629,7 +639,7 @@ async function importBinding(path: string) {
   }
 }
 
-function requireAcceptedReportingPlan(tx: Reader, run: Run, operator: string) {
+function validateAcceptedReportingPlan(tx: Reader, run: Run, operator: string) {
   const owner = runOwner(run);
   const scope = [owner.runId, owner.planRef];
   const current = requireRun(tx, owner, run.version);
@@ -685,11 +695,11 @@ function requireAcceptedReportingPlan(tx: Reader, run: Run, operator: string) {
   return { active, attestation };
 }
 
-function acceptedTime(tx: Reader, run: Run) {
+function validateAcceptanceTime(tx: Reader, run: Run) {
   if (run.phase !== "accepted") return null;
   try {
     const owner = runOwner(run);
-    const { active, attestation } = requireAcceptedReportingPlan(
+    const { active, attestation } = validateAcceptedReportingPlan(
       tx,
       run,
       run.state.owner,
@@ -729,7 +739,7 @@ function verifyReportingRun(store: Storage, run: Run, operator: string) {
     return;
   }
   try {
-    store.read((tx) => requireAcceptedReportingPlan(tx, run, operator));
+    store.read((tx) => validateAcceptedReportingPlan(tx, run, operator));
   } catch {
     throw new CliError(
       "untrusted-evidence",
@@ -891,7 +901,7 @@ export async function importUsage(
                   same(requireBillingApproval(tx, live, ref, operator), plan),
               );
               if (live.phase === "accepted")
-                requireAcceptedReportingPlan(tx, live, operator);
+                validateAcceptedReportingPlan(tx, live, operator);
               added = appendUsageBatch(tx, selection, entries);
             });
             if (result === "conflict") return result;

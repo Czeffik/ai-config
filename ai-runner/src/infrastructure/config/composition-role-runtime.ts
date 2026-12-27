@@ -222,6 +222,19 @@ export async function recordRuntimeStop(
   );
 }
 
+function validatePrice(
+  result: Awaited<ReturnType<NonNullable<Context["runtime"]["pricing"]>>>,
+) {
+  if (
+    result !== null &&
+    (!usdAmount.safeParse(result?.chargeUsd).success ||
+      typeof result?.source !== "string" ||
+      !result.source.trim())
+  )
+    throw new Error("Pricing observation is invalid");
+  return result;
+}
+
 async function observedPrice(
   c: Context,
   reservation: RoleAdmission["reservation"],
@@ -289,14 +302,7 @@ async function observedPrice(
         } finally {
           cancellation?.[Symbol.dispose]();
         }
-        if (
-          result !== null &&
-          (!usdAmount.safeParse(result?.chargeUsd).success ||
-            typeof result?.source !== "string" ||
-            !result.source.trim())
-        )
-          throw new Error("Pricing observation is invalid");
-        return result;
+        return validatePrice(result);
       },
     )
     .catch(() => null);
