@@ -19,6 +19,17 @@ import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
 import { expect, it } from "vitest";
 import { openSqliteRunner } from "../../../src/infrastructure/sqlite/index.js";
 import { cliWorkspace } from "../../fixtures/cli/workspace.js";
+import { interruptedCommit } from "../../fixtures/cli/interrupted-commit.js";
+import {
+  taskWorkspace,
+  saveTask,
+  recordReview,
+  approveTaskViaCli,
+  approvedPrerequisite,
+  replanRecoveredTask,
+  saveSuccessor,
+  approveSuccessor,
+} from "../../fixtures/cli/task.js";
 
 it("runs both model previews without a store or Python", () => {
   const fixture = cliWorkspace();
@@ -49,151 +60,135 @@ it("runs both model previews without a store or Python", () => {
 });
 
 it(
-  "restores an independently reviewed, explicitly approved plan and prepares an assignment without launch",
-  { timeout: 30_000 },
+  "requires a released independent review and explicit owner approval for the exact saved plan",
+  { timeout: 10_000 },
   () => {
-    const fixture = cliWorkspace();
-    try {
-      const { cli, git, store, repository } = fixture;
-      expect(
-        cli(["start", "task", "--repo", repository, "--authorize"]).code,
-      ).toBe(0);
-      expect(
-        cli(["save-plan", "task", "--authorize"], fixture.draft({ version: 2 }))
-          .code,
-      ).toBe(2);
-      const draft = cli(["save-plan", "task", "--authorize"], fixture.draft());
-      expect(draft.code).toBe(0);
-      const ref = draft.data.planRef as string;
-      expect(
-        cli([
-          "plan-review",
-          "task",
-          "--ref",
-          ref,
-          "--receipt",
-          "review-1",
-          "--authorize",
-        ]).code,
-      ).toBe(1);
-      expect(cli(["approve", "task", "--ref", ref, "--authorize"]).code).toBe(
-        1,
-      );
-      {
-        using db = openSqliteRunner(store);
-        const supervisor = db.claimSupervisor("task", null);
-        expect(supervisor).not.toBeNull();
-        expect(
-          db.run(supervisor!).recordPlanReview({
-            id: "review-1",
-            runId: "task",
-            planRef: ref,
-            author: fixture.operator,
-            reviewer: "independent-reviewer",
-            passed: true,
-          }),
-        ).toBe("recorded");
-        expect(
-          cli([
-            "plan-review",
-            "task",
-            "--ref",
-            ref,
-            "--receipt",
-            "review-1",
-            "--authorize",
-          ]).code,
-        ).toBe(1);
-        expect(cli(["resume", "task"]).data).toMatchObject({
-          planRef: ref,
-          activeSupervisor: true,
-        });
-        using raw = openStorage(store);
-        expect(
-          raw.write((tx) => {
-            tx.expect("supervisor", ["task"], supervisor);
-            tx.delete("supervisor", ["task"]);
-          }),
-        ).toBe("recorded");
-      }
-      const review = [
-        "plan-review",
+    // given: an owner starts a run and saves a supported draft
+    using fixture = taskWorkspace();
+    const { cli, repository } = fixture;
+    expect(
+      cli(["start", "task", "--repo", repository, "--authorize"]).code,
+    ).toBe(0);
+    expect(
+      cli(["save-plan", "task", "--authorize"], fixture.draft({ version: 2 }))
+        .code,
+    ).toBe(2);
+    const draft = cli(["save-plan", "task", "--authorize"], fixture.draft());
+    expect(draft.code).toBe(0);
+    const ref = draft.data.planRef as string;
+
+    const review = [
+      "plan-review",
+      "task",
+      "--ref",
+      ref,
+      "--receipt",
+      "review-1",
+      "--authorize",
+    ];
+    const approve = ["approve", "task", "--ref", ref];
+    // when: the review receipt is absent or still owned by an active writer
+    // then: review and approval remain blocked
+    expect(cli(review).code).toBe(1);
+    expect(cli([...approve, "--authorize"]).code).toBe(1);
+    recordReview(fixture, ref, "review-1", "independent-reviewer", () => {
+      expect(cli(review).code).toBe(1);
+      expect(cli(["resume", "task"]).data).toMatchObject({
+        planRef: ref,
+        activeSupervisor: true,
+      });
+    });
+
+    // when: the independent receipt is available and the owner explicitly approves
+    // then: a fresh command restores the approved plan without any sessions
+    expect(cli(review).data).toMatchObject({
+      kind: "reviewed",
+      planRef: ref,
+    });
+    expect(cli(approve).stderr).toContain("[unauthorized]");
+    expect(cli([...approve, "--authorize"]).data).toMatchObject({
+      kind: "approved",
+      planRef: ref,
+    });
+    expect(cli(["resume", "task"]).data).toMatchObject({
+      planStatus: "approved",
+      activeSupervisor: false,
+      sessionsStarted: 0,
+    });
+  },
+);
+
+it(
+  "previews only the approved assignment and backs up the unchanged checkpoint",
+  { timeout: 10_000 },
+  async () => {
+    // given: a reviewed and approved task on the initial main tip
+    using fixture = taskWorkspace();
+    const { cli, git } = fixture;
+    const ref = await approvedPrerequisite(fixture);
+    const before = cli(["resume", "task"]).data;
+    expect(before).toMatchObject({
+      planStatus: "approved",
+      activeSupervisor: false,
+      sessionsStarted: 0,
+    });
+
+    // when: the owner previews assignments and attempts execution without a runtime
+    // then: only the named scope is eligible and neither live attempt starts
+    expect(
+      cli(["assign", "task", "--preview", "--ref", ref]).data,
+    ).toMatchObject({
+      kind: "preview",
+      cardId: "card-1",
+      planRef: ref,
+      head: fixture.head,
+    });
+    expect(
+      cli(["assign", "task", "other", "--preview", "--ref", ref]).code,
+    ).toBe(1);
+    expect(
+      cli(["execute", "task", "--ref", ref, "--live", "--authorize"]).stderr,
+    ).toContain("[preflight]");
+    expect(
+      cli([
+        "execute",
         "task",
         "--ref",
         ref,
-        "--receipt",
-        "review-1",
+        "--resume",
+        "--live",
         "--authorize",
-      ];
-      const approve = ["approve", "task", "--ref", ref];
-      expect(cli(review).data).toMatchObject({
-        kind: "reviewed",
-        planRef: ref,
-      });
-      expect(cli(approve).stderr).toContain("[unauthorized]");
-      expect(cli([...approve, "--authorize"]).data).toMatchObject({
-        kind: "approved",
-        planRef: ref,
-      });
-      const before = cli(["resume", "task"]).data;
-      expect(before).toMatchObject({
-        planStatus: "approved",
-        activeSupervisor: false,
-        sessionsStarted: 0,
-      });
-      expect(
-        cli(["assign", "task", "--preview", "--ref", ref]).data,
-      ).toMatchObject({
-        kind: "preview",
-        cardId: "card-1",
-        planRef: ref,
-        head: fixture.head,
-      });
-      expect(
-        cli(["assign", "task", "other", "--preview", "--ref", ref]).code,
-      ).toBe(1);
-      expect(
-        cli(["execute", "task", "--ref", ref, "--live", "--authorize"]).stderr,
-      ).toContain("[preflight]");
-      expect(
-        cli([
-          "execute",
-          "task",
-          "--ref",
-          ref,
-          "--resume",
-          "--live",
-          "--authorize",
-        ]).stderr,
-      ).toContain("[preflight]");
-      expect(cli(["resume", "task"]).data).toEqual(before);
-      expect(cli(["backup", "--to", fixture.backup, "--authorize"]).code).toBe(
-        0,
-      );
-      expect(
-        cli(["resume", "task"], undefined, true, fixture.backup).data,
-      ).toEqual(before);
-      expect(cli(["status", "task"], undefined, false).stdout).toContain(
-        `Plan ${ref} (approved)`,
-      );
-      using backup = openSqliteRunner(fixture.backup);
-      expect(backup.readRun("task")).toMatchObject({
-        phase: "implementing",
-        sessionsStarted: 0,
-      });
-      expect(git("branch", "--list")).toBe("* main");
-      git("branch", "codex/cli-fixture", fixture.head);
-      expect(
-        cli(["assign", "task", "--preview", "--ref", ref]).stderr,
-      ).toContain("[git-state]");
-      git("branch", "-D", "codex/cli-fixture");
-      git("commit", "--allow-empty", "-m", "Move main");
-      expect(
-        cli(["execute", "task", "--ref", ref, "--live", "--authorize"]).stderr,
-      ).toContain("[git-state]");
-    } finally {
-      fixture.dispose();
-    }
+      ]).stderr,
+    ).toContain("[preflight]");
+    expect(cli(["resume", "task"]).data).toEqual(before);
+
+    // when: the owner backs up and reopens the store
+    // then: fresh JSON and plain reads preserve the checkpoint and main branch
+    expect(cli(["backup", "--to", fixture.backup, "--authorize"]).code).toBe(0);
+    expect(
+      cli(["resume", "task"], undefined, true, fixture.backup).data,
+    ).toEqual(before);
+    expect(cli(["status", "task"], undefined, false).stdout).toContain(
+      `Plan ${ref} (approved)`,
+    );
+    using backup = openSqliteRunner(fixture.backup);
+    expect(backup.readRun("task")).toMatchObject({
+      phase: "implementing",
+      sessionsStarted: 0,
+    });
+    expect(git("branch", "--list")).toBe("* main");
+
+    // when: the branch exists or main has moved
+    // then: the same approval cannot authorize either operation
+    git("branch", "codex/cli-fixture", fixture.head);
+    expect(cli(["assign", "task", "--preview", "--ref", ref]).stderr).toContain(
+      "[git-state]",
+    );
+    git("branch", "-D", "codex/cli-fixture");
+    git("commit", "--allow-empty", "-m", "Move main");
+    expect(
+      cli(["execute", "task", "--ref", ref, "--live", "--authorize"]).stderr,
+    ).toContain("[git-state]");
   },
 );
 
@@ -240,50 +235,47 @@ it("keeps reads observational and requires an exact generation and explicit owne
   }
 });
 
-it(
-  "denies legacy evidence and leaves the same records with active and stopped supervision",
-  { timeout: 30_000 },
-  () => {
-    const fixture = cliWorkspace();
-    try {
-      const { cli, git, store, repository } = fixture;
-      expect(
-        cli(["start", "task", "--repo", repository, "--authorize"]).code,
-      ).toBe(0);
-      const ref = cli(["save-plan", "task", "--authorize"], fixture.draft())
-        .data.planRef as string;
-      const bogus = [
-        ["check", "task", "card-1", fixture.head, "pass"],
-        ["review", "task", "card-1", fixture.head, fixture.operator, "passed"],
-        ["verify", "task", fixture.head, "passed"],
-        ["ready", "task", fixture.head, "Looks ready"],
-        ["record", "task"],
-        ["accept", "task", fixture.head, "authorized"],
-        ["plan-review", "task", ref, "someone", "passed"],
-        ["approve", "task", ref, "I approve"],
-        ["register-claim", "task", "worker", "card-1", repository],
-        ["worker", "task", "worker", repository],
-        ["release-claim", "task", "worker", "stopped"],
-        ["resolve-question", "task", "q", "arbitrary text"],
-        ["execute", "task", "--live", "--codex"],
-      ];
-      using db = openSqliteRunner(store);
-      for (const active of [false, true]) {
-        if (active) expect(db.claimSupervisor("task", null)).not.toBeNull();
-        const before = cli(["status", "task"]).data;
-        for (const args of bogus)
-          for (const json of [false, true]) {
-            const result = cli(args, undefined, json);
-            expect(result.code, args[0]).not.toBe(0);
-            expect(result.data).toBeUndefined();
-          }
-        expect(cli(["status", "task"]).data).toEqual(before);
-        expect(db.events("task")).toHaveLength(1);
-        expect(git("branch", "--list")).toBe("* main");
+it.each(["stopped", "active"])(
+  "denies legacy evidence in plain and JSON mode with %s supervision",
+  { timeout: 10_000 },
+  (supervision) => {
+    // given: a private saved draft and the selected supervisor state
+    using fixture = taskWorkspace();
+    const { cli, git, store, repository } = fixture;
+    const ref = saveTask(fixture);
+    const bogus = [
+      ["check", "task", "card-1", fixture.head, "pass"],
+      ["review", "task", "card-1", fixture.head, fixture.operator, "passed"],
+      ["verify", "task", fixture.head, "passed"],
+      ["ready", "task", fixture.head, "Looks ready"],
+      ["record", "task"],
+      ["accept", "task", fixture.head, "authorized"],
+      ["plan-review", "task", ref, "someone", "passed"],
+      ["approve", "task", ref, "I approve"],
+      ["register-claim", "task", "worker", "card-1", repository],
+      ["worker", "task", "worker", repository],
+      ["release-claim", "task", "worker", "stopped"],
+      ["resolve-question", "task", "q", "arbitrary text"],
+      ["execute", "task", "--live", "--codex"],
+    ];
+
+    using db = openSqliteRunner(store);
+    if (supervision === "active")
+      expect(db.claimSupervisor("task", null)).not.toBeNull();
+    const before = cli(["status", "task"]).data;
+    // when: the owner presents each legacy form through both output modes
+    // then: no command succeeds or emits trusted data
+    for (const args of bogus)
+      for (const json of [false, true]) {
+        const result = cli(args, undefined, json);
+        expect(result.code, args[0]).not.toBe(0);
+        expect(result.data).toBeUndefined();
       }
-    } finally {
-      fixture.dispose();
-    }
+
+    // and: a new process sees the original draft with no extra events or branches
+    expect(cli(["status", "task"]).data).toEqual(before);
+    expect(db.events("task")).toHaveLength(1);
+    expect(git("branch", "--list")).toBe("* main");
   },
 );
 
@@ -573,381 +565,351 @@ it("reconciles an independently stopped local writer without repeating a Git eff
 });
 
 it(
-  "recovers an independently observed commit after its CLI writer dies and prepares the successor",
-  { timeout: 60_000 },
-  async () => {
-    const { interruptedCommit } =
-      await import("../../fixtures/cli/interrupted-commit.js");
-    const fixture = cliWorkspace();
-    try {
-      const { cli, git, store, repository } = fixture;
-      expect(
-        cli(["start", "task", "--repo", repository, "--authorize"]).code,
-      ).toBe(0);
-      const ref = cli(["save-plan", "task", "--authorize"], fixture.draft())
-        .data.planRef as string;
-      {
-        using db = openSqliteRunner(store);
-        const supervisor = db.claimSupervisor("task", null)!;
-        expect(
-          db.run(supervisor).recordPlanReview({
-            id: "review-1",
-            runId: "task",
-            planRef: ref,
-            author: fixture.operator,
-            reviewer: "independent-reviewer",
-            passed: true,
-          }),
-        ).toBe("recorded");
-        using raw = openStorage(store);
-        expect(
-          raw.write((tx) => {
-            tx.expect("supervisor", ["task"], supervisor);
-            tx.delete("supervisor", ["task"]);
-          }),
-        ).toBe("recorded");
-      }
-      expect(
-        cli([
-          "plan-review",
-          "task",
-          "--ref",
-          ref,
-          "--receipt",
-          "review-1",
-          "--authorize",
-        ]).code,
-      ).toBe(0);
-      expect(cli(["approve", "task", "--ref", ref, "--authorize"]).code).toBe(
-        0,
-      );
-      const pending = interruptedCommit(fixture, ref);
-      const command = [
-        "reconcile",
-        "task",
-        "--ref",
-        ref,
-        "--effect",
-        pending.effectId,
-      ];
-      expect(cli([...command, "--inspect"]).stderr).toContain(
-        "[recovery-required]",
-      );
-      expect(pending.prepare()).toBe("recorded");
-      const inspection = cli([...command, "--inspect"]);
-      expect(inspection.stderr).toBe("");
-      expect(inspection.data).toMatchObject({
-        status: "observed",
-        observed: {
-          commit: pending.commit,
-          tree: pending.tree,
-          parents: [fixture.head],
-        },
-      });
-      const decision = [
-        ...command,
-        "--observation",
-        inspection.data.observation,
-        "--authorize",
-      ];
-      git(
-        "-C",
-        pending.path,
-        "commit",
-        "--allow-empty",
-        "-m",
-        "Unexpected external change",
-      );
-      expect(cli(decision).code).toBe(1);
-      git("-C", pending.path, "reset", "--hard", pending.commit);
-      const preload = new URL(
-        "../../fixtures/cli/stop-after-owner-claim.mjs",
-        import.meta.url,
-      );
-      expect(cli(decision, undefined, true, store, preload).signal).toBe(
-        "SIGKILL",
-      );
-      const supervisorInspection = [
-        "reconcile",
-        "task",
-        "--ref",
-        ref,
-        "--effect",
-        "supervisor",
-        "--inspect",
-      ];
-      expect(cli(supervisorInspection).data).toMatchObject({
-        status: "stopped",
-        observation: null,
-        outstanding: [pending.effectId],
-      });
-      expect(cli(decision).code).toBe(1);
-      const retryInspection = cli([...command, "--inspect"]).data;
-      expect(retryInspection).toMatchObject({
-        writerStatus: "stopped",
-        observation: expect.stringMatching(/^sha256:/),
-      });
-      expect(retryInspection.observation).not.toBe(inspection.data.observation);
-      const retry = [
-        ...command,
-        "--observation",
-        retryInspection.observation,
-        "--authorize",
-      ];
-      {
-        using raw = openStorage(store);
-        const writer = raw.read((tx) =>
-          tx.get<{ supervisor: unknown; pid: number }>("cli-supervisor", [
-            "task",
-          ]),
-        )!;
-        expect(
-          raw.write((tx) =>
-            tx.put("cli-supervisor", ["task"], { ...writer, pid: process.pid }),
-          ),
-        ).toBe("recorded");
-        expect(cli([...command, "--inspect"]).data).toMatchObject({
-          writerStatus: "active-or-unknown",
-          observation: null,
-        });
-        expect(cli(retry).code).toBe(1);
-        expect(raw.read((tx) => tx.get("supervisor", ["task"]))).toEqual(
-          writer.supervisor,
-        );
-        expect(
-          raw.write((tx) => {
-            tx.put("cli-supervisor", ["task"], writer);
-            const slot = tx.get<EffectSlot>("effect", [pending.effectId])!;
-            tx.insert("effect", ["unrelated-reservation"], {
-              ...slot,
-              state: "uncertain",
-              reservation: { ...slot.reservation, id: "unrelated-reservation" },
-            });
-          }),
-        ).toBe("recorded");
-        expect(cli([...command, "--inspect"]).data).toMatchObject({
-          outstanding: ["unrelated-reservation"],
-          observation: null,
-        });
-        expect(cli(retry).code).toBe(1);
-        expect(raw.read((tx) => tx.get("supervisor", ["task"]))).toEqual(
-          writer.supervisor,
-        );
-        expect(
-          raw.read((tx) =>
-            tx.get<EffectSlot>("effect", ["unrelated-reservation"]),
-          )?.state,
-        ).toBe("uncertain");
-        expect(
-          raw.write((tx) => tx.delete("effect", ["unrelated-reservation"])),
-        ).toBe("recorded");
-      }
-      expect(cli(retry).data).toMatchObject({
-        kind: "recorded",
+  "recovers only the observed commit after its writer dies and competing custody clears",
+  { timeout: 10_000 },
+  () => {
+    // given: a checked commit observation for an approved task
+    using fixture = taskWorkspace();
+    const { cli, git, store } = fixture;
+    const ref = approveTaskViaCli(fixture);
+    const pending = interruptedCommit(fixture, ref);
+    const command = [
+      "reconcile",
+      "task",
+      "--ref",
+      ref,
+      "--effect",
+      pending.effectId,
+    ];
+    expect(cli([...command, "--inspect"]).stderr).toContain(
+      "[recovery-required]",
+    );
+    expect(pending.prepare()).toBe("recorded");
+    const inspection = cli([...command, "--inspect"]);
+    expect(inspection.stderr).toBe("");
+    expect(inspection.data).toMatchObject({
+      status: "observed",
+      observed: {
         commit: pending.commit,
+        tree: pending.tree,
+        parents: [fixture.head],
+      },
+    });
+    const decision = [
+      ...command,
+      "--observation",
+      inspection.data.observation,
+      "--authorize",
+    ];
+
+    // when: the checkout moves, then the authorized writer dies after taking custody
+    // then: the stale observation is denied and a fresh inspection identifies the stopped writer
+    git(
+      "-C",
+      pending.path,
+      "commit",
+      "--allow-empty",
+      "-m",
+      "Unexpected external change",
+    );
+    expect(cli(decision).code).toBe(1);
+    git("-C", pending.path, "reset", "--hard", pending.commit);
+    const preload = new URL(
+      "../../fixtures/cli/stop-after-owner-claim.mjs",
+      import.meta.url,
+    );
+    expect(cli(decision, undefined, true, store, preload).signal).toBe(
+      "SIGKILL",
+    );
+    const supervisorInspection = [
+      "reconcile",
+      "task",
+      "--ref",
+      ref,
+      "--effect",
+      "supervisor",
+      "--inspect",
+    ];
+    expect(cli(supervisorInspection).data).toMatchObject({
+      status: "stopped",
+      observation: null,
+      outstanding: [pending.effectId],
+    });
+    expect(cli(decision).code).toBe(1);
+    const retryInspection = cli([...command, "--inspect"]).data;
+    expect(retryInspection).toMatchObject({
+      writerStatus: "stopped",
+      observation: expect.stringMatching(/^sha256:/),
+    });
+    expect(retryInspection.observation).not.toBe(inspection.data.observation);
+    const retry = [
+      ...command,
+      "--observation",
+      retryInspection.observation,
+      "--authorize",
+    ];
+
+    // when: another process is active or an unrelated effect is outstanding
+    // then: neither inspection nor retry changes the original supervisor or its effects
+    {
+      using raw = openStorage(store);
+      const writer = raw.read((tx) =>
+        tx.get<{ supervisor: unknown; pid: number }>("cli-supervisor", [
+          "task",
+        ]),
+      )!;
+      expect(
+        raw.write((tx) =>
+          tx.put("cli-supervisor", ["task"], { ...writer, pid: process.pid }),
+        ),
+      ).toBe("recorded");
+      expect(cli([...command, "--inspect"]).data).toMatchObject({
+        writerStatus: "active-or-unknown",
+        observation: null,
       });
-      expect(cli(decision).code).toBe(1);
-      expect(cli(["resume", "task"]).data).toMatchObject({
+      expect(cli(retry).code).toBe(1);
+      expect(raw.read((tx) => tx.get("supervisor", ["task"]))).toEqual(
+        writer.supervisor,
+      );
+      expect(
+        raw.write((tx) => {
+          tx.put("cli-supervisor", ["task"], writer);
+          const slot = tx.get<EffectSlot>("effect", [pending.effectId])!;
+          tx.insert("effect", ["unrelated-reservation"], {
+            ...slot,
+            state: "uncertain",
+            reservation: { ...slot.reservation, id: "unrelated-reservation" },
+          });
+        }),
+      ).toBe("recorded");
+      expect(cli([...command, "--inspect"]).data).toMatchObject({
+        outstanding: ["unrelated-reservation"],
+        observation: null,
+      });
+      expect(cli(retry).code).toBe(1);
+      expect(raw.read((tx) => tx.get("supervisor", ["task"]))).toEqual(
+        writer.supervisor,
+      );
+      expect(
+        raw.read((tx) =>
+          tx.get<EffectSlot>("effect", ["unrelated-reservation"]),
+        )?.state,
+      ).toBe("uncertain");
+      expect(
+        raw.write((tx) => tx.delete("effect", ["unrelated-reservation"])),
+      ).toBe("recorded");
+    }
+
+    // when: the right observation is retried after both holds clear
+    // then: only the original commit is recorded, with the old session count and main tip
+    expect(cli(retry).data).toMatchObject({
+      kind: "recorded",
+      commit: pending.commit,
+    });
+    expect(cli(decision).code).toBe(1);
+    expect(cli(["resume", "task"]).data).toMatchObject({
+      head: pending.commit,
+      sessionsStarted: 2,
+    });
+    expect(git("-C", pending.path, "rev-parse", "HEAD")).toBe(pending.commit);
+    expect(git("rev-parse", "refs/heads/main")).toBe(fixture.head);
+  },
+);
+
+it(
+  "requires fresh main, scope, review and approval before previewing a recovered successor",
+  { timeout: 10_000 },
+  async () => {
+    // given: the owner replans after recovery of a previously observed commit
+    using fixture = taskWorkspace();
+    const { cli, git } = fixture;
+    const { ref, pending, save } = await replanRecoveredTask(fixture);
+    // when: the proposed tip or task branch is stale
+    // then: the CLI refuses both drafts
+    expect(
+      cli(save, fixture.draft({ mainTip: "b".repeat(40) })).stderr,
+    ).toContain("[git-state]");
+    const wrongBranch = JSON.parse(fixture.draft());
+    wrongBranch.profile.target.branch = "codex/foreign";
+    git("branch", "codex/foreign", pending.commit);
+    expect(cli(save, JSON.stringify(wrongBranch)).stderr).toContain(
+      "[git-state]",
+    );
+    git("branch", "-D", "codex/foreign");
+
+    const { successor, review } = saveSuccessor(fixture, save);
+    // when: main moves before review
+    // then: even the real replacement receipt is refused
+    git("commit", "--allow-empty", "-m", "Move main before successor review");
+    expect(cli(review).stderr).toContain("[git-state]");
+    git("reset", "--hard", fixture.head);
+
+    // when: the owner reviews and approves the exact successor
+    // then: previews retain its recovered HEAD and the old approval is stale
+    const { execute, assign, expectUnchanged } = approveSuccessor(
+      fixture,
+      pending,
+      successor,
+      review,
+    );
+    expect(cli(["resume", "task"]).data).toMatchObject({
+      planStatus: "approved",
+      revision: 2,
+      head: pending.commit,
+      sessionsStarted: 2,
+    });
+    for (const preview of [execute, assign]) {
+      const prepared = cli(preview);
+      expect(prepared.stderr).toBe("");
+      expect(prepared.data).toMatchObject({
+        kind: "preview",
+        planRef: successor,
         head: pending.commit,
+        cardId: "card-1",
         sessionsStarted: 2,
       });
-      expect(git("-C", pending.path, "rev-parse", "HEAD")).toBe(pending.commit);
-      expect(git("rev-parse", "refs/heads/main")).toBe(fixture.head);
-      expect(
-        cli([
-          "replan",
-          "task",
-          "--ref",
-          ref,
-          "--reason",
-          "Owner changed requirements",
-          "--authorize",
-        ]).code,
-      ).toBe(0);
-      const save = ["save-plan", "task", "--ref", ref, "--authorize"];
-      expect(
-        cli(save, fixture.draft({ mainTip: "b".repeat(40) })).stderr,
-      ).toContain("[git-state]");
-      const wrongBranch = JSON.parse(fixture.draft());
-      wrongBranch.profile.target.branch = "codex/foreign";
-      git("branch", "codex/foreign", pending.commit);
-      expect(cli(save, JSON.stringify(wrongBranch)).stderr).toContain(
-        "[git-state]",
-      );
-      git("branch", "-D", "codex/foreign");
-      const change = cli(save, fixture.draft());
-      expect(change.stderr).toBe("");
-      const successor = change.data.planRef as string;
-      {
-        using db = openSqliteRunner(store);
-        const supervisor = db.claimSupervisor("task", null)!;
-        expect(
-          db.run(supervisor).recordPlanReview({
-            id: "review-2",
-            runId: "task",
-            planRef: successor,
-            author: fixture.operator,
-            reviewer: "another-reviewer",
-            passed: true,
-          }),
-        ).toBe("recorded");
-        using raw = openStorage(store);
-        expect(
-          raw.write((tx) => {
-            tx.expect("supervisor", ["task"], supervisor);
-            tx.delete("supervisor", ["task"]);
-          }),
-        ).toBe("recorded");
-      }
-      const review = [
-        "plan-review",
+    }
+    expect(
+      cli([
+        "execute",
         "task",
         "--ref",
         successor,
-        "--receipt",
-        "review-2",
+        "--resume",
+        "--live",
         "--authorize",
-      ];
-      git("commit", "--allow-empty", "-m", "Move main before successor review");
-      expect(cli(review).stderr).toContain("[git-state]");
-      git("reset", "--hard", fixture.head);
-      const refs = git("for-each-ref", "--format=%(refname) %(objectname)");
-      const worktrees = git("worktree", "list", "--porcelain");
-      const index = git("-C", pending.path, "ls-files", "--stage");
-      expect(cli(review).code).toBe(0);
+      ]).stderr,
+    ).toContain("[preflight]");
+    expect(
+      cli(["execute", "task", "--preview", "--ref", ref]).stderr,
+    ).toContain("[conflict]");
+
+    expectUnchanged(2);
+  },
+);
+
+it(
+  "rejects successor previews on moved refs or unrelated checkout edits",
+  { timeout: 10_000 },
+  async () => {
+    // given: a newly approved plan retaining the recovered checkout
+    using fixture = taskWorkspace();
+    const { cli, git } = fixture;
+    const { pending, save } = await replanRecoveredTask(fixture);
+    const { successor, review } = saveSuccessor(fixture, save);
+    const { execute, assign, expectUnchanged } = approveSuccessor(
+      fixture,
+      pending,
+      successor,
+      review,
+    );
+    // when: main moves, the task moves or unrelated bytes appear
+    // then: both preview modes refuse each change without damaging the checkout
+    git("commit", "--allow-empty", "-m", "Move main before successor preview");
+    for (const preview of [execute, assign])
+      expect(cli(preview).stderr).toContain("[git-state]");
+    git("reset", "--hard", fixture.head);
+    git(
+      "-C",
+      pending.path,
+      "commit",
+      "--allow-empty",
+      "-m",
+      "Move owned worktree ref",
+    );
+    for (const preview of [execute, assign])
+      expect(cli(preview).stderr).toContain("[git-state]");
+    git("-C", pending.path, "reset", "--hard", pending.commit);
+    const stray = join(pending.path, "unrelated.txt");
+    writeFileSync(stray, "Preserve unrelated changes\n");
+    for (const preview of [execute, assign])
+      expect(cli(preview).stderr).toContain("[git-state]");
+    expect(readFileSync(stray, "utf8")).toBe("Preserve unrelated changes\n");
+    unlinkSync(stray);
+
+    expectUnchanged(2);
+  },
+);
+
+it(
+  "admits renewed custody only at the exact recovered HEAD and successor identity",
+  { timeout: 10_000 },
+  async () => {
+    // given: a reapproved successor and the original physical checkout
+    using fixture = taskWorkspace();
+    const { cli, store, repository } = fixture;
+    const { ref, pending, save } = await replanRecoveredTask(fixture);
+    const { successor, review } = saveSuccessor(fixture, save);
+    const { execute, assign, expectUnchanged } = approveSuccessor(
+      fixture,
+      pending,
+      successor,
+      review,
+    );
+    // when: the physical checkout has uncertain custody
+    // then: both preview modes refuse it until its custody is restored
+    {
+      using raw = openStorage(store);
+      const key = ["worktree-path", pending.path];
+      const custody = raw.read((tx) =>
+        tx.get<WorktreeCustodian>("worktree-custody", key),
+      )!;
       expect(
-        cli(["approve", "task", "--ref", successor, "--authorize"]).code,
-      ).toBe(0);
-      expect(cli(["resume", "task"]).data).toMatchObject({
-        planStatus: "approved",
-        revision: 2,
+        raw.write((tx) =>
+          tx.put("worktree-custody", key, { ...custody, state: "uncertain" }),
+        ),
+      ).toBe("recorded");
+      for (const preview of [execute, assign])
+        expect(cli(preview).stderr).toContain("[git-state]");
+      expect(raw.write((tx) => tx.put("worktree-custody", key, custody))).toBe(
+        "recorded",
+      );
+    }
+    expect(cli(execute).code).toBe(0);
+
+    // when: a renewal names a foreign plan or another HEAD
+    // then: only the exact renewal succeeds and leaves the original links intact
+    {
+      using raw = openStorage(store);
+      const common = join(repository, ".git");
+      const pathKey = ["worktree-path", pending.path];
+      const original = raw.read((tx) =>
+        tx.get<WorktreeCustodian>("worktree-custody", pathKey),
+      )!;
+      const originalLinks = raw.read((tx) => tx.get("links", ["task", ref]));
+      const renewed = {
+        ...original.worktree,
+        planRef: successor,
         head: pending.commit,
-        sessionsStarted: 2,
-      });
-      const execute = ["execute", "task", "--preview", "--ref", successor];
-      const assign = ["assign", "task", "--preview", "--ref", successor];
-      for (const preview of [execute, assign]) {
-        const prepared = cli(preview);
-        expect(prepared.stderr).toBe("");
-        expect(prepared.data).toMatchObject({
+      };
+      // Model the trusted F5a renewal transaction. It retains the same physical checkout and generation.
+      const replaceCustody = (planRef: string, head = pending.commit) =>
+        raw.write((tx) => {
+          const worktree = { ...renewed, planRef, head };
+          tx.put("worktree", [worktree.id], worktree);
+          for (const key of worktreeCustodyKeys(worktree, common))
+            tx.put("worktree-custody", key, { ...original, worktree });
+        });
+      expect(replaceCustody("unrecognized-plan")).toBe("recorded");
+      expect(cli(execute).stderr).toContain("[git-state]");
+      expect(replaceCustody(successor, fixture.head)).toBe("recorded");
+      expect(cli(execute).stderr).toContain("[git-state]");
+      expect(replaceCustody(successor)).toBe("recorded");
+      for (const preview of [execute, assign])
+        expect(cli(preview).data).toMatchObject({
           kind: "preview",
           planRef: successor,
           head: pending.commit,
-          cardId: "card-1",
           sessionsStarted: 2,
         });
-      }
+      expect(raw.read((tx) => tx.get("links", ["task", ref]))).toEqual(
+        originalLinks,
+      );
       expect(
-        cli([
-          "execute",
-          "task",
-          "--ref",
-          successor,
-          "--resume",
-          "--live",
-          "--authorize",
-        ]).stderr,
-      ).toContain("[preflight]");
-      expect(
-        cli(["execute", "task", "--preview", "--ref", ref]).stderr,
-      ).toContain("[conflict]");
-      git(
-        "commit",
-        "--allow-empty",
-        "-m",
-        "Move main before successor preview",
-      );
-      for (const preview of [execute, assign])
-        expect(cli(preview).stderr).toContain("[git-state]");
-      git("reset", "--hard", fixture.head);
-      git(
-        "-C",
-        pending.path,
-        "commit",
-        "--allow-empty",
-        "-m",
-        "Move owned worktree ref",
-      );
-      for (const preview of [execute, assign])
-        expect(cli(preview).stderr).toContain("[git-state]");
-      git("-C", pending.path, "reset", "--hard", pending.commit);
-      const stray = join(pending.path, "unrelated.txt");
-      writeFileSync(stray, "Preserve unrelated changes\n");
-      for (const preview of [execute, assign])
-        expect(cli(preview).stderr).toContain("[git-state]");
-      expect(readFileSync(stray, "utf8")).toBe("Preserve unrelated changes\n");
-      unlinkSync(stray);
-      {
-        using raw = openStorage(store);
-        const key = ["worktree-path", pending.path];
-        const custody = raw.read((tx) =>
-          tx.get<WorktreeCustodian>("worktree-custody", key),
-        )!;
-        expect(
-          raw.write((tx) =>
-            tx.put("worktree-custody", key, { ...custody, state: "uncertain" }),
-          ),
-        ).toBe("recorded");
-        for (const preview of [execute, assign])
-          expect(cli(preview).stderr).toContain("[git-state]");
-        expect(
-          raw.write((tx) => tx.put("worktree-custody", key, custody)),
-        ).toBe("recorded");
-      }
-      expect(cli(execute).code).toBe(0);
-      {
-        using raw = openStorage(store);
-        const common = join(repository, ".git");
-        const pathKey = ["worktree-path", pending.path];
-        const original = raw.read((tx) =>
-          tx.get<WorktreeCustodian>("worktree-custody", pathKey),
-        )!;
-        const originalLinks = raw.read((tx) => tx.get("links", ["task", ref]));
-        const renewed = {
-          ...original.worktree,
-          planRef: successor,
-          head: pending.commit,
-        };
-        // Model the trusted F5a renewal transaction. It retains the same physical checkout and generation.
-        const replaceCustody = (planRef: string, head = pending.commit) =>
-          raw.write((tx) => {
-            const worktree = { ...renewed, planRef, head };
-            tx.put("worktree", [worktree.id], worktree);
-            for (const key of worktreeCustodyKeys(worktree, common))
-              tx.put("worktree-custody", key, { ...original, worktree });
-          });
-        expect(replaceCustody("unrecognized-plan")).toBe("recorded");
-        expect(cli(execute).stderr).toContain("[git-state]");
-        expect(replaceCustody(successor, fixture.head)).toBe("recorded");
-        expect(cli(execute).stderr).toContain("[git-state]");
-        expect(replaceCustody(successor)).toBe("recorded");
-        for (const preview of [execute, assign])
-          expect(cli(preview).data).toMatchObject({
-            kind: "preview",
-            planRef: successor,
-            head: pending.commit,
-            sessionsStarted: 2,
-          });
-        expect(raw.read((tx) => tx.get("links", ["task", ref]))).toEqual(
-          originalLinks,
-        );
-        expect(
-          raw.read((tx) => tx.get("execution-head", ["task", successor])),
-        ).toBeNull();
-      }
-      expect(cli(["status", "task"]).data).toMatchObject({
-        sessionsStarted: 2,
-        activeSupervisor: false,
-      });
-      expect(git("for-each-ref", "--format=%(refname) %(objectname)")).toBe(
-        refs,
-      );
-      expect(git("worktree", "list", "--porcelain")).toBe(worktrees);
-      expect(git("-C", pending.path, "ls-files", "--stage")).toBe(index);
-      expect(git("-C", pending.path, "rev-parse", "HEAD")).toBe(pending.commit);
-      expect(git("rev-parse", "refs/heads/main")).toBe(fixture.head);
-    } finally {
-      fixture.dispose();
+        raw.read((tx) => tx.get("execution-head", ["task", successor])),
+      ).toBeNull();
     }
+
+    expectUnchanged(2);
   },
 );
