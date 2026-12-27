@@ -1,19 +1,23 @@
 import type { BoundaryTelemetry } from "../observability/local.js";
-import { holds } from "../sqlite/effects.js";
+import { holds, ordinaryRun } from "../sqlite/effects.js";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import {
   assertApproval,
   integrationCheckout,
   newAuthority,
+  ownedRun,
   withManualWriter,
 } from "./store.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { mkdirSync, lstatSync, realpathSync } from "node:fs";
-import type { EffectSlot } from "../../domain/coordination/effects.js";
+import type {
+  EffectReservation,
+  EffectSlot,
+} from "../../domain/coordination/effects.js";
 import { same, sameOwner } from "../../domain/coordination/identity.js";
 import type { Worktree } from "../../domain/coordination/identity.js";
-import { selectWork } from "../../domain/delivery/action.js";
+import { selectScheduledWork } from "../../domain/delivery/schedule.js";
 import type { RoleCompletionIntent } from "../../domain/coordination/roles.js";
 import type { Candidate } from "../git/index.js";
 import { digest, runOwner, writeRun } from "../sqlite/ledger.js";
@@ -23,10 +27,14 @@ import type { Request } from "../../interfaces/cli/cli.js";
 import type { CodexLivePorts, CodexObservation } from "../codex/adapter.js";
 import type { CheckHarness } from "../checks/index.js";
 import { sqliteRunner } from "../sqlite/index.js";
-import type { Run } from "../sqlite/ledger.js";
+import type { Reader, Run } from "../sqlite/ledger.js";
 import type { Storage } from "../sqlite/storage.js";
 import { observeLinkedCommit, hash, observeRepository } from "./repository.js";
-import type { SyncHeadReceipt } from "../../domain/conflicts/sync.js";
+import {
+  verifiedSyncAncestry,
+  type SyncHeadReceipt,
+} from "../../domain/conflicts/chain.js";
+import { syncHistory, syncWriterExit } from "../sqlite/sync.js";
 import {
   deliveryLink,
   validateDeliveryChain,
@@ -35,15 +43,19 @@ import { budgetStatus } from "../../domain/delivery/limits.js";
 import type { ExecutionAnswerIntent } from "../../domain/delivery/answers.js";
 import { evaluatePlanAuthorization } from "../../domain/plans/lifecycle.js";
 import { deliveryBaseline, schedule } from "../sqlite/attempts.js";
-import { currentPlan } from "./planning.js";
+import { applyExecutionAnswer, currentPlan } from "./planning.js";
+import type { OperatorAnswerHandler } from "../processes/local-supervisor.js";
 import { observePlanBaseline } from "./baseline.js";
 
+export function readEffects(tx: Reader, run: Run) {
+  const owner = runOwner(run);
+  return tx
+    .all<EffectSlot>("effect")
+    .filter(({ reservation }) => sameOwner(reservation.owner, owner));
+}
+
 export const effectsFor = (store: Storage, run: Run) =>
-  store.read((tx) =>
-    tx
-      .all<EffectSlot>("effect")
-      .filter(({ reservation }) => sameOwner(reservation.owner, runOwner(run))),
-  );
+  store.read((tx) => readEffects(tx, run));
 
 export function pendingEffects(store: Storage, run: Run) {
   return effectsFor(store, run).filter(
@@ -60,7 +72,8 @@ export function executionInputs(
   operator: string,
   ref: string,
   allowPendingCommit = false,
-  allowSync = false,
+  allowSync: boolean | "refresh" = false,
+  stoppedSync: EffectReservation | null = null,
 ) {
   const active = currentPlan(run, ref);
   assertApproval(store, run, operator);
@@ -121,39 +134,67 @@ export function executionInputs(
     validateDeliveryChain(active, owner.runId, ref, chainParsed.data, {
       integration: (id) => store.read((tx) => tx.get("integration", [id])),
     });
+  const syncs =
+    synced && chainProof
+      ? store.read((tx) =>
+          syncHistory(
+            tx,
+            owner,
+            chainProof.head,
+            synced,
+            run.version,
+            active.profile.limits.sessions,
+          ),
+        )
+      : [];
+  const taskRef = `refs/heads/${active.profile.target.branch}`;
   if (
     !chainProof ||
+    !syncs ||
     git.mainTip === null ||
-    (synced
-      ? !sameOwner(synced.owner, owner) ||
-        !syncCheckout ||
-        chainProof.head !== synced.parents[0] ||
-        expected !== synced.head ||
-        git.taskHead !== synced.head ||
-        git.mainTip !== synced.parents[1] ||
-        !same(
-          store.read((tx) => tx.get("sync-head", [synced.id])),
-          synced,
-        ) ||
-        !same(
-          store.read((tx) =>
-            tx.get("sync-head-by-effect", [synced.reservationId]),
-          ),
-          synced,
-        ) ||
-        !same(observeLinkedCommit(syncCheckout), {
-          commit: synced.head,
-          tree: synced.candidate,
-          parents: synced.parents,
-          clean: true,
-        })
-      : chainProof.head !== expected) ||
+    !verifiedSyncAncestry(
+      owner,
+      taskRef,
+      chainProof.head,
+      expected,
+      active.profile.limits.sessions,
+      syncs,
+    ) ||
     (!sync && git.mainTip !== active.profile.target.mainTip)
   )
-    throw new CliError(
-      "git-state",
-      "The observed task HEAD, main tip or integration chain differs from the approved execution baseline.",
-    );
+    unverifiedExecutionBaseline();
+
+  if (synced) {
+    const pending =
+      allowSync === "refresh" &&
+      stoppedSync?.target.kind === "sync" &&
+      sameOwner(stoppedSync.owner, owner) &&
+      stoppedSync.target.update.ref === taskRef &&
+      stoppedSync.target.update.parents[0] === expected &&
+      store.read((tx) => syncWriterExit(tx, stoppedSync)?.kind === "executed")
+        ? stoppedSync.target.update
+        : null;
+    const observed =
+      pending?.commit === git.taskHead
+        ? {
+            commit: pending.commit,
+            tree: pending.tree,
+            parents: pending.parents,
+          }
+        : {
+            commit: synced.head,
+            tree: synced.candidate,
+            parents: synced.parents,
+          };
+    if (
+      !syncCheckout ||
+      expected !== synced.head ||
+      git.taskHead !== observed.commit ||
+      (allowSync !== "refresh" && git.mainTip !== synced.parents[1]) ||
+      !same(observeLinkedCommit(syncCheckout), { ...observed, clean: true })
+    )
+      unverifiedExecutionBaseline();
+  }
   return {
     active,
     owner,
@@ -165,7 +206,15 @@ export function executionInputs(
     pendingCommit,
     baseline,
     synced,
+    syncs,
   };
+}
+
+function unverifiedExecutionBaseline(): never {
+  throw new CliError(
+    "git-state",
+    "The observed task HEAD, main tip or integration chain differs from the approved execution baseline.",
+  );
 }
 
 export async function approveExecutionBaseline(
@@ -308,27 +357,16 @@ export function prepareExecution(
       "conflict",
       "The recorded execution phase does not admit a new assignment.",
     );
-  const selected = selectWork({
-    ...scopeSchedule,
-    workerEffects: [...scopeSchedule.workerEffects],
-    corrections: [...scopeSchedule.corrections],
-    cards: active.plan.cards.map((card) => ({
-      id: card.id,
-      dependsOn: [...card.dependsOn],
-      definesContract: card.definesContract ?? false,
-      editConflicts: [...(card.editConflicts ?? [])],
-      active: scopeSchedule.workerEffects.some(
-        (effect) => effect.cardId === card.id,
-      ),
-      blocked: scopeSchedule.blockedCards.includes(card.id),
-      recorded: facts.chain.some((link) => link.cardId === card.id),
-    })),
-  });
+  const { selection: selected, operation } = executionSelection(
+    facts,
+    scopeSchedule,
+  );
 
   if (
     request.operation === "assign" &&
-    (selected.kind !== "claim" ||
-      (request.args[1] !== undefined && request.args[1] !== selected.cardId))
+    (operation !== "assign" ||
+      (request.args[1] !== undefined && request.args[1] !== selected.cardId) ||
+      candidateCheckPending(store, run, facts))
   )
     throw new CliError(
       "conflict",
@@ -387,6 +425,8 @@ export type Context = Readonly<{
   signal: AbortSignal;
   telemetry: BoundaryTelemetry;
   ref: string;
+  refreshTarget: boolean;
+  targetPinAtStart: string | null;
 }>;
 
 export const advanced = { kind: "advanced" } as const;
@@ -403,9 +443,16 @@ export function blocked(reason: string): never {
   throw new CliError("recovery-required", `Held for inspection (${reason}).`);
 }
 
-export function facts(c: Context) {
+export function facts(c: Context, refreshTarget = c.refreshTarget) {
   const run = c.run();
-  const items = executionInputs(c.store, run, c.operator, c.ref, false, true);
+  const items = executionInputs(
+    c.store,
+    run,
+    c.operator,
+    c.ref,
+    false,
+    refreshTarget ? "refresh" : true,
+  );
   const scope = [items.owner.runId, items.owner.planRef];
   const authority = {
     actor: c.operator,
@@ -463,24 +510,64 @@ export async function subscribed(
   return false;
 }
 
-export function candidatePending(c: Context, f: ReturnType<typeof facts>) {
-  const records = c.store.read((tx) =>
-    tx.all<Candidate>("delivery-candidate", f.scope),
+type ExecutionInputs = ReturnType<typeof executionInputs>;
+
+export function executionSelection(
+  { active, chain }: ExecutionInputs,
+  schedule: NonNullable<ExecutionInputs["scopeSchedule"]>,
+) {
+  return selectScheduledWork(
+    schedule,
+    active.plan.cards,
+    chain.map(({ cardId }) => cardId),
   );
-  return records
+}
+
+type CandidateFacts = Pick<ExecutionInputs, "owner" | "chain" | "expected">;
+
+function readPendingCandidate(
+  tx: Reader,
+  { owner, chain, expected }: CandidateFacts,
+) {
+  return tx
+    .all<Candidate>("delivery-candidate", [owner.runId, owner.planRef])
     .flatMap((candidate) => {
       const { worktree } = candidate;
-      const result = c.ports.roles.result(f.owner, worktree.attemptId);
+      const result = tx.get<RoleCompletionIntent>("role-result", [
+        owner.runId,
+        worktree.attemptId,
+      ]);
       const scope = result?.evidence.observation.assignment.scope;
-      return worktree.head === f.head &&
+      return worktree.head === expected &&
         result?.state === "candidate-pending" &&
         result.evidence.observation.exit === "stopped" &&
         scope?.kind === "card" &&
-        !f.chain.some(({ cardId }) => cardId === scope.cardId)
+        !chain.some(({ cardId }) => cardId === scope.cardId)
         ? [{ candidate, version: result.transition.expectedStateVersion }]
         : [];
     })
     .sort((a, b) => b.version - a.version)[0]?.candidate;
+}
+
+export function candidatePending(c: Context, f: ReturnType<typeof facts>) {
+  return c.store.read((tx) => readPendingCandidate(tx, f));
+}
+
+export function candidateCheckPending(
+  store: Storage,
+  run: Run,
+  f: CandidateFacts,
+) {
+  if (run.phase === "checking") return true;
+  return store.read((tx) => {
+    const candidate = readPendingCandidate(tx, f);
+    if (!candidate) return false;
+    const subject = ordinaryRun(tx, f.owner)?.subject;
+    return (
+      run.phase === "implementing" ||
+      candidate.worktree.attemptId !== subject?.origin?.attemptId
+    );
+  });
 }
 
 export function write(c: Context, action: Parameters<typeof writeRun>[3]) {
@@ -505,4 +592,42 @@ export function privateDirectory(path: string) {
       "Private execution directory has unsafe custody.",
     );
   return path;
+}
+
+export function executionAnswerHead(
+  store: Storage,
+  run: Run,
+  operator: string,
+  planRef: string,
+) {
+  const started = store.read(
+    (tx) => tx.get("foreground-start", [run.state.runId, planRef]) !== null,
+  );
+  return executionInputs(store, run, operator, planRef, false, started)
+    .expected;
+}
+
+export function executionAnswerHandler(store: Storage): OperatorAnswerHandler {
+  return async (decision, id, ports) => {
+    try {
+      const run = ownedRun(store, decision.runId, decision.operator);
+      return await applyExecutionAnswer(
+        store,
+        run,
+        decision,
+        ports,
+        ports.questions.answer,
+        () =>
+          executionAnswerHead(store, run, decision.operator, decision.planRef),
+        id,
+      );
+    } catch (error) {
+      if (!(error instanceof CliError)) throw error;
+      return {
+        kind: "rejected",
+        category: error.category,
+        message: error.message,
+      };
+    }
+  };
 }

@@ -95,7 +95,9 @@ function launchFacts(tx: Reader, a: ModelAssignment): LaunchFacts | null {
   const assignment = tx.get<ModelAssignment>("model-assignment", [a.attemptId]);
   const active = run?.state.history.at(-1);
   const resolvingTargetDrift =
-    (run?.phase === "ready" || run?.phase === "verified") &&
+    (run?.phase === "checking" ||
+      run?.phase === "ready" ||
+      run?.phase === "verified") &&
     a.role === "conflict-resolution" &&
     approval?.kind === "conflict";
   if (

@@ -65,7 +65,12 @@ import {
   type SyncCheckSubject,
 } from "./checks.js";
 export { recordSyncCheck, type SyncCheckRecord } from "./checks.js";
-import { completeConflictChain } from "./chain.js";
+import {
+  completeConflictChain,
+  verifiedSyncAncestry,
+  type SyncHeadReceipt,
+} from "./chain.js";
+export type { SyncHeadReceipt } from "./chain.js";
 import { type DeepReadonly } from "../contracts.js";
 
 import {
@@ -119,6 +124,7 @@ type Advancement = Readonly<{
 type SyncFacts = Branches &
   Readonly<{
     targetPin?: TargetPin | null;
+    priorSyncs?: readonly SyncHeadReceipt[];
     /** Active slot for the current preview. Former slots are read by attempt. */
     conflictSlot?: ConflictSlot | null;
     preview: Preview | null;
@@ -157,7 +163,11 @@ const rejected = (reason: string) =>
 const paused = (reason: string) =>
   snapshot({ kind: "paused" as const, reason });
 
-function approvedBranches(c: SyncRequest, port: IntegrationLookup) {
+function approvedBranches(
+  c: SyncRequest,
+  priorSyncs: readonly SyncHeadReceipt[],
+  port: IntegrationLookup,
+) {
   const { plan: p, branch: b } = c;
   const active = p.state.history.at(-1);
   if (
@@ -186,20 +196,27 @@ function approvedBranches(c: SyncRequest, port: IntegrationLookup) {
     port,
   );
   if (!chain) return rejected("delivery-chain-unverified");
-  if (b.taskHead !== chain.head) return paused("stale-refs");
-  return {
-    kind: "pinned" as const,
-    active,
-    chain,
-    owner: {
-      runId: p.state.runId,
-      planRef: p.planRef,
-      repository: b.repository,
-    },
+  const owner = {
+    runId: p.state.runId,
+    planRef: p.planRef,
+    repository: b.repository,
   };
+  if (
+    (priorSyncs.length && chain.cards.length !== active.plan.cards.length) ||
+    !verifiedSyncAncestry(
+      owner,
+      b.taskRef,
+      chain.head,
+      b.taskHead,
+      active.profile.limits.sessions,
+      priorSyncs,
+    )
+  )
+    return paused("stale-refs");
+  return { kind: "pinned" as const, active, chain, owner, priorSyncs };
 }
 function pin(c: SyncRequest, f: SyncFacts, port: IntegrationLookup) {
-  const approved = approvedBranches(c, port);
+  const approved = approvedBranches(c, f.priorSyncs ?? [], port);
   if (approved.kind !== "pinned") return approved;
   if (!onBranches(c.branch, f)) return paused("stale-refs");
   const p = f.targetPin;
@@ -213,7 +230,17 @@ function pin(c: SyncRequest, f: SyncFacts, port: IntegrationLookup) {
         approved.active.profile.target.mainTip,
         approved.active.review?.receiptId,
         approved.active.approval?.proofId,
-        { baseline: approved.active.head, links: c.links },
+        {
+          baseline: approved.active.head,
+          links: [
+            ...c.links,
+            ...approved.priorSyncs.map((receipt) => ({
+              id: receipt.id,
+              parent: receipt.parents[0],
+              commit: receipt.head,
+            })),
+          ],
+        },
       )
     )
       return paused("target-pin-unverified");
@@ -245,7 +272,7 @@ export function decideTargetPin(
   port: IntegrationLookup,
 ) {
   const b = c.request.branch;
-  const approved = approvedBranches(c.request, port);
+  const approved = approvedBranches(c.request, f.priorSyncs ?? [], port);
   if (approved.kind !== "pinned") return approved;
   const a = f.authority;
   const previous = f.targetPin;
@@ -409,6 +436,7 @@ export function decideSyncPreview(
       bound.owner,
       bound.active,
       bound.chain,
+      bound.priorSyncs,
     ),
     packet: packet.data,
     candidate,
@@ -1306,12 +1334,21 @@ function preSyncSubject(
     generation: resolution?.recordedVersion ?? candidate.previewVersion,
     previousReceipts: [
       ...pinned.chain.receipts,
+      ...pinned.priorSyncs.flatMap((receipt) => [
+        receipt.id,
+        receipt.reviewId,
+        ...receipt.checkReceiptIds,
+      ]),
       ...(resolution
         ? [resolution.observationId, resolution.resultEventId]
         : []),
     ],
     previousAttempts: [
       ...pinned.chain.attempts,
+      ...pinned.priorSyncs.flatMap((receipt) => [
+        receipt.reviewAttemptId,
+        ...receipt.checkAttemptIds,
+      ]),
       ...(resolution ? [resolution.attemptId] : []),
     ],
   };
@@ -1675,6 +1712,7 @@ export function decideSyncCommit(
       checkRecords: basis.checkRecords,
       effectSlot: f.effectSlot,
       pin: f.targetPin ?? null,
+      ...(pinned.priorSyncs.length ? { priorSyncs: pinned.priorSyncs } : {}),
     },
   });
 }
@@ -1730,22 +1768,6 @@ export async function reserveSyncCommit(
     : rejected("sync-state-conflict");
 }
 
-export type SyncHeadReceipt = Readonly<{
-  id: string;
-  reservationId: string;
-  recordedVersion: number;
-  owner: Owner;
-  taskRef: string;
-  head: string;
-  candidate: string;
-  parents: readonly [string, string];
-  previewId: string;
-  targetPinId: string | null;
-  checkReceiptIds: readonly string[];
-  reviewId: string;
-  reviewAttemptId: string;
-  checkAttemptIds: readonly string[];
-}>;
 type StoredSync = Readonly<{
   intent: SyncIntent;
   status:
@@ -1893,8 +1915,8 @@ function postSyncSubject(
     !onBranches(f, observed)
   )
     return paused("sync-head-unverified");
-  // The original F3b delivery chain still ends at the first parent. A separate
-  // durable sync receipt must prove the current task HEAD without altering the chain.
+  // Card receipts still end at the last card. The prior sync receipts extend that
+  // chain to this merge's first parent without rewriting the card history.
   const pinned = pin(c, { ...f, taskHead: stored.parents[0] }, port);
   if (pinned.kind !== "pinned") return pinned;
   if (
@@ -1930,14 +1952,18 @@ function postSyncSubject(
     subjectId: stored.id,
     previousReceipts: [
       ...pinned.chain.receipts,
-      stored.id,
-      stored.reviewId,
-      ...stored.checkReceiptIds,
+      ...[...pinned.priorSyncs, stored].flatMap((receipt) => [
+        receipt.id,
+        receipt.reviewId,
+        ...receipt.checkReceiptIds,
+      ]),
     ],
     previousAttempts: [
       ...pinned.chain.attempts,
-      stored.reviewAttemptId,
-      ...stored.checkAttemptIds,
+      ...[...pinned.priorSyncs, stored].flatMap((receipt) => [
+        receipt.reviewAttemptId,
+        ...receipt.checkAttemptIds,
+      ]),
       ...(candidate.resolution ? [candidate.resolution.attemptId] : []),
     ],
   };
@@ -2252,6 +2278,7 @@ export function decideSyncedStageVerification(
       contributors: basis.pinned.chain.authors,
       stageCheckGate: basis.stageCheckGate,
       links: c.request.links,
+      ...(pinned.priorSyncs.length ? { priorSyncs: pinned.priorSyncs } : {}),
       planReviewId: pinned.active.review!.receiptId,
       approvalProofId: pinned.active.approval!.proofId,
     },

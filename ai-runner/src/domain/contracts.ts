@@ -78,8 +78,9 @@ export const checkAssertions = z.tuple([
     digest: hash,
   }),
 ]);
+export const checkRecipeId = z.string().refine((id) => id.trim().length > 0);
 const recipe = {
-  recipeId: id,
+  recipeId: checkRecipeId,
   name: z.literal("npm-test"),
   argv: z.tuple([z.literal("npm"), z.literal("test")]),
   assertions: checkAssertions,

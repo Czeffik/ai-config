@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join } from "node:path";
+import { emptyPrivateView, type PrivateView } from "./private-view.js";
 import type { RefUpdate } from "../../domain/coordination/effects.js";
 import {
   holdsCustody,
@@ -337,7 +338,11 @@ export class LocalGit {
    * literal files and slash-terminated directory prefixes. Composition checks
    * the resulting paths against the approved domain patterns before reservation.
    */
-  project(worktree: Worktree, scope: readonly string[]): Projection {
+  project(
+    worktree: Worktree,
+    scope: readonly string[],
+    managed?: PrivateView,
+  ): Projection {
     validateScope(scope);
     const git = this.#session();
     const link = this.#link(git, worktree, "worker", worktree.head);
@@ -346,17 +351,40 @@ export class LocalGit {
     const files = filesAt(git, baseTree);
     exactIndex(git, link, baseTree);
     requireFiles(worktree.path, files, true);
-    const path = mkdtempSync(join(this.#options.privateRoot, "projection-"));
+    const path = managed
+      ? this.#managedProjection(managed)
+      : mkdtempSync(join(this.#options.privateRoot, "projection-"));
     const projection = snapshot({ worktree, path, scope, baseTree });
     const allowed = new Map(
       [...files].filter(([file]) => inScope(file, scope)),
     );
     applyFiles(path, new Map(), allowed);
-    this.#save(this.#marker("projection", [path]), {
+    this.#save(this.#projectionMarker(path), {
       projection,
       identity: identity(path),
     });
     return projection;
+  }
+
+  #managedProjection(view: PrivateView) {
+    const path = join(
+      emptyPrivateView(view, this.#options.privateRoot, "projection"),
+      "view",
+    );
+    mkdirSync(path, { mode: 0o700 });
+    return path;
+  }
+
+  #projectionMarker(path: string) {
+    if (dirname(path) === this.#options.privateRoot)
+      return this.#marker("projection", [path]);
+    requireGit(
+      basename(path) === "view" &&
+        dirname(dirname(path)) === this.#options.privateRoot &&
+        basename(dirname(path)).startsWith("projection-"),
+      "Projection is outside its private root",
+    );
+    return join(dirname(path), "projection.json");
   }
 
   collect(
@@ -366,14 +394,10 @@ export class LocalGit {
     const git = this.#session();
     const { worktree, scope, path, baseTree } = projection;
     validateScope(scope);
-    requireGit(
-      dirname(path) === this.#options.privateRoot,
-      "Projection is outside its private root",
-    );
     const registration = this.#read<{
       projection: Projection;
       identity: ReturnType<typeof identity>;
-    }>(this.#marker("projection", [path]));
+    }>(this.#projectionMarker(path));
     requireGit(
       same(registration.projection, projection) &&
         same(registration.identity, identity(path)),
@@ -429,10 +453,12 @@ export class LocalGit {
     return snapshot({ worktree, baseTree, tree, scope, changes });
   }
 
-  materialize(tree: string): string {
+  materialize(tree: string, managed?: PrivateView): string {
     const git = this.#session();
     const files = filesAt(git, tree);
-    const path = mkdtempSync(join(this.#options.privateRoot, "candidate-"));
+    const path = managed
+      ? emptyPrivateView(managed, this.#options.privateRoot, "candidate")
+      : mkdtempSync(join(this.#options.privateRoot, "candidate-"));
     applyFiles(path, new Map(), files);
     requireFiles(path, files, false);
     return path;

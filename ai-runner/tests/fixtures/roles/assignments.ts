@@ -123,18 +123,9 @@ export async function admission(
     maxPromptBytes: 32_768,
     ...(assignment.scope.kind === "card"
       ? {
-          cardContext: {
-            owner: {
-              runId: assignment.runId,
-              planRef: assignment.planRef,
-              repository: assignment.repository,
-            },
-            version,
-            reports: [],
-            answers: [],
-          },
+          cardContext: { owner: assignment, version, reports: [], answers: [] },
         }
-      : {}),
+      : { stageContext: { owner: assignment, version, decisions: [] } }),
     priorThreads: extras.priorThreads ?? [],
     ...(extras.change ? { change: extras.change } : {}),
     ...(extras.correction ? { correction: extras.correction } : {}),

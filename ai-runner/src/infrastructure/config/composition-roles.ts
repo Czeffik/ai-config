@@ -6,8 +6,11 @@ import type {
   CodexObservation,
 } from "../codex/adapter.js";
 import { conflictRoleOutputSchema } from "../../interfaces/conflict-role/index.js";
-import { correctionReservation } from "../../domain/delivery/correction-binding.js";
-import type { CorrectionReservation } from "../../domain/delivery/correction-binding.js";
+import {
+  correctionReservation,
+  earlierCorrections,
+  type CorrectionReservation,
+} from "../../domain/delivery/correction-binding.js";
 import type { MachineReceipt } from "../../domain/evidence.js";
 import type { OrdinaryCheckRecord } from "../../domain/coordination/ordinary-checks.js";
 import { recordedOutput } from "../sqlite/role-output.js";
@@ -47,14 +50,26 @@ import type {
   RoleAdmission,
   RoleThread,
 } from "../../interfaces/roles/index.js";
-import { applyFiles, changed, inScope, scan } from "../git/files.js";
+import {
+  applyFiles,
+  changed,
+  inScope,
+  requireFiles,
+  scan,
+} from "../git/files.js";
 import { filesAt, treeOf } from "../git/objects.js";
 import type { Candidate } from "../git/index.js";
+import type { PrivateView } from "../git/private-view.js";
 import { createLiveCodexAdapter } from "../codex/adapter.js";
 import { digest, requireRun } from "../sqlite/ledger.js";
 import { requireCurrent } from "../sqlite/storage.js";
 import type { UsageInventory } from "../sqlite/outbox.js";
 import type { RoleApproval } from "../sqlite/attempts.js";
+import { assembleRoleGuidance } from "./composition-role-context.js";
+import {
+  readCardRoleContext,
+  readStageReviewContext,
+} from "./composition-stage-context.js";
 import type { Context } from "./execution.js";
 import {
   advanced,
@@ -65,7 +80,6 @@ import {
   candidatePending,
   pendingEffects,
   write,
-  privateDirectory,
 } from "./execution.js";
 import {
   git,
@@ -74,6 +88,14 @@ import {
   integration,
   worker,
 } from "./composition-git.js";
+
+import {
+  allocateRoleView,
+  refuseRoleView,
+  retireRoleArtifacts,
+  sealRoleHome,
+  sealRoleView,
+} from "./composition-artifacts.js";
 
 type OrdinaryRoleApproval = Extract<
   RoleApproval,
@@ -117,70 +139,10 @@ export function readAssignment(c: Context, attemptId: string) {
   );
 }
 
-function roleContext(c: Context, f: ReturnType<typeof facts>) {
-  return c.store.read((tx) => {
-    const reports = tx
-      .all<RoleCompletionIntent["evidence"]["blocker"]>("role-blocker")
-      .flatMap((b) =>
-        b &&
-        b.reservation.runId === f.owner.runId &&
-        b.reservation.planRef === f.owner.planRef
-          ? [b.result]
-          : [],
-      );
-    const answers = tx.all<{
-      id: string;
-      generation: number;
-      answer: {
-        kind: "clarification" | "requirement-change";
-        text: string;
-      } | null;
-    }>("execution-question", f.scope);
-    return {
-      owner: f.owner,
-      version: f.run.version,
-      reports: reports.map(
-        ({
-          runId,
-          planRef,
-          questionId,
-          generation,
-          questionText,
-          attemptId,
-          output,
-          affectedIds,
-        }) => ({
-          runId,
-          planRef,
-          questionId,
-          generation,
-          questionText,
-          attemptId,
-          output,
-          affectedIds,
-        }),
-      ),
-      answers: answers.flatMap(({ id, generation, answer }) =>
-        answer
-          ? [
-              {
-                runId: f.owner.runId,
-                planRef: f.owner.planRef,
-                questionId: id,
-                generation,
-                kind: answer.kind,
-                answer: answer.text,
-              },
-            ]
-          : [],
-      ),
-    };
-  });
-}
-
 function workerProjection(
   repository: ReturnType<typeof git>,
   a: ModelAssignment,
+  view: PrivateView,
 ) {
   const session = repository.session();
   const base = treeOf(session, a.input);
@@ -198,7 +160,7 @@ function workerProjection(
       "preflight",
       "The approved scope has no materializable paths.",
     );
-  return repository.adapter.project(a.worktree, [...scope].sort());
+  return repository.adapter.project(a.worktree, [...scope].sort(), view);
 }
 
 export function reviewChange(
@@ -256,26 +218,36 @@ export function codex(
   },
   confirmThread: (binding: ThreadBinding) => boolean,
   started = false,
+  refuseMovedTarget?: () => void,
 ) {
   const reservation = prepared.reservation;
   const a = prepared.request.assignment;
+  function currentTarget() {
+    const sync = reservation.target.sync;
+    const current = facts(c, !!sync || c.refreshTarget);
+    if (
+      current.head !== a.worktree.head ||
+      current.active.profile.id !== a.profileId ||
+      (sync && current.head !== sync.taskHead)
+    )
+      return false;
+    if (sync && current.git.mainTip !== sync.mainTip) {
+      refuseMovedTarget?.();
+      return false;
+    }
+    return true;
+  }
   return createLiveCodexAdapter({
     conflictOutputSchema: conflictRoleOutputSchema,
     verifyBoundary: c.runtime.verifyBoundary,
     readScopedCredential: c.runtime.readScopedCredential,
     observeArtifactExit: c.runtime.observeArtifactExit,
     async claimReservedLaunch(request, intent) {
-      if (!same(request, prepared.request)) return false;
-      const current = facts(c);
-      if (
-        current.head !== request.assignment.worktree.head ||
-        current.active.profile.id !== request.assignment.profileId ||
-        (reservation.target.sync &&
-          (current.head !== reservation.target.sync.taskHead ||
-            current.git.mainTip !== reservation.target.sync.mainTip))
-      )
-        return false;
-      if (!started) await startEffect(c, reservation);
+      if (!same(request, prepared.request) || !currentTarget()) return false;
+      if (!started) {
+        await startEffect(c, reservation);
+        if (refuseMovedTarget && !currentTarget()) return false;
+      }
       return (
         write(c, (tx) => {
           requireRun(tx, a);
@@ -331,12 +303,13 @@ export function codex(
   });
 }
 
-export function recordRuntimeStop(
+export async function recordRuntimeStop(
   c: Context,
   reservation: RoleAdmission["reservation"],
   sdk: CodexObservation,
 ) {
   if (sdk.exit !== "stopped" || !sdk.artifacts) return;
+  await sealRoleHome(c, reservation, sdk);
   const a = reservation.target.assignment;
   recorded(
     write(c, (tx) => {
@@ -674,23 +647,17 @@ async function runRole(
 ) {
   recorded(c.ports.roles.bindAssignment(a), "role assignment");
   const f = facts(c);
+  const cardId = a.scope.kind === "card" ? a.scope.cardId : null;
+  const scope = f.active.plan.cards.flatMap(({ id, allowedFiles }) =>
+    cardId === null || cardId === id ? allowedFiles : [],
+  );
+  const rules = assembleRoleGuidance(
+    repository.session(),
+    f.active.head,
+    scope,
+    "Use only the approved task context and exact projection. Return the requested structured result.",
+  );
   const authority = launchFacts(c, a, approval, f);
-  const worker = a.role !== "reviewer" ? workerProjection(repository, a) : null;
-  const directory = worker
-    ? worker.path
-    : repository.adapter.materialize(a.input);
-  if (worker && approval.kind === "correction") {
-    const prior =
-      c.store.read((tx) =>
-        tx.get<string>("correction-base-tree", [a.attemptId]),
-      ) ?? approval.intent.candidate;
-    const files = new Map(
-      [...filesAt(repository.session(), prior)].filter(([path]) =>
-        inScope(path, worker.scope),
-      ),
-    );
-    applyFiles(worker.path, scan(worker.path).files, files);
-  }
   const launch = {
     assignment: a,
     expectedVersion: f.run.version,
@@ -709,22 +676,61 @@ async function runRole(
   };
   const decision = decideRoleLaunch(launch, authority);
   if (decision.kind !== "eligible") blocked(decision.reason);
+  const view = allocateRoleView(
+    c,
+    decision.reservation,
+    a.role === "reviewer" ? "candidate" : "projection",
+  );
+  const worker =
+    a.role !== "reviewer" ? workerProjection(repository, a, view) : null;
+  const directory = worker
+    ? worker.path
+    : repository.adapter.materialize(a.input, view);
+  if (worker && approval.kind === "correction") {
+    const prior =
+      c.store.read((tx) =>
+        tx.get<string>("correction-base-tree", [a.attemptId]),
+      ) ?? approval.intent.candidate;
+    const files = new Map(
+      [...filesAt(repository.session(), prior)].filter(([path]) =>
+        inScope(path, worker.scope),
+      ),
+    );
+    applyFiles(worker.path, scan(worker.path).files, files);
+  }
+  sealRoleView(c, decision.reservation);
+  const cardContext =
+    a.scope.kind === "card"
+      ? readCardRoleContext(c.store, f.owner, f.run.version, c.operator)
+      : null;
   const prepared = prepareRoleRequest({
     launch,
     facts: authority,
     reservation: decision.reservation,
     projection: { directory, object: a.input, access: a.worktree.access },
-    rules:
-      "Use only the approved task context and exact projection. Return the requested structured result.",
+    rules,
     priorThreads: currentThreads(c),
     maxPromptBytes: 512 * 1024,
     ...(a.role === "reviewer"
       ? { change: reviewChange(repository, a, f.active.head) }
       : {}),
-    ...(a.scope.kind === "card" ? { cardContext: roleContext(c, f) } : {}),
+    ...(cardContext ? { cardContext } : {}),
+    ...(a.scope.kind === "stage"
+      ? {
+          stageContext: readStageReviewContext(
+            c.store,
+            f.owner,
+            f.run.version,
+            c.operator,
+          ),
+        }
+      : {}),
     ...(correction ? { correction } : {}),
   });
-  if (prepared.kind !== "prepared") blocked(prepared.reason);
+  if (prepared.kind !== "prepared") {
+    await refuseRoleView(c, decision.reservation);
+    blocked(prepared.reason);
+  }
   recorded(c.ports.roles.reserveLaunch(launch), "model launch reservation");
   const adapter = codex(c, prepared, (binding) => {
     const thread = ordinaryThread(binding);
@@ -740,8 +746,11 @@ async function runRole(
     },
     () => adapter.start(prepared.request, signal),
   );
-  if (sdk.exit === "not-started") blocked("model-start-refused");
-  recordRuntimeStop(c, decision.reservation, sdk);
+  if (sdk.exit === "not-started") {
+    await refuseRoleView(c, decision.reservation, sdk);
+    blocked("model-start-refused");
+  }
+  await recordRuntimeStop(c, decision.reservation, sdk);
   let candidate: Candidate | null = null;
   if (worker && sdk.exit === "stopped" && sdk.kind === "completed") {
     const base = new Map(
@@ -750,12 +759,20 @@ async function runRole(
       ),
     );
     const paths = changed(base, scan(worker.path).files);
-    if (paths.length && pathsWithinScope(a.files, paths))
+    if (paths.length && pathsWithinScope(a.files, paths)) {
       candidate = repository.adapter.collect(worker, paths);
+      const files = new Map(
+        [...filesAt(repository.session(), candidate.tree)].filter(([path]) =>
+          inScope(path, worker.scope),
+        ),
+      );
+      sealRoleView(c, decision.reservation, () =>
+        requireFiles(worker.path, files, false),
+      );
+    }
   }
   const outcome = await settleRole(c, prepared, sdk, candidate);
-  if (sdk.artifacts && sdk.exit === "stopped")
-    await adapter.release(sdk.artifacts, "durably-recorded");
+  await retireRoleArtifacts(c, decision.reservation);
   if (
     sdk.exit === "stopped" &&
     a.role === "reviewer" &&
@@ -958,7 +975,6 @@ export async function reviewCandidate(c: Context, signal: AbortSignal) {
     step.generation,
   );
   const w = { ...allocated, access: "read" as const };
-  privateDirectory(w.path);
   recorded(
     write(c, (tx) => {
       requireRun(tx, f.owner);
@@ -1139,15 +1155,20 @@ export function correctionProof(c: Context, attemptId: string) {
       ({ execution }) => execution.receipt.id,
     ),
   };
-  return slot.recheckId
-    ? {
-        ...common,
-        kind: "review",
-        originalReviewId: slot.sourceReceiptId,
-        requiredFindingIds: slot.requiredFindingIds,
-        recheckReceiptId: slot.recheckId,
-      }
-    : { ...common, kind: "check" };
+  if (!slot.sourceFindingIds.length)
+    return {
+      ...common,
+      kind: "check",
+      ...(slot.recheckId ? { recheckReceiptId: slot.recheckId } : {}),
+    };
+  if (!slot.recheckId) blocked("correction-recheck-unverified");
+  return {
+    ...common,
+    kind: "review",
+    originalReviewId: slot.sourceReceiptId,
+    requiredFindingIds: slot.requiredFindingIds,
+    recheckReceiptId: slot.recheckId,
+  };
 }
 
 export async function fix(c: Context, cardId: string, signal: AbortSignal) {
@@ -1174,6 +1195,16 @@ export async function fix(c: Context, cardId: string, signal: AbortSignal) {
     c.ref,
     cardId,
   ) as { attempts: readonly string[] } | null;
+  const history =
+    starts &&
+    earlierCorrections(
+      c.ports.ordinary.port,
+      { runId: f.owner.runId, planRef: c.ref, cardId },
+      starts.attempts,
+    );
+  const recheckRequired =
+    isReview ||
+    history?.some(({ sourceFindingIds }) => sourceFindingIds.length);
   const result = await c.ports.ordinary.requestCorrection({
     ...f.command,
     phase: "fixing",
@@ -1182,7 +1213,7 @@ export async function fix(c: Context, cardId: string, signal: AbortSignal) {
     review: isReview ? source : null,
     failedCheck: isReview ? null : source,
     failedAttemptId: isReview ? null : source.attemptId,
-    recheckId: isReview ? randomUUID() : null,
+    recheckId: recheckRequired ? randomUUID() : null,
     completed: starts?.attempts.length ?? 0,
     started: f.run.sessionsStarted,
     spentUsd: f.run.spentUsd,

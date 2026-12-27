@@ -7,6 +7,7 @@ import { expect, it } from "vitest";
 import {
   importLocalUsage,
   projectTeamUsage,
+  projectTeamUsageWithRows,
   type ImportedUsage,
   type OperatorUsageBinding,
 } from "../../../src/infrastructure/usage-import/local.js";
@@ -474,7 +475,7 @@ it("retains real execution charges when a later runner receipt collides with for
       chargeUsd: _amount,
       ...declaration
     } = overlapping;
-    const projected = projectTeamUsage(
+    const projected = projectTeamUsageWithRows(
       { ...binding, inventory: [planner, declaration] },
       [...f.records.values()],
       {
@@ -485,7 +486,9 @@ it("retains real execution charges when a later runner receipt collides with for
     );
 
     // then: only verified execution is billed and uncertainty stays visible
-    expect(projected).toMatchObject({
+    expect(projected.external).toEqual([]);
+    expect(projected.declaredExternal).toEqual([]);
+    expect(projected.summary).toMatchObject({
       kind: "reported",
       allInUsd: null,
       planningUsd: null,
@@ -560,4 +563,52 @@ it("keeps a partial execution charge when its verified receipt is missing from t
     executionUsd: "0",
     knownExecutionUsd: null,
   });
+});
+
+it("excludes a verified unstarted segment from billing while reserving its runner identities", async () => {
+  const f = await fixture();
+  try {
+    // given: an invoice imported before the runner reserved its session and attempt
+    const { binding, authorize } = await f.prepare(
+      { version: 1, source, rows: [row], totalUsd: "2" },
+      { inventory: [planner] },
+    );
+    expect(
+      await importLocalUsage(
+        { file: f.file, operator: "owner" },
+        authorize,
+        f.store,
+      ),
+    ).toMatchObject({ kind: "imported" });
+    const absent = {
+      ...execution,
+      segmentId: "unstarted-segment",
+      sessionId: planner.sessionId,
+      attemptId: planner.attemptId,
+    };
+    const verified = {
+      ...trustedExecution,
+      verifiedUnstartedSegments: [absent.segmentId],
+    };
+
+    // when: the runner verifies that its overlapping reservation never launched
+    const result = projectTeamUsageWithRows(
+      { ...binding, inventory: [planner, execution, absent] },
+      [...f.records.values()],
+      verified,
+    );
+
+    // then: the priced runner session is covered and the overlap remains quarantined
+    expect(result.summary).toMatchObject({
+      kind: "reported",
+      executionUsd: "3",
+      knownExecutionUsd: "3",
+      allInUsd: null,
+      planningUsd: null,
+    });
+    expect(result.external).toEqual([]);
+    expect(result.declaredExternal).toEqual([]);
+  } finally {
+    await rm(f.directory, { recursive: true, force: true });
+  }
 });

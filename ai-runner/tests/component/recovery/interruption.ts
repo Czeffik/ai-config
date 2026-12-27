@@ -2,6 +2,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import type { Worktree } from "../../../src/domain/coordination/identity.js";
+import type { EffectSlot } from "../../../src/domain/coordination/effects.js";
+import {
+  ordinaryCheckKey,
+  type OrdinaryCheckAttempt,
+  type OrdinaryCheckRecord,
+} from "../../../src/domain/coordination/ordinary-checks.js";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
 import { approve } from "../../fixtures/delivery/approved.js";
 import {
@@ -45,13 +51,22 @@ const cases = [
     outcome: "reconciliation-required",
   },
   {
-    point: "check-finished",
-    bucket: "checker-diagnostics",
+    point: "check-started",
+    bucket: "effect",
     phase: "implementing",
     turns: 1,
     workers: 1,
     spent: "0.375",
     outcome: "reconciliation-required",
+  },
+  {
+    point: "check-finished",
+    bucket: "checker-diagnostics",
+    phase: "checked",
+    turns: 1,
+    workers: 1,
+    spent: "0.375",
+    outcome: "ready",
   },
   {
     point: "review-recorded",
@@ -133,6 +148,7 @@ function interruptedProofKey(
     case "check-finished":
       expect(value).toMatchObject({
         kind: "observed",
+        cleanup: "confirmed",
         receipt: { passed: true },
       });
       return [owner.runId, owner.planRef, value.receipt.attemptId];
@@ -152,11 +168,114 @@ function interruptedProofKey(
 function pendingEffect(point: Point, id: string) {
   const kinds: Partial<Record<Point, string>> = {
     "model-write": "model",
-    "check-finished": "ordinary-check",
+    "check-started": "ordinary-check",
     "worker-removed": "remove-worktree",
   };
   const kind = kinds[point];
   return kind ? [{ id, kind, state: "executing" }] : [];
+}
+
+function committedCheckProof(
+  store: string,
+  id: string,
+  atInterruption = false,
+) {
+  using db = openStorage(store, "read-only");
+  return db.inspect((tx) => {
+    const record = tx.get<OrdinaryCheckRecord>("ordinary-check", [id]);
+    if (!record) throw new Error("Missing committed checker record");
+    const { attempt, execution, eventId } = record;
+    const { owner } = attempt.subject;
+    const { receipt } = execution;
+    const measurement = tx.get<{ receiptId: string; durationMs: number }>(
+      "checker-measurement",
+      [owner.runId, owner.planRef, id],
+    );
+    expect(tx.get("ordinary-attempt", [id])).toEqual(attempt);
+    expect(tx.get("ordinary-execution", [execution.id])).toEqual(execution);
+    expect(tx.get("ordinary-execution-used", [execution.id])).toBe(id);
+    expect(tx.get("check-receipt", [receipt.id])).toEqual(receipt);
+    expect(tx.get("effect-start", [id])).toBe(execution.startedVersion);
+    expect(tx.get("effect", [id])).toMatchObject({
+      state: "observed",
+      generation: execution.effectGeneration,
+      reservation: { id, owner, target: { kind: "ordinary-check", attempt } },
+    });
+    expect(measurement).toMatchObject({ receiptId: receipt.id });
+    expect(Number.isSafeInteger(measurement?.durationMs)).toBe(true);
+    expect(measurement?.durationMs).toBeGreaterThanOrEqual(0);
+    expect(tx.all("event", [owner.runId])).toContainEqual({
+      ...owner,
+      id: eventId,
+      kind: "ordinary-check-recorded",
+      evidence: record,
+    });
+    if (atInterruption) {
+      const { subject, recipe, reservedVersion } = attempt;
+      const key = [owner.runId, owner.planRef];
+      expect(tx.get("holds", key)).toMatchObject({ checker: null });
+      expect(tx.get("ordinary-gate", ordinaryCheckKey(subject))).toMatchObject({
+        subject,
+        pending: [],
+        current: [
+          {
+            recipeId: recipe.recipeId,
+            receiptId: receipt.id,
+            attemptId: id,
+            reservedVersion,
+          },
+        ],
+        failures: [],
+      });
+      expect(tx.get("review-subject", key)).toMatchObject({
+        runId: owner.runId,
+        planRef: owner.planRef,
+        phase: "checked",
+        head: subject.head,
+        candidate: subject.tree,
+        cardId: subject.origin?.cardId,
+        workerAttemptId: subject.origin?.attemptId,
+        workerGeneration: subject.origin?.generation,
+        checkReceipts: [receipt],
+        reviewId: null,
+      });
+      expect(tx.get("run", [owner.runId])).toMatchObject({
+        phase: "checked",
+        version: record.recordedVersion,
+      });
+    }
+    return { record, measurement };
+  });
+}
+
+function expectUncertainCheck(store: string, slot: EffectSlot) {
+  const { id, owner, target } = slot.reservation;
+  if (target.kind !== "ordinary-check")
+    throw new Error("Missing checker start");
+  using db = openStorage(store, "read-only");
+  db.inspect((tx) => {
+    const key = [owner.runId, owner.planRef];
+    expect(tx.get("ordinary-attempt", [id])).toEqual(target.attempt);
+    expect(tx.get("effect-start", [id])).toBe(slot.generation);
+    expect(tx.get("holds", key)).toMatchObject({
+      checker: {
+        attemptId: id,
+        generation: slot.generation,
+        state: "executing",
+      },
+    });
+    expect(
+      tx.get("ordinary-gate", ordinaryCheckKey(target.attempt.subject)),
+    ).toMatchObject({
+      pending: [target.attempt],
+      current: [],
+      failures: [],
+    });
+    expect(tx.get("checker-diagnostics", [...key, id])).toBeNull();
+    expect(tx.get("checker-measurement", [...key, id])).toBeNull();
+    expect(tx.get("ordinary-check", [id])).toBeNull();
+    expect(tx.all("ordinary-execution")).toEqual([]);
+  });
 }
 
 it.skipIf(!hasRecoveryImage).each(cases)(
@@ -261,6 +380,37 @@ it.skipIf(!hasRecoveryImage).each(cases)(
       } else {
         expect(originalProof).toEqual(witness.value);
       }
+      const completedCheck =
+        point === "check-finished"
+          ? committedCheckProof(fixture.store, key.at(-1)!, true)
+          : null;
+      if (completedCheck) {
+        const { attempt, execution } = completedCheck.record;
+        expect(attempt.subject).toMatchObject({
+          owner: { ...owner, repository: fixture.repository },
+          phase: "ordinary-card",
+          origin: {
+            cardId: "C",
+            attemptId: started[0]!.task.assignment.attemptId,
+          },
+          head: stoppedHead,
+        });
+        expect(execution).toMatchObject({
+          subject: attempt.subject,
+          attemptId: attempt.id,
+          receipt: witness.value.receipt,
+        });
+        expect(execution.receipt).toMatchObject({
+          ...owner,
+          scope: "card",
+          cardId: "C",
+          recipeId: attempt.recipe.recipeId,
+          candidate: attempt.subject.tree,
+        });
+        expect(stoppedHead).toBe(fixture.mainTip);
+      }
+      if (point === "check-started")
+        expectUncertainCheck(fixture.store, witness.value);
       const originalReservation =
         point === "registration"
           ? stored("worker-reservation", witness.value.attemptId)
@@ -285,6 +435,8 @@ it.skipIf(!hasRecoveryImage).each(cases)(
         ).toEqual([{ id: key[0], target: "commit", state: "observed" }]);
       }
       const stoppedReport = report();
+      if (completedCheck || point === "check-started")
+        expect(stoppedReport.executionSpendUsd).toBe("0.375");
 
       // then: every competing round either reaches the exact checkpoint or exposes the original hold
       const resume = [...live, "--resume"];
@@ -380,6 +532,51 @@ it.skipIf(!hasRecoveryImage).each(cases)(
             kind: "ordinary-verification",
             receipt: { verification },
           });
+          if (completedCheck) {
+            expect(committedCheckProof(fixture.store, key.at(-1)!)).toEqual(
+              completedCheck,
+            );
+            using db = openStorage(fixture.store, "read-only");
+            db.inspect((tx) => {
+              const attempts = tx.all<OrdinaryCheckAttempt>("ordinary-attempt");
+              expect(
+                attempts.map(({ subject }) => subject.phase).sort(),
+              ).toEqual(["ordinary-card", "ordinary-stage"]);
+              expect(
+                attempts.find(
+                  ({ subject }) => subject.phase === "ordinary-card",
+                ),
+              ).toEqual(completedCheck.record.attempt);
+              const stage = attempts.find(
+                ({ subject }) => subject.phase === "ordinary-stage",
+              )!;
+              expect(stage.subject.tree).toBe(verification.candidate);
+              expect(tx.get("ordinary-check", [stage.id])).toMatchObject({
+                attempt: stage,
+                execution: { receipt: { passed: true } },
+              });
+              expect(tx.all("ordinary-check")).toHaveLength(2);
+              expect(tx.all("ordinary-execution")).toHaveLength(2);
+              expect(
+                tx.all("checker-measurement", [owner.runId, owner.planRef]),
+              ).toHaveLength(2);
+            });
+            const resumedReport = report();
+            expect(resumedReport.executionSpendUsd).toBe("1.125");
+            expect(resumedReport.detail.attempts).toEqual(
+              after.map(({ task }) =>
+                expect.objectContaining({
+                  identity: expect.objectContaining({
+                    role: task.assignment.role,
+                  }),
+                  chargeUsd: "0.375",
+                }),
+              ),
+            );
+            expect(resumedReport.detail.attempts[0].identity).toEqual(
+              stoppedReport.detail.attempts[0].identity,
+            );
+          }
           expectReadyResponses(responses, verification, readyState === null);
           const observed = {
             checkpoint: current,
@@ -411,6 +608,8 @@ it.skipIf(!hasRecoveryImage).each(cases)(
           });
           if (pending.length)
             expect(current.remainingRisk).toContain(inspectionRisk);
+          if (point === "check-started")
+            expectUncertainCheck(fixture.store, witness.value);
           expect(after).toEqual(started);
           expect(workerPaths(fixture.store)).toEqual(stoppedWorkers);
           expect(fixture.git("show-ref")).toBe(stoppedRefs);

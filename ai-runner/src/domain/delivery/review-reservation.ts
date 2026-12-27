@@ -31,8 +31,12 @@ import {
   type PriorAttempt,
   type StepSnapshot,
 } from "./steps.js";
-import { freeze, type DeepReadonly } from "../contracts.js";
-import { checksEvidenceComplete, machineReceipt } from "../evidence.js";
+import { checkRecipeId, freeze, type DeepReadonly } from "../contracts.js";
+import {
+  checkAttemptsByRecipe,
+  checksEvidenceComplete,
+  machineReceipt,
+} from "../evidence.js";
 import { evaluatePlanAuthorization } from "../plans/lifecycle.js";
 import {
   deliveryLink,
@@ -60,9 +64,11 @@ const command = z.strictObject({
   candidateRef: id,
   observedRef: id,
   observedTree: gitObject,
-  checkBindings: z.array(z.strictObject({ recipeId: id, receiptId: id })),
+  checkBindings: z.array(
+    z.strictObject({ recipeId: checkRecipeId, receiptId: id }),
+  ),
   checkReceipts: z.array(machineReceipt),
-  attempts: z.record(z.string(), id),
+  attempts: checkAttemptsByRecipe,
   worker: id,
   workerAttemptId: id.nullable(),
   reviewer: id,

@@ -10,7 +10,7 @@ export type ManualStep = Exclude<DeliveryStep["kind"], "wait">;
 type ClaimableStep = Extract<DeliveryStep, { cardId: string }>;
 
 export interface DeliveryApplication {
-  next(): DeliveryStep;
+  next(): DeliveryStep | Promise<DeliveryStep>;
   apply(
     step: Exclude<DeliveryStep, { kind: "wait" }>,
     signal: AbortSignal,
@@ -24,7 +24,7 @@ export async function deliver(
   manual?: { operation: ManualStep; cardId?: string },
 ) {
   if (manual?.operation === "accept") {
-    const next = application.next();
+    const next = await application.next();
     if (next.kind !== "wait" || next.reason !== "human-acceptance")
       throw new CliError(
         "conflict",
@@ -33,7 +33,7 @@ export async function deliver(
     return application.apply({ kind: "accept" }, signal);
   }
   while (!signal.aborted) {
-    const step = application.next();
+    const step = await application.next();
     if (
       manual &&
       (step.kind !== manual.operation ||

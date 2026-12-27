@@ -3,11 +3,12 @@ import { createHmac } from "node:crypto";
 import { Worker } from "node:worker_threads";
 import type { SpanStatusCode, SpanContext } from "@opentelemetry/api";
 
-import { boundaries, categories, results } from "./signals.js";
+import { boundaries, categories, modelResults, results } from "./signals.js";
 
 type Boundary = (typeof boundaries)[number];
 type Category = (typeof categories)[number];
-type Result = (typeof results)[number] | "ok" | "error";
+type Result =
+  (typeof results)[number] | (typeof modelResults)[number] | "ok" | "error";
 export type Attributes = Readonly<{
   boundary: Boundary;
   result: Result;
@@ -74,12 +75,14 @@ function known<const T extends readonly string[]>(
   return typeof value === "string" && labels.includes(value);
 }
 
-function resultOf(value: unknown): Result {
+function resultOf(boundary: Boundary, value: unknown): Result {
   try {
-    const name =
-      value !== null && typeof value === "object"
-        ? Object.getOwnPropertyDescriptor(value, "kind")?.value
-        : value;
+    const observation = value !== null && typeof value === "object";
+    const name = observation
+      ? Object.getOwnPropertyDescriptor(value, "kind")?.value
+      : value;
+    if (boundary === "model" && observation && known(modelResults, name))
+      return name;
     return known(results, name) ? name : "ok";
   } catch {
     return "ok";
@@ -274,7 +277,7 @@ export function createLocalTelemetry(
       }
       const publish = (value: unknown, failed: boolean) => {
         try {
-          report?.(failed ? "error" : resultOf(value));
+          report?.(failed ? "error" : resultOf(boundary, value));
         } catch {
           // A diagnostic failure cannot replace the original result or exception.
         }

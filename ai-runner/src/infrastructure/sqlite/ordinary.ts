@@ -15,6 +15,7 @@ import {
   decideOrdinaryCheck,
   ordinaryCheckKey,
   ordinaryCheckProof,
+  type OrdinaryCheckCompletion,
   type OrdinaryCheckExecution,
   type OrdinaryCheckGate,
   type OrdinaryCheckLookup,
@@ -96,6 +97,7 @@ import {
   type Run,
   type Supervisor,
 } from "./ledger.js";
+import type { OfflineCheckResult } from "../checks/index.js";
 import { requireCurrent, type Storage, type Transaction } from "./storage.js";
 
 export type VerificationPosition = OrdinaryVerificationPosition;
@@ -588,11 +590,23 @@ type OrdinaryPort = Readonly<{ correctionRecheck(id: string): unknown }> &
   OrdinaryVerificationPort &
   OrdinaryFinishPort;
 
+type ObservedCheck = Extract<OfflineCheckResult, { kind: "observed" }>;
+type CheckObservation = Readonly<{
+  execution: OrdinaryCheckExecution;
+  diagnostic: ObservedCheck;
+  durationMs: number;
+}>;
+
 export function ordinary(store: Storage, supervisor: Supervisor) {
   const write = (change: (tx: Transaction) => void) =>
     writeRun(store, supervisor, supervisor.runId, change);
   const source = store.read(lookup);
-  const port: OrdinaryPort = {
+  const port: OrdinaryPort & {
+    record(
+      intent: OrdinaryCheckCompletion,
+      observation?: CheckObservation,
+    ): ReturnType<OrdinaryCheckPort["record"]>;
+  } = {
     ...source,
     schedule: (id, ref) =>
       store.read((tx) => {
@@ -678,16 +692,33 @@ export function ordinary(store: Storage, supervisor: Supervisor) {
         bump(tx, run);
       });
     },
-    async record(intent) {
+    async record(
+      intent: OrdinaryCheckCompletion,
+      observation?: CheckObservation,
+    ) {
+      const { record, expected } = intent;
+      const { attempt, execution } = record;
+      if (
+        observation &&
+        (!same(observation.execution, execution) ||
+          observation.diagnostic.kind !== "observed" ||
+          (observation.diagnostic.cleanup !== "confirmed" &&
+            observation.diagnostic.cleanup !== "not-needed") ||
+          !same(observation.diagnostic.receipt, execution.receipt) ||
+          !Number.isSafeInteger(observation.durationMs) ||
+          observation.durationMs < 0)
+      )
+        return "conflict" as const;
       return write((tx) => {
-        const { record, expected } = intent;
-        const { attempt, execution } = record;
         const owner = attempt.subject.owner;
         const run = requireRun(tx, owner, expected.run.version);
         requireCurrent(
           run.state.runId === supervisor.runId &&
             same(expected.run, ordinaryRun(tx, owner)) &&
             same(intent.start, checkerStart(tx, attempt.id)) &&
+            same(intent.start.attempt, attempt) &&
+            intent.start.startedVersion === execution.startedVersion &&
+            intent.start.generation === execution.effectGeneration &&
             executionMatches(attempt, execution) &&
             record.recordedVersion === run.version + 1 &&
             execution.observedVersion <= run.version,
@@ -695,7 +726,6 @@ export function ordinary(store: Storage, supervisor: Supervisor) {
         const key = ordinaryCheckKey(attempt.subject);
         tx.expect("ordinary-gate", key, expected.gate);
         tx.expect("ordinary-attempt", [attempt.id], attempt);
-        tx.expect("ordinary-execution", [execution.id], execution);
         const slot = tx.get<EffectSlot>("effect", [attempt.id]);
         requireCurrent(
           slot &&
@@ -706,6 +736,17 @@ export function ordinary(store: Storage, supervisor: Supervisor) {
               generation: intent.start.generation,
             }),
         );
+        if (observation) {
+          const key = [...scope(owner), attempt.id];
+          tx.insert("checker-diagnostics", key, observation.diagnostic);
+          tx.insert("checker-measurement", key, {
+            receiptId: execution.receipt.id,
+            durationMs: observation.durationMs,
+          });
+          uniqueEvidence(tx, "ordinary-execution", execution.id, execution);
+        } else {
+          tx.expect("ordinary-execution", [execution.id], execution);
+        }
         tx.insert("ordinary-check", [attempt.id], record);
         tx.insert("ordinary-execution-used", [execution.id], attempt.id);
         uniqueEvidence(
@@ -731,6 +772,12 @@ export function ordinary(store: Storage, supervisor: Supervisor) {
             head: attempt.subject.head,
             evidence: execution.receipt,
           });
+          const correction = tx.get<CorrectionReservation>(
+            "correction-reservation",
+            [attempt.subject.origin.attemptId],
+          );
+          if (correction && canContinueCorrection(tx, owner, run, correction))
+            reopenStoppedStep(tx, owner, correction.attemptId);
         }
         if (intent.disposition === "passed") {
           const bindings = intent.next.current;
@@ -1070,8 +1117,21 @@ export function ordinary(store: Storage, supervisor: Supervisor) {
       );
     },
   };
+  const publicPort: OrdinaryPort = port;
   return {
-    port,
+    port: publicPort,
+    checkWithObservation(
+      execution: OrdinaryCheckExecution,
+      diagnostic: ObservedCheck,
+      durationMs: number,
+    ): OrdinaryCheckPort {
+      const observation = { execution, diagnostic, durationMs };
+      return {
+        ...port,
+        ordinaryExecution: (id) => (execution.id === id ? execution : null),
+        record: (intent) => port.record(intent, observation),
+      };
+    },
     requestCorrection(raw: unknown) {
       if (
         typeof raw !== "object" ||

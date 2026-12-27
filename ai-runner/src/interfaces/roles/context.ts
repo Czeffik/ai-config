@@ -69,6 +69,46 @@ const change = z.strictObject({
 });
 export type Change = DeepReadonly<z.infer<typeof change>>;
 
+const requiredText = z.string().refine((value) => value.trim().length > 0);
+const stageDecision = z.strictObject({
+  id: requiredText,
+  generation: z.number().int().positive().safe(),
+  affectedCards: z.array(requiredText).min(1),
+  question: requiredText,
+  answer: requiredText,
+});
+export type StageReviewContext = DeepReadonly<{
+  owner: Owner;
+  version: number;
+  decisions: z.infer<typeof stageDecision>[];
+}>;
+
+/** Only current owner decisions for the approved cards can reach a stage reviewer. */
+export function stageReviewDecisions(
+  source: StageReviewContext | null | undefined,
+  owner: Owner,
+  version: number,
+  cardIds: readonly string[],
+) {
+  if (!source || !sameOwner(source.owner, owner) || source.version !== version)
+    return null;
+  const parsed = z.array(stageDecision).safeParse(source.decisions);
+  if (!parsed.success) return null;
+  const generations = new Set<string>();
+  for (const decision of parsed.data) {
+    const { id, generation, affectedCards } = decision;
+    const key = JSON.stringify([id, generation]);
+    if (
+      generations.has(key) ||
+      new Set(affectedCards).size !== affectedCards.length ||
+      affectedCards.some((cardId) => !cardIds.includes(cardId))
+    )
+      return null;
+    generations.add(key);
+  }
+  return snapshot(parsed.data);
+}
+
 export type RoleAdmission = Readonly<{
   launch: Launch;
   facts: Facts;
@@ -81,6 +121,7 @@ export type RoleAdmission = Readonly<{
   /** Independently observed change for the checked candidate. */
   change?: Change;
   correction?: CorrectionBasis;
+  stageContext?: StageReviewContext | null;
   /** Trusted owner decision read for this run, plan and admission version. */
   cardContext?: Readonly<{
     owner: Owner;
@@ -252,6 +293,15 @@ export function prepareRoleRequest(input: RoleAdmission) {
       return evidenceUnavailable("card-context-unavailable");
     cardProjection = projected;
   }
+  const decisions =
+    cardProjection?.decisions ??
+    stageReviewDecisions(
+      input.stageContext,
+      assignment,
+      facts.stateVersion,
+      plan.cards.map(({ id }) => id),
+    );
+  if (!decisions) return evidenceUnavailable("stage-context-unavailable");
   const context = {
     instruction:
       assignment.scope.kind === "stage"
@@ -279,7 +329,7 @@ export function prepareRoleRequest(input: RoleAdmission) {
     card: card
       ? { id: card.id, outcome: card.outcome, dependsOn: card.dependsOn }
       : null,
-    ...(cardProjection ? { decisions: cardProjection.decisions } : {}),
+    decisions,
     checks: profile.checks.filter((recipe) =>
       card
         ? recipe.scope === "card" && recipe.cardId === card.id

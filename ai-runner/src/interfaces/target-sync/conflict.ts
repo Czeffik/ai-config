@@ -55,6 +55,7 @@ type ConflictAccess = Readonly<{
       packet: ConflictPacket,
       edits: Proposal["edits"],
     ): Pick<Resolution, "tree" | "changedPaths" | "unresolvedPaths">;
+    resolveObsolete?: ConflictAccess["git"]["resolve"];
   };
 }>;
 type DispatchPorts<T extends ConflictTurn> = ConflictAccess &
@@ -71,6 +72,7 @@ type DispatchPorts<T extends ConflictTurn> = ConflictAccess &
         packet: ConflictPacket,
       ): Projection;
     };
+    pinnedMainMoved?: (error: unknown) => boolean;
     readProcedure: Parameters<typeof prepareConflictRole>[2];
     readConflictDecisions: Parameters<typeof prepareConflictRole>[3];
     transport(
@@ -81,6 +83,7 @@ type DispatchPorts<T extends ConflictTurn> = ConflictAccess &
   }>;
 
 const stale = { kind: "rejected", reason: "stale-conflict-input" } as const;
+const staleStart = { kind: "not-dispatched", reason: stale.reason } as const;
 
 function currentConflict(ports: ConflictAccess, id: string): CurrentConflict {
   const active = ports.readEffect(id);
@@ -100,16 +103,20 @@ function currentConflict(ports: ConflictAccess, id: string): CurrentConflict {
   };
 }
 
-function pinned(
-  integration: Worktree,
-  sync: SyncBinding,
-  ports: ConflictAccess,
-) {
+function readBranches(integration: Worktree, ports: ConflictAccess) {
   try {
-    return sameTargetBranches(sync, ports.git.branches(integration));
+    return ports.git.branches(integration);
   } catch {
-    return false;
+    return null;
   }
+}
+
+function movedMainOnly(sync: SyncBinding, branches: TargetBranches | null) {
+  return (
+    !!branches &&
+    branches.mainTip !== sync.mainTip &&
+    sameTargetBranches(sync, { ...branches, mainTip: sync.mainTip })
+  );
 }
 
 /** Dispatch only a current F8a conflict start. F8c owns recording the trusted
@@ -138,12 +145,16 @@ export async function startConflictRole<T extends ConflictTurn>(
     ports.effects,
   );
   if (decision.kind !== "eligible") return decision;
-  if (signal?.aborted || !pinned(integration, sync, ports)) return stale;
+  if (signal?.aborted) return stale;
+  const initial = readBranches(integration, ports);
+  if (!initial || !sameTargetBranches(sync, initial))
+    return movedMainOnly(sync, initial) ? staleStart : stale;
 
   let mainHistory: Parameters<typeof prepareConflictRole>[1];
   try {
     mainHistory = ports.git.history(integration, sync, conflictPacket);
-  } catch {
+  } catch (error) {
+    if (ports.pinnedMainMoved?.(error)) return staleStart;
     return { kind: "paused", reason: "conflict-context-unverified" } as const;
   }
   const prepared = await prepareConflictRole(
@@ -157,13 +168,17 @@ export async function startConflictRole<T extends ConflictTurn>(
   let projection: Projection;
   try {
     projection = ports.git.projectConflict(integration, sync, conflictPacket);
-  } catch {
+  } catch (error) {
+    if (ports.pinnedMainMoved?.(error)) return staleStart;
     return {
       kind: "paused",
       reason: "conflict-projection-unverified",
     } as const;
   }
-  if (signal?.aborted || !pinned(integration, sync, ports)) return stale;
+  if (signal?.aborted) return stale;
+  const beforeStart = readBranches(integration, ports);
+  if (!beforeStart || !sameTargetBranches(sync, beforeStart))
+    return movedMainOnly(sync, beforeStart) ? staleStart : stale;
   try {
     if ((await ports.effects.apply(decision.intent)) !== "recorded")
       return { kind: "rejected", reason: "state-conflict" } as const;
@@ -179,10 +194,14 @@ export async function startConflictRole<T extends ConflictTurn>(
         current.conflictChain,
         current.source,
       ) ||
-      signal?.aborted ||
-      !pinned(integration, sync, ports)
+      signal?.aborted
     )
       return { kind: "paused", reason: "conflict-start-unobserved" } as const;
+    const afterStart = readBranches(integration, ports);
+    if (!afterStart || !sameTargetBranches(sync, afterStart))
+      return movedMainOnly(sync, afterStart)
+        ? staleStart
+        : ({ kind: "paused", reason: "conflict-start-unobserved" } as const);
     const observation = await ports.transport(
       prepared.request,
       projection,
@@ -226,38 +245,57 @@ export async function inspectStoppedConflict(
 
   const current = currentConflict(ports, reservation.id);
   const { target } = reservation;
-  if (
-    !current.sync ||
-    !current.packet ||
-    target.kind !== "model" ||
-    !pinned(integration, current.sync, ports)
-  )
-    return stale;
+  const { sync, packet } = current;
+  if (!sync || !packet || target.kind !== "model") return stale;
   const result = decodeConflictRoleResult(prepared, current, output.wire);
   if (result.kind !== "proposal") return result;
 
   const { assignment } = target;
-  try {
-    const physical = ports.git.resolve(
-      integration,
-      current.sync,
-      current.packet,
-      result.proposal.edits,
-    );
-    return snapshot({
+  const observation = (
+    physical: ReturnType<ConflictAccess["git"]["resolve"]>,
+    obsolete: boolean,
+  ) =>
+    snapshot({
       kind: "resolution-observed" as const,
+      obsolete,
       observation: {
         ...physical,
         assignmentId: assignment.id,
         attemptId: assignment.attemptId,
         worker: assignment.actor,
-        packet: current.packet,
-        previewId: current.sync.previewId,
+        packet,
+        previewId: sync.previewId,
         stopped: true,
         observationId: `${reservation.id}:resolution`,
       },
     });
+  const branches = readBranches(integration, ports);
+  if (!branches) return stale;
+  const live = sameTargetBranches(sync, branches);
+  try {
+    if (live)
+      return observation(
+        ports.git.resolve(integration, sync, packet, result.proposal.edits),
+        false,
+      );
   } catch {
-    return { kind: "paused", reason: "resolution-unverified" } as const;
+    // Movement during verification can still leave a verifiable old proposal.
   }
+  try {
+    if ((live || movedMainOnly(sync, branches)) && ports.git.resolveObsolete)
+      return observation(
+        ports.git.resolveObsolete(
+          integration,
+          sync,
+          packet,
+          result.proposal.edits,
+        ),
+        true,
+      );
+  } catch {
+    // Only the exact old resolution under verified forward main can retire.
+  }
+  return live
+    ? ({ kind: "paused", reason: "resolution-unverified" } as const)
+    : stale;
 }

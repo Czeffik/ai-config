@@ -23,7 +23,7 @@ function mode(value: string) {
   return value;
 }
 
-function treeEntries(git: GitSession, tree: string) {
+export function treeEntries(git: GitSession, tree: string) {
   const result = git.operate(["ls-tree", "-r", "-z", oid(tree)]);
   const entries = new Map<string, Entry>();
   for (const row of records(result.bytes)) {
@@ -159,6 +159,22 @@ function objectId(type: "blob" | "commit", bytes: Buffer) {
     .update(`${type} ${bytes.length}\0`)
     .update(bytes)
     .digest("hex");
+}
+
+/** Read only the chosen regular blob after checking the caller's byte limit. */
+export function boundedBlob(git: GitSession, entry: Entry, limit: number) {
+  const hash = oid(entry.id);
+  const size = Number(text(git.operate(["cat-file", "-s", hash]).bytes));
+  requireGit(
+    Number.isSafeInteger(size) && size >= 0 && size <= limit,
+    "Role guidance exceeds its byte limit",
+  );
+  const { bytes } = git.operate(["cat-file", "blob", hash]);
+  requireGit(
+    bytes.length === size && objectId("blob", bytes) === hash,
+    "Git blob content failed its object identity",
+  );
+  return bytes;
 }
 
 export function writeTree(

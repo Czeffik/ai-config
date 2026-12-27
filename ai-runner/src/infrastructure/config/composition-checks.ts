@@ -1,3 +1,4 @@
+import { recordReadyTime } from "./composition-report-time.js";
 import {
   ordinaryCheckKey,
   reserveOrdinaryCheck,
@@ -259,6 +260,7 @@ export async function checkCandidate(
   const start = currentStart(f.owner, requested.attempt.id);
   if (!start) blocked("cannot-read-executing-check");
   const { attempt, ...effect } = start.start;
+  const checkStarted = performance.now();
   const result = await c.telemetry.observe(
     "check",
     {
@@ -277,21 +279,19 @@ export async function checkCandidate(
         signal,
       ),
   );
-  recorded(
-    write(c, (tx) => {
-      requireRun(tx, f.owner);
-      tx.insert(
-        "checker-diagnostics",
-        [f.owner.runId, f.owner.planRef, attempt.id],
-        result,
-      );
-    }),
-    "checker outcome",
-  );
-  if (result.kind !== "observed" || result.cleanup === "uncertain")
+  const durationMs = Math.floor(performance.now() - checkStarted);
+  if (result.kind !== "observed" || result.cleanup === "uncertain") {
+    recorded(
+      write(c, (tx) => {
+        requireRun(tx, f.owner);
+        tx.insert("checker-diagnostics", [...f.scope, attempt.id], result);
+      }),
+      "checker outcome",
+    );
     blocked(
       result.kind === "blocked" ? result.reason : "checker-cleanup-unverified",
     );
+  }
   const execution: OrdinaryCheckExecution = {
     id: randomUUID(),
     attemptId: attempt.id,
@@ -301,19 +301,15 @@ export async function checkCandidate(
     observedVersion: c.run().version,
     receipt: result.receipt,
   };
-  recorded(
-    c.ports.ordinary.observeExecution(execution),
-    "trusted check observation",
-  );
   const settled = await recordOrdinaryCheck(
     {
       owner: f.owner,
-      expectedVersion: c.run().version,
+      expectedVersion: execution.observedVersion,
       attemptId: attempt.id,
       observationId: execution.id,
       eventId: randomUUID(),
     },
-    c.ports.ordinary.port,
+    c.ports.ordinary.checkWithObservation(execution, result, durationMs),
   );
   if (settled.kind !== "recorded")
     blocked(
@@ -537,5 +533,6 @@ export async function finish(
   );
   if (result.kind !== (action === "ready" ? "ready" : "accepted"))
     blocked("handoff-verification-unavailable");
+  if (result.kind === "ready") recordReadyTime(c, f.owner, verification.id);
   return { kind: result.kind, verification };
 }

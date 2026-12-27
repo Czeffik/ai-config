@@ -1,4 +1,5 @@
 import type { TargetPin } from "../../domain/conflicts/target.js";
+import { reportingTime } from "./composition-report-time.js";
 import { createLocalTelemetry } from "../observability/local.js";
 import type { BoundaryTelemetry } from "../observability/local.js";
 import {
@@ -11,7 +12,6 @@ import { DockerChecker } from "../checks/docker.js";
 import { readSubject } from "../../domain/delivery/subject.js";
 import { join, dirname, isAbsolute } from "node:path";
 import type { Worktree } from "../../domain/coordination/identity.js";
-import { selectWork } from "../../domain/delivery/action.js";
 import { digest, writeRun } from "../sqlite/ledger.js";
 import { lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -30,14 +30,21 @@ import { sqliteRunner } from "../sqlite/index.js";
 import type { Run } from "../sqlite/ledger.js";
 import type { Storage } from "../sqlite/storage.js";
 import {
+  syncCheckNeedsReconciliation,
+  syncWriterExit,
+} from "../sqlite/sync.js";
+import {
   executionInputs,
+  executionAnswerHandler,
   effectsFor,
   pendingEffects,
   facts,
-  candidatePending,
+  candidateCheckPending,
+  executionSelection,
 } from "./execution.js";
 import { isInside } from "./repository.js";
 import { ownedRun } from "./store.js";
+import { restoreRoleArtifacts } from "./composition-artifacts.js";
 import { prelaunchWorkerHolds } from "./worker-recovery.js";
 import type { Runtime, Context } from "./execution.js";
 import { cleanIntegrated } from "./composition-git.js";
@@ -56,6 +63,7 @@ import {
 } from "./composition-checks.js";
 import {
   recoverRecordedTargetSync,
+  recoverStoppedSyncCheck,
   restorableConflict,
   reviewSync,
 } from "./composition-sync.js";
@@ -183,11 +191,13 @@ async function admitForeground(
   const admitted = await withLocalRun(
     store.home,
     run.state.runId,
-    (_ports, epoch) =>
-      writeRun(store, epoch, run.state.runId, (tx) => {
+    (_ports, epoch) => {
+      const time = reportingTime();
+      return writeRun(store, epoch, run.state.runId, (tx) => {
         tx.expect("run", [run.state.runId], run);
-        tx.insert("foreground-start", scope, { at: new Date().toISOString() });
-      }),
+        tx.insert("foreground-start", scope, time);
+      });
+    },
   );
   if (admitted.kind !== "completed" || admitted.value !== "recorded")
     throw new CliError(
@@ -218,23 +228,21 @@ export async function executeDelivery(
 ) {
   confirmation(request);
   const ref = required(request, "ref");
-  const pending =
-    request.operation === "execute" && request.flags.resume === true
-      ? effectsFor(store, run).filter(
-          ({ reservation, state }) =>
-            reservation.target.kind === "sync" &&
-            state !== "verified-absent" &&
-            store.read((tx) =>
-              tx.get("sync-head-by-effect", [reservation.id]),
-            ) === null,
-        )
-      : [];
+  const resume =
+    request.operation === "execute" && request.flags.resume === true;
+  const pending = resume
+    ? effectsFor(store, run).filter(
+        ({ reservation, state }) =>
+          reservation.target.kind === "sync" &&
+          state !== "verified-absent" &&
+          store.read((tx) =>
+            tx.get("sync-head-by-effect", [reservation.id]),
+          ) === null,
+      )
+    : [];
   const stoppedSync =
     pending.length === 1 &&
-    store.read(
-      (tx) =>
-        tx.get("sync-ref-writer-exited", [pending[0]!.reservation.id]) !== null,
-    )
+    store.read((tx) => syncWriterExit(tx, pending[0]!.reservation))
       ? pending[0]!.reservation
       : null;
   const { active } = executionInputs(
@@ -243,7 +251,8 @@ export async function executeDelivery(
     operator,
     ref,
     stoppedSync !== null,
-    true,
+    resume ? "refresh" : true,
+    stoppedSync,
   );
   if (request.flags.receipt !== undefined && request.operation !== "accept")
     throw new CliError(
@@ -300,6 +309,7 @@ export async function executeDelivery(
     maxAttempts: Math.min(active.profile.limits.notificationAttempts, 100),
     keepOpen: true,
     telemetry: signals,
+    operatorAnswer: executionAnswerHandler(store),
   });
   if (supervisor.kind !== "started") {
     process.removeListener("SIGINT", terminate);
@@ -322,9 +332,16 @@ export async function executeDelivery(
       ref,
       signal: controller.signal,
       telemetry,
+      refreshTarget: request.operation === "execute",
+      targetPinAtStart:
+        store.read((tx) =>
+          tx.get<TargetPin>("target-pin", [run.state.runId, ref]),
+        )?.id ?? null,
     };
-    const recovery =
+    let recovery =
       stoppedSync && (await recoverRecordedTargetSync(context, stoppedSync));
+    if (resume && (!recovery || recovery.kind === "advanced"))
+      recovery = recoverStoppedSyncCheck(context);
     if (recovery && recovery.kind !== "advanced") {
       result = recovery;
     } else {
@@ -332,19 +349,32 @@ export async function executeDelivery(
         await restoreStoppedOrdinaryRole(context);
         await restoreBlockedQuestions(context);
       }
+      await restoreRoleArtifacts(context);
       result = await telemetry.observe(
         "command",
         { runId: run.state.runId },
         () =>
           deliver(
-            application(context, request),
+            application(context, request, supervisor.answerPending),
             controller.signal,
             manualCommand(request),
           ),
       );
-      if (!controller.signal.aborted && context.run().phase !== "accepted") {
-        await drainPending(context, controller.signal);
-        await cleanIntegrated(context, controller.signal);
+      if (!controller.signal.aborted) {
+        // A live single step may finish before the application asks for another step.
+        await supervisor.answerPending();
+        const phase = context.run().phase;
+        if (phase === "planning") result = wait("owner-replan-required");
+        else if (phase !== "accepted") {
+          await drainPending(context, controller.signal);
+          // Cleanup reads the integration baseline. Defer it until the owner
+          // resumes against the newer target after a verified forward move.
+          if (
+            result.kind !== "wait" ||
+            result.reason !== "sync-target-moved-again"
+          )
+            await cleanIntegrated(context, controller.signal);
+        }
       }
     }
   } finally {
@@ -363,27 +393,6 @@ export async function executeDelivery(
 }
 
 const wait = (reason: string): DeliveryStep => ({ kind: "wait", reason });
-
-function selection(f: ReturnType<typeof facts>) {
-  const schedule = f.scopeSchedule;
-  if (!schedule) return { kind: "waiting" as const };
-  return selectWork({
-    ...schedule,
-    workerEffects: [...schedule.workerEffects],
-    corrections: [...schedule.corrections],
-    cards: f.active.plan.cards.map((card) => ({
-      id: card.id,
-      dependsOn: [...card.dependsOn],
-      definesContract: card.definesContract ?? false,
-      editConflicts: [...(card.editConflicts ?? [])],
-      active: schedule.workerEffects.some(
-        (effect) => effect.cardId === card.id,
-      ),
-      blocked: schedule.blockedCards.includes(card.id),
-      recorded: f.chain.some((link) => link.cardId === card.id),
-    })),
-  });
-}
 
 async function drainPending(c: Context, signal: AbortSignal) {
   const limit = performance.now() + 10_000;
@@ -409,35 +418,37 @@ function nextStep(c: Context): DeliveryStep {
   if (
     f.pendingCommit ||
     f.activeHolds.checker ||
+    c.store.read((tx) => syncCheckNeedsReconciliation(tx, f.owner)) ||
     effects.some(({ reservation }) => !restorableConflict(c, reservation)) ||
     (f.activeHolds.role !== "none" && !effects.length)
   )
     return wait("reconciliation-required");
   if (effects.length) return { kind: "check" };
   if (f.run.phase === "accepted") return wait("accepted");
-  if (
-    (f.run.phase === "ready" || f.run.phase === "verified") &&
-    !f.synced &&
-    f.active.profile.sync.policy === "merge-pinned-main"
-  ) {
+  if (f.run.phase === "paused") return wait("owner-decision");
+  if (f.active.profile.sync.policy === "merge-pinned-main") {
     const target = c.store.read((tx) => ({
       pin: tx.get<TargetPin>("target-pin", f.scope),
-      candidate: tx.get("sync-candidate", f.scope),
+      binding: tx.get("sync-binding", f.scope),
     }));
+    const pinnedMain = target.pin?.mainTip ?? f.active.profile.target.mainTip;
+    const ready = f.run.phase === "ready" || f.run.phase === "verified";
+    const catchingUp = target.binding || f.synced;
     if (
-      target.candidate ||
-      f.git.mainTip !== (target.pin?.mainTip ?? f.active.profile.target.mainTip)
+      ((ready || catchingUp) && f.git.mainTip !== pinnedMain) ||
+      (ready && !f.synced && target.binding)
     )
       return { kind: "check" };
   }
   if (f.run.phase === "ready") return wait("human-acceptance");
-  if (f.run.phase === "paused") return wait("owner-decision");
   if (f.run.phase === "verified") return { kind: "ready" };
   if (
     f.run.phase === "reviewed" &&
     c.store.read((tx) => tx.get("sync-candidate", f.scope))
   )
-    return { kind: f.synced ? "verify" : "record" };
+    return {
+      kind: f.synced?.parents[1] === f.git.mainTip ? "verify" : "record",
+    };
   if (f.run.phase === "reviewed")
     return readSubject(
       c.ports.ordinary.port,
@@ -448,24 +459,14 @@ function nextStep(c: Context): DeliveryStep {
       ? { kind: "record" }
       : { kind: "verify" };
   if (f.run.phase === "checked") return { kind: "review" };
-  const candidate = candidatePending(c, f);
-  const subject = c.ports.ordinary.port.ordinaryRun(f.owner)?.subject;
-  if (
-    f.run.phase === "checking" ||
-    (candidate &&
-      (f.run.phase === "implementing" ||
-        candidate.worktree.attemptId !== subject?.origin?.attemptId))
-  )
-    return { kind: "check" };
-  const selected = selection(f);
+  if (candidateCheckPending(c.store, f.run, f)) return { kind: "check" };
+  if (!f.scopeSchedule) return wait("waiting");
+  const { selection: selected, operation } = executionSelection(
+    f,
+    f.scopeSchedule,
+  );
   if (selected.kind === "verify") return { kind: "check" };
-  if (selected.kind === "claim")
-    return {
-      kind: f.scopeSchedule?.corrections.includes(selected.cardId)
-        ? "fix"
-        : "assign",
-      cardId: selected.cardId,
-    };
+  if (operation !== null) return { kind: operation, cardId: selected.cardId };
   if (selected.kind === "rejected") {
     const [hold] = c.store.read((tx) => prelaunchWorkerHolds(tx, f.run));
     if (hold) return wait(hold.reason);
@@ -473,9 +474,18 @@ function nextStep(c: Context): DeliveryStep {
   return wait(selected.kind);
 }
 
-function application(c: Context, request: Request): DeliveryApplication {
+function application(
+  c: Context,
+  request: Request,
+  answerPending: () => Promise<void>,
+): DeliveryApplication {
   return {
-    next: () => nextStep(c),
+    async next() {
+      await answerPending();
+      return c.run().phase === "planning"
+        ? wait("owner-replan-required")
+        : nextStep(c);
+    },
     async apply(step, signal) {
       switch (step.kind) {
         case "assign":

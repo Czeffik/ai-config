@@ -43,6 +43,10 @@ import {
   type Reader,
   type Supervisor,
 } from "./ledger.js";
+import {
+  recordUnstartedRoleRefusal,
+  type VerifiedUnstartedView,
+} from "./role-artifacts.js";
 import { requireCurrent, type Storage, type Transaction } from "./storage.js";
 
 type EffectFacts = EffectIntent["expected"];
@@ -362,20 +366,66 @@ function guardStructuredStop(
   );
 }
 
+function guardUnstartedSyncRole(tx: Reader, slot: EffectSlot) {
+  const { id, owner, target } = slot.reservation;
+  if (target.kind !== "model" || !target.sync) return;
+  requireCurrent(
+    (slot.state === "reserved" || slot.state === "executing") &&
+      tx.get("effect-key", effectKey(slot.reservation)) === id &&
+      same(tx.get("sync-binding", [owner.runId, owner.planRef]), target.sync) &&
+      !tx.get("codex-launch", [id]) &&
+      !tx.get("codex-artifacts", [id]) &&
+      !tx.get("codex-thread", [owner.runId, id]) &&
+      !tx.get("runtime-stop", [id]) &&
+      !tx.get("role-result", [owner.runId, target.assignment.attemptId]),
+  );
+}
+
 export function effects(store: Storage, supervisor: Supervisor) {
   const write = (change: (tx: Transaction) => void) =>
     writeRun(store, supervisor, supervisor.runId, change);
-  const port: EffectPort = {
+  const port = {
     digest,
     integration: (id) => store.read((tx) => tx.get("integration", [id])),
-    async apply(intent) {
+    async apply(intent: EffectIntent, roleView?: VerifiedUnstartedView) {
       return write((tx) => {
         const { expected, observation, at } = intent;
         const { reservation, state, authority } = expected;
         const run = effectRun(tx, reservation, expected.version);
+        const target = reservation.target;
+        const current = effectFacts(tx, reservation.id);
+        const unstartedSyncAbsence =
+          target.kind === "sync" &&
+          state === "reserved" &&
+          intent.next === "verified-absent" &&
+          observation?.status === "absent";
+        const unstartedRoleAbsence =
+          !!roleView &&
+          target.kind === "model" &&
+          !!target.sync &&
+          (state === "reserved" || state === "executing") &&
+          intent.next === "verified-absent" &&
+          observation?.status === "absent";
+        const attachAbsence =
+          (unstartedSyncAbsence || unstartedRoleAbsence) &&
+          current?.observation === null;
+        if (roleView) requireCurrent(unstartedRoleAbsence && attachAbsence);
+        // A foreground sync can prove absence before entering the writer. Fence
+        // that observation and the reserve-to-absent transition in one write.
+        if (unstartedSyncAbsence)
+          requireCurrent(
+            current &&
+              tx.get("effect-start", [reservation.id]) === null &&
+              same(current.sync, target.binding) &&
+              current.checkerHold === null &&
+              same(current.refHold, refEffectHold(reservation, "reserved")),
+          );
         requireCurrent(
           run.state.runId === supervisor.runId &&
-            same(expected, effectFacts(tx, reservation.id)) &&
+            same(
+              expected,
+              attachAbsence ? { ...current, observation } : current,
+            ) &&
             expected.slot,
         );
         const base = { reservation, expectedVersion: expected.version };
@@ -412,9 +462,15 @@ export function effects(store: Storage, supervisor: Supervisor) {
           expected.slot,
           intent.disposition === "recover" ? observation : null,
         );
+        if (intent.next === "verified-absent")
+          guardUnstartedSyncRole(tx, expected.slot);
+        if (roleView) recordUnstartedRoleRefusal(tx, reservation, roleView);
+        if (attachAbsence) {
+          uniqueEvidence(tx, "effect-observation", observation.id, observation);
+          tx.put("effect-current-observation", [reservation.id], observation);
+        }
         markEffect(tx, expected.slot, intent.next, intent.effectGeneration);
         settleCustody(tx, reservation, intent.next);
-        const target = reservation.target;
         if (intent.nextCheckerGate)
           tx.put(
             "ordinary-gate",
@@ -480,7 +536,7 @@ export function effects(store: Storage, supervisor: Supervisor) {
         bump(tx, run);
       });
     },
-  };
+  } satisfies EffectPort;
   return {
     port,
     facts: (id: string) => store.read((tx) => effectFacts(tx, id)),
@@ -519,6 +575,7 @@ export function effects(store: Storage, supervisor: Supervisor) {
               observation.effectGeneration === row.generation),
         );
         guardStructuredStop(tx, row, observation);
+        if (observation.status === "absent") guardUnstartedSyncRole(tx, row);
         effectRun(tx, row.reservation);
         uniqueEvidence(tx, "effect-observation", observation.id, observation);
         tx.put(

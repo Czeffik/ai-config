@@ -69,11 +69,25 @@ export type ThreadBinding = Readonly<{
   threadId: string;
 }>;
 
+const toolCategories = {
+  command_execution: "execute",
+  file_change: "write",
+  web_search: "read",
+  mcp_tool_call: "other",
+  tool_call: "other",
+  collab_tool_call: "other",
+} as const;
+type ToolCategory = (typeof toolCategories)[keyof typeof toolCategories];
 type Metrics = Readonly<{
   startedAt: string | null;
   endedAt: string;
   threadId: string | null;
   progressEvents: number;
+  roleDurationMs?: number;
+  queueDurationMs?: number;
+  modelDurationMs?: number;
+  toolCounts?: Readonly<Record<ToolCategory, number>>;
+
   exit: "stopped" | "unknown" | "not-started";
   observed: Readonly<{ model: null; effort: null }>;
   usage: TokenUsage | null;
@@ -96,6 +110,9 @@ export type CodexObservation = DeepReadonly<Metrics & Outcome>;
 type Stream = {
   threadId: string | null;
   bound: Promise<boolean> | null;
+  turnStarted: number | null;
+  turnEnded: number | null;
+  toolItems: Map<string, ToolCategory>;
   started: boolean;
   terminal: "completed" | "failed" | null;
   rawOutput: string | null;
@@ -351,10 +368,10 @@ async function consume(
       stream.issue ??= "event-order";
     } else if (e.type === "turn.started") {
       stream.started = true;
-    } else if (e.type === "turn.failed") {
-      stream.terminal = "failed";
-    } else if (e.type === "turn.completed") {
-      stream.terminal = "completed";
+      stream.turnStarted = performance.now();
+    } else if (e.type === "turn.failed" || e.type === "turn.completed") {
+      stream.terminal = e.type === "turn.failed" ? "failed" : "completed";
+      stream.turnEnded = performance.now();
     } else if (e.type === "item.completed" && e.item.type === "agent_message") {
       if (typeof e.item.text !== "string") stream.issue ??= "invalid-message";
       else if (e.item.phase === undefined || e.item.phase === "final_answer")
@@ -362,6 +379,17 @@ async function consume(
       else stream.progressEvents++;
     } else if (e.type.startsWith("item.")) {
       stream.progressEvents++;
+      if (
+        e.type === "item.completed" &&
+        Object.hasOwn(toolCategories, e.item.type)
+      ) {
+        const category =
+          toolCategories[e.item.type as keyof typeof toolCategories];
+        const prior = stream.toolItems.get(e.item.id);
+        if (prior && prior !== category)
+          stream.issue ??= "conflicting-tool-item";
+        stream.toolItems.set(e.item.id, category);
+      }
     }
   }
 }
@@ -647,12 +675,16 @@ function createRoleAdapter(transport: Transport) {
       threadId: null,
       bound: null,
       started: false,
+      turnStarted: null,
+      turnEnded: null,
+      toolItems: new Map(),
       terminal: null,
       rawOutput: null,
       issue: null,
       progressEvents: 0,
     };
     const startedAt = new Date().toISOString();
+    const processStart = performance.now();
     let stopRequested = false;
     const requestStop = (reason: "cancelled" | "timeout" | "transport") => {
       if (stopRequested) return;
@@ -752,8 +784,28 @@ function createRoleAdapter(transport: Transport) {
       );
       if (!transport.custody)
         homes.set(directory, { artifacts, stopped, uncertain });
+      const measured =
+        stopped &&
+        sdk === "ended" &&
+        bound === true &&
+        thread.id === stream.threadId &&
+        stream.issue === null &&
+        stream.turnStarted !== null &&
+        stream.turnEnded !== null;
+      const toolCounts = { read: 0, write: 0, execute: 0, other: 0 };
+      if (measured)
+        for (const category of stream.toolItems.values())
+          toolCounts[category]++;
       return freeze({
         ...outcome,
+        ...(stopped && {
+          roleDurationMs: Math.floor(performance.now() - processStart),
+        }),
+        ...(measured && {
+          queueDurationMs: Math.floor(stream.turnStarted! - processStart),
+          modelDurationMs: Math.floor(stream.turnEnded! - stream.turnStarted!),
+          toolCounts,
+        }),
         startedAt,
         endedAt: new Date().toISOString(),
         threadId: stream.threadId,

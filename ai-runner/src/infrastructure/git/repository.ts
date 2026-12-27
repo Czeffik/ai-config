@@ -171,7 +171,11 @@ export class GitSession {
       !result.error && result.status !== null,
       "Git execution interrupted",
     );
-    return { status: result.status, bytes: result.stdout };
+    return {
+      status: result.status,
+      bytes: result.stdout,
+      diagnostics: result.stderr,
+    };
   }
 
   operate(

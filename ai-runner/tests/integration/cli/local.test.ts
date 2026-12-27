@@ -34,6 +34,15 @@ it("runs both model previews without a store or Python", () => {
       ]);
       expect(model.code).toBe(0);
       expect(model.data).toMatchObject({ provider, roles: expect.any(Array) });
+      const preview = fixture.cli(
+        ["models", "deliver-task", "--provider", provider],
+        undefined,
+        false,
+      );
+      expect(preview.code).toBe(0);
+      expect(preview.stdout).toContain(
+        "Live delivery requires an independently reviewed, owner-approved plan and a verified local runtime for OpenAI Codex.",
+      );
     }
     expect(existsSync(fixture.store)).toBe(false);
   } finally {

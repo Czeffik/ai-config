@@ -149,6 +149,7 @@ function recordIntegrationRenewal(
   owner: Owner,
   common: string,
   intent: IntegrationRenewal,
+  physical: ReturnType<typeof observeLinkedCommit>,
 ) {
   const { previous, next, observed } = intent;
   const active = run.state.history.at(-1);
@@ -185,7 +186,6 @@ function recordIntegrationRenewal(
   );
   for (const { ref } of run.state.history)
     requireSettledExecution(tx, { ...owner, planRef: ref });
-  const physical = observeLinkedCommit(previous);
   requireCurrent(
     physical.clean &&
       physical.commit === observed.head &&
@@ -225,8 +225,12 @@ export function git(c: Context, owner: Owner) {
         return slot.state === "executing" ? "live" : "unknown";
       }),
     async record(intent) {
+      const renewal =
+        intent.kind === "renew-integration"
+          ? { run: c.run(), physical: observeLinkedCommit(intent.previous) }
+          : null;
       return write(c, (tx) => {
-        const run = requireRun(tx, owner);
+        const run = requireRun(tx, owner, renewal?.run.version);
         const previous = tx.get("git-intent", [intent.id]);
         if (previous) {
           requireCurrent(same(previous, intent));
@@ -241,7 +245,15 @@ export function git(c: Context, owner: Owner) {
             ),
           );
         } else if (intent.kind === "renew-integration") {
-          recordIntegrationRenewal(tx, run, owner, common, intent);
+          requireCurrent(renewal);
+          recordIntegrationRenewal(
+            tx,
+            run,
+            owner,
+            common,
+            intent,
+            renewal.physical,
+          );
         } else if (intent.kind === "create") {
           requireCurrent(
             slot?.state === "executing" &&

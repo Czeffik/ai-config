@@ -183,7 +183,7 @@ it("indexes pending checks by stable stage and preserves out-of-order results wi
     a: ReturnType<typeof attempt>,
     gate: NonNullable<ReturnType<typeof reserveStageCheck>>,
     version: number,
-    passed = true,
+    { passed = true, live = true } = {},
   ) {
     const receipt = {
       version: 1 as const,
@@ -219,7 +219,14 @@ it("indexes pending checks by stable stage and preserves out-of-order results wi
         observationId: execution.id,
         expectedVersion: version,
       },
-      { version, attempt: a, execution, previous: null, stageCheckGate: gate },
+      {
+        version,
+        attempt: a,
+        execution,
+        previous: null,
+        stageCheckGate: gate,
+        live,
+      },
       { apply },
     );
     return { result, write: apply.mock.calls[0] };
@@ -231,8 +238,33 @@ it("indexes pending checks by stable stage and preserves out-of-order results wi
   const other = attempt("other", "other-stage-check", 12);
   const both = reserveStageCheck(first, other);
   if (!both) throw Error("both");
+  // when: a passing check settles after main moves before the stage subject refreshes
+  const superseded = await finish(older, first, 11, { live: false });
+
+  // then: the pass is recorded without becoming current evidence
+  expect(superseded.result).toMatchObject({ kind: "recorded" });
+  expect(superseded.write![0].execution.receipt.passed).toBe(true);
+  expect(superseded.write![2].next).toMatchObject({ pending: [], current: [] });
+
+  // when: a failing check settles against the same superseded checkout
+  const supersededFailure = await finish(older, first, 11, {
+    live: false,
+    passed: false,
+  });
+
+  // then: the failure is recorded and pauses the stage
+  expect(supersededFailure.result).toMatchObject({
+    kind: "recorded",
+    stage: "paused",
+  });
+  expect(supersededFailure.write![2].next.failures).toMatchObject([
+    { attemptId: older.id },
+  ]);
+
   // when: the newer checkout's second recipe finishes before the old checkout's first recipe
   const newest = await finish(other, both, 13);
+
+  // then: the older recipe still blocks review and cannot be reserved twice
   expect(newest.result).toMatchObject({ kind: "recorded", stage: "pending" });
   const waiting = newest.write![2].next;
   expect(waiting.pending).toEqual([older]);
@@ -243,15 +275,21 @@ it("indexes pending checks by stable stage and preserves out-of-order results wi
     reserveStageCheck(waiting, attempt("same-recipe", "stage-check", 14)),
   ).toBeNull();
 
-  // then: a late old pass is stored but cannot become evidence for the refreshed checkout
+  // when: the first recipe's old checkout reports a late pass
   const oldPass = await finish(older, waiting, 14);
+
+  // then: the pass is stored without becoming evidence for the refreshed checkout
   const afterOldPass = oldPass.write![2].next;
   expect(oldPass.result).toMatchObject({ kind: "recorded" });
   expect(afterOldPass.current.map((entry) => entry.attemptId)).toEqual([
     "other",
   ]);
   expect(afterOldPass.pending).toHaveLength(0);
-  const oldFailure = await finish(older, waiting, 14, false);
+
+  // when: the same old checkout instead reports a late failure
+  const oldFailure = await finish(older, waiting, 14, { passed: false });
+
+  // then: failed evidence blocks review of the refreshed checkout
   const paused = oldFailure.write![2].next;
   expect(stageCheckBlock(paused, refreshed)).toBe(
     "mandatory-stage-check-failed",

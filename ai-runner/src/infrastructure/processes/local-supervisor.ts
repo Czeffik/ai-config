@@ -19,7 +19,7 @@ import {
 } from "../../interfaces/workers/drain.js";
 import { createLocalTelemetry } from "../observability/local.js";
 import { observeDeliveryPort } from "../observability/ports.js";
-import { openSqliteRunner } from "../sqlite/index.js";
+import { openSqliteRunner, sqliteRunner } from "../sqlite/index.js";
 import {
   claimManagedSupervisor,
   currentRun,
@@ -36,10 +36,22 @@ import {
   outbox,
 } from "../sqlite/outbox.js";
 import { questions } from "../sqlite/questions.js";
+import { captureStoppedSyncCheck } from "../sqlite/sync.js";
 import { Conflict, openStorage, requireCurrent } from "../sqlite/storage.js";
 import { executeDelivery } from "./consumer.js";
 import { acquireCustody } from "./custody.js";
 import { readTransactionalHandler } from "./handler-implementation.js";
+import {
+  foregroundAnswerRoute,
+  type OperatorAnswerResult,
+  type OperatorDecision,
+} from "./operator-answers.js";
+
+export type OperatorAnswerHandler = (
+  decision: OperatorDecision,
+  id: string,
+  ports: ReturnType<ReturnType<typeof sqliteRunner>["run"]>,
+) => Promise<OperatorAnswerResult>;
 
 type Group = Readonly<{ count: number; handler: URL; replay: Replay }>;
 type Options = Readonly<{
@@ -56,6 +68,7 @@ type Options = Readonly<{
   execArgv?: readonly string[];
   handlerEnvironment?: Readonly<NodeJS.ProcessEnv>;
   telemetry?: Parameters<typeof createLocalTelemetry>[0];
+  operatorAnswer?: OperatorAnswerHandler;
 }>;
 type Store = ReturnType<typeof openStorage>;
 type Rejection =
@@ -85,7 +98,9 @@ function acquireRun(store: Store, runId: string, approve?: () => boolean) {
     if (!store.read((tx) => currentRun(tx, runId)))
       return rejected("unknown-run");
     if (approve && !approve()) return rejected("unapproved-run");
-    const epoch = claimManagedSupervisor(store, runId);
+    const epoch = claimManagedSupervisor(store, runId, (tx, previous) =>
+      captureStoppedSyncCheck(tx, runId, previous),
+    );
     if (!epoch) return rejected("authority-lost");
     claimed = epoch;
     if (
@@ -311,6 +326,9 @@ function superviseOwnedRun(
   },
 ) {
   const { epoch, relinquish } = custody;
+  const operatorAnswer = o.operatorAnswer;
+  const answerRoute =
+    operatorAnswer && foregroundAnswerRoute(store, epoch, o.planRef);
   const run = () => store.read((tx) => currentRun(tx, o.runId));
   const stop = new AbortController();
   const onAbort = () => stop.abort();
@@ -475,7 +493,11 @@ function superviseOwnedRun(
       active = false;
       o.signal?.removeEventListener("abort", onAbort);
       try {
-        relinquish(exitVerified);
+        try {
+          answerRoute?.close();
+        } finally {
+          relinquish(exitVerified);
+        }
       } finally {
         store[Symbol.dispose]();
         await telemetry?.close?.().catch(() => undefined);
@@ -493,6 +515,17 @@ function superviseOwnedRun(
       if (!same(command, epoch)) return rejected("authority-lost");
       stop.abort();
       return finished;
+    },
+    async answerPending() {
+      if (!current() || stop.signal.aborted || !answerRoute || !operatorAnswer)
+        return;
+      const ports = sqliteRunner(store).run(epoch);
+      await answerRoute.service((decision, id, record) =>
+        operatorAnswer(decision, id, {
+          ...ports,
+          questions: questions(store, epoch, record),
+        }),
+      );
     },
     async answer(command: Epoch, raw: unknown) {
       if (!same(command, epoch) || !current() || stop.signal.aborted)

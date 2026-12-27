@@ -10,7 +10,9 @@ import {
   type askQuestion,
 } from "../plans/lifecycle.js";
 import {
+  gitObject,
   same,
+  sameOwner,
   snapshot,
   type Owner,
   type SyncBinding,
@@ -22,10 +24,61 @@ type PlanState = Extract<
 >["state"];
 type PlanRevision = PlanState["history"][number];
 type DeliveryChain = NonNullable<ReturnType<typeof validateDeliveryChain>>;
+export type SyncHeadReceipt = Readonly<{
+  id: string;
+  reservationId: string;
+  recordedVersion: number;
+  owner: Owner;
+  taskRef: string;
+  head: string;
+  candidate: string;
+  parents: readonly [string, string];
+  previewId: string;
+  targetPinId: string | null;
+  checkReceiptIds: readonly string[];
+  reviewId: string;
+  reviewAttemptId: string;
+  checkAttemptIds: readonly string[];
+}>;
+
+/** The receipt reader authenticates each record against its durable Git effect. */
+export function verifiedSyncAncestry(
+  owner: Owner,
+  taskRef: string,
+  cardHead: string,
+  expectedHead: string,
+  sessionLimit: number,
+  receipts: readonly SyncHeadReceipt[],
+) {
+  if (receipts.length > sessionLimit) return false;
+  let head = cardHead;
+  let version = 0;
+  const seen = new Set([head]);
+  for (const receipt of receipts) {
+    if (
+      !sameOwner(receipt.owner, owner) ||
+      receipt.taskRef !== taskRef ||
+      receipt.parents.length !== 2 ||
+      receipt.parents[0] !== head ||
+      receipt.parents[1] === head ||
+      receipt.parents[1] === receipt.head ||
+      !gitObject.safeParse(receipt.parents[1]).success ||
+      !gitObject.safeParse(receipt.head).success ||
+      seen.has(receipt.head) ||
+      receipt.recordedVersion <= version
+    )
+      return false;
+    head = receipt.head;
+    version = receipt.recordedVersion;
+    seen.add(head);
+  }
+  return head === expectedHead;
+}
 export type ConflictChainObservation = Readonly<{
   state: PlanState;
   operator: string;
   links: DeepReadonly<z.infer<typeof deliveryLink>[]>;
+  priorSyncs?: readonly SyncHeadReceipt[];
 }>;
 export interface ConflictChainLookup extends IntegrationLookup {
   digest?(payload: string): string;
@@ -35,16 +88,26 @@ export function completeConflictChain(
   owner: Owner,
   active: PlanRevision,
   chain: DeliveryChain,
+  priorSyncs: readonly SyncHeadReceipt[] = [],
 ) {
   if (
     !active.review ||
     !active.approval ||
-    chain.cards.length !== active.plan.cards.length
+    chain.cards.length !== active.plan.cards.length ||
+    !verifiedSyncAncestry(
+      owner,
+      `refs/heads/${active.profile.target.branch}`,
+      chain.head,
+      priorSyncs.at(-1)?.head ?? chain.head,
+      active.profile.limits.sessions,
+      priorSyncs,
+    )
   )
     return null;
   return snapshot({
     owner,
-    head: chain.head,
+    head: priorSyncs.at(-1)?.head ?? chain.head,
+    ...(priorSyncs.length ? { priorSyncs } : {}),
     cards: chain.cards,
     receipts: chain.receipts,
     attempts: chain.attempts,
@@ -98,6 +161,14 @@ export function conflictChainCurrent(
   );
   return (
     !!actual &&
-    same(expected, completeConflictChain(expected.owner, active, actual))
+    same(
+      expected,
+      completeConflictChain(
+        expected.owner,
+        active,
+        actual,
+        observed.priorSyncs,
+      ),
+    )
   );
 }

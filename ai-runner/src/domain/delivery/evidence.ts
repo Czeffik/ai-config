@@ -12,7 +12,7 @@ import {
 } from "./schedule.js";
 import { z } from "zod";
 import { freeze, type DeepReadonly } from "../contracts.js";
-import { machineReceipt } from "../evidence.js";
+import { checkAttemptsByRecipe, machineReceipt } from "../evidence.js";
 import { commitIntent, reviewEvidence } from "../operations.js";
 import { evaluatePlanAuthorization } from "../plans/lifecycle.js";
 import {
@@ -45,7 +45,7 @@ const command = z.strictObject({
   integrationId: id,
   intent: commitIntent,
   checkReceipts: z.array(machineReceipt),
-  attempts: z.record(z.string(), id),
+  attempts: checkAttemptsByRecipe,
   review: reviewEvidence,
   correction,
   eventId: id,

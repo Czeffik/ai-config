@@ -245,9 +245,25 @@ export function evaluateCorrection(
 
 const summarySchema = z.strictObject({
   firstPass: z.enum(["passed", "blocked"]),
+  reviewOutcome: z.enum(["passed", "blocked", "paused"]).nullable().optional(),
   corrections: z.number().int().nonnegative(),
   groups: z
     .array(z.strictObject({ canonicalId: text, ids: z.array(text).min(1) }))
+    .optional(),
+  dispositions: z
+    .array(
+      z.strictObject({
+        id: text,
+        decision: z.enum([
+          "reported",
+          "disputed",
+          "resolved",
+          "reopened",
+          "rejected",
+        ]),
+        evidenceId: text.nullable(),
+      }),
+    )
     .optional(),
   confirmed: z.array(text),
   rejected: z.array(text),
@@ -297,6 +313,21 @@ export function summarizeReview(id: string, facts: ReviewObservations) {
   const rejected = [...new Set(input.rejected.map(key))];
   if (confirmed.some((id) => rejected.includes(id)))
     return Object.freeze({ version: 1 as const, kind: "rejected" as const });
+  const dispositions = new Map<
+    string,
+    NonNullable<typeof input.dispositions>[number]
+  >();
+  for (const disposition of input.dispositions ?? []) {
+    const id = key(disposition.id);
+    const previous = dispositions.get(id);
+    if (
+      previous &&
+      (previous.decision !== disposition.decision ||
+        previous.evidenceId !== disposition.evidenceId)
+    )
+      return Object.freeze({ version: 1 as const, kind: "rejected" as const });
+    dispositions.set(id, { ...disposition, id });
+  }
   const classifications = new Map<string, "risk" | "defect">();
   for (const item of input.prevention) {
     if (
@@ -343,7 +374,15 @@ export function summarizeReview(id: string, facts: ReviewObservations) {
     version: 1 as const,
     kind: "recorded" as const,
     firstPass: input.firstPass,
+    ...(input.reviewOutcome !== undefined && {
+      reviewOutcome: input.reviewOutcome,
+    }),
     corrections: input.corrections,
+    ...(input.dispositions && {
+      dispositions: Object.freeze(
+        [...dispositions.values()].map((value) => Object.freeze(value)),
+      ),
+    }),
     confirmed: Object.freeze(confirmed),
     rejected: Object.freeze(rejected),
     escaped: Object.freeze([

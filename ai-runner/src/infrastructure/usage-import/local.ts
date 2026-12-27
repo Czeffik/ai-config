@@ -381,6 +381,8 @@ function matchesDeclaration(
 }
 
 interface ExecutionEvidence {
+  /** Trusted terminal absences still reserve their runner identities. */
+  readonly verifiedUnstartedSegments?: readonly string[];
   readonly entries: readonly ExecutionEntry[];
   readonly assignmentIds?: readonly string[];
   execution(entry: ExecutionEntry): boolean;
@@ -494,12 +496,17 @@ function observedExecutionSubtotal(
   return known.kind === "reported" ? known.executionUsd : null;
 }
 
-export function projectTeamUsage(
+export function projectTeamUsageWithRows(
   binding: TeamBinding,
   imports: readonly ImportedUsage[],
   execution: ExecutionEvidence,
 ) {
-  if (!scopedTeam(binding)) return rejected("invalid-evidence");
+  if (!scopedTeam(binding))
+    return {
+      summary: rejected("invalid-evidence"),
+      external: [],
+      declaredExternal: [],
+    };
   const runner = binding.inventory.filter(
     ({ category }) => category === "execution",
   );
@@ -524,9 +531,17 @@ export function projectTeamUsage(
     !Array.isArray(execution.entries) ||
     !z.array(label).safeParse(execution.assignmentIds ?? []).success
   )
-    return rejected("invalid-evidence");
+    return {
+      summary: rejected("invalid-evidence"),
+      external: [],
+      declaredExternal: [],
+    };
 
-  const receipts = verifiedExecution(execution, runner, binding);
+  const verifiedUnstarted = new Set(execution.verifiedUnstartedSegments);
+  const expectedRunner = runner.filter(
+    ({ segmentId }) => !verifiedUnstarted.has(segmentId),
+  );
+  const receipts = verifiedExecution(execution, expectedRunner, binding);
   // A later trusted execution can claim an identity that was free at import time.
   const runnerIdentities = [...runner, ...receipts.observed];
   const runnerSessions = new Set(
@@ -557,17 +572,21 @@ export function projectTeamUsage(
       !matchesDeclaration(entry, declaration) ||
       !label.safeParse(imports[index]!.assignmentId).success
     )
-      return rejected("invalid-evidence");
+      return {
+        summary: rejected("invalid-evidence"),
+        external: [],
+        declaredExternal: [],
+      };
     if (
       execution.assignmentIds === undefined ||
       runnerAssignments.has(imports[index]!.assignmentId)
     )
       quarantined.add(entry.segmentId);
   }
-  const eligible = binding.inventory.filter(
-    (entry) =>
-      entry.category === "execution" || !quarantined.has(entry.segmentId),
-  );
+  const eligible = [
+    ...expectedRunner,
+    ...external.filter(({ segmentId }) => !quarantined.has(segmentId)),
+  ];
   const result = reportExternalInventory(
     {
       ...reportWindow(binding, eligible),
@@ -578,20 +597,32 @@ export function projectTeamUsage(
     },
     { execution: receipts.confirms },
   );
-  if (result.kind === "rejected") return result;
+  if (result.kind === "rejected")
+    return { summary: result, external: [], declaredExternal: [] };
   const missing = actorCoverage(binding, eligible)!;
   for (const entry of external)
     if (quarantined.has(entry.segmentId) && entry.category !== "execution")
       missing.add(entry.category);
   const knownExecutionUsd = observedExecutionSubtotal(binding, receipts);
+  const externalRows = imports.filter(
+    ({ segmentId }) => !quarantined.has(segmentId),
+  );
+  const declaredExternal = external.filter(
+    ({ segmentId }) => !quarantined.has(segmentId),
+  );
   if (!missing.size && !receipts.incomplete && !receipts.inventoryMismatch)
-    return Object.freeze({ ...result, knownExecutionUsd });
-  return Object.freeze({
+    return {
+      summary: Object.freeze({ ...result, knownExecutionUsd }),
+      external: externalRows,
+      declaredExternal,
+    };
+  const summary = Object.freeze({
     ...result,
     allInUsd: null,
     approvalToAcceptanceUsd: null,
     executionUsd:
-      receipts.inventoryMismatch || (receipts.incomplete && !runner.length)
+      receipts.inventoryMismatch ||
+      (receipts.incomplete && !expectedRunner.length)
         ? null
         : result.executionUsd,
     knownExecutionUsd,
@@ -605,4 +636,13 @@ export function projectTeamUsage(
     setupUsd: missing.has("setup") ? null : result.setupUsd,
     manualUsd: missing.has("manual") ? null : result.manualUsd,
   });
+  return { summary, external: externalRows, declaredExternal };
+}
+
+export function projectTeamUsage(
+  binding: TeamBinding,
+  imports: readonly ImportedUsage[],
+  execution: ExecutionEvidence,
+) {
+  return projectTeamUsageWithRows(binding, imports, execution).summary;
 }

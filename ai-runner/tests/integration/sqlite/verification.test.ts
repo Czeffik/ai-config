@@ -26,6 +26,7 @@ import {
   recordOrdinaryCheck,
   reserveOrdinaryCheck,
 } from "../../../src/domain/coordination/ordinary-checks.js";
+import { holds } from "../../../src/infrastructure/sqlite/effects.js";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
 import { openSqliteRunner } from "../../../src/infrastructure/sqlite/index.js";
 import { fixture } from "../../unit/coordination/ordinary-check-fixtures.js";
@@ -292,6 +293,8 @@ it.each(["accepted", "retired"] as const)(
         stageReview,
       },
     };
+    const recordedCardHead = links.at(-1)?.commit;
+    expect(recordedCardHead).toBe(binding.taskHead);
     const ordinary = {
       verification: {
         id: "ordinary",
@@ -317,6 +320,7 @@ it.each(["accepted", "retired"] as const)(
           authority: { actor: state.owner, proofId: active.approval!.proofId },
         });
         tx.insert("links", key, links);
+        tx.insert("execution-head", key, recordedCardHead);
         for (const link of links)
           tx.insert("integration", [link.id], f.port.integration!(link.id));
         tx.insert("verification-position", key, {
@@ -377,6 +381,7 @@ it.each(["accepted", "retired"] as const)(
       ),
     ).toMatchObject({ kind: "recorded" });
     // then: a synced verification starts with a clear position and retains original proof by ID
+    expect(seed.read((tx) => tx.get("execution-head", key))).toBe(head);
     const reopened = store.run(fence);
     expect(
       reopened.sync.verification.verificationPosition?.(
@@ -446,7 +451,88 @@ it.each(["accepted", "retired"] as const)(
     if (decision.kind !== "eligible")
       throw Error("No post-sync checker reservation");
     expect(s.sync.reserveCheck(decision)).toBe("recorded");
-    expect(s.sync.startCheck(decision.attempt, now())).toBe("recorded");
+
+    // when: a start substitutes the previously approved main tip in the reserved subject
+    const mismatchedStart = s.sync.startCheck(
+      {
+        ...decision.attempt,
+        subject: {
+          ...decision.attempt.subject,
+          binding: { ...post, mainTip: active.profile.target.mainTip },
+        },
+      },
+      now(),
+    );
+
+    // then: the start is rejected without installing a checker hold
+    expect(mismatchedStart).toBe("conflict");
+    expect(seed.read((tx) => holds(tx, f.owner).checker)).toBeNull();
+
+    // when: the exact reserved attempt starts
+    const exactStart = s.sync.startCheck(decision.attempt, now());
+
+    // then: the matching start succeeds
+    expect(exactStart).toBe("recorded");
+    const generation = now();
+    const movedMain = { ...post, mainTip: "8".repeat(40) };
+    const advancement = {
+      from: post.mainTip,
+      to: movedMain.mainTip,
+      ancestry: "forward" as const,
+    };
+    const pending = () =>
+      s.sync.checkLookup.stageCheckGate(
+        stageCheckKey(decision.attempt.subject),
+      );
+    const retire = (observed = movedMain) =>
+      s.sync.retireUndispatchedCheck(decision.attempt, generation, now(), {
+        observed,
+        advancement,
+      });
+
+    // when: retirement is requested for a different task tip or under an unrelated epoch
+    expect(retire({ ...movedMain, taskHead: "7".repeat(40) })).toBe("conflict");
+    expect(
+      s.sync.retireUndispatchedCheck(decision.attempt, generation, now(), {
+        observed: movedMain,
+        advancement: { ...advancement, ancestry: "rewritten" },
+      }),
+    ).toBe("conflict");
+    const otherFence = store.claimSupervisor(f.owner.runId, fence)!;
+    expect(otherFence).toBeTruthy();
+    const unrelated = store.run(otherFence);
+    expect(
+      unrelated.sync.retireUndispatchedCheck(
+        decision.attempt,
+        generation,
+        now(),
+        { observed: movedMain, advancement },
+      ),
+    ).toBe("conflict");
+    expect(retire()).toBe("conflict");
+    expect(
+      seed.write((tx) => {
+        tx.expect("supervisor", [f.owner.runId], otherFence);
+        tx.put("supervisor", [f.owner.runId], fence);
+      }),
+    ).toBe("recorded");
+    const startedHolds = seed.read((tx) => holds(tx, f.owner));
+    for (const checker of [
+      { ...startedHolds.checker!, state: "uncertain" },
+      { ...startedHolds.checker!, attemptId: "unrelated" },
+      { ...startedHolds.checker!, generation: generation + 1 },
+    ]) {
+      const changed = { ...startedHolds, checker };
+      expect(seed.write((tx) => tx.put("holds", key, changed))).toBe(
+        "recorded",
+      );
+      expect(retire()).toBe("conflict");
+      expect(seed.read((tx) => holds(tx, f.owner))).toEqual(changed);
+    }
+    expect(seed.write((tx) => tx.put("holds", key, startedHolds))).toBe(
+      "recorded",
+    );
+    // given: an observation for the started attempt
     const receipt = machineReceipt.parse({
       version: 1,
       kind: "check",
@@ -474,9 +560,31 @@ it.each(["accepted", "retired"] as const)(
       observedVersion: now(),
       receipt,
     };
-    expect(s.sync.observeCheck(execution)).toBe("recorded");
+    const measurement = () =>
+      seed.read((tx) =>
+        tx.get("checker-measurement", [...key, decision.attempt.id]),
+      );
+
+    // then: no measurement can be attached before dispatch is authorized
+    expect(s.sync.observeCheck(execution, 24)).toBe("conflict");
+    expect(measurement()).toBeNull();
+
+    // when: the exact generation has been admitted to dispatch
     expect(
-      await recordSyncCheck(
+      s.sync.authorizeCheckDispatch(decision.attempt, generation, now()),
+    ).toBe("recorded");
+    expect(
+      s.sync.authorizeCheckDispatch(decision.attempt, generation, now()),
+    ).toBe("conflict");
+    expect(retire()).toBe("conflict");
+
+    // then: the original custody remains until the independent observation
+    expect(seed.read((tx) => holds(tx, f.owner))).toEqual(startedHolds);
+    expect(pending()?.pending).toEqual([decision.attempt]);
+    expect(s.sync.observeCheck(execution, 24)).toBe("recorded");
+    expect(measurement()).toEqual({ receiptId: receipt.id, durationMs: 24 });
+    const settle = () =>
+      recordSyncCheck(
         {
           attemptId: execution.attemptId,
           observationId: execution.id,
@@ -492,8 +600,35 @@ it.each(["accepted", "retired"] as const)(
           ),
         },
         s.sync.check,
-      ),
-    ).toMatchObject({ kind: "recorded" });
+      );
+    const started = seed.read((tx) => holds(tx, f.owner));
+    for (const checker of [
+      { ...started.checker!, generation: execution.startedVersion + 1 },
+      { ...started.checker!, state: "uncertain" },
+    ]) {
+      const wrongHold = { ...started, checker };
+      expect(seed.write((tx) => tx.put("holds", key, wrongHold))).toBe(
+        "recorded",
+      );
+      // when: the observation is settled against a mismatched or uncertain hold
+      const rejected = await settle();
+
+      // then: the hold is preserved and the check is not recorded
+      expect(rejected).toMatchObject({ kind: "rejected" });
+      expect(seed.read((tx) => holds(tx, f.owner))).toEqual(wrongHold);
+      expect(s.sync.checkLookup.syncCheck(decision.attempt.id)).toBeNull();
+    }
+    expect(seed.write((tx) => tx.put("holds", key, started))).toBe("recorded");
+
+    // when: the same observation is settled against the original executing hold
+    const recorded = await settle();
+
+    // then: the check is recorded and its hold is released
+    expect(recorded).toMatchObject({ kind: "recorded" });
+    expect(seed.read((tx) => holds(tx, f.owner))).toEqual({
+      ...started,
+      checker: null,
+    });
     const check = s.sync.checkLookup.syncCheck(decision.attempt.id)!;
     const checks = {
       candidate,

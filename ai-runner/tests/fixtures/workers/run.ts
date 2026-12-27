@@ -228,6 +228,11 @@ export function seedQuestion(home: string, owner: ReturnType<typeof seedRun>) {
       [owner.runId, owner.planRef, question.id, question.generation],
       question,
     );
+    tx.insert(
+      "question-generation",
+      [owner.runId, owner.planRef, question.id],
+      question.generation,
+    );
     tx.insert("authority", [owner.runId, authority.proofId], authority);
   });
   return { question, authority };

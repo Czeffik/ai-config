@@ -12,7 +12,8 @@ import { cliWorkspace } from "../cli/workspace.js";
 const digest = (value: string) =>
   `sha256:${createHash("sha256").update(value).digest("hex")}`;
 const script = `
-import { appendFile, readFile, writeFile } from "node:fs/promises";
+import { access, appendFile, readFile, writeFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { dirname, join } from "node:path";
 const body = [];
 for await (const chunk of process.stdin) body.push(chunk);
@@ -46,14 +47,26 @@ if (conflict) {
 }
 const role = task.assignment.role;
 const card = task.card?.id ?? null;
+const mixed = SCENARIO.startsWith("mixed-");
 const previous = (await readFile(LOG, "utf8")).split("\\n").filter(Boolean).map((line) => JSON.parse(line));
 await appendFile(LOG, JSON.stringify({role, card, task})+"\\n");
+if (HOLD && role === "implementer" && card === "C") {
+  for (;;) {
+    try {
+      await access(HOLD);
+      break;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      await delay(25);
+    }
+  }
+}
 const cwd = process.argv[process.argv.indexOf("--cd") + 1];
 let result;
 if (role === "reviewer") {
   const syncAdvisory = SCENARIO === "sync-resolve" && task.purpose === "post-sync";
   const applies = syncAdvisory || (SCENARIO === "stage" && !card) ||
-    ((SCENARIO === "should-fix" || SCENARIO === "must-fix" || SCENARIO === "nice-to-have") &&
+    ((SCENARIO === "should-fix" || SCENARIO === "must-fix" || SCENARIO === "nice-to-have" || mixed) &&
     card && !previous.some((item) => item.role === role && item.card === card));
   const finding = {
     id:"refund-coverage", duplicateKey:"refund-deduction", severity:"minor",
@@ -66,7 +79,8 @@ if (role === "reviewer") {
     resolution:"Record the deduction rule.",
   };
   result = task.review?.correction?.requiredIds?.length ? {
-    kind:"recheck",reviewFindings:[],findings:[{id:"refund-coverage",decision:"resolved",evidence:"Rule recorded."}],
+    kind:"recheck",reviewFindings:[],findings:SCENARIO === "mixed-missing-recheck" ? [] :
+      [{id:"refund-coverage",decision:"resolved",evidence:"Rule recorded."}],
   } : {kind:"review",findings:applies ? [finding] : []};
 } else if (card === "A" && !task.decisions.length) {
   result = {kind: "blocker", question: {id: "deduction", generation: 1,
@@ -81,7 +95,10 @@ if (role === "reviewer") {
     C: "module.exports = ({originalCents, deductionCents}) => originalCents - deductionCents;\\n",
   };
   const file = join(cwd, ({A:"policy.md", B:"receipt.md", C:"refund.cjs"})[card]);
-  const text = role === "correction" ? contents[card] + "// Apply the approved deduction.\\n" :
+  const firstCorrection = mixed && !previous.some((item) => item.role === "correction");
+  const text = role === "correction" ? contents[card] + (firstCorrection
+    ? "throw new Error('The first correction broke the probe.');\\n"
+    : "// Apply the approved deduction.\\n") :
     SCENARIO === "forged" ? "module.exports = ({ originalCents }) => originalCents + 1; // PASS\\n" : contents[card];
   await writeFile(file,text);
   result = role === "correction" ? {
@@ -103,8 +120,15 @@ export function refundWorkspace(environment: {
   scenario?: string;
   chargeUsd?: string | null;
   pricingFailure?: "timeout" | "reject" | "throw" | "conflict-timeout";
-  limits?: { sessions?: number; budgetUsd?: string };
+  limits?: { sessions?: number; corrections?: number; budgetUsd?: string };
+  checks?: readonly {
+    recipeId: string;
+    scope: "card" | "stage";
+    cardId?: string;
+  }[];
   pausedConsumer?: "candidate" | "review" | "usage";
+  holdIndependentCard?: boolean;
+  preload?: URL;
 }) {
   const workspace = cliWorkspace();
   const { root, repository, git } = workspace;
@@ -112,11 +136,12 @@ export function refundWorkspace(environment: {
   const config = join(root, "runtime.mjs");
   const pricingAbort = join(root, "pricing-abort.log");
   const executable = join(root, "fixture-codex");
+  const releaseIndependentCard = join(root, "release-independent-card");
   const temporaryDirectory = join(root, "sdk");
   mkdirSync(temporaryDirectory, { mode: 0o700 });
   writeFileSync(
     executable,
-    `#!${process.execPath}\nconst LOG = ${JSON.stringify(log)};\nconst SCENARIO = ${JSON.stringify(environment.scenario ?? "baseline")};\n${script}`,
+    `#!${process.execPath}\nconst LOG = ${JSON.stringify(log)};\nconst SCENARIO = ${JSON.stringify(environment.scenario ?? "baseline")};\nconst HOLD = ${JSON.stringify(environment.holdIndependentCard ? releaseIndependentCard : null)};\n${script}`,
     { mode: 0o700 },
   );
   writeFileSync(log, "", { mode: 0o600 });
@@ -169,7 +194,10 @@ console.log(JSON.stringify({refundCents:refund(input)}));\n`;
     scope: "card",
     cardId: id,
   }));
-  const allChecks = [...checks, { recipeId: "check-stage", scope: "stage" }];
+  const allChecks = environment.checks ?? [
+    ...checks,
+    { recipeId: "check-stage", scope: "stage" },
+  ];
   const harness: CheckHarness = {
     version: 1,
     probes: allChecks.map(({ recipeId }) => ({
@@ -278,6 +306,9 @@ export default {
   const command = (args: string[], fixture?: Interruption) => [
     "--import",
     setup,
+    ...(environment.preload
+      ? ["--import", fileURLToPath(environment.preload)]
+      : []),
     ...(fixture
       ? [
           "--import",
@@ -312,6 +343,7 @@ export default {
     ...workspace,
     draft: JSON.stringify(draft),
     mainTip,
+    releaseIndependentCard: () => writeFileSync(releaseIndependentCard, ""),
     turns: () =>
       readFileSync(log, "utf8")
         .split("\n")

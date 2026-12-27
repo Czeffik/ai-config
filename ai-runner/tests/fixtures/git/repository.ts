@@ -11,9 +11,11 @@ import {
   type GitIntent,
   type IntegratedReceipt,
   type IntegrationRenewal,
+  type LocalGitOptions,
   type RemovalCompletion,
   type TaskHead,
 } from "../../../src/infrastructure/git/index.js";
+import { GitSession } from "../../../src/infrastructure/git/repository.js";
 
 export function repository() {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "runner-git-"));
@@ -71,8 +73,8 @@ export function repository() {
   const cleanupSuccessors = new Map<string, string>();
   const successorKey = (worktree: Worktree) =>
     JSON.stringify([worktree.id, worktree.planRef]);
-  const adapter = () =>
-    new LocalGit({
+  function options(): LocalGitOptions {
+    return {
       executable,
       repository,
       gitCommonDirectory,
@@ -136,7 +138,10 @@ export function repository() {
         cleanupSuccessor: (worktree) =>
           cleanupSuccessors.get(successorKey(worktree)) ?? null,
       },
-    });
+    };
+  }
+  const adapter = () => new LocalGit(options());
+  const session = () => new GitSession(options());
   const claim = (runId: string, kind: "worker" | "integration") => {
     const id = `${runId}-${kind}`;
     const worktree: Worktree = {
@@ -167,6 +172,7 @@ export function repository() {
     git,
     invoke,
     adapter,
+    session,
     claim,
     claims,
     pending,

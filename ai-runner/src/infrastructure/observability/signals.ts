@@ -45,9 +45,19 @@ export const results = [
   "imported",
   "reported",
 ] as const;
+// SDK observations add fixed diagnostics without accepting provider result text.
+export const modelResults = [
+  "blocker",
+  "cancelled",
+  "disconnected",
+  "unknown",
+  "timeout",
+  "output-limit",
+  "not-started",
+] as const;
 const attributes = z.strictObject({
   boundary: z.enum(boundaries),
-  result: z.enum([...results, "ok", "error"]),
+  result: z.enum([...results, ...modelResults, "ok", "error"]),
   category: z.enum(categories).optional(),
 });
 const hex32 = z.string().regex(/^[a-f0-9]{32}$/);

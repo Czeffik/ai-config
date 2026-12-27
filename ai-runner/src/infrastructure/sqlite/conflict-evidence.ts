@@ -1,4 +1,12 @@
 import {
+  decideResolution,
+  type ConflictReservation,
+} from "../../domain/conflicts/sync.js";
+import {
+  sameTargetBranches,
+  type TargetBranches,
+} from "../../domain/conflicts/target.js";
+import {
   decideConflictOwnerHold,
   type ConflictOwnerHold,
 } from "../../domain/conflicts/owner-hold.js";
@@ -156,5 +164,83 @@ export function recordConflictOwnerHold(
     tx.insert("conflict-owner-hold", key, outcome.intent.hold);
     runEvent(tx, owner, hold.eventId, "conflict-owner-hold", hold);
     bump(tx, run, { phase: outcome.intent.phase });
+  });
+}
+
+type Resolution = Parameters<typeof decideResolution>[0];
+
+export type ObsoleteConflictResolution = Readonly<{
+  reservationId: string;
+  observationId: string;
+  observation: Resolution;
+  replacement: TargetBranches;
+}>;
+
+/** Preserve the result and retire only its authority over this preview. */
+export function recordObsoleteConflictResolution(
+  store: Storage,
+  supervisor: Supervisor,
+  owner: Owner,
+  attempt: ConflictReservation,
+  completion: RoleCompletionIntent,
+  observation: Resolution,
+  replacement: TargetBranches,
+) {
+  const { binding, attemptId } = attempt.approval;
+  const { id } = completion.expected.reservation;
+  return writeRun(store, supervisor, owner.runId, (tx) => {
+    const run = requireRun(tx, owner);
+    const scope = [owner.runId, owner.planRef];
+    const key = [...scope, binding.previewId];
+    const stop = verifiedStop(tx, owner, id);
+    const effect = tx.get<EffectSlot>("effect", [id]);
+    const conflict = tx.get<{
+      reservation: ConflictReservation;
+      status: string;
+    }>("conflict-slot", key);
+    requireCurrent(
+      run.phase !== "paused" &&
+        run.phase !== "accepted" &&
+        stop?.observation.kind === "completed" &&
+        stop.observation.output.kind === "proposal" &&
+        conflict?.status === "resolved" &&
+        same(conflict.reservation, attempt) &&
+        sameTargetBranches(binding, {
+          ...replacement,
+          mainTip: binding.mainTip,
+        }) &&
+        replacement.mainTip !== binding.mainTip,
+    );
+    tx.expect("sync-binding", scope, binding);
+    tx.expect("conflict-owner-hold", scope, null);
+    tx.expect("sync-candidate", scope, null);
+    tx.expect("role-result", [owner.runId, attemptId], completion);
+    const resolved = decideResolution(observation, {
+      branch: binding,
+      observation,
+      effect,
+      completion,
+      assignment: {
+        assignmentId: stop!.assignment.id,
+        worker: stop!.assignment.actor,
+        reservation: attempt,
+      },
+    });
+    requireCurrent(resolved.kind === "prepare-checks");
+    const retired = {
+      reservationId: id,
+      observationId: observation.observationId,
+      observation,
+      replacement,
+    } satisfies ObsoleteConflictResolution;
+    tx.insert("obsolete-conflict-resolution", key, retired);
+    runEvent(
+      tx,
+      owner,
+      `obsolete-conflict:${id}`,
+      "conflict-resolution-obsolete",
+      retired,
+    );
+    bump(tx, run);
   });
 }

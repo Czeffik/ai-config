@@ -20,7 +20,7 @@ import {
   type PriorAttempt,
   type StepSnapshot,
 } from "./steps.js";
-import { freeze, type DeepReadonly } from "../contracts.js";
+import { checkRecipeId, freeze, type DeepReadonly } from "../contracts.js";
 import { machineReceipt, receiptMatchesCheck } from "../evidence.js";
 import { reviewEvidence } from "../operations.js";
 import { evaluatePlanAuthorization } from "../plans/lifecycle.js";
@@ -190,7 +190,7 @@ export async function requestAuthorizedCorrection(
         planRef: id,
         cardId: id,
         candidate: gitObject,
-        recipeId: id,
+        recipeId: checkRecipeId,
       })
       .safeParse(port.checkAttempt?.(c.failedAttemptId!));
     if (

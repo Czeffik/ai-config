@@ -115,7 +115,11 @@ function releaseClarifiedSteps(tx: Transaction, owner: Owner) {
   }
 }
 
-export function questions(store: Storage, supervisor: Supervisor) {
+export function questions(
+  store: Storage,
+  supervisor: Supervisor,
+  recordAnswer?: (tx: Transaction, intent: ExecutionAnswerIntent) => void,
+) {
   const write = (change: (tx: Transaction) => void) =>
     writeRun(store, supervisor, supervisor.runId, change);
   const lookup = {
@@ -287,6 +291,21 @@ export function questions(store: Storage, supervisor: Supervisor) {
             intent.authority,
           );
           const q = intent.question;
+          const active = run.state.history.at(-1);
+          requireCurrent(active?.approval && active.review);
+          requireApproval(
+            tx,
+            run,
+            intent.previousState,
+            intent.authority,
+            active.review.receiptId,
+            active.approval.proofId,
+          );
+          tx.expect(
+            "question-generation",
+            [...scope(owner), q.id],
+            q.generation,
+          );
           if (q.answer.kind === "requirement-change")
             requireSettledExecution(tx, owner);
           const key = [...scope(owner), q.id, q.generation];
@@ -303,6 +322,7 @@ export function questions(store: Storage, supervisor: Supervisor) {
           if (q.answer.kind === "clarification")
             releaseClarifiedSteps(tx, owner);
           runEvent(tx, owner, intent.event.id, intent.event.kind, q);
+          recordAnswer?.(tx, intent);
           bump(tx, run, {
             state: intent.state,
             ...(q.answer.kind === "requirement-change"

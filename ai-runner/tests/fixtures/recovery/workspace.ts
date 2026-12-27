@@ -24,6 +24,7 @@ export type Interruption =
   | "reservation"
   | "registration"
   | "model-write"
+  | "check-started"
   | "check-finished"
   | "review-recorded"
   | "commit-written"

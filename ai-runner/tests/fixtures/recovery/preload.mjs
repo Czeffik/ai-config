@@ -37,6 +37,10 @@ if (process.env.RECOVERY_INTERRUPT) {
     "model-write": (bucket, value) =>
       bucket === "runtime-stop" &&
       value.reservation.target.assignment.role === "implementer",
+    "check-started": (bucket, value) =>
+      bucket === "effect" &&
+      value.state === "executing" &&
+      value.reservation.target.kind === "ordinary-check",
     "check-finished": (bucket) => bucket === "checker-diagnostics",
     "review-recorded": (bucket) => bucket === "code-review",
     "commit-written": (bucket, value) =>

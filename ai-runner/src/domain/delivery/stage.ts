@@ -11,8 +11,12 @@ import {
   type SubjectLookup,
 } from "./subject.js";
 import { z } from "zod";
-import { freeze, type DeepReadonly } from "../contracts.js";
-import { checksEvidenceComplete, machineReceipt } from "../evidence.js";
+import { checkRecipeId, freeze, type DeepReadonly } from "../contracts.js";
+import {
+  checkAttemptsByRecipe,
+  checksEvidenceComplete,
+  machineReceipt,
+} from "../evidence.js";
 import { reviewEvidence } from "../operations.js";
 import { evaluatePlanAuthorization } from "../plans/lifecycle.js";
 import {
@@ -49,9 +53,11 @@ const command = z.strictObject({
   candidate: gitObject,
   links: z.array(deliveryLink),
   workerEffects: z.array(workerEffect),
-  checkBindings: z.array(z.strictObject({ recipeId: id, receiptId: id })),
+  checkBindings: z.array(
+    z.strictObject({ recipeId: checkRecipeId, receiptId: id }),
+  ),
   checkReceipts: z.array(machineReceipt),
-  attempts: z.record(z.string(), id),
+  attempts: checkAttemptsByRecipe,
   review: reviewEvidence,
   verificationId: id,
   eventId: id,

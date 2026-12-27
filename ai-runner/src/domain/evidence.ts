@@ -3,6 +3,7 @@ import {
   approvedProfile,
   check,
   checkAssertions,
+  checkRecipeId,
   freeze,
   type DeepReadonly,
 } from "./contracts.js";
@@ -18,7 +19,7 @@ const receiptFields = {
   id,
   planRef: id,
   runId: id,
-  recipeId: id,
+  recipeId: checkRecipeId,
   attemptId: id,
   candidate: gitObject,
   checkerDigest: digest,
@@ -91,7 +92,7 @@ export function receiptAuthorizesPass(
   );
 }
 export const checkReceiptBindings = z
-  .array(z.strictObject({ recipeId: id, receiptId: id }))
+  .array(z.strictObject({ recipeId: checkRecipeId, receiptId: id }))
   .min(1)
   .refine(
     (bindings) =>
@@ -99,6 +100,23 @@ export const checkReceiptBindings = z
       new Set(bindings.map((b) => b.receiptId)).size === bindings.length,
     { message: "Duplicate recipe or receipt" },
   );
+
+// Parse entries before rebuilding the record so every own recipe key survives, including __proto__.
+export const checkAttemptsByRecipe = z.preprocess(
+  (value) =>
+    z.util.isPlainObject(value)
+      ? Reflect.ownKeys(value)
+          .filter((key) =>
+            Object.prototype.propertyIsEnumerable.call(value, key),
+          )
+          .map((key) => [key, value[key]])
+      : undefined,
+  z
+    .array(
+      z.tuple([checkRecipeId, z.string().refine((id) => id.trim().length > 0)]),
+    )
+    .transform((entries) => Object.fromEntries(entries)),
+);
 
 /** Validates evidence coverage only; trusted receipt provenance and other gates remain mandatory. */
 export function checksEvidenceComplete(
@@ -150,6 +168,7 @@ export function checksEvidenceComplete(
     return (
       !!binding &&
       !!receipt &&
+      Object.hasOwn(expected.attempts, recipe.recipeId) &&
       !!attemptId &&
       receiptAuthorizesPass(receipt, recipe, {
         runId: expected.runId,

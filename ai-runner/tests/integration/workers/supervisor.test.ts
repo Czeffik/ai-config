@@ -476,13 +476,17 @@ it("stops a non-cooperative worker within the bound and preserves independent us
   if (started.kind !== "started") throw Error(started.reason);
   using store = openSqliteRunner(temp.home);
   try {
-    // when: the result was picked up and usage commits despite the unavailable sink
+    // and: the candidate has started and independent deliveries have committed
     await vi.waitFor(() => {
       expect(existsSync(join(temp.root, "candidate-stop-1"))).toBe(true);
+      expect(store.outbox.state("worktree", owner.runId, "stop")).toEqual({
+        projected: true,
+      });
       expect(store.outbox.usage(owner.runId)).toMatchObject([
         { chargeUsd: "1" },
       ]);
     });
+    // when: the operator stops the run
     const requested = performance.now();
     const stopped = await started.stop(started.epoch);
     // then: a verified stop retains the interrupted effect and does not erase the charge

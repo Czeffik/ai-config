@@ -1,7 +1,11 @@
 import { conflicts } from "./selection.js";
 import { z } from "zod";
-import { freeze } from "../contracts.js";
-import { checksEvidenceComplete, machineReceipt } from "../evidence.js";
+import { checkRecipeId, freeze } from "../contracts.js";
+import {
+  checkAttemptsByRecipe,
+  checksEvidenceComplete,
+  machineReceipt,
+} from "../evidence.js";
 import { commitIntent, reviewEvidence } from "../operations.js";
 import { correctionFacts, validCorrection } from "./correction-binding.js";
 import {
@@ -20,9 +24,11 @@ export const deliveryLink = z.strictObject({
   parent: gitObject,
   commit: gitObject,
   candidate: gitObject,
-  checkBindings: z.array(z.strictObject({ recipeId: id, receiptId: id })),
+  checkBindings: z.array(
+    z.strictObject({ recipeId: checkRecipeId, receiptId: id }),
+  ),
   checkReceipts: z.array(machineReceipt),
-  attempts: z.record(z.string(), id),
+  attempts: checkAttemptsByRecipe,
   review: reviewEvidence,
 });
 
@@ -69,7 +75,9 @@ function sameLink(stored: Link, requested: Link) {
   const { attempts: other, ...second } = requested;
   return (
     Object.keys(attempts).length === Object.keys(other).length &&
-    Object.entries(attempts).every(([recipe, id]) => other[recipe] === id) &&
+    Object.entries(attempts).every(
+      ([recipe, id]) => Object.hasOwn(other, recipe) && other[recipe] === id,
+    ) &&
     JSON.stringify(first) === JSON.stringify(second)
   );
 }

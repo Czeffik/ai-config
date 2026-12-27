@@ -501,6 +501,63 @@ it.skipIf(!image)(
       expect(fixture.turns().map(({ role }: { role: string }) => role)).toEqual(
         ["implementer", "reviewer", "reviewer", "reviewer", "reviewer"],
       );
+      // and: each sync review reports only its own observed checks
+      const reviews = (() => {
+        using db = openStorage(fixture.store, "read-only");
+        return db.read((tx) =>
+          tx.all<
+            import("../../../src/domain/conflicts/sync.js").SyncReviewRecord
+          >("sync-review"),
+        );
+      })();
+      expect(reviews.map(({ approval }) => approval.purpose).sort()).toEqual([
+        "post-sync",
+        "pre-sync",
+      ]);
+      const reportedChecks = (session: string) => {
+        const { code, stderr, data } = fixture.cli([
+          "report",
+          "task",
+          "--session",
+          session,
+        ]);
+        expect(code, stderr).toBe(0);
+        const segments = data.detail.segments;
+        expect(segments).toHaveLength(1);
+        return segments[0].usage.check;
+      };
+      const measurements = reviews.map(({ approval }) => {
+        expect(approval.checkRecords).toHaveLength(1);
+        const session = approval.assignment.sessionId;
+        const observed = reportedChecks(session);
+        expect(observed).toBeGreaterThan(0);
+        const { attempt, execution } = approval.checkRecords[0]!;
+        const key = ["task", ref, attempt.id];
+        using db = openStorage(fixture.store, "read-only");
+        expect(db.read((tx) => tx.get("checker-measurement", key))).toEqual({
+          receiptId: execution.receipt.id,
+          durationMs: observed,
+        });
+        return { key, session };
+      });
+
+      // when: one measurement is absent and the other refers to a different receipt
+      const [absent, stale] = measurements;
+      {
+        using db = openStorage(fixture.store, "existing");
+        expect(
+          db.write((tx) => {
+            tx.delete("checker-measurement", absent!.key);
+            tx.put("checker-measurement", stale!.key, {
+              receiptId: "unrelated-receipt",
+              durationMs: 42,
+            });
+          }),
+        ).toBe("recorded");
+      }
+      // then: elapsed time is unknown for both reviews
+      expect(reportedChecks(absent!.session)).toBeNull();
+      expect(reportedChecks(stale!.session)).toBeNull();
     } finally {
       fixture.dispose();
     }

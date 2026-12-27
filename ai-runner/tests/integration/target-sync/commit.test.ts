@@ -68,14 +68,19 @@ async function ready() {
     receipt ? "recorded" : state === "observed" ? "executing" : state;
   const ports = {
     git,
+    now: () => 10,
     readEffect: () => facts,
     effects: {
       digest: () => "unused",
       integration: () => null,
       async apply(intent: EffectIntent) {
-        if (!same(intent.expected, facts)) return "conflict" as const;
+        const before =
+          facts.state === "reserved" && intent.next === "verified-absent"
+            ? { ...facts, observation: intent.observation }
+            : facts;
+        if (!same(intent.expected, before)) return "conflict" as const;
         facts = {
-          ...facts,
+          ...before,
           version: facts.version + 1,
           state: intent.next,
           slot: { reservation, state: intent.next },
@@ -203,6 +208,40 @@ it("starts exactly one checked ref effect and recovers the exact two-parent comm
       parents: update.parents,
     },
   });
+  expect(fixture.gitSource("rev-parse", integration.ref)).toBe(update.commit);
+}, 30_000);
+
+it("records the original stopped update after local main advances", async () => {
+  // given: the authorized writer installed the two-parent commit
+  const fixture = await ready();
+  const { integration, signature, ports, update, command } = fixture;
+  const started = await startTargetSync(command, integration, signature, ports);
+  expect(started.kind).toBe("executed");
+
+  // when: main moves before reconciliation and the original writer is confirmed stopped
+  const later = fixture.moveMain();
+  const git = new LocalTargetSync(fixture.options);
+  const reconcile = (writerStopped: boolean) =>
+    reconcileTargetSync(command.reservation.id, integration, {
+      ...ports,
+      git,
+      writerStopped: () => writerStopped,
+    });
+  expect((await reconcile(false)).kind).toBe("paused");
+  const recorded = await reconcile(true);
+
+  // then: only the exact old parent pair is recorded and replay returns the same receipt
+  expect(recorded).toMatchObject({
+    kind: "recorded",
+    receipt: { head: update.commit, parents: update.parents },
+  });
+  if (recorded.kind !== "recorded") throw Error(recorded.kind);
+  expect(await reconcile(true)).toMatchObject({
+    kind: "duplicate",
+    receipt: recorded.receipt,
+  });
+  expect(fixture.writes()).toBe(1);
+  expect(fixture.gitSource("rev-parse", "main")).toBe(later);
   expect(fixture.gitSource("rev-parse", integration.ref)).toBe(update.commit);
 }, 30_000);
 
@@ -349,7 +388,9 @@ it("does not touch the task ref when main moves during review or during durable 
     );
 
     // then: neither branch is written by the adapter, and the task checkout stays clean
-    expect(result.kind).not.toBe("executed");
+    expect(result.kind).toBe(
+      timing === "before-start" ? "verified-absent" : "stopped-absent",
+    );
     expect(fixture.starts()).toBe(timing === "before-start" ? 0 : 1);
     expect(fixture.gitSource("rev-parse", "main")).toBe(later!);
     expect(fixture.gitSource("rev-parse", fixture.integration.ref)).toBe(
@@ -361,9 +402,18 @@ it("does not touch the task ref when main moves during review or during durable 
   }
 }, 30_000);
 
-it.each([false, true])(
-  "compares main in the actual Git transaction and preserves unfamiliar checkout content (%s)",
-  async (changeTask) => {
+it.each([
+  "forward",
+  "dirty",
+  "rewritten",
+  "other Git failure",
+  "forward again after rejection",
+  "rewritten after rejection",
+  "rewritten before rejection, merged later",
+])(
+  "settles only a verified forward main compare failure at the Git transaction (%s)",
+  async (scenario) => {
+    const changeTask = scenario === "dirty";
     // given: a writer that advances fixture main only when Git reaches update-ref
     const fixture = await ready();
     const { integration, binding, options, ports } = fixture;
@@ -371,11 +421,28 @@ it.each([false, true])(
     const later = fixture.gitSource(
       "commit-tree",
       tree,
-      "-p",
-      binding.mainTip,
+      ...(scenario === "rewritten" ||
+      scenario === "rewritten before rejection, merged later"
+        ? []
+        : ["-p", binding.mainTip]),
       "-m",
-      "Interleaved main advance",
+      "Interleaved main update",
     );
+    const afterRejectionParents = {
+      "forward again after rejection": [later],
+      "rewritten after rejection": [binding.mainTip],
+      "rewritten before rejection, merged later": [binding.mainTip, later],
+    } as Record<string, string[]>;
+    const parents = afterRejectionParents[scenario];
+    const afterRejection = parents
+      ? fixture.gitSource(
+          "commit-tree",
+          tree,
+          ...parents.flatMap((parent) => ["-p", parent]),
+          "-m",
+          "Change main after the exact Git compare rejection",
+        )
+      : null;
     const executable = join(fixture.root, "git-race");
     const source = readFileSync(
       new URL("../../fixtures/target-sync/move-main.mjs", import.meta.url),
@@ -392,6 +459,8 @@ it.each([false, true])(
           after: later,
           taskPath: integration.path,
           changeTask,
+          genericFailure: scenario === "other Git failure",
+          afterRejection,
         }),
       )}`,
       { mode: 0o700 },
@@ -407,8 +476,14 @@ it.each([false, true])(
     );
 
     // then: only the fixture's external main movement occurred
-    expect(result.kind).toBe("paused");
-    expect(fixture.gitSource("rev-parse", "main")).toBe(later);
+    expect(result.kind).toBe(
+      scenario === "forward" || scenario === "forward again after rejection"
+        ? "stopped-absent"
+        : "paused",
+    );
+    expect(fixture.gitSource("rev-parse", "main")).toBe(
+      afterRejection ?? later,
+    );
     expect(fixture.gitSource("rev-parse", integration.ref)).toBe(
       binding.taskHead,
     );

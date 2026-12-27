@@ -155,6 +155,7 @@ function rotateSupervisor(
   runId: string,
   expected: Supervisor | null,
   managed: boolean,
+  captureStopped?: (tx: Transaction, previous: Supervisor | null) => void,
 ) {
   const claim = Object.freeze({ runId, token: randomUUID() });
   const result = store.write((tx) => {
@@ -163,7 +164,10 @@ function rotateSupervisor(
     );
     tx.expect("cli-supervisor", [runId], null);
     tx.expect("supervisor", [runId], expected);
-    if (managed) tx.put("managed-supervisor", [runId], true);
+    if (managed) {
+      captureStopped?.(tx, expected);
+      tx.put("managed-supervisor", [runId], true);
+    }
     tx.put("supervisor", [runId], claim);
   });
   return result === "recorded" ? claim : null;
@@ -179,11 +183,15 @@ export function claimSupervisor(
 
 /** Only the local process adapter calls this after acquiring exclusive foreground
  * and independently verifying worker custody. The token grants scoped writes. */
-export function claimManagedSupervisor(store: Storage, runId: string) {
+export function claimManagedSupervisor(
+  store: Storage,
+  runId: string,
+  captureStopped?: (tx: Transaction, previous: Supervisor | null) => void,
+) {
   const expected = store.read((tx) =>
     tx.get<Supervisor>("supervisor", [runId]),
   );
-  return rotateSupervisor(store, runId, expected, true);
+  return rotateSupervisor(store, runId, expected, true, captureStopped);
 }
 
 export function releaseManagedSupervisor(

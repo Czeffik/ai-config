@@ -61,7 +61,11 @@ export function openCliStore(home: string, mode: StorageMode) {
 }
 
 export function ownedRun(store: Storage, id: string, operator: string) {
-  const run = store.read((tx) => currentRun(tx, id));
+  return store.read((tx) => readOwnedRun(tx, id, operator));
+}
+
+export function readOwnedRun(tx: Reader, id: string, operator: string) {
+  const run = currentRun(tx, id);
   if (!run)
     throw new CliError(
       "not-found",

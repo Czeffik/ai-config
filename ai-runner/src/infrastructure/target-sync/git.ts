@@ -4,6 +4,7 @@ import {
   decideEffect,
   type EffectIntent,
   type EffectSlot,
+  type RefUpdate,
   validEffectReservation,
 } from "../../domain/coordination/effects.js";
 import {
@@ -25,6 +26,7 @@ import {
   type CommitSignature,
   type LocalGitOptions,
 } from "../git/index.js";
+import { emptyPrivateView, type PrivateView } from "../git/private-view.js";
 import {
   applyFiles,
   changed,
@@ -64,6 +66,12 @@ type ObservedSync = Extract<
 type RefObservation = Parameters<typeof decideEffect>[1];
 type DurableEffect = (id: string) => RefObservation;
 
+export class PinnedMainMoved extends Error {
+  constructor(readonly observedMain: string) {
+    super("Pinned task or local main has moved");
+  }
+}
+
 export class LocalTargetSync {
   readonly #options: LocalGitOptions;
   readonly #local: LocalGit;
@@ -92,30 +100,142 @@ export class LocalTargetSync {
   }
 
   #verify(git: GitSession, integration: Worktree, pin: TargetBranches) {
+    const current = this.#branches(git, integration);
+    if (
+      current.mainTip !== pin.mainTip &&
+      sameTargetBranches({ ...pin, mainTip: current.mainTip }, current)
+    )
+      throw new PinnedMainMoved(current.mainTip);
     requireGit(
-      sameTargetBranches(pin, this.#branches(git, integration)),
+      sameTargetBranches(pin, current),
       "Pinned task or local main has moved",
+    );
+  }
+
+  #isAncestor(git: GitSession, from: string, to: string) {
+    return (
+      git.operate(["merge-base", "--is-ancestor", oid(from), oid(to)], {
+        statuses: [0, 1],
+      }).status === 0
     );
   }
 
   advancement(integration: Worktree, branch: TargetBranches, from: string) {
     const git = new GitSession(this.#options);
     this.#verify(git, integration, branch);
-    const { status } = git.operate(
-      ["merge-base", "--is-ancestor", oid(from), oid(branch.mainTip)],
-      { statuses: [0, 1] },
-    );
+    const forward = this.#isAncestor(git, from, branch.mainTip);
     this.#verify(git, integration, branch);
     return snapshot({
       from,
       to: branch.mainTip,
-      ancestry: status === 0 ? ("forward" as const) : ("rewritten" as const),
+      ancestry: forward ? ("forward" as const) : ("rewritten" as const),
     });
   }
 
-  #merge(git: GitSession, integration: Worktree, pin: Pin, version: number) {
+  /** Prove continuous forward ancestry through the known tips and recheck the
+   * same owned, clean task checkout against the latest main observation. */
+  forwardMain(
+    integration: Worktree,
+    pin: TargetBranches,
+    observed?: TargetBranches,
+  ) {
+    if (
+      observed &&
+      !sameTargetBranches({ ...pin, mainTip: observed.mainTip }, observed)
+    )
+      return null;
+    return this.#proveForwardMain(
+      integration,
+      pin,
+      observed ? [observed.mainTip] : [],
+    );
+  }
+
+  #proveForwardMain(
+    integration: Worktree,
+    pin: TargetBranches,
+    witnessed: readonly string[],
+  ) {
+    try {
+      const git = new GitSession(this.#options);
+      let prior = pin.mainTip;
+      for (const tip of witnessed) {
+        if (!this.#isAncestor(git, prior, tip)) return null;
+        prior = tip;
+      }
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const current = this.#branches(git, integration);
+        if (
+          current.mainTip === pin.mainTip ||
+          !sameTargetBranches({ ...pin, mainTip: current.mainTip }, current)
+        )
+          return null;
+        try {
+          const advancement = this.advancement(integration, current, prior);
+          if (advancement.ancestry !== "forward") return null;
+          return snapshot({
+            observed: current,
+            advancement: {
+              ...advancement,
+              from: pin.mainTip,
+              ancestry: "forward" as const,
+            },
+          });
+        } catch (error) {
+          if (
+            !(error instanceof PinnedMainMoved) ||
+            attempt === 1 ||
+            !this.#isAncestor(git, prior, current.mainTip) ||
+            !this.#isAncestor(git, current.mainTip, error.observedMain)
+          )
+            return null;
+          prior = error.observedMain;
+        }
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  advancedMain(integration: Worktree, pin: TargetBranches) {
+    return this.forwardMain(integration, pin)?.observed ?? null;
+  }
+
+  hasUnappliedMainAdvance(
+    integration: Worktree,
+    pin: TargetBranches,
+    rejectedMain?: string,
+  ) {
+    const compared =
+      rejectedMain === undefined
+        ? undefined
+        : { ...pin, mainTip: rejectedMain };
+    return this.forwardMain(integration, pin, compared) !== null;
+  }
+
+  verifyStoppedMainAdvance(
+    integration: Worktree,
+    pin: TargetBranches,
+    advance: Readonly<{ observedMain: string; rejectedMain: string | null }>,
+  ) {
+    const { observedMain, rejectedMain } = advance;
+    if (observedMain === pin.mainTip || rejectedMain === pin.mainTip)
+      return false;
+    const witnessed =
+      rejectedMain === null ? [observedMain] : [rejectedMain, observedMain];
+    return this.#proveForwardMain(integration, pin, witnessed) !== null;
+  }
+
+  #merge(
+    git: GitSession,
+    integration: Worktree,
+    pin: Pin,
+    version: number,
+    current: TargetBranches = pin,
+  ) {
     const { privateRoot, gitCommonDirectory } = this.#options;
-    this.#verify(git, integration, pin);
+    this.#verify(git, integration, current);
     // Drop caller metadata before constructing the domain preview.
     const { repository, taskRef, taskHead, mainRef, mainTip, previewId } = pin;
     const merged = mergePreview(
@@ -126,7 +246,7 @@ export class LocalTargetSync {
       previewId,
       version,
     );
-    this.#verify(git, integration, pin);
+    this.#verify(git, integration, current);
     return merged;
   }
 
@@ -145,8 +265,9 @@ export class LocalTargetSync {
     integration: Worktree,
     pin: Pin,
     packet: ConflictPacket,
+    current: TargetBranches = pin,
   ) {
-    const observed = this.#merge(git, integration, pin, 0);
+    const observed = this.#merge(git, integration, pin, 0, current);
     requireGit(
       observed.provisional &&
         samePacket(packet, integration, observed) &&
@@ -173,7 +294,12 @@ export class LocalTargetSync {
     return snapshot(history);
   }
 
-  projectConflict(integration: Worktree, pin: Pin, packet: ConflictPacket) {
+  projectConflict(
+    integration: Worktree,
+    pin: Pin,
+    packet: ConflictPacket,
+    managed?: PrivateView,
+  ) {
     const git = new GitSession(this.#options);
     this.#conflict(git, integration, pin, packet);
     const task = filesAt(git, inspectCommit(git, packet.taskHead).tree);
@@ -182,9 +308,9 @@ export class LocalTargetSync {
       const file = task.get(path);
       if (file) files.set(path, file);
     }
-    const directory = mkdtempSync(
-      join(this.#options.privateRoot, "conflict-view-"),
-    );
+    const directory = managed
+      ? emptyPrivateView(managed, this.#options.privateRoot, "conflict-view")
+      : mkdtempSync(join(this.#options.privateRoot, "conflict-view-"));
     applyFiles(directory, new Map(), files);
     requireFiles(directory, files, false);
     return snapshot({
@@ -200,12 +326,36 @@ export class LocalTargetSync {
     packet: ConflictPacket,
     edits: readonly Edit[],
   ) {
+    return this.#resolve(integration, pin, packet, edits, pin);
+  }
+
+  /** Verify old output for retirement using the immutable parents and an
+   * independently verified, clean task checkout on the newer main lineage. */
+  resolveObsolete(
+    integration: Worktree,
+    pin: Pin,
+    packet: ConflictPacket,
+    edits: readonly Edit[],
+  ) {
+    const current = this.advancedMain(integration, pin);
+    requireGit(current, "Main-only advancement is unverified");
+    return this.#resolve(integration, pin, packet, edits, current);
+  }
+
+  #resolve(
+    integration: Worktree,
+    pin: Pin,
+    packet: ConflictPacket,
+    edits: readonly Edit[],
+    current: TargetBranches,
+  ) {
     const git = new GitSession(this.#options);
     const { tree: provisional, merged } = this.#conflict(
       git,
       integration,
       pin,
       packet,
+      current,
     );
     const files = new Set(packet.hunks.map(({ path }) => path));
     requireGit(
@@ -246,7 +396,7 @@ export class LocalTargetSync {
       delta.every((path) => edits.some((edit) => edit.path === path)),
       "Resolution changed an unrelated path",
     );
-    this.#verify(git, integration, pin);
+    this.#verify(git, integration, current);
     return snapshot({ tree, changedPaths: delta, unresolvedPaths: [] });
   }
 
@@ -280,6 +430,29 @@ export class LocalTargetSync {
     return { ...reservation, target: reservation.target };
   }
 
+  #prepareWrite(
+    integration: Worktree,
+    binding: TargetBranches,
+    update: RefUpdate,
+    signature: CommitSignature,
+  ) {
+    const prepared = this.prepare(integration, binding, update.tree, signature);
+    requireGit(
+      same(prepared.update, update),
+      "Commit differs from durable sync intent",
+    );
+
+    const git = new GitSession(this.#options);
+    const link = git.linked(integration.path, update.ref);
+    const previousTree = inspectCommit(git, binding.taskHead).tree;
+    const before = filesAt(git, previousTree);
+    const after = filesAt(git, update.tree);
+    this.#verify(git, integration, binding);
+    requireFiles(link.workTree, before, true);
+
+    return { prepared, git, link, previousTree, before, after };
+  }
+
   /** Only the winner of the fully checked F8a start may call this operation. */
   update(
     integration: Worktree,
@@ -306,19 +479,17 @@ export class LocalTargetSync {
         active.checkerHold === null,
       "Target sync effect did not acquire the durable ref hold",
     );
-    const prepared = this.prepare(integration, binding, update.tree, signature);
-    requireGit(
-      same(prepared.update, update),
-      "Commit differs from durable sync intent",
-    );
-
-    const git = new GitSession(this.#options);
-    const link = git.linked(integration.path, update.ref);
-    const previousTree = inspectCommit(git, binding.taskHead).tree;
-    const before = filesAt(git, previousTree);
-    const after = filesAt(git, update.tree);
-    this.#verify(git, integration, binding);
-    requireFiles(link.workTree, before, true);
+    let checkout;
+    try {
+      checkout = this.#prepareWrite(integration, binding, update, signature);
+    } catch (error) {
+      // All of this preparation precedes materialization or a ref writer.
+      const advanced = this.advancedMain(integration, binding);
+      if (advanced)
+        return { observedMain: advanced.mainTip, rejectedMain: null } as const;
+      throw error;
+    }
+    const { prepared, git, link, previousTree, before, after } = checkout;
 
     const preparation = recordCheckoutPreparation(
       this.#options.privateRoot,
@@ -335,6 +506,7 @@ export class LocalTargetSync {
         binding.taskHead,
         preparation.identity,
       );
+    let rejectedMain: string | null = null;
     try {
       applyFiles(link.workTree, before, after);
       stage(git, link, update.tree);
@@ -342,7 +514,7 @@ export class LocalTargetSync {
       currentCheckout();
       // Prepare compares both direct refs as one transaction. Only the task
       // ref changes, and its checkout and index already hold the tree.
-      git.operate(
+      const result = git.operate(
         [
           "update-ref",
           "--create-reflog",
@@ -352,11 +524,32 @@ export class LocalTargetSync {
         ],
         {
           context: link,
+          statuses: [0, 128],
           input: Buffer.from(
             `start\noption no-deref\nverify ${mainRef} ${oid(binding.mainTip)}\noption no-deref\nupdate ${update.ref} ${oid(update.commit)} ${oid(binding.taskHead)}\nprepare\ncommit\n`,
           ),
         },
       );
+      if (result.status !== 0) {
+        // The driver exited before preparing the CAS and identified the exact
+        // main compare that failed. Other Git failures remain uncertain.
+        const appleTempWarning =
+          "git: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead\n";
+        const diagnostics = text(result.diagnostics);
+        const diagnostic = diagnostics.startsWith(appleTempWarning)
+          ? diagnostics.slice(appleTempWarning.length)
+          : diagnostics;
+        const mismatch =
+          /^fatal: prepare: cannot lock ref 'refs\/heads\/main': is at ([a-f0-9]{40}) but expected ([a-f0-9]{40})\n$/u.exec(
+            diagnostic,
+          );
+        if (
+          text(result.bytes) === "start: ok\n" &&
+          mismatch?.[2] === binding.mainTip
+        )
+          rejectedMain = mismatch[1]!;
+        throw new Error("Git target sync transaction was rejected");
+      }
     } catch (error) {
       // An interrupted process or changed task may have completed the CAS.
       // Only a still-owned checkout at the untouched parent can be repaired.
@@ -368,6 +561,17 @@ export class LocalTargetSync {
         previousTree,
         update.tree,
       );
+      if (rejectedMain) {
+        const advanced = this.forwardMain(integration, binding, {
+          ...binding,
+          mainTip: rejectedMain,
+        });
+        if (advanced)
+          return {
+            observedMain: advanced.observed.mainTip,
+            rejectedMain,
+          } as const;
+      }
       throw error;
     }
   }
@@ -453,7 +657,15 @@ export class LocalTargetSync {
     );
     const result = verifySyncCommit(
       { ...binding, commit: update.commit, tree: update.tree },
-      { ...branches, commit: branches.taskHead, tree, parents, clean: true },
+      {
+        ...branches,
+        // The authorized CAS verified this pin while it installed the task ref.
+        mainTip: binding.mainTip,
+        commit: branches.taskHead,
+        tree,
+        parents,
+        clean: true,
+      },
     );
     return result.kind === "verified"
       ? snapshot({

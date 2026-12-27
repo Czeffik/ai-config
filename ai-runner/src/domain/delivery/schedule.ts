@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { freeze, type DeepReadonly } from "../contracts.js";
 import {
   selectWork,
   selectCard,
@@ -74,7 +75,7 @@ export function readSchedule(
 }
 
 function schedulingCards(
-  schedule: Schedule,
+  schedule: DeepReadonly<Schedule>,
   cards: readonly PlanCard[],
   recorded: readonly string[],
   excluded: readonly string[] = [],
@@ -91,7 +92,26 @@ function schedulingCards(
   }));
 }
 
-/** Preview and both launch commands must select the same card and kind of work. */
+/** Both launch commands and preview use the same selected card and operation. */
+export function selectScheduledWork(
+  schedule: DeepReadonly<Schedule>,
+  cards: readonly PlanCard[],
+  recorded: readonly string[],
+  excluded: readonly string[] = [],
+) {
+  const selection = selectWork({
+    phase: schedule.phase,
+    corrections: [...schedule.corrections],
+    workerEffects: [...schedule.workerEffects],
+    cards: schedulingCards(schedule, cards, recorded, excluded),
+  });
+  if (selection.kind !== "claim") return freeze({ selection, operation: null });
+  const operation = schedule.corrections.includes(selection.cardId)
+    ? ("fix" as const)
+    : ("assign" as const);
+  return freeze({ selection, operation });
+}
+
 export function selectedWork(
   schedule: Schedule,
   cards: readonly PlanCard[],
@@ -100,14 +120,14 @@ export function selectedWork(
   correction: boolean,
   excluded: readonly string[] = [],
 ) {
-  const selection = selectWork({
-    ...schedule,
-    cards: schedulingCards(schedule, cards, recorded, excluded),
-  });
+  const { selection, operation } = selectScheduledWork(
+    schedule,
+    cards,
+    recorded,
+    excluded,
+  );
   return (
-    selection.kind === "claim" &&
-    selection.cardId === cardId &&
-    schedule.corrections.includes(cardId) === correction
+    operation === (correction ? "fix" : "assign") && selection.cardId === cardId
   );
 }
 

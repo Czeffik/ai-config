@@ -1,5 +1,10 @@
+import { recordReadyTime } from "./composition-report-time.js";
 import { observeRoleCompletionPort } from "../observability/ports.js";
 import { holds } from "../sqlite/effects.js";
+import {
+  syncCheckNeedsReconciliation,
+  syncWriterExit,
+} from "../sqlite/sync.js";
 import type {
   CodexRoleRequest,
   ThreadBinding,
@@ -26,13 +31,21 @@ import {
   stageCheckAllowsReview,
   stageCheckKey,
 } from "../../domain/conflicts/checks.js";
-import type { SyncCheckRecord } from "../../domain/conflicts/checks.js";
+import type {
+  StageCheckGate,
+  SyncCheckRecord,
+} from "../../domain/conflicts/checks.js";
+import {
+  sameTargetBranches,
+  type TargetBranches,
+} from "../../domain/conflicts/target.js";
 import type {
   SyncBinding,
   ModelAssignment,
   Owner,
 } from "../../domain/coordination/identity.js";
 import { codexConflictTransport } from "../target-sync/codex.js";
+import { PinnedMainMoved } from "../target-sync/git.js";
 import { previewTargetSync } from "../../interfaces/target-sync/preview.js";
 import {
   inspectStoppedConflict,
@@ -44,20 +57,28 @@ import {
 } from "../../interfaces/target-sync/commit.js";
 import {
   recordConflictOwnerHold,
+  recordObsoleteConflictResolution,
   stoppedConflictReader,
+  type ObsoleteConflictResolution,
 } from "../sqlite/conflict-evidence.js";
 import { readFile } from "node:fs/promises";
 import type { OrdinaryTargetObservation } from "../../domain/coordination/ordinary-checks.js";
-import { OfflineChecker, checkerProfileDigest } from "../checks/index.js";
+import {
+  OfflineChecker,
+  checkerProfileDigest,
+  type OfflineCheckResult,
+} from "../checks/index.js";
 import {
   newAuthority,
   integrationCheckout,
   recordAcceptanceTime,
 } from "./store.js";
 import { randomUUID } from "node:crypto";
-import type {
-  EffectReservation,
-  EffectSlot,
+import {
+  recordEffect,
+  refEffectHold,
+  type EffectReservation,
+  type EffectSlot,
 } from "../../domain/coordination/effects.js";
 import { same, sameOwner } from "../../domain/coordination/identity.js";
 import {
@@ -65,9 +86,15 @@ import {
   recordRoleCompletion,
 } from "../../domain/coordination/roles.js";
 import type { RoleCompletionIntent } from "../../domain/coordination/roles.js";
+import { stageReviewDecisions } from "../../interfaces/roles/context.js";
+import { assembleRoleGuidance } from "./composition-role-context.js";
+import {
+  readConflictDecisions,
+  readStageReviewContext,
+} from "./composition-stage-context.js";
 import type { RoleAdmission } from "../../interfaces/roles/index.js";
 import { filesAt } from "../git/objects.js";
-import { digest, requireRun } from "../sqlite/ledger.js";
+import { digest, requireRun, runOwner } from "../sqlite/ledger.js";
 import { requireCurrent } from "../sqlite/storage.js";
 import type { RoleApproval } from "../sqlite/attempts.js";
 import { CliError, required } from "../../interfaces/cli/cli.js";
@@ -78,10 +105,17 @@ import {
   recorded,
   blocked,
   facts,
+  pendingEffects,
   subscribed,
   write,
-  privateDirectory,
 } from "./execution.js";
+import {
+  allocateRoleView,
+  refuseRoleView,
+  retireRoleArtifacts,
+  sealRoleView,
+  verifyUnstartedRoleView,
+} from "./composition-artifacts.js";
 import { git, worktree, effectCommand, signature } from "./composition-git.js";
 import {
   reviewChange,
@@ -114,11 +148,16 @@ function syncState(c: Context) {
   const branches = repo.target.branches(task);
   if (branches.taskHead !== f.head || branches.mainTip !== f.git.mainTip)
     blocked("sync-refs-changed");
+  const targetPin = c.store.read((tx) =>
+    tx.get<NonNullable<SyncFacts["targetPin"]>>("target-pin", f.scope),
+  );
+  const synced =
+    f.synced?.parents[1] === branches.mainTip &&
+    f.synced.targetPinId === (targetPin?.id ?? null)
+      ? f.synced
+      : null;
   const loaded = c.store.read((tx) => ({
-    targetPin: tx.get<NonNullable<SyncFacts["targetPin"]>>(
-      "target-pin",
-      f.scope,
-    ),
+    targetPin,
     preview: tx.get<Pick<SyncFacts, "preview" | "ancestors">>(
       "sync-preview-observation",
       f.scope,
@@ -137,9 +176,9 @@ function syncState(c: Context) {
         tx.get<SyncBinding>("sync-binding", f.scope)?.previewId ?? "",
       ],
     ),
-    observedSync: f.synced
+    observedSync: synced
       ? tx.get<NonNullable<SyncState["observedSync"]>>("sync-observed", [
-          f.synced.reservationId,
+          synced.reservationId,
         ])
       : null,
   }));
@@ -147,28 +186,27 @@ function syncState(c: Context) {
     plan: { state: f.run.state, operator: c.operator, planRef: c.ref, digest },
     branch: {
       ...branches,
-      taskHead: f.synced?.parents[0] ?? branches.taskHead,
+      taskHead: synced?.parents[0] ?? branches.taskHead,
     },
     links: f.chain,
     planTaskIntent: f.active.plan.goal,
     ...(loaded.targetPin ? { targetPinId: loaded.targetPin.id } : {}),
   };
-  const purpose = f.synced ? ("post-sync" as const) : ("pre-sync" as const);
-  const syncHead = f.synced
-    ? c.ports.sync.stored(f.synced.reservationId)
-    : null;
+  const purpose = synced ? ("post-sync" as const) : ("pre-sync" as const);
+  const syncHead = synced ? c.ports.sync.stored(synced.reservationId) : null;
   const candidate =
-    loaded.candidate && f.synced
-      ? { ...loaded.candidate, taskHead: f.synced.head }
+    loaded.candidate && synced
+      ? { ...loaded.candidate, taskHead: synced.head }
       : loaded.candidate;
   const gate = c.ports.sync.checkLookup.stageCheckGate(
     stageCheckKey({ owner: f.owner, phase: purpose }),
   );
-  const receipts =
-    gate?.current.flatMap(({ attemptId }) => {
-      const record = c.ports.sync.checkLookup.syncCheck(attemptId);
-      return record ? [record.execution.receipt] : [];
-    }) ?? [];
+  const receipts = (
+    gate && same(gate.subject.binding, loaded.binding) ? gate.current : []
+  ).flatMap(({ attemptId }) => {
+    const record = c.ports.sync.checkLookup.syncCheck(attemptId);
+    return record ? [record.execution.receipt] : [];
+  });
   const checks =
     candidate && receipts.length
       ? {
@@ -203,7 +241,7 @@ function syncState(c: Context) {
     ? c.store.read((tx) =>
         tx.get<Extract<RoleApproval, { kind: "sync-review" }>>(
           "sync-review-slot",
-          [...f.scope, purpose, f.synced?.id ?? loaded.binding!.previewId],
+          [...f.scope, purpose, synced?.id ?? loaded.binding!.previewId],
         ),
       )
     : null;
@@ -214,7 +252,7 @@ function syncState(c: Context) {
     const { assignment, stageReview } = reviewSlot;
     return receipt?.id === id &&
       reviewSlot.purpose === purpose &&
-      reviewSlot.subjectId === (f.synced?.id ?? loaded.binding?.previewId) &&
+      reviewSlot.subjectId === (synced?.id ?? loaded.binding?.previewId) &&
       sameOwner(assignment, f.owner) &&
       same(reviewSlot.binding, loaded.binding) &&
       same(receipt.approval, reviewSlot) &&
@@ -240,6 +278,7 @@ function syncState(c: Context) {
     preview: loaded.preview?.preview ?? null,
     ancestors: loaded.preview?.ancestors ?? null,
     targetPin: loaded.targetPin,
+    priorSyncs: synced ? f.syncs.slice(0, -1) : f.syncs,
     conflictSlot: loaded.conflictSlot,
     uncertain:
       f.activeHolds.role === "uncertain" ||
@@ -259,6 +298,7 @@ function syncState(c: Context) {
     task,
     loaded,
     purpose,
+    synced,
     request,
     state,
     branches,
@@ -275,14 +315,33 @@ export async function ensureTarget(
 ) {
   let s = syncState(c);
   const { f, branches, repo, task } = s;
-  if (f.synced) {
-    advanceSyncBinding(c, f.owner, f.synced.head, f.synced.parents[0]);
+  if (s.synced) {
+    advanceSyncBinding(c, f.owner, s.synced.head, s.synced.parents[0]);
     return checkSync(c, syncState(c), signal);
   }
-  if (s.loaded.candidate) return checkSync(c, s, signal);
-  if (s.state.conflictSlot) return restoreConflict(c, s, signal);
+  const conflict = s.state.conflictSlot;
+  if (conflict && !s.loaded.candidate) {
+    const { binding } = conflict.reservation.approval;
+    const obsolete = c.store.read((tx) =>
+      tx.get<ObsoleteConflictResolution>("obsolete-conflict-resolution", [
+        ...f.scope,
+        binding.previewId,
+      ]),
+    );
+    if (!obsolete && conflict.status !== "verified-absent")
+      return restoreConflict(c, s, signal);
+    if (
+      branches.mainTip === binding.mainTip ||
+      (obsolete &&
+        branches.mainTip !== obsolete.replacement.mainTip &&
+        !repo.target.advancedMain(task, obsolete.replacement))
+    )
+      return { kind: "wait", reason: "main-advancement-unverified" };
+  }
   const prior = s.state.targetPin?.mainTip ?? f.active.profile.target.mainTip;
   if (branches.mainTip !== prior) {
+    if ((s.state.targetPin?.id ?? null) !== c.targetPinAtStart)
+      return { kind: "wait", reason: "sync-target-moved-again" };
     const now = Date.now(),
       id = randomUUID();
     const advancement = repo.target.advancement(task, branches, prior);
@@ -317,7 +376,10 @@ export async function ensureTarget(
       return { kind: "wait", reason: result.reason };
     recorded(c.ports.sync.recordPin(result), "approved target pin");
     s = syncState(c);
+    if (!same(s.branches, branches))
+      return { kind: "wait", reason: "sync-refs-changed" };
   }
+  if (s.loaded.candidate) return checkSync(c, s, signal);
   const previewId = randomUUID();
   const result = previewTargetSync(
     task,
@@ -424,6 +486,29 @@ function saveSyncCandidate(
   );
 }
 
+export function recoverStoppedSyncCheck(c: Context) {
+  const wait = { kind: "wait", reason: "reconciliation-required" } as const;
+  const owner = runOwner(c.run());
+  if (!c.store.read((tx) => syncCheckNeedsReconciliation(tx, owner)))
+    return null;
+  const f = facts(c);
+  if (f.pendingCommit || pendingEffects(c.store, f.run).length) return wait;
+  const stopped = c.ports.sync.stoppedCheck(f.owner, f.run.version);
+  if (!stopped) return wait;
+  const { binding } = stopped.attempt.subject;
+  const task = c.store.read((tx) =>
+    integrationCheckout(tx, f.owner, binding.taskRef),
+  );
+  if (!task || c.signal.aborted) return wait;
+  const proof = git(c, f.owner).target.forwardMain(task, binding);
+  if (!proof) return wait;
+  recorded(
+    c.ports.sync.retireStoppedCheck(stopped, c.operator, f.run.version, proof),
+    "stopped undispatched sync check",
+  );
+  return advanced;
+}
+
 async function checkSync(
   c: Context,
   s: ReturnType<typeof syncState>,
@@ -438,7 +523,8 @@ async function checkSync(
   const recipe = f.active.profile.checks.find(
     (entry) =>
       entry.scope === "stage" &&
-      !gate?.current.some(({ recipeId }) => recipeId === entry.recipeId),
+      (!same(gate?.subject.binding, s.loaded.binding) ||
+        !gate?.current.some(({ recipeId }) => recipeId === entry.recipeId)),
   );
   if (!recipe) blocked("sync-check-recipe-unavailable");
   const decision = decideSyncCheck(
@@ -455,33 +541,91 @@ async function checkSync(
   if (decision.kind !== "eligible")
     return { kind: "wait", reason: decision.reason };
   const { attempt } = decision;
+  const moved = { kind: "wait", reason: "sync-target-moved-again" } as const;
+  const mainOnly = (observed: TargetBranches) =>
+    observed.mainTip !== s.branches.mainTip &&
+    sameTargetBranches(s.branches, {
+      ...observed,
+      mainTip: s.branches.mainTip,
+    });
+  const noteUnsettledOutcome = (result: OfflineCheckResult) =>
+    recorded(
+      write(c, (tx) => {
+        requireRun(tx, f.owner);
+        tx.insert("checker-diagnostics", [...f.scope, attempt.id], result);
+      }),
+      "unsettled sync checker diagnostics",
+    );
+  const forward = (
+    observed: TargetBranches,
+    diagnostic?: OfflineCheckResult,
+  ) => {
+    const proof = repo.target.forwardMain(s.task, s.branches, observed);
+    if (!proof) {
+      if (diagnostic) noteUnsettledOutcome(diagnostic);
+      blocked("main-advancement-unverified");
+    }
+    return proof;
+  };
+  const retire = (
+    observed: TargetBranches,
+    generation: number | null,
+    diagnostic?: Extract<OfflineCheckResult, { kind: "blocked" }>,
+  ) => {
+    const proof = forward(observed, diagnostic);
+    recorded(
+      c.ports.sync.retireUndispatchedCheck(
+        attempt,
+        generation,
+        c.run().version,
+        proof,
+        diagnostic,
+      ),
+      "undispatched sync check",
+    );
+    return moved;
+  };
+  const beforeReservation = repo.target.branches(s.task);
+  if (mainOnly(beforeReservation)) {
+    forward(beforeReservation);
+    return moved;
+  }
+  if (!sameTargetBranches(beforeReservation, s.branches))
+    blocked("sync-check-task-stale");
   recorded(
     c.ports.sync.reserveCheck(decision),
     "pinned sync check reservation",
   );
+  const beforeStart = repo.target.branches(s.task);
+  if (mainOnly(beforeStart)) return retire(beforeStart, null);
+  if (!sameTargetBranches(beforeStart, s.branches))
+    blocked("sync-check-task-stale");
   recorded(
     c.ports.sync.startCheck(attempt, c.run().version),
     "pinned sync check start",
   );
-  const readStart = (owner: Owner, id: string) =>
-    c.store.read((tx) => {
+  const refusal: { drift?: { observed: TargetBranches; generation: number } } =
+    {};
+  const readStart = (owner: Owner, id: string) => {
+    const evidence = c.store.read((tx) => {
       const running = tx.get<number>("sync-check-start", [id]);
       const current = requireRun(tx, owner);
-      const reserved = c.ports.sync.checkLookup.checkReservation(id);
+      const reserved = tx.get<typeof attempt>("sync-check-attempt", [id]);
       const active = holds(tx, owner);
       const profile = current.state.history.at(-1)?.profile;
       const binding = tx.get<SyncBinding>("sync-binding", f.scope);
       if (
         !running ||
         !reserved ||
+        !same(reserved, attempt) ||
         !same(reserved.subject.binding, binding) ||
         !sameOwner(reserved.subject.owner, owner) ||
         active.role !== "none" ||
         active.checker?.attemptId !== id ||
         active.checker.generation !== running ||
+        active.checker.state !== "executing" ||
         !profile ||
-        !same(profile.checker, reserved.checker) ||
-        !same(repo.target.branches(s.task), s.branches)
+        !same(profile.checker, reserved.checker)
       )
         return null;
       return {
@@ -502,73 +646,103 @@ async function checkSync(
         approval: { owner, profile, digest: checkerProfileDigest(profile) },
       };
     });
+    if (!evidence) return null;
+    const observed = repo.target.branches(s.task);
+    if (sameTargetBranches(observed, s.branches)) return evidence;
+    if (mainOnly(observed))
+      refusal.drift = { observed, generation: evidence.start.generation };
+    return null;
+  };
   const start = readStart(f.owner, attempt.id);
-  if (!start) blocked("sync-check-start-unverified");
+  if (!start) {
+    if (refusal.drift)
+      return retire(refusal.drift.observed, refusal.drift.generation);
+    blocked("sync-check-start-unverified");
+  }
   const checker = new OfflineChecker({
     dockerExecutable: c.runtime.dockerExecutable,
     dockerSocket: c.runtime.dockerSocket,
     harnesses: [c.runtime.harness],
-    authority: { readStart },
+    authority: {
+      readStart,
+      authorizeDispatch: ({ start }) =>
+        c.ports.sync.authorizeCheckDispatch(
+          attempt,
+          start.generation,
+          c.run().version,
+        ) === "recorded",
+    },
   });
+  const candidate = [...filesAt(repo.session(), attempt.subject.tree)].map(
+    ([path, file]) => ({ path, ...file }),
+  );
+  const checkStarted = performance.now();
   const result = await c.telemetry.observe(
     "check",
     { runId: f.owner.runId, attemptId: attempt.id, category: "sync" },
     () =>
       checker.run(
-        {
-          attempt,
-          profile: f.active.profile,
-          effect: start.start,
-          candidate: [...filesAt(repo.session(), attempt.subject.tree)].map(
-            ([path, file]) => ({ path, ...file }),
-          ),
-        },
+        { attempt, profile: f.active.profile, effect: start.start, candidate },
         signal,
       ),
   );
-  recorded(
-    write(c, (tx) => {
-      requireRun(tx, f.owner);
-      tx.insert("checker-diagnostics", [...f.scope, attempt.id], result);
-    }),
-    "sync checker outcome",
-  );
+  const durationMs = Math.floor(performance.now() - checkStarted);
   if (
-    result.kind !== "observed" ||
-    result.cleanup === "uncertain" ||
-    !same(repo.target.branches(s.task), s.branches)
+    refusal.drift &&
+    result.kind === "blocked" &&
+    result.reason === "unverified-start" &&
+    result.cleanup === "not-needed" &&
+    !result.containers.length &&
+    !result.names.length
   )
+    return retire(refusal.drift.observed, refusal.drift.generation, result);
+  if (result.kind !== "observed" || result.cleanup !== "confirmed") {
+    noteUnsettledOutcome(result);
     blocked("sync-check-observation-unverified");
+  }
+  let branches: TargetBranches;
+  try {
+    branches = repo.target.branches(s.task);
+  } catch (error) {
+    noteUnsettledOutcome(result);
+    throw error;
+  }
+  if (!same({ ...branches, mainTip: s.branches.mainTip }, s.branches)) {
+    noteUnsettledOutcome(result);
+    blocked("sync-check-task-stale");
+  }
+  // A stopped check can settle against its original pin after main moves.
+  // Its pass is historical and cannot authorize review or incorporation.
+  const live = branches.mainTip === s.branches.mainTip;
+  const settlement = c.store.inspect((tx) => ({
+    version: requireRun(tx, f.owner).version,
+    attempt: tx.get<typeof attempt>("sync-check-attempt", [attempt.id]),
+    previous: tx.get<SyncCheckRecord>("sync-check", [attempt.id]),
+    stageCheckGate: tx.get<StageCheckGate>(
+      "stage-gate",
+      stageCheckKey(attempt.subject),
+    ),
+  }));
   const execution: SyncCheckRecord["execution"] = {
     id: randomUUID(),
     attemptId: attempt.id,
     subject: attempt.subject,
     startedVersion: start.start.startedVersion,
-    observedVersion: c.run().version,
+    observedVersion: settlement.version,
     receipt: result.receipt,
   };
-  recorded(c.ports.sync.observeCheck(execution), "sync checker observation");
   const settled = await recordSyncCheck(
     {
       attemptId: attempt.id,
       observationId: execution.id,
-      expectedVersion: c.run().version,
+      expectedVersion: settlement.version,
     },
-    {
-      attempt: c.ports.sync.checkLookup.checkReservation(attempt.id),
-      execution: c.store.read((tx) =>
-        tx.get("sync-check-execution", [execution.id]),
-      ),
-      version: c.run().version,
-      previous: c.ports.sync.checkLookup.syncCheck(attempt.id),
-      stageCheckGate: c.ports.sync.checkLookup.stageCheckGate(
-        stageCheckKey(attempt.subject),
-      ),
-    },
-    c.ports.sync.check,
+    { ...settlement, execution, live },
+    c.ports.sync.checkWithObservation(result, durationMs),
   );
   if (settled.kind !== "recorded") blocked("sync-check-settlement-unverified");
-  return advanced;
+  if (live || settled.stage === "paused") return advanced;
+  return moved;
 }
 
 function syncLaunch(
@@ -576,7 +750,7 @@ function syncLaunch(
   a: ModelAssignment,
   approval: Extract<RoleApproval, { kind: "conflict" | "sync-review" }>,
 ) {
-  const f = facts(c);
+  const f = facts(c, true);
   const scope = f.scope;
   const phase = approval.kind === "conflict" ? "pre-sync" : approval.purpose;
   const source: Parameters<typeof decideRoleLaunch>[1] = {
@@ -638,6 +812,59 @@ function syncThread(request: CodexRoleRequest, binding: ThreadBinding) {
   );
 }
 
+async function settleUnstartedSyncRole(
+  c: Context,
+  s: ReturnType<typeof syncState>,
+  reservation: RoleAdmission["reservation"],
+) {
+  const { sync } = reservation.target;
+  const slot = c.ports.effects.effect(reservation.id);
+  if (
+    !sync ||
+    !slot ||
+    !same(slot.reservation, reservation) ||
+    (slot.state !== "reserved" && slot.state !== "executing") ||
+    !s.repo.target.advancedMain(s.task, sync)
+  )
+    return false;
+  const roleView = verifyUnstartedRoleView(c, reservation);
+  if (!roleView) return false;
+
+  const start =
+    slot.state === "reserved" ? effectCommand(c, reservation) : null;
+  const observation = {
+    id: randomUUID(),
+    owner: reservation.owner,
+    reservationId: reservation.id,
+    target: reservation.target,
+    status: "absent" as const,
+  };
+  const facts = c.ports.effects.facts(reservation.id);
+  if (!facts || facts.observation !== null) return false;
+  const port = c.ports.effects.port;
+  const expectedVersion = c.run().version;
+  const command = start
+    ? {
+        ...start,
+        kind: "settle-unstarted" as const,
+        expectedVersion,
+        observation,
+      }
+    : { reservation, kind: "recover" as const, expectedVersion, observation };
+  const settled = await recordEffect(
+    command,
+    { ...facts, observation },
+    {
+      ...port,
+      apply: (intent) => port.apply(intent, roleView),
+    },
+  );
+  if (settled.kind !== "reconciled" || settled.state !== "verified-absent")
+    return false;
+  await retireRoleArtifacts(c, reservation);
+  return true;
+}
+
 async function settleSyncRole(
   c: Context,
   reservation: RoleAdmission["reservation"],
@@ -682,7 +909,6 @@ function registerSyncView(
   a: ModelAssignment,
   approval: RoleApproval,
 ) {
-  privateDirectory(a.worktree.path);
   recorded(
     write(c, (tx) => {
       requireRun(tx, a);
@@ -717,6 +943,12 @@ async function resolveConflict(
   if (decision.kind !== "eligible")
     return { kind: "wait", reason: decision.reason };
   const { approval } = decision.reservation;
+  const rules = assembleRoleGuidance(
+    repo.session(),
+    f.active.head,
+    approval.files,
+    "Use the committed conflict procedure and the approved pinned context.",
+  );
   recorded(
     c.ports.sync.reserveConflict(decision, f.run.version),
     "pinned conflict attempt",
@@ -746,51 +978,33 @@ async function resolveConflict(
   };
   registerSyncView(c, a, approval);
   const reservation = syncLaunch(c, a, approval);
+  let dispatched = false;
+  let refusedMovedTarget = false;
   const ports = {
-    git: repo.target,
+    git: {
+      branches: repo.target.branches.bind(repo.target),
+      resolve: repo.target.resolve.bind(repo.target),
+      history: repo.target.history.bind(repo.target),
+      projectConflict(...args: Parameters<typeof repo.target.projectConflict>) {
+        const view = allocateRoleView(c, reservation, "conflict-view");
+        const projection = repo.target.projectConflict(
+          args[0],
+          args[1],
+          args[2],
+          view,
+        );
+        sealRoleView(c, reservation);
+        return projection;
+      },
+    },
     effects: c.ports.effects.port,
     readEffect: c.ports.effects.facts,
+    pinnedMainMoved: (error: unknown) => error instanceof PinnedMainMoved,
     readProcedure: async (path: string) =>
       readFile(new URL(`../../../../${path}`, import.meta.url), "utf8"),
-    readConflictDecisions: async (
-      subject: Parameters<
-        Parameters<typeof startConflictRole>[2]["readConflictDecisions"]
-      >[0],
-    ) => ({
-      kind: "verified" as const,
-      subject,
-      clarifications: c.store
-        .read((tx) =>
-          tx.all<{
-            id: string;
-            kind: "execution-question-answered";
-            runId: string;
-            planRef: string;
-            repository: string;
-            evidence: {
-              id: string;
-              generation: number;
-              affectedCards: string[];
-              text: string;
-              askedAt: string;
-              answer: { text: string; kind: "clarification"; at: string };
-            };
-          }>("event", [f.owner.runId]),
-        )
-        .filter(
-          (event) =>
-            event.planRef === c.ref &&
-            event.kind === "execution-question-answered",
-        )
-        .map((event) => ({
-          runId: f.owner.runId,
-          planRef: c.ref,
-          operator: c.operator,
-          eventId: event.id,
-          question: event.evidence,
-          event,
-        })),
-    }),
+    readConflictDecisions: (
+      subject: Parameters<typeof readConflictDecisions>[1],
+    ) => readConflictDecisions(c.store, subject),
     async transport(
       prepared: Parameters<
         Parameters<typeof startConflictRole>[2]["transport"]
@@ -821,14 +1035,20 @@ async function resolveConflict(
               { request: req, reservation },
               (binding) => syncThread(req, binding),
               true,
+              () => {
+                refusedMovedTarget = !!repo.target.advancedMain(
+                  task,
+                  approval.binding,
+                );
+              },
             ).start(req, signal),
         },
         {
-          rules:
-            "Use the committed conflict procedure and the approved pinned context.",
+          rules,
           maxPromptBytes: 512 * 1024,
         },
       );
+      dispatched = true;
       const sdk = await c.telemetry.observe(
         "model",
         {
@@ -839,7 +1059,7 @@ async function resolveConflict(
         },
         () => dispatch(prepared, projection, abort),
       );
-      recordRuntimeStop(c, reservation, sdk);
+      await recordRuntimeStop(c, reservation, sdk);
       return sdk;
     },
   };
@@ -849,13 +1069,31 @@ async function resolveConflict(
     ports,
     signal,
   );
-  if (started.kind !== "dispatched")
+  if (started.kind !== "dispatched") {
+    if (
+      started.kind === "not-dispatched" &&
+      !dispatched &&
+      !signal.aborted &&
+      (await settleUnstartedSyncRole(c, s, reservation))
+    )
+      return { kind: "wait", reason: "sync-target-moved-again" };
+    if (!dispatched) await refuseRoleView(c, reservation);
     return {
       kind: "wait",
       reason: "reason" in started ? started.reason : started.kind,
     };
+  }
   const sdk = started.observation;
   if (sdk.exit !== "stopped") {
+    if (
+      refusedMovedTarget &&
+      sdk.kind === "not-started" &&
+      sdk.reason === "reservation-used" &&
+      !signal.aborted &&
+      (await settleUnstartedSyncRole(c, s, reservation))
+    )
+      return { kind: "wait", reason: "sync-target-moved-again" };
+    if (sdk.exit === "not-started") await refuseRoleView(c, reservation, sdk);
     if (sdk.exit === "unknown")
       await settleSyncRole(c, reservation, sdk, {
         kind: "uncertain",
@@ -967,8 +1205,34 @@ async function deliverStoppedConflict(
       completion,
       assignment: { assignmentId: a.id, worker: a.actor, reservation: attempt },
     });
-    if (r.kind !== "prepare-checks") return { kind: "wait", reason: r.reason };
+    if (outcome.obsolete || r.kind !== "prepare-checks") {
+      const replacement = repo.target.advancedMain(task, approval.binding);
+      if (
+        replacement &&
+        (outcome.obsolete || (r.kind === "paused" && r.reason === "stale-refs"))
+      ) {
+        recorded(
+          recordObsoleteConflictResolution(
+            c.store,
+            c.epoch,
+            f.owner,
+            attempt,
+            completion,
+            observed,
+            replacement,
+          ),
+          "obsolete conflict resolution",
+        );
+        await retireRoleArtifacts(c, reservation);
+        return { kind: "wait", reason: "sync-target-moved-again" };
+      }
+      return {
+        kind: "wait",
+        reason: r.kind === "prepare-checks" ? "stale-refs" : r.reason,
+      };
+    }
     saveSyncCandidate(c, r.candidate, observed);
+    await retireRoleArtifacts(c, reservation);
     return advanced;
   }
   const completion =
@@ -1013,6 +1277,7 @@ async function deliverStoppedConflict(
       "unverified resolution hold",
     );
   }
+  await retireRoleArtifacts(c, reservation);
   return { kind: "wait", reason: outcome.kind };
 }
 
@@ -1066,11 +1331,26 @@ export async function reviewSync(c: Context, signal: AbortSignal) {
     );
     if (decision.kind !== "eligible")
       return { kind: "wait", reason: decision.reason };
+    const decisions = stageReviewDecisions(
+      readStageReviewContext(c.store, f.owner, f.run.version, c.operator),
+      f.owner,
+      f.run.version,
+      f.active.plan.cards.map(({ id }) => id),
+    );
+    if (!decisions) blocked("stage-context-unavailable");
+    const rules = assembleRoleGuidance(
+      repo.session(),
+      f.active.head,
+      f.active.plan.cards.flatMap(({ allowedFiles }) => allowedFiles),
+      "Review the exact checked tree independently. Report all material or advisory findings separately.",
+    );
     recorded(c.ports.sync.reserveReview(decision), "independent sync review");
     approval = decision.approval;
     registerSyncView(c, a, approval);
     const reservation = syncLaunch(c, a, approval);
-    const directory = repo.adapter.materialize(a.input);
+    const view = allocateRoleView(c, reservation, "candidate");
+    const directory = repo.adapter.materialize(a.input, view);
+    sealRoleView(c, reservation);
     const roleRequest: CodexRoleRequest = {
       reservationId: reservation.id,
       assignment: a,
@@ -1081,8 +1361,7 @@ export async function reviewSync(c: Context, signal: AbortSignal) {
         maxOutputBytes: f.active.profile.limits.outputBytes,
         maxPromptBytes: 512 * 1024,
       },
-      rules:
-        "Review the exact checked tree independently. Report all material or advisory findings separately.",
+      rules,
       task: JSON.stringify({
         assignment: {
           id: a.id,
@@ -1094,6 +1373,7 @@ export async function reviewSync(c: Context, signal: AbortSignal) {
         goal: f.active.plan.goal,
         constraints: f.active.plan.constraints,
         acceptance: f.active.plan.acceptance,
+        decisions,
         purpose,
         parents: [request.branch.taskHead, request.branch.mainTip],
         checkReceipts: approval.checkRecords.map(
@@ -1103,8 +1383,18 @@ export async function reviewSync(c: Context, signal: AbortSignal) {
         change: reviewChange(repo, a, f.active.head),
       }),
     };
-    const adapter = codex(c, { request: roleRequest, reservation }, (binding) =>
-      syncThread(roleRequest, binding),
+    let refusedMovedTarget = false;
+    const adapter = codex(
+      c,
+      { request: roleRequest, reservation },
+      (binding) => syncThread(roleRequest, binding),
+      false,
+      () => {
+        refusedMovedTarget = !!repo.target.advancedMain(
+          s.task,
+          decision.approval.binding,
+        );
+      },
     );
     const sdk = await c.telemetry.observe(
       "model",
@@ -1116,8 +1406,19 @@ export async function reviewSync(c: Context, signal: AbortSignal) {
       },
       () => adapter.start(roleRequest, signal),
     );
-    if (sdk.exit === "not-started") blocked("sync-review-start-refused");
-    recordRuntimeStop(c, reservation, sdk);
+    if (sdk.exit === "not-started") {
+      if (
+        refusedMovedTarget &&
+        sdk.kind === "not-started" &&
+        sdk.reason === "reservation-used" &&
+        !signal.aborted &&
+        (await settleUnstartedSyncRole(c, s, reservation))
+      )
+        return { kind: "wait", reason: "sync-target-moved-again" };
+      await refuseRoleView(c, reservation, sdk);
+      blocked("sync-review-start-refused");
+    }
+    await recordRuntimeStop(c, reservation, sdk);
     const result =
       sdk.kind === "completed" &&
       sdk.output.kind === "review" &&
@@ -1141,8 +1442,7 @@ export async function reviewSync(c: Context, signal: AbortSignal) {
             reason: "sync-review-output-unverified",
           };
     completed = await settleSyncRole(c, reservation, sdk, result);
-    if (sdk.artifacts && sdk.exit === "stopped")
-      await adapter.release(sdk.artifacts, "durably-recorded");
+    await retireRoleArtifacts(c, reservation);
   }
   if (!completed || completed.state !== "review-evidence")
     return { kind: "wait", reason: "sync-review-needs-owner" };
@@ -1172,7 +1472,7 @@ export async function reviewSync(c: Context, signal: AbortSignal) {
 export async function incorporateSync(c: Context) {
   const s = syncState(c);
   const { f, request, state, task, repo, review } = s;
-  if (!state.candidate || !state.checks || !review || f.synced)
+  if (!state.candidate || !state.checks || !review || s.synced)
     blocked("sync-incorporation-evidence-unverified");
   const signed = signature(f, "Sync approved local main into task");
   const prepared = repo.target.prepare(
@@ -1217,10 +1517,16 @@ export async function incorporateSync(c: Context) {
         git: repo.target,
         effects: c.ports.effects.port,
         readEffect: c.ports.effects.facts,
+        now: Date.now,
       }),
   );
-  if (started.kind !== "executed")
-    return { kind: "wait", reason: started.reason };
+  const stale = { kind: "wait", reason: "sync-target-moved-again" } as const;
+  if (started.kind === "verified-absent") return stale;
+  if (started.kind !== "executed" && started.kind !== "stopped-absent")
+    return {
+      kind: "wait",
+      reason: "reason" in started ? started.reason : "sync-effect-uncertain",
+    };
   recorded(
     write(c, (tx) => {
       requireRun(tx, f.owner);
@@ -1229,11 +1535,34 @@ export async function incorporateSync(c: Context) {
         current?.state === "executing" &&
           same(current.reservation, slot.reservation),
       );
-      tx.insert("sync-ref-writer-exited", [reservationId], slot.reservation);
+      if (started.kind === "stopped-absent") {
+        const active = holds(tx, f.owner);
+        requireCurrent(
+          tx.get("effect-start", [reservationId]) === started.startedVersion &&
+            slot.reservation.target.kind === "sync" &&
+            same(
+              tx.get("sync-binding", f.scope),
+              slot.reservation.target.binding,
+            ) &&
+            same(integrationCheckout(tx, f.owner, task.ref), task) &&
+            same(active.ref, refEffectHold(slot.reservation, "executing")) &&
+            active.checker === null,
+        );
+      }
+      tx.insert(
+        "sync-ref-writer-exited",
+        [reservationId],
+        started.kind === "stopped-absent"
+          ? { ...started, reservation: slot.reservation }
+          : slot.reservation,
+      );
     }),
     "stopped sync writer evidence",
   );
-  return recoverRecordedTargetSync(c, slot.reservation);
+  const recovered = await recoverRecordedTargetSync(c, slot.reservation);
+  return started.kind === "stopped-absent" && recovered.kind === "advanced"
+    ? stale
+    : recovered;
 }
 
 export async function recoverRecordedTargetSync(
@@ -1247,17 +1576,30 @@ export async function recoverRecordedTargetSync(
   );
   if (!task) blocked("sync-checkout-unverified");
   const repo = git(c, owner);
+  const exit = c.store.read((tx) => syncWriterExit(tx, reservation));
+  if (!exit) return { kind: "wait", reason: "sync-effect-uncertain" };
   const settled = await reconcileTargetSync(id, task, {
     git: repo.target,
+    ...(exit.kind === "stopped-absent"
+      ? {
+          mainAdvancedBeforeWrite: () =>
+            repo.target.verifyStoppedMainAdvance(
+              task,
+              target.binding,
+              exit.advance,
+            ),
+        }
+      : {}),
     effects: c.ports.effects.port,
     readEffect: c.ports.effects.facts,
-    writerStopped: (r) =>
-      c.store.read((tx) => same(tx.get("sync-ref-writer-exited", [id]), r)),
+    writerStopped: (r) => same(r, reservation),
     observeEffect: c.ports.effects.observe,
     observeCommit: c.ports.sync.observeCommit,
     readSync: c.ports.sync.stored,
     head: c.ports.sync.head,
   });
+  if (exit.kind === "stopped-absent" && settled.kind === "verified-absent")
+    return advanced;
   if (settled.kind !== "recorded")
     return {
       kind: "wait",
@@ -1373,6 +1715,8 @@ export async function finishSync(
       "authenticated acceptance time",
     );
   }
+  if (!same(repo.target.branches(task), s.branches))
+    blocked("synced-handoff-stale");
   const result = await finishSyncedStage(
     {
       state: f.run.state,
@@ -1398,5 +1742,6 @@ export async function finishSync(
   );
   if (result.kind !== (action === "accept" ? "accepted" : "ready"))
     blocked("reason" in result ? result.reason : "synced-handoff-stale");
+  if (result.kind === "ready") recordReadyTime(c, f.owner, verification.id);
   return { kind: result.kind, verification };
 }

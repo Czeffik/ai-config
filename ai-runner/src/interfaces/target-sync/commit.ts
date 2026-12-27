@@ -36,9 +36,20 @@ type EffectAccess = Readonly<{
   readEffect: (id: string) => EffectFacts;
 }>;
 
+export type SyncWriterMainAdvance = Readonly<{
+  /** The tip from the exact Git compare rejection, when the writer reached it. */
+  rejectedMain: string | null;
+  observedMain: string;
+}>;
+
 type CommitPorts = EffectAccess &
   Readonly<{
+    now: () => number;
     git: {
+      hasUnappliedMainAdvance(
+        integration: Worktree,
+        pin: TargetBranches,
+      ): boolean;
       prepare(
         integration: Worktree,
         pin: TargetBranches,
@@ -50,7 +61,7 @@ type CommitPorts = EffectAccess &
         intent: EffectIntent,
         signature: Signature,
         readEffect: EffectAccess["readEffect"],
-      ): void;
+      ): void | SyncWriterMainAdvance;
     };
   }>;
 
@@ -82,15 +93,47 @@ export async function startTargetSync(
     if (!same(prepared.update, target.update))
       return { kind: "rejected", reason: "sync-commit-unverified" } as const;
   } catch {
-    return {
-      kind: "paused",
-      reason: "sync-inputs-stale-or-unverified",
-    } as const;
+    if (!ports.git.hasUnappliedMainAdvance(integration, target.binding))
+      return {
+        kind: "paused",
+        reason: "sync-inputs-stale-or-unverified",
+      } as const;
+    const observation = {
+      id: `${reservation.id}:ref:absent`,
+      reservationId: reservation.id,
+      owner,
+      target,
+      status: "absent" as const,
+    };
+    try {
+      const stopped = await recordEffect(
+        { ...command, kind: "settle-unstarted", observation, now: ports.now() },
+        { ...decision.intent.expected, observation },
+        ports.effects,
+      );
+      return stopped.kind === "reconciled" &&
+        stopped.state === "verified-absent"
+        ? ({ kind: "verified-absent" } as const)
+        : stopped;
+    } catch {
+      return uncertain;
+    }
   }
   try {
     if ((await ports.effects.apply(decision.intent)) !== "recorded")
       return { kind: "rejected", reason: "state-conflict" } as const;
-    ports.git.update(integration, decision.intent, signature, ports.readEffect);
+    const updated = ports.git.update(
+      integration,
+      decision.intent,
+      signature,
+      ports.readEffect,
+    );
+    if (updated)
+      return {
+        kind: "stopped-absent",
+        advance: updated,
+        startedVersion: decision.intent.expected.version + 1,
+      } as const;
     return { kind: "executed", reservationId: reservation.id } as const;
   } catch {
     return { kind: "paused", reason: "sync-effect-uncertain" } as const;
@@ -105,6 +148,8 @@ type ReconcilePorts = EffectAccess &
     };
     /** Ref-effect custody confirms the original writer is no longer active. */
     writerStopped: (reservation: EffectSlot["reservation"]) => boolean;
+    /** A foreground main-only rejection proves the writer already restored its checkout. */
+    mainAdvancedBeforeWrite?: (slot: EffectSlot) => boolean;
     observeEffect: (
       observation: NonNullable<EffectIntent["observation"]>,
     ) => "recorded" | "conflict";
@@ -144,9 +189,17 @@ export async function reconcileTargetSync(
   if (slot.state === "reserved" || !ports.writerStopped(reservation))
     return uncertain;
 
-  const inspection = ports.git.inspect(integration, slot);
+  const inspection = ports.mainAdvancedBeforeWrite
+    ? {
+        status: ports.mainAdvancedBeforeWrite(slot)
+          ? ("absent" as const)
+          : ("unknown" as const),
+      }
+    : ports.git.inspect(integration, slot);
   const observed =
-    inspection.status === "unknown" && slot.state !== "observed"
+    inspection.status === "unknown" &&
+    slot.state !== "observed" &&
+    !ports.mainAdvancedBeforeWrite
       ? ports.git.restoreUnapplied(integration, slot)
       : inspection;
   if (observed.status === "unknown" && slot.state !== "executing")

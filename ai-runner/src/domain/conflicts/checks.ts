@@ -255,6 +255,7 @@ export function checkBinding(record: CheckRecord<CheckSubject>): CurrentCheck {
 }
 
 type StageCheckTransition = Readonly<{
+  live: boolean;
   expected: StageCheckGate;
   next: StageCheckGate;
 }>;
@@ -294,6 +295,21 @@ export type CheckRecord<S extends CheckSubject> = Readonly<{
 export type SyncCheckAttempt = CheckAttempt<SyncCheckSubject>;
 export type SyncCheckRecord = CheckRecord<SyncCheckSubject>;
 type Execution = CheckExecution<SyncCheckSubject>;
+
+export function retireUndispatchedSyncCheck(
+  gate: StageCheckGate,
+  attempt: SyncCheckAttempt,
+) {
+  if (
+    !same(gate.subject, attempt.subject) ||
+    !gate.pending.some((entry) => same(entry, attempt))
+  )
+    return null;
+  return snapshot({
+    ...gate,
+    pending: gate.pending.filter(({ id }) => id !== attempt.id),
+  });
+}
 
 export interface SyncCheckLookup {
   /** Authoritative row by durable attempt ID, including original subject and source versions. */
@@ -416,6 +432,7 @@ type CheckFacts = Readonly<{
   execution: Execution | null;
   previous: SyncCheckRecord | null;
   stageCheckGate?: StageCheckGate | null;
+  live?: boolean;
 }>;
 export interface SyncCheckPort {
   /** Compare exact attempt, independent observation and expected version. Record the
@@ -524,9 +541,11 @@ export async function recordSyncCheck(
     !gate.pending.some((entry) => same(entry, attempt))
   )
     return rejected;
+  const live = f.live ?? true;
   const stage = snapshot({
+    live,
     expected: gate,
-    next: settleCheck(record, gate),
+    next: settleCheck(record, gate, live),
   });
   return (await port.apply(record, c.expectedVersion, stage)) === "recorded"
     ? snapshot({

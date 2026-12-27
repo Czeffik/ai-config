@@ -1,5 +1,6 @@
 import { rmSync } from "node:fs";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { GitSession } from "../../../src/infrastructure/git/repository.js";
 import { LocalTargetSync } from "../../../src/infrastructure/target-sync/git.js";
 import { syncRepository } from "../../fixtures/target-sync/repository.js";
 
@@ -88,6 +89,58 @@ it("observes exact ordered conflicted history and limits an isolated edit to the
     ]),
   ).toThrow();
 });
+
+it.each(["forward", "forked"])(
+  "revalidates owned main advancement when the tip moves during its proof (%s)",
+  async (lineage) => {
+    // given: main has advanced and will move again as the adapter proves ancestry
+    const fixture = await syncRepository(roots);
+    const { integration, binding } = fixture;
+    const git = new LocalTargetSync(fixture.options);
+    const observed = fixture.moveMain();
+    const later = fixture.git(
+      "commit-tree",
+      fixture.git("rev-parse", "main^{tree}"),
+      "-p",
+      lineage === "forward" ? observed : binding.mainTip,
+      "-m",
+      "Move main during ancestry proof",
+    );
+    const operate = GitSession.prototype.operate;
+    let changed = false;
+    const spy = vi
+      .spyOn(GitSession.prototype, "operate")
+      .mockImplementation(function (this: GitSession, args, options) {
+        const result = operate.call(this, args, options);
+        if (
+          !changed &&
+          args[0] === "merge-base" &&
+          args[1] === "--is-ancestor" &&
+          args[3] === observed
+        ) {
+          fixture.git("update-ref", binding.mainRef, later, observed);
+          changed = true;
+        }
+        return result;
+      });
+
+    // when: the first ancestry check completes against the superseded tip
+    try {
+      const advanced = git.advancedMain(integration, binding);
+
+      // then: only a continuous advance can produce a fresh observation
+      expect(changed).toBe(true);
+      if (lineage === "forward")
+        expect(advanced).toMatchObject({ mainTip: later });
+      else expect(advanced).toBeNull();
+      expect(fixture.git("rev-parse", binding.mainRef)).toBe(later);
+      expect(fixture.git("rev-parse", integration.ref)).toBe(binding.taskHead);
+    } finally {
+      spy.mockRestore();
+    }
+  },
+  30_000,
+);
 
 it("holds an unsupported binary conflict and rejects a superseded main pin", async () => {
   // given: a binary conflict Git cannot represent as textual evidence

@@ -1,18 +1,25 @@
 import { constants, realpathSync } from "node:fs";
 import { open, writeFile } from "node:fs/promises";
 import { z } from "zod";
-import {
-  privateReport,
-  serializePrivateReport,
-} from "../../interfaces/reports/private-report.js";
+import { serializePrivateReport } from "../../interfaces/reports/private-report.js";
+import { reportRoleValue } from "../../interfaces/roles/report.js";
 import type { ReportSnapshot } from "../../interfaces/reports/private-report.js";
-import { importLocalUsage, projectTeamUsage } from "../usage-import/local.js";
+import {
+  importLocalUsage,
+  projectTeamUsageWithRows,
+} from "../usage-import/local.js";
+import {
+  reportAttemptEvidence,
+  reportCompletion,
+} from "./composition-report-attempts.js";
+import { externalReportRows } from "./composition-report-external.js";
+import { reportedRunDuration } from "./composition-report-time.js";
 import type {
   ImportedUsage,
   OperatorUsageBinding,
 } from "../usage-import/local.js";
 import { withLocalRun } from "../processes/local-supervisor.js";
-import { assertApproval, ownedRun } from "./store.js";
+import { assertApproval, ownedRun, readOwnedRun } from "./store.js";
 import type { AcceptanceTime } from "./store.js";
 import { same, sameOwner } from "../../domain/coordination/identity.js";
 import type { ModelAssignment } from "../../domain/coordination/identity.js";
@@ -29,7 +36,10 @@ import type {
   SyncedVerificationRecord,
 } from "../../domain/conflicts/sync.js";
 import type { SyncBinding } from "../../domain/coordination/identity.js";
-import type { EffectSlot } from "../../domain/coordination/effects.js";
+import type {
+  EffectIntent,
+  EffectSlot,
+} from "../../domain/coordination/effects.js";
 import type { SyncReviewApproval } from "../../domain/coordination/roles.js";
 import type { CommitProof } from "../../domain/delivery/links.js";
 import type { Subject } from "../../domain/delivery/subject.js";
@@ -291,7 +301,7 @@ type UsageBinding = z.infer<typeof usageBinding>;
 
 type Inventory = OperatorUsageBinding["inventory"];
 
-type ProjectedExecution = Parameters<typeof projectTeamUsage>[2];
+type ProjectedExecution = Parameters<typeof projectTeamUsageWithRows>[2];
 
 function canonicalCharge(chargeUsd: string | null) {
   if (chargeUsd === null) return null;
@@ -300,7 +310,44 @@ function canonicalCharge(chargeUsd: string | null) {
   return trimmed ? `${whole}.${trimmed}` : whole!;
 }
 
-function executionInventory(store: Storage, run: Run) {
+function verifiedUnstartedSyncRole(
+  tx: Reader,
+  assignment: ModelAssignment,
+  effectId: string,
+  slot: EffectSlot | null,
+) {
+  if (slot?.state !== "verified-absent") return false;
+  const { id, owner, target } = slot.reservation;
+  if (
+    id !== effectId ||
+    target.kind !== "model" ||
+    !target.sync ||
+    !sameOwner(owner, assignment) ||
+    !same(target.assignment, assignment)
+  )
+    return false;
+  const absence = tx.get<NonNullable<EffectIntent["observation"]>>(
+    "effect-current-observation",
+    [id],
+  );
+  // An exact terminal observation must agree with the SDK and role evidence.
+  return (
+    absence?.status === "absent" &&
+    absence.reservationId === id &&
+    same(absence.owner, owner) &&
+    same(absence.target, target) &&
+    same(tx.get("effect-observation", [absence.id]), absence) &&
+    !tx.get("codex-launch", [id]) &&
+    !tx.get("codex-artifacts", [id]) &&
+    !tx.get("codex-thread", [owner.runId, id]) &&
+    !tx.get("runtime-stop", [id]) &&
+    !tx.get("role-result", [owner.runId, assignment.attemptId]) &&
+    !tx.get("pending-role-output", [id]) &&
+    !tx.get("role-stopped-output", [id])
+  );
+}
+
+function executionInventory(tx: Reader, run: Run) {
   const runId = run.state.runId;
   const plans = run.state.history.flatMap((plan) =>
     plan.review && plan.approval
@@ -313,106 +360,107 @@ function executionInventory(store: Storage, run: Run) {
         ]
       : [],
   );
-  const assignments = store
-    .read((tx) => tx.all<ModelAssignment>("model-assignment"))
+  const assignments = tx
+    .all<ModelAssignment>("model-assignment")
     .filter((a) => a.runId === runId && a.repository === run.state.repository);
-  const items = store.read((tx) =>
-    assignments.flatMap((assignment) => {
-      const plan = plans.find(
-        ({ approvedRef }) => approvedRef === assignment.planRef,
-      );
-      if (!plan) return [];
-      const completed = tx.get<RoleCompletionIntent>("role-result", [
-        runId,
-        assignment.attemptId,
-      ]);
-      const effectId = tx.get<string>("effect-key", [
-        runId,
-        "model",
-        assignment.attemptId,
-      ]);
-      const stop = effectId
-        ? tx.get<RuntimeStop>("runtime-stop", [effectId])
+  const items = assignments.flatMap((assignment) => {
+    const plan = plans.find(
+      ({ approvedRef }) => approvedRef === assignment.planRef,
+    );
+    if (!plan) return [];
+    const completed = reportCompletion(tx, assignment);
+    const effectId = tx.get<string>("effect-key", [
+      runId,
+      "model",
+      assignment.attemptId,
+    ]);
+    const slot = effectId ? tx.get<EffectSlot>("effect", [effectId]) : null;
+    const runtimeStop = effectId
+      ? tx.get<RuntimeStop>("runtime-stop", [effectId])
+      : null;
+    const stop =
+      runtimeStop?.observation.exit === "stopped" &&
+      slot?.reservation.target.kind === "model" &&
+      same(slot.reservation.target.assignment, assignment) &&
+      same(runtimeStop.reservation, slot.reservation)
+        ? runtimeStop
         : null;
-      const usage = tx.get<UsageInventory>("usage-inventory", [
-        assignment.attemptId,
-      ]);
-      const scope =
-        assignment.scope.kind === "card"
-          ? ("card" as const)
-          : ("stage" as const);
-      const scopeId =
-        assignment.scope.kind === "card"
-          ? assignment.scope.cardId
-          : assignment.scope.kind === "sync"
-            ? assignment.scope.previewId
-            : "stage";
-      const identity = {
-        runId,
-        approvedRef: assignment.planRef,
-        scope,
-        scopeId,
-        role: assignment.role,
-        assignmentId: assignment.id,
-        attemptId: assignment.attemptId,
+    const inventory = tx.get<UsageInventory>("usage-inventory", [
+      assignment.attemptId,
+    ]);
+    const usage = same(inventory?.assignment, assignment) ? inventory : null;
+    const verifiedUnstarted =
+      inventory === null &&
+      effectId !== null &&
+      verifiedUnstartedSyncRole(tx, assignment, effectId, slot);
+    const scope =
+      assignment.scope.kind === "card" ? ("card" as const) : ("stage" as const);
+    const scopeId =
+      assignment.scope.kind === "card"
+        ? assignment.scope.cardId
+        : assignment.scope.kind === "sync"
+          ? assignment.scope.previewId
+          : "stage";
+    const identity = {
+      runId,
+      approvedRef: assignment.planRef,
+      scope,
+      scopeId,
+      role: assignment.role,
+      assignmentId: assignment.id,
+      attemptId: assignment.attemptId,
+    };
+    const planApproval = run.state.history.find(
+      ({ ref }) => ref === assignment.planRef,
+    )?.approval;
+    const start = Date.parse(
+      stop?.observation.startedAt ?? planApproval?.at ?? "1970-01-01T00:00:00Z",
+    );
+    const end = Math.max(
+      start + 1,
+      Date.parse(
+        stop?.observation.endedAt ?? planApproval?.at ?? "1970-01-01T00:00:00Z",
+      ),
+    );
+    const segments = usage?.segments ?? [
+      { id: `segment:${assignment.sessionId}` },
+    ];
+    return segments.map((segment) => {
+      const { id } = segment;
+      const segmentIdentity = { ...identity, segmentId: id };
+      const observations =
+        usage?.phase === "closed" &&
+        "state" in segment &&
+        segment.state === "observed" &&
+        segment.sessionId === assignment.sessionId &&
+        same(usage.assignment, assignment)
+          ? usage.observations.filter(
+              (receipt) =>
+                same(receipt.identity, segmentIdentity) &&
+                same(tx.get("usage-observation", [receipt.receiptId]), receipt),
+            )
+          : [];
+      return {
+        declaration: {
+          ...plan,
+          segmentId: id,
+          sessionId: assignment.sessionId,
+          attemptId: assignment.attemptId,
+          start,
+          end,
+          source: "runner",
+          category: "execution" as const,
+        },
+        identity: segmentIdentity,
+        assignment,
+        completed,
+        stop,
+        singleSegment: segments.length === 1,
+        verifiedUnstarted,
+        observations,
       };
-      const planApproval = run.state.history.find(
-        ({ ref }) => ref === assignment.planRef,
-      )?.approval;
-      const start = Date.parse(
-        stop?.observation.startedAt ??
-          planApproval?.at ??
-          "1970-01-01T00:00:00Z",
-      );
-      const end = Math.max(
-        start + 1,
-        Date.parse(
-          stop?.observation.endedAt ??
-            planApproval?.at ??
-            "1970-01-01T00:00:00Z",
-        ),
-      );
-      const segments = usage?.segments ?? [
-        { id: `segment:${assignment.sessionId}` },
-      ];
-      return segments.map((segment) => {
-        const { id } = segment;
-        const segmentIdentity = { ...identity, segmentId: id };
-        const observations =
-          usage?.phase === "closed" &&
-          "state" in segment &&
-          segment.state === "observed" &&
-          segment.sessionId === assignment.sessionId &&
-          same(usage.assignment, assignment)
-            ? usage.observations.filter(
-                (receipt) =>
-                  same(receipt.identity, segmentIdentity) &&
-                  same(
-                    tx.get("usage-observation", [receipt.receiptId]),
-                    receipt,
-                  ),
-              )
-            : [];
-        return {
-          declaration: {
-            ...plan,
-            segmentId: id,
-            sessionId: assignment.sessionId,
-            attemptId: assignment.attemptId,
-            start,
-            end,
-            source: "runner",
-            category: "execution" as const,
-          },
-          identity: segmentIdentity,
-          assignment,
-          completed,
-          stop,
-          observations,
-        };
-      });
-    }),
-  );
+    });
+  });
   const declared = items.map(({ declaration }) => declaration);
   const entries = items.flatMap(({ declaration, observations }) =>
     observations.map((o) => ({
@@ -423,6 +471,9 @@ function executionInventory(store: Storage, run: Run) {
   );
   const evidence: ProjectedExecution = {
     assignmentIds: assignments.map(({ id }) => id),
+    verifiedUnstartedSegments: items
+      .filter(({ verifiedUnstarted }) => verifiedUnstarted)
+      .map(({ declaration }) => declaration.segmentId),
     entries,
     execution: (entry) =>
       entries.some((trusted) =>
@@ -463,45 +514,53 @@ function reportRoster(
   );
 }
 
-function projectUsage(
-  store: Storage,
-  run: Run,
-  externalBinding?: UsageBinding,
-) {
+function projectUsage(tx: Reader, run: Run, externalBinding?: UsageBinding) {
   const runId = run.state.runId;
-  const { plans, items, declared, evidence } = executionInventory(store, run);
-  const imports = store.read((tx) =>
-    tx.all<ImportedUsage>("delivery-external-usage", [runId]),
-  );
-  const bindings = store.read((tx) =>
-    tx.all<UsageBinding>("delivery-usage-binding", [runId]),
-  );
+  const { plans, items, declared, evidence } = executionInventory(tx, run);
+  const imports = tx.all<ImportedUsage>("delivery-external-usage", [runId]);
+  const bindings = tx.all<UsageBinding>("delivery-usage-binding", [runId]);
   let pending: readonly UsageBinding[] = [];
   if (externalBinding && !bindings.some((b) => same(b, externalBinding)))
     pending = [externalBinding];
   const known = [...bindings, ...pending];
+  const externalOwners = new Map<
+    string,
+    {
+      assignmentId: string;
+      sourceKind: ImportedUsage["sourceKind"];
+      sourceDigest: string;
+    }
+  >();
   const external: Inventory = known.flatMap((binding) => {
     const plan = plans.find(
       ({ approvedRef }) => approvedRef === binding.planRef,
     );
     if (!plan) return [];
-    return binding.segments.map((seg) => ({
-      ...plan,
-      sessionId: seg.sessionId,
-      segmentId: seg.segmentId,
-      attemptId: seg.attemptId,
-      start: Date.parse(seg.start),
-      end: Date.parse(seg.end),
-      source: binding.source.id,
-      category: seg.category,
-    }));
+    return binding.segments.map((seg) => {
+      externalOwners.set(seg.segmentId, {
+        assignmentId: seg.assignmentId,
+        sourceKind: binding.source.kind,
+        sourceDigest: binding.source.digest,
+      });
+      return {
+        ...plan,
+        sessionId: seg.sessionId,
+        segmentId: seg.segmentId,
+        attemptId: seg.attemptId,
+        start: Date.parse(seg.start),
+        end: Date.parse(seg.end),
+        source: binding.source.id,
+        category: seg.category,
+      };
+    });
   });
+
   const inventory = [...declared, ...external];
   const approvalStart = Date.parse(
     run.state.history.find(({ approval }) => approval)?.approval?.at ??
       "1970-01-01T00:00:00Z",
   );
-  const acceptedAt = acceptedTime(store, run);
+  const acceptedAt = acceptedTime(tx, run);
   const window =
     acceptedAt !== null && acceptedAt > approvalStart
       ? { start: approvalStart, end: acceptedAt }
@@ -527,7 +586,8 @@ function projectUsage(
     items,
     imports,
     evidence,
-    hasAcceptanceWindow: window !== null,
+    acceptanceWindow: window,
+    externalOwners,
   };
 }
 
@@ -629,34 +689,32 @@ function requireAcceptedReportingPlan(tx: Reader, run: Run, operator: string) {
   return { active, attestation };
 }
 
-function acceptedTime(store: Storage, run: Run) {
+function acceptedTime(tx: Reader, run: Run) {
   if (run.phase !== "accepted") return null;
   try {
-    return store.read((tx) => {
-      const owner = runOwner(run);
-      const { active, attestation } = requireAcceptedReportingPlan(
-        tx,
-        run,
-        run.state.owner,
-      );
-      const time = tx.get<AcceptanceTime>("acceptance-time", [attestation.id]);
-      requireCurrent(
-        time &&
-          same(time.owner, owner) &&
-          same(time.attestation, attestation) &&
-          time.authority.actor === run.state.owner &&
-          time.authority.proofId !== active.approval!.proofId &&
-          same(
-            authority(tx, owner.runId, time.authority.proofId),
-            time.authority,
-          ) &&
-          Number.isSafeInteger(time.version) &&
-          time.version >= 0 &&
-          time.version < run.version &&
-          z.iso.datetime().safeParse(time.at).success,
-      );
-      return Date.parse(time.at);
-    });
+    const owner = runOwner(run);
+    const { active, attestation } = requireAcceptedReportingPlan(
+      tx,
+      run,
+      run.state.owner,
+    );
+    const time = tx.get<AcceptanceTime>("acceptance-time", [attestation.id]);
+    requireCurrent(
+      time &&
+        same(time.owner, owner) &&
+        same(time.attestation, attestation) &&
+        time.authority.actor === run.state.owner &&
+        time.authority.proofId !== active.approval!.proofId &&
+        same(
+          authority(tx, owner.runId, time.authority.proofId),
+          time.authority,
+        ) &&
+        Number.isSafeInteger(time.version) &&
+        time.version >= 0 &&
+        time.version < run.version &&
+        z.iso.datetime().safeParse(time.at).success,
+    );
+    return Date.parse(time.at);
   } catch {
     return null;
   }
@@ -762,7 +820,9 @@ export async function importUsage(
           );
         }
       });
-      const { binding, evidence } = projectUsage(store, current, selection);
+      const { binding, evidence } = store.read((tx) =>
+        projectUsage(tx, current, selection),
+      );
       const authorized: OperatorUsageBinding = {
         ...binding,
         plan,
@@ -855,103 +915,75 @@ export async function importUsage(
   return loaded.value;
 }
 
-function reportSnapshot(store: Storage, run: Run) {
-  const { binding, items, imports, evidence, hasAcceptanceWindow } =
-    projectUsage(store, run);
-  const team = binding.verifiedPlans.length
-    ? projectTeamUsage(binding, imports, evidence)
+export function captureDeliveryReport(tx: Reader, run: Run) {
+  const usage = projectUsage(tx, run);
+  const duration = reportedRunDuration(tx, run);
+  return {
+    run,
+    usage,
+    duration,
+    attempts: reportAttemptEvidence(tx, usage.items, duration),
+  };
+}
+
+type ReportFacts = ReturnType<typeof captureDeliveryReport>;
+
+function reportSnapshot({ run, usage, duration, attempts }: ReportFacts) {
+  const {
+    binding,
+    items,
+    imports,
+    evidence,
+    acceptanceWindow,
+    externalOwners,
+  } = usage;
+  const projection = binding.verifiedPlans.length
+    ? projectTeamUsageWithRows(binding, imports, evidence)
     : null;
+  const team = projection?.summary;
   const summary =
     team?.kind === "reported"
       ? {
           ...team,
-          approvalToAcceptanceUsd: hasAcceptanceWindow
+          approvalToAcceptanceUsd: acceptanceWindow
             ? team.approvalToAcceptanceUsd
             : null,
         }
       : null;
+  const external = projection
+    ? externalReportRows(projection, externalOwners, duration)
+    : [];
+  const expectedExecution = items.filter(
+    ({ verifiedUnstarted }) => !verifiedUnstarted,
+  );
   const snapshot: ReportSnapshot = {
-    expected: items.map(({ identity, assignment }) => ({
-      identity,
-      sessionId: assignment.sessionId,
-    })),
-    observations: items.flatMap(({ observations }) => observations),
-    records: items.map(({ identity, assignment, stop }) => ({
-      identity,
-      requested: {
-        model: assignment.requested.model,
-        effort: assignment.requested.effort,
-      },
-      observed: stop?.observation.observed ?? { model: null, effort: null },
-      durations: {
-        run: null,
-        role: null,
-        queue: null,
-        model: stop?.observation.startedAt
-          ? Date.parse(stop.observation.endedAt) -
-            Date.parse(stop.observation.startedAt)
-          : null,
-        check: null,
-        humanWait: null,
-        operatorEffort: null,
-      },
-      tools: { read: null, write: null, execute: null, other: null },
-      contextHighWater: null,
-    })),
-    attempts: items.map(({ identity, assignment, completed }) => ({
-      identity,
-      sessionId: assignment.sessionId,
-      result: completed?.transition.result ?? null,
-      retry: assignment.generation > 1,
-      followUpTo: null,
-    })),
-    reviews: items.flatMap(({ identity, completed, observations, stop }) => {
-      const review = completed?.evidence.review;
-      if (!review || !("findings" in review)) return [];
-      const findings = review.findings;
-      return [
-        {
-          identity,
-          facts: {
-            firstPass: review.kind === "passed" ? "passed" : "blocked",
-            corrections: items.filter(
-              (entry) =>
-                entry.assignment.role === "correction" &&
-                entry.identity.approvedRef === identity.approvedRef &&
-                entry.identity.scopeId === identity.scopeId,
-            ).length,
-            groups: findings.map(({ reports }) => ({
-              canonicalId: reports[0]!.id,
-              ids: reports.map((item) => item.id),
-            })),
-            confirmed: findings.map(({ reports }) => reports[0]!.id),
-            rejected: [],
-            escaped: [],
-            prevention: [],
-            roleUsage: [
-              {
-                role: identity.role,
-                cost: observations[0]?.chargeUsd ?? null,
-                durationMs: stop?.observation.startedAt
-                  ? Date.parse(stop.observation.endedAt) -
-                    Date.parse(stop.observation.startedAt)
-                  : null,
-              },
-            ],
-          },
-        },
-      ];
-    }),
+    expected: [
+      ...expectedExecution.map(({ identity, assignment }) => ({
+        identity,
+        sessionId: assignment.sessionId,
+      })),
+      ...external.map(({ expected }) => expected),
+    ],
+    observations: [
+      ...expectedExecution.flatMap(({ observations }) => observations),
+      ...external.flatMap(({ observation }) =>
+        observation ? [observation] : [],
+      ),
+    ],
+    records: [...attempts.records, ...external.map(({ record }) => record)],
+    attempts: attempts.attempts,
+    reviews: attempts.reviews,
+    checkCorrections: attempts.checkCorrections,
     historical: [],
-    ...(summary ? { team: [{ runId: run.state.runId, summary }] } : {}),
+    team: summary ? [{ runId: run.state.runId, summary }] : [],
   };
   return { snapshot, summary, hasExecution: items.length > 0 };
 }
 
-function reportKey(store: Storage, run: Run) {
+function reportKey(home: string, run: Run) {
   const secret =
     run.state.history.find(({ approval }) => approval)?.approval?.proofId ??
-    `${store.home}:${run.state.runId}:${run.state.owner}`;
+    `${home}:${run.state.runId}:${run.state.owner}`;
   return Buffer.from(digest(secret), "hex");
 }
 
@@ -980,20 +1012,21 @@ function reportSelection(run: Run, request?: Request) {
 }
 
 export async function deliveryReport(
-  store: Storage,
-  run: Run,
+  home: string,
+  facts: ReportFacts,
   request?: Request,
 ) {
-  const { snapshot, summary, hasExecution } = reportSnapshot(store, run);
+  const { run } = facts;
+  const { snapshot, summary, hasExecution } = reportSnapshot(facts);
   const selection = reportSelection(run, request);
-  const detail = await privateReport(
+  const detail = await reportRoleValue(
     selection,
     {
       async read() {
         return snapshot;
       },
     },
-    reportKey(store, run),
+    reportKey(home, run),
   );
   if (detail.kind === "rejected")
     throw new CliError(
@@ -1014,8 +1047,10 @@ export async function deliveryReport(
 export async function exportDeliveryReport(
   request: Request,
   store: Storage,
-  run: Run,
+  id: string,
+  operator: string,
 ) {
+  const run = ownedRun(store, id, operator);
   confirmation(request);
   const path = required(request, "to");
   let canonical: string;
@@ -1038,7 +1073,10 @@ export async function exportDeliveryReport(
       "Supply an absolute destination outside the Git checkout and SQLite home.",
       2,
     );
-  const report = await deliveryReport(store, run, request);
+  const facts = store.inspect((tx) =>
+    captureDeliveryReport(tx, readOwnedRun(tx, id, operator)),
+  );
+  const report = await deliveryReport(store.home, facts, request);
 
   try {
     await writeFile(path, serializePrivateReport(report.detail), {
@@ -1056,16 +1094,16 @@ export async function exportDeliveryReport(
 }
 
 export async function compareDeliveryReports(
-  store: Storage,
-  runs: readonly Run[],
+  home: string,
+  facts: readonly ReportFacts[],
 ) {
-  const sources = runs.map((run) => reportSnapshot(store, run).snapshot);
-  const scope = runs.map(({ state }) => state.runId);
-  const secret = runs
-    .map((run) => reportKey(store, run).toString("hex"))
+  const sources = facts.map((report) => reportSnapshot(report).snapshot);
+  const scope = facts.map(({ run }) => run.state.runId);
+  const secret = facts
+    .map(({ run }) => reportKey(home, run).toString("hex"))
     .sort()
     .join(":");
-  return privateReport(
+  return reportRoleValue(
     { kind: "inventory", runIds: scope },
     {
       async read() {
@@ -1075,6 +1113,9 @@ export async function compareDeliveryReports(
           records: sources.flatMap(({ records }) => records),
           attempts: sources.flatMap(({ attempts }) => attempts),
           reviews: sources.flatMap(({ reviews }) => reviews),
+          checkCorrections: sources.flatMap(
+            ({ checkCorrections }) => checkCorrections ?? [],
+          ),
           team: sources.flatMap(({ team }) => team ?? []),
           historical: sources.flatMap(({ historical }) => historical),
         };

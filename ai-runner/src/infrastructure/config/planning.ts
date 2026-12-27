@@ -20,8 +20,12 @@ import {
   required,
   type Request,
 } from "../../interfaces/cli/cli.js";
+import {
+  submitOperatorAnswer,
+  type OperatorDecision,
+} from "../processes/operator-answers.js";
 import { schedule } from "../sqlite/attempts.js";
-import { runOwner, type Run } from "../sqlite/ledger.js";
+import type { Run } from "../sqlite/ledger.js";
 import type { Storage } from "../sqlite/storage.js";
 import { hash } from "./repository.js";
 import { observePlanBaseline } from "./baseline.js";
@@ -30,6 +34,7 @@ import {
   newAuthority,
   storedReview,
   withManualWriter,
+  type ManualPorts,
 } from "./store.js";
 
 export function currentPlan(run: Run, requested?: string | boolean) {
@@ -52,7 +57,12 @@ const actionTable = {
   replan: "replan",
 } as const;
 type Action = keyof typeof actionTable;
-export function decisionFields(request: Request) {
+export function decisionFields(
+  request: Request,
+): Pick<
+  OperatorDecision,
+  "questionId" | "generation" | "answerKind" | "answer"
+> {
   const raw = required(request, "generation");
   const generation = Number(raw);
   const answerKind = required(request, "kind");
@@ -246,66 +256,111 @@ export async function planCommand(
   };
 }
 
+function executionQuestion(
+  store: Storage,
+  decision: OperatorDecision,
+  run: Run,
+) {
+  const { runId, planRef, questionId, generation } = decision;
+  const scope = [runId, planRef];
+  const found = store.read((tx) => ({
+    question: tx.get<
+      | ExecutionAnswerIntent["previousQuestion"]
+      | ExecutionAnswerIntent["question"]
+    >("execution-question", [...scope, questionId, generation]),
+    generation: tx.get<number>("question-generation", [...scope, questionId]),
+    links: tx.get("links", scope) ?? [],
+    workerEffects: schedule(tx, run)?.workerEffects ?? [],
+  }));
+  if (!found.question || found.generation !== generation)
+    throw new CliError(
+      "not-found",
+      "No current execution question matches that run, plan and generation.",
+    );
+  return { ...found, question: found.question };
+}
+
+export async function applyExecutionAnswer(
+  store: Storage,
+  run: Run,
+  decision: OperatorDecision,
+  ports: Pick<ManualPorts, "recordAuthority">,
+  answerPort: ManualPorts["questions"]["answer"],
+  observeHead: () => string,
+  eventId: string = randomUUID(),
+) {
+  const { planRef, operator, generation, answer, answerKind } = decision;
+  currentPlan(run, planRef);
+  assertApproval(store, run, operator);
+  const { question, links, workerEffects } = executionQuestion(
+    store,
+    decision,
+    run,
+  );
+  const observedHead = observeHead();
+  const authority = newAuthority(operator);
+  if (ports.recordAuthority(authority) !== "recorded")
+    throw new CliError(
+      "unauthorized",
+      "Could not record current owner authority.",
+    );
+  const outcome = await answerAndReplan(
+    {
+      state: run.state,
+      operator,
+      digest: hash,
+      planRef,
+      authority,
+      expectedVersion: run.version,
+      eventId,
+      observedHead,
+      links,
+      workerEffects,
+      question: { ...question, answer: null },
+      generation,
+      answer,
+      answerKind,
+      at: new Date().toISOString(),
+    },
+    answerPort,
+  );
+  if (outcome.kind !== "answered")
+    throw new CliError(
+      "conflict",
+      "The question or execution evidence does not admit that decision.",
+    );
+  return outcome;
+}
+
 export async function answerExecution(
   request: Request,
   store: Storage,
   run: Run,
   operator: string,
-  observeHead: () => string,
+  observeHead: (run: Run, planRef: string) => string,
 ) {
   confirmation(request);
   const plan = currentPlan(run, required(request, "ref"));
   assertApproval(store, run, operator);
-  const { questionId, ...answer } = decisionFields(request);
-  const owner = runOwner(run);
-  const { question, links, workerEffects } = store.read((tx) => ({
-    question: tx.get<
-      | ExecutionAnswerIntent["previousQuestion"]
-      | ExecutionAnswerIntent["question"]
-    >("execution-question", [
-      owner.runId,
-      owner.planRef,
-      questionId,
-      answer.generation,
-    ]),
-    links: tx.get("links", [owner.runId, owner.planRef]) ?? [],
-    workerEffects: schedule(tx, run)?.workerEffects ?? [],
-  }));
-  if (!question)
-    throw new CliError(
-      "not-found",
-      "No execution question matches that run, plan and generation.",
-    );
-  const authority = newAuthority(operator);
-  return withManualWriter(store, run, async (ports) => {
-    if (ports.recordAuthority(authority) !== "recorded")
-      throw new CliError(
-        "unauthorized",
-        "Could not record current owner authority.",
-      );
-    const outcome = await answerAndReplan(
-      {
-        state: run.state,
-        operator,
-        digest: hash,
-        planRef: plan.ref,
-        authority,
-        expectedVersion: run.version,
-        eventId: randomUUID(),
-        observedHead: observeHead(),
-        links,
-        workerEffects,
-        question: { ...question, answer: null },
-        ...answer,
-        at: new Date().toISOString(),
-      },
+  const decision = {
+    ...decisionFields(request),
+    runId: run.state.runId,
+    planRef: plan.ref,
+    operator,
+  } as const;
+  executionQuestion(store, decision, run);
+  const routed = await submitOperatorAnswer(store, decision);
+  if (routed?.kind === "rejected")
+    throw new CliError(routed.category, routed.message);
+  if (routed) return { data: routed };
+  return withManualWriter(store, run, async (ports) => ({
+    data: await applyExecutionAnswer(
+      store,
+      run,
+      decision,
+      ports,
       ports.questions.answer,
-    );
-    if (outcome.kind !== "answered")
-      throw new CliError(
-        "conflict",
-        "The question or execution evidence does not admit that decision.",
-      );
-    return { data: outcome };
-  });
+      () => observeHead(run, plan.ref),
+    ),
+  }));
 }

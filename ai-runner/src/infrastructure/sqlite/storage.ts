@@ -302,6 +302,38 @@ function records(db: sqlite.DatabaseSync): Transaction {
   };
 }
 
+function inspectRows<R>(rows: Reader, operation: (tx: Reader) => R): R {
+  let active = true;
+  const requireActive = () => {
+    if (!active) throw new Error("The SQLite read has ended");
+  };
+  try {
+    const result = operation({
+      get<T>(collection: string, key: Key) {
+        requireActive();
+        return rows.get<T>(collection, key);
+      },
+      all<T>(collection: string, prefix?: Key) {
+        requireActive();
+        return rows.all<T>(collection, prefix);
+      },
+      expect(collection, key, value) {
+        requireActive();
+        rows.expect(collection, key, value);
+      },
+    });
+    if (result instanceof Promise) {
+      // The callback can already have started. The caller receives the
+      // synchronous error and the expired reader guards any continuation.
+      void result.catch(() => undefined);
+      throw new Error("A SQLite transaction must complete synchronously");
+    }
+    return result;
+  } finally {
+    active = false;
+  }
+}
+
 export function openStorage(path: string, mode?: StorageMode) {
   const home = homePath(path);
   checkLocalFilesystem(dirname(home));
@@ -334,6 +366,29 @@ export function openStorage(path: string, mode?: StorageMode) {
     },
     read<R>(operation: (tx: Reader) => R): R {
       return operation(rows);
+    },
+    inspect<R>(operation: (tx: Reader) => R): R {
+      // Nested readers share the outer snapshot or the writer's uncommitted
+      // state. Only the outer read owns this deferred transaction.
+      if (db.isTransaction) return inspectRows(rows, operation);
+      db.exec("BEGIN DEFERRED");
+      try {
+        const result = inspectRows(rows, operation);
+        db.exec("COMMIT");
+        return result;
+      } catch (error) {
+        if (db.isTransaction) {
+          try {
+            db.exec("ROLLBACK");
+          } catch (rollback) {
+            throw new AggregateError(
+              [error, rollback],
+              "SQLite inspection and rollback failed",
+            );
+          }
+        }
+        throw error;
+      }
     },
     write(operation: (tx: Transaction) => void): WriteResult {
       if (mode === "read-only")

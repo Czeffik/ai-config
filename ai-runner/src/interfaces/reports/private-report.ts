@@ -17,6 +17,8 @@ import {
 const role = z.enum([
   "planner",
   "coordinator",
+  "setup",
+  "manual",
   "implementer",
   "reviewer",
   "correction",
@@ -57,6 +59,7 @@ type AttemptIdentity = Omit<Identity, "segmentId">;
 type Attempt = Readonly<{
   identity: AttemptIdentity;
   sessionId?: string;
+  verifiedUnstarted?: true;
   result: "completed" | "failed" | "uncertain" | null;
   retry: boolean | null;
   followUpTo: string | null;
@@ -83,6 +86,13 @@ const teamSummary = z.object({
 });
 const attemptResult = z.enum(["completed", "failed", "uncertain"]).nullable();
 
+type CheckCorrection = Readonly<{
+  identity: AttemptIdentity;
+  recipeId: string;
+  before: string;
+  after: string;
+}>;
+
 export interface ReportSnapshot {
   readonly expected: readonly Expected[];
   readonly observations: readonly Observation[];
@@ -92,6 +102,7 @@ export interface ReportSnapshot {
     identity: AttemptIdentity;
     facts: unknown;
   }>[];
+  readonly checkCorrections?: readonly CheckCorrection[];
   readonly team?: readonly Readonly<{ runId: string; summary: TeamSummary }>[];
   readonly historical: readonly Readonly<{
     identity: Identity;
@@ -209,15 +220,23 @@ function collectReview(value: ReportSnapshot["reviews"][number], alias: Alias) {
     observations: () => value.facts,
   });
   if (review.kind !== "recorded") return null;
+  const sourceReview = attemptKey(value.identity);
   const finding = (id: string) =>
-    alias(
-      "finding",
-      JSON.stringify([value.identity.runId, value.identity.approvedRef, id]),
-    );
+    alias("finding", JSON.stringify([sourceReview, id]));
   return {
     identity: safeAttempt(value.identity, alias),
     firstPass: review.firstPass,
+    ...(review.reviewOutcome !== undefined && {
+      reviewOutcome: review.reviewOutcome,
+    }),
     corrections: review.corrections,
+    ...(review.dispositions && {
+      dispositions: review.dispositions.map(({ id, decision, evidenceId }) => ({
+        finding: finding(id),
+        decision,
+        evidence: evidenceId === null ? null : alias("evidence", evidenceId),
+      })),
+    }),
     confirmed: review.confirmed.map(finding),
     rejected: review.rejected.map(finding),
     escaped: review.escaped.map(finding),
@@ -385,7 +404,11 @@ function identitiesAreValid(snapshot: ReportSnapshot) {
     snapshot.records,
     snapshot.historical,
   ];
-  const attempts = [snapshot.attempts, snapshot.reviews];
+  const attempts = [
+    snapshot.attempts,
+    snapshot.reviews,
+    snapshot.checkCorrections ?? [],
+  ];
   return (
     segments.every((rows) =>
       rows.every(({ identity }) => segmentIdentity.safeParse(identity).success),
@@ -397,8 +420,9 @@ function identitiesAreValid(snapshot: ReportSnapshot) {
       ({ sessionId }) => opaqueId.safeParse(sessionId).success,
     ) &&
     snapshot.attempts.every(
-      ({ sessionId, followUpTo }) =>
+      ({ sessionId, followUpTo, verifiedUnstarted }) =>
         (sessionId === undefined || opaqueId.safeParse(sessionId).success) &&
+        (verifiedUnstarted === undefined || verifiedUnstarted === true) &&
         (followUpTo === null || opaqueId.safeParse(followUpTo).success),
     )
   );
@@ -473,11 +497,17 @@ function projectAttempts(
         prior.retry !== candidate.retry ||
         prior.followUpTo !== candidate.followUpTo ||
         prior.sessionId !== candidate.sessionId ||
+        prior.verifiedUnstarted !== candidate.verifiedUnstarted ||
         roleKey(prior.identity) !== roleKey(i))
     )
       return null;
     const linked = authority.byAttempt.get(key);
-    if (linked && (linked.scopes.size !== 1 || !linked.scopes.has(roleKey(i))))
+    if (
+      linked &&
+      (candidate.verifiedUnstarted ||
+        linked.scopes.size !== 1 ||
+        !linked.scopes.has(roleKey(i)))
+    )
       return null;
     if (
       linked &&
@@ -505,10 +535,15 @@ function projectAttempts(
     ),
   );
   const unmetered = [];
+  let withoutSegments = 0;
   const attempts = [];
-  for (const [key, { identity, result, retry, followUpTo }] of roster) {
+  for (const [key, attempt] of roster) {
+    const { identity, result, retry, followUpTo, verifiedUnstarted } = attempt;
     const safe = safeAttempt(identity, alias);
-    if (!segments.has(key)) unmetered.push(safe);
+    if (!segments.has(key)) {
+      withoutSegments++;
+      if (!verifiedUnstarted) unmetered.push(safe);
+    }
     attempts.push({
       identity: safe,
       result,
@@ -521,7 +556,7 @@ function projectAttempts(
           : null,
     });
   }
-  return { roster, attempts, unmetered };
+  return { roster, attempts, unmetered, withoutSegments };
 }
 
 export async function privateReport(
@@ -531,7 +566,7 @@ export async function privateReport(
 ) {
   const selection = selectionSchema.safeParse(rawSelection);
   if (!selection.success || key.byteLength < 32) return rejected;
-  const command = selection.data;
+  let command = selection.data;
   if (
     command.kind === "inventory" &&
     new Set(command.runIds).size !== command.runIds.length
@@ -547,6 +582,22 @@ export async function privateReport(
       .slice(0, 32);
   const snapshot = await reader.read(command);
   if (!snapshot || !identitiesAreValid(snapshot)) return rejected;
+  if (command.kind === "session") {
+    const { runId, sessionId } = command;
+    const matches = new Set(
+      [...snapshot.expected, ...snapshot.attempts].flatMap((entry) =>
+        entry.identity.runId === runId &&
+        entry.sessionId !== undefined &&
+        (entry.sessionId === sessionId ||
+          alias("session", entry.sessionId) === sessionId)
+          ? [entry.sessionId]
+          : [],
+      ),
+    );
+    if (matches.size > 1) return rejected;
+    const [resolved] = matches;
+    if (resolved) command = { ...command, sessionId: resolved };
+  }
   const authority = indexDeclarations(snapshot.expected);
   const scope = new Map<string, Expected>();
   for (const claim of snapshot.expected) {
@@ -673,16 +724,42 @@ export async function privateReport(
   if (totals.kind !== "aggregated") return rejected;
   const result = projectAttempts(command, snapshot, expected, authority, alias);
   if (!result) return rejected;
-  const { attempts, roster, unmetered } = result;
+  const { attempts, roster, unmetered, withoutSegments } = result;
   const reviews = collectReviews(snapshot.reviews, roster, alias);
   const team = collectTeam(command, snapshot, alias);
   if (!reviews || !team) return rejected;
+  const checkCorrections = (snapshot.checkCorrections ?? [])
+    .filter(({ identity }) => {
+      const attempt = roster.get(attemptKey(identity));
+      return (
+        attempt &&
+        roleKey(attempt.identity) === roleKey(identity) &&
+        identity.role === "correction"
+      );
+    })
+    .map(({ identity, recipeId, before, after }) => ({
+      identity: safeAttempt(identity, alias),
+      recipe: alias("recipe", recipeId),
+      before: alias("evidence", before),
+      after: alias("evidence", after),
+    }));
   const requested =
     command.kind === "inventory" ? command.runIds : [command.runId];
   const present = new Set(
     [...roster.values()].map(({ identity }) => identity.runId),
   );
   const missingRuns = requested.filter((id) => !present.has(id)).length;
+  const incompleteTeam = new Set(
+    snapshot.team !== undefined
+      ? team
+          .filter(({ allInUsd }) => allInUsd === null)
+          .map(({ runId }) => runId)
+      : [],
+  );
+  const overall =
+    totals.comparison && incompleteTeam.size
+      ? { ...totals.comparison, chargeUsd: null }
+      : totals.comparison;
   const outcomeComplete =
     missingRuns === 0 && attempts.every((attempt) => attempt.result !== null);
   const retryComplete =
@@ -695,16 +772,16 @@ export async function privateReport(
       expectedSegments: expected.length,
       observedSegments: byKey.size,
       missingRuns,
-      attemptsWithoutSegments: unmetered.length,
+      attemptsWithoutSegments: withoutSegments,
     },
     totals:
       missingRuns || unmetered.length
-        ? totals.comparison === null
+        ? overall === null
           ? attempts.length
             ? unmeasured("comparison")
             : null
-          : { ...totals.comparison, ...unknownUsage }
-        : totals.comparison,
+          : { ...overall, ...unknownUsage }
+        : overall,
     segments: expected.map((value, index) => ({
       identity: safeIdentity(value.identity, alias),
       sessionId: alias("session", value.sessionId),
@@ -713,7 +790,9 @@ export async function privateReport(
     roles: incompleteGroups(totals.roles, unmetered.map(roleKey)),
     scopes: incompleteGroups(totals.scopes, unmetered.map(scopeKey)),
     runs: incompleteGroups(
-      totals.runs,
+      totals.runs.map((run) =>
+        incompleteTeam.has(run.key) ? { ...run, chargeUsd: null } : run,
+      ),
       unmetered.map(({ runId }) => runId),
     ),
     outcomes: {
@@ -733,6 +812,7 @@ export async function privateReport(
     },
     attempts,
     reviews,
+    checkCorrections,
     team,
     comparison: comparison(command, snapshot),
   });

@@ -16,12 +16,11 @@ import {
 } from "../../interfaces/cli/cli.js";
 import { checkpointText } from "../../interfaces/cli/checkpoint.js";
 import { sqliteRunner } from "../sqlite/index.js";
-import { currentRun, runOwner, type Run } from "../sqlite/ledger.js";
-import type { Storage } from "../sqlite/storage.js";
+import { runOwner, type Reader, type Run } from "../sqlite/ledger.js";
 import {
   approveExecutionBaseline,
-  effectsFor,
-  executionInputs,
+  readEffects,
+  executionAnswerHead,
   prepareExecution,
 } from "./execution.js";
 import { modelPreview } from "./models.js";
@@ -33,14 +32,15 @@ import {
   repositoryPath,
 } from "./repository.js";
 import {
-  activeSupervisor,
   localOperator,
   openCliStore,
   ownedRun,
+  readOwnedRun,
   storeHome,
 } from "./store.js";
 import { executeDelivery } from "./composition.js";
 import {
+  captureDeliveryReport,
   compareDeliveryReports,
   currentReviewFindings,
   deliveryReport,
@@ -49,6 +49,7 @@ import {
   importUsage,
 } from "./composition-reports.js";
 import { reconcile } from "./reconcile.js";
+import { roleArtifactHolds } from "./composition-artifacts.js";
 import { prelaunchWorkerHolds, workerHoldText } from "./worker-recovery.js";
 
 async function jsonInput() {
@@ -79,59 +80,57 @@ type RunEvent = Readonly<{
   evidence: unknown;
 }>;
 
-function checkpoint(store: Storage, run: Run, walkthrough = false) {
+function checkpoint(tx: Reader, run: Run, walkthrough = false) {
   const owner = runOwner(run);
   const plan = run.state.history.at(-1);
   const scope = [owner.runId, owner.planRef];
-  const proof = store.read((tx) => {
-    const head = tx.get<string>("execution-head", scope) ?? run.state.head;
-    return {
-      head,
-      findings: walkthrough ? currentReviewFindings(tx, run, head) : [],
-      workerHolds: walkthrough ? prelaunchWorkerHolds(tx, run) : [],
-      taskHold: tx.get<ConflictOwnerHold>("conflict-owner-hold", scope),
-      deliveries: consumer.options.flatMap((group) => {
-        const enabled =
-          !!plan?.profile.consumers[group] &&
-          tx.get<boolean>("consumer-enabled", [owner.runId, group]) !== false;
-        return tx
-          .all<{ event: RoleCompletionIntent["event"] }>(
-            "delivery-obligation",
-            [group],
-          )
-          .filter(
-            ({ event }) =>
-              event.runId === owner.runId && event.planRef === owner.planRef,
-          )
-          .map(({ event }) => {
-            const row = tx.get<DeliveryIntent["next"]>("delivery-row", [
-              event.id,
-              group,
-            ]);
-            return {
-              consumer: group,
-              eventId: event.id,
-              attemptId: event.attemptId,
-              status: row?.status ?? "pending",
-              generation: row?.generation ?? 0,
-              enabled,
-            };
-          });
-      }),
-      handoff: tx.get<{ currentId: string | null; readyId: string | null }>(
-        "verification-position",
-        scope,
-      ),
-      questions: tx
-        .all<Blocker>("role-blocker")
+  const head = tx.get<string>("execution-head", scope) ?? run.state.head;
+  const proof = {
+    head,
+    findings: walkthrough ? currentReviewFindings(tx, run, head) : [],
+    workerHolds: walkthrough ? prelaunchWorkerHolds(tx, run) : [],
+    roleArtifactHolds: walkthrough ? roleArtifactHolds(tx, [owner.runId]) : [],
+    taskHold: tx.get<ConflictOwnerHold>("conflict-owner-hold", scope),
+    deliveries: consumer.options.flatMap((group) => {
+      const enabled =
+        !!plan?.profile.consumers[group] &&
+        tx.get<boolean>("consumer-enabled", [owner.runId, group]) !== false;
+      return tx
+        .all<{ event: RoleCompletionIntent["event"] }>("delivery-obligation", [
+          group,
+        ])
         .filter(
-          ({ result }) =>
-            result.runId === owner.runId && result.planRef === owner.planRef,
+          ({ event }) =>
+            event.runId === owner.runId && event.planRef === owner.planRef,
         )
-        .map(({ result }) => result),
-    };
-  });
-  const effects = effectsFor(store, run).map(({ reservation, state }) => ({
+        .map(({ event }) => {
+          const row = tx.get<DeliveryIntent["next"]>("delivery-row", [
+            event.id,
+            group,
+          ]);
+          return {
+            consumer: group,
+            eventId: event.id,
+            attemptId: event.attemptId,
+            status: row?.status ?? "pending",
+            generation: row?.generation ?? 0,
+            enabled,
+          };
+        });
+    }),
+    handoff: tx.get<{ currentId: string | null; readyId: string | null }>(
+      "verification-position",
+      scope,
+    ),
+    questions: tx
+      .all<Blocker>("role-blocker")
+      .filter(
+        ({ result }) =>
+          result.runId === owner.runId && result.planRef === owner.planRef,
+      )
+      .map(({ result }) => result),
+  };
+  const effects = readEffects(tx, run).map(({ reservation, state }) => ({
     id: reservation.id,
     target: reservation.target.kind,
     state,
@@ -139,6 +138,10 @@ function checkpoint(store: Storage, run: Run, walkthrough = false) {
   const remainingRisk = [];
   if (walkthrough) {
     remainingRisk.push(...proof.workerHolds.map(workerHoldText));
+    for (const hold of proof.roleArtifactHolds)
+      remainingRisk.push(
+        `Private artifacts for attempt ${hold.attemptId} need inspection (${hold.reasons.join(", ")}).`,
+      );
     if (proof.findings.length)
       remainingRisk.push(
         proof.findings.some(({ priority }) => priority !== "nice-to-have")
@@ -172,7 +175,10 @@ function checkpoint(store: Storage, run: Run, walkthrough = false) {
     head: proof.head,
     ...(walkthrough ? { findings: proof.findings, remainingRisk } : {}),
     ...(proof.workerHolds.length ? { workerHolds: proof.workerHolds } : {}),
-    activeSupervisor: activeSupervisor(store, owner.runId),
+    ...(proof.roleArtifactHolds.length
+      ? { roleArtifactHolds: proof.roleArtifactHolds }
+      : {}),
+    activeSupervisor: tx.get("supervisor", [owner.runId]) !== null,
     sessionsStarted: run.sessionsStarted,
     spentUsd: run.spentUsd,
     executionLimits: plan
@@ -192,12 +198,10 @@ function checkpoint(store: Storage, run: Run, walkthrough = false) {
     deliveries: proof.deliveries,
     questions: [
       ...run.state.questions.filter((q) => !q.answer),
-      ...store
-        .read((tx) =>
-          tx.all<{ id: string; generation: number; answer: unknown }>(
-            "execution-question",
-            scope,
-          ),
+      ...tx
+        .all<{ id: string; generation: number; answer: unknown }>(
+          "execution-question",
+          scope,
         )
         .filter((q) => !q.answer)
         .map((q) => {
@@ -221,7 +225,7 @@ function checkpoint(store: Storage, run: Run, walkthrough = false) {
       status,
       head,
     })),
-    eventCount: store.read((tx) => tx.all("event", [owner.runId])).length,
+    eventCount: tx.all("event", [owner.runId]).length,
   };
 }
 
@@ -266,9 +270,8 @@ async function execute(request: Request) {
         "conflict",
         "This run ID already exists. Use status or choose a new ID.",
       );
-    const data = checkpoint(
-      store,
-      store.read((tx) => currentRun(tx, id))!,
+    const data = store.inspect((tx) =>
+      checkpoint(tx, readOwnedRun(tx, id, operator)),
     );
     return { data, text: checkpointText(data) };
   }
@@ -309,45 +312,88 @@ async function execute(request: Request) {
     return { data: { kind: "backed-up", destination } };
   }
   if (operation === "list") {
-    const runs = store
-      .read((tx) => tx.all<Run>("run"))
-      .filter((run) => run.state.owner === operator);
-    return {
-      data: { kind: "runs", runs: runs.map((run) => checkpoint(store, run)) },
-    };
+    const runs = store.inspect((tx) =>
+      tx
+        .all<Run>("run")
+        .filter((run) => run.state.owner === operator)
+        .map((run) => checkpoint(tx, run)),
+    );
+    return { data: { kind: "runs", runs } };
   }
   const id = runId(args[0]!);
+  switch (operation) {
+    case "status":
+    case "resume": {
+      const data = store.inspect((tx) =>
+        checkpoint(tx, readOwnedRun(tx, id, operator), true),
+      );
+      return { data, text: checkpointText(data) };
+    }
+    case "compare": {
+      const { runs, reports } = store.inspect((tx) => {
+        const first = readOwnedRun(tx, id, operator);
+        const other = readOwnedRun(tx, runId(args[1]!), operator);
+        if (id === other.state.runId)
+          throw new CliError("usage", "Select two different run IDs.", 2);
+        return {
+          runs: [checkpoint(tx, first), checkpoint(tx, other)],
+          reports: [
+            captureDeliveryReport(tx, first),
+            captureDeliveryReport(tx, other),
+          ],
+        };
+      });
+      return {
+        data: {
+          kind: "comparison",
+          runs,
+          inventory: await compareDeliveryReports(store.home, reports),
+        },
+      };
+    }
+    case "report": {
+      const { data, report } = store.inspect((tx) => {
+        const run = readOwnedRun(tx, id, operator);
+        return {
+          data: checkpoint(tx, run),
+          report: captureDeliveryReport(tx, run),
+        };
+      });
+      return {
+        data: {
+          ...data,
+          kind: "report",
+          ...(await deliveryReport(store.home, report, request)),
+        },
+      };
+    }
+    case "export":
+      return { data: await exportDeliveryReport(request, store, id, operator) };
+  }
   const run = ownedRun(store, id, operator);
   const deliver = async () => {
     const result = await executeDelivery(request, store, run, operator);
     if (operation !== "execute") return { data: result };
-    const updated = ownedRun(store, id, operator);
-    const checkpointData = checkpoint(store, updated, true);
-    const handoff = updated.phase === "ready" || updated.phase === "paused";
-    const report = handoff ? await deliveryReport(store, updated) : null;
-    const data = { ...checkpointData, delivery: result, ...report };
-    return handoff || checkpointData.workerHolds?.length
+    const { checkpointData, report } = store.inspect((tx) => {
+      const updated = readOwnedRun(tx, id, operator);
+      const handoff = updated.phase === "ready" || updated.phase === "paused";
+      return {
+        checkpointData: checkpoint(tx, updated, true),
+        report: handoff ? captureDeliveryReport(tx, updated) : null,
+      };
+    });
+    const data = {
+      ...checkpointData,
+      delivery: result,
+      ...(report ? await deliveryReport(store.home, report) : null),
+    };
+    return report ||
+      checkpointData.workerHolds?.length ||
+      checkpointData.roleArtifactHolds?.length
       ? { data, text: checkpointText(data) }
       : { data };
   };
   switch (operation) {
-    case "status":
-    case "resume": {
-      const data = checkpoint(store, run, true);
-      return { data, text: checkpointText(data) };
-    }
-    case "compare": {
-      const other = ownedRun(store, runId(args[1]!), operator);
-      if (id === other.state.runId)
-        throw new CliError("usage", "Select two different run IDs.", 2);
-      return {
-        data: {
-          kind: "comparison",
-          runs: [checkpoint(store, run), checkpoint(store, other)],
-          inventory: await compareDeliveryReports(store, [run, other]),
-        },
-      };
-    }
     case "plan": {
       const active = currentPlan(run);
       const card =
@@ -420,18 +466,14 @@ async function execute(request: Request) {
       return {
         data: await approveExecutionBaseline(request, store, run, operator),
       };
-    case "resolve-question": {
-      const ref = required(request, "ref");
-      const observe = () => {
-        const started = store.read(
-          (tx) => tx.get("foreground-start", [id, ref]) !== null,
-        );
-        return executionInputs(store, run, operator, ref, false, started)
-          .expected;
-      };
-      observe();
-      return await answerExecution(request, store, run, operator, observe);
-    }
+    case "resolve-question":
+      return await answerExecution(
+        request,
+        store,
+        run,
+        operator,
+        (current, ref) => executionAnswerHead(store, current, operator, ref),
+      );
     case "execute":
     case "assign":
       if (flags.live !== true || flags.preview === true)
@@ -439,14 +481,6 @@ async function execute(request: Request) {
       return await deliver();
     case "reconcile":
       return await reconcile(request, store, run, operator);
-    case "report":
-      return {
-        data: {
-          ...checkpoint(store, run),
-          kind: "report",
-          ...(await deliveryReport(store, run, request)),
-        },
-      };
     case "check":
     case "review":
     case "record":
@@ -457,8 +491,6 @@ async function execute(request: Request) {
       return await deliver();
     case "import-usage":
       return { data: await importUsage(request, store, run, operator) };
-    case "export":
-      return { data: await exportDeliveryReport(request, store, run) };
     default:
       throw new CliError(
         "usage",

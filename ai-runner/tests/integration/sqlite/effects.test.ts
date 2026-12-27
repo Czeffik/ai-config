@@ -5,22 +5,28 @@ import {
   type EffectReservation,
 } from "../../../src/domain/coordination/effects.js";
 import {
+  ordinaryCheckKey,
+  type OrdinaryCheckExecution,
   recordOrdinaryCheck,
   reserveOrdinaryCheck,
 } from "../../../src/domain/coordination/ordinary-checks.js";
+import type { OfflineCheckResult } from "../../../src/infrastructure/checks/index.js";
 import { machineReceipt } from "../../../src/domain/evidence.js";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
 import { openSqliteRunner } from "../../../src/infrastructure/sqlite/index.js";
-import { reserveEffect } from "../../../src/infrastructure/sqlite/effects.js";
+import {
+  holds,
+  reserveEffect,
+} from "../../../src/infrastructure/sqlite/effects.js";
 import { fixture } from "../../unit/coordination/ordinary-check-fixtures.js";
 import { temporaryHome } from "./fixtures.js";
 
-it("stores a stopped check and mandatory stage failure with the exact attempt and observation", async () => {
-  // given: an independently verified earlier card chain and ordinary stage subject
-  using temp = temporaryHome();
-  using store = openSqliteRunner(temp.home);
-  using seed = openStorage(temp.home);
-  const f = fixture("stage");
+async function startOrdinaryChecker(
+  store: ReturnType<typeof openSqliteRunner>,
+  seed: ReturnType<typeof openStorage>,
+  scope: "stage" | "card",
+) {
+  const f = fixture(scope);
   const {
     state,
     version,
@@ -42,13 +48,24 @@ it("stores a stopped check and mandatory stage failure with the exact attempt an
       tx.insert("ordinary-subject", [f.owner.runId, f.owner.planRef], view);
       tx.insert("links", [f.owner.runId, f.owner.planRef], view.links);
       tx.insert("authority", [f.owner.runId, f.authority.proofId], f.authority);
+      const origin = view.subject.origin;
+      if (origin) {
+        const { attemptId } = origin;
+        tx.insert(
+          "worker-reservation",
+          [attemptId],
+          f.port.workerReservation(),
+        );
+        tx.insert("worker-completion", [attemptId], f.port.workerCompletion());
+        tx.insert("worker-exit", [attemptId], f.port.workerExit());
+      }
       for (const link of view.links)
         tx.insert("integration", [link.id], f.port.integration!(link.id));
     }),
   ).toBe("recorded");
   const session = store.claimSupervisor(f.owner.runId, null)!;
   const s = store.run(session);
-  const command = f.request("stage-attempt");
+  const command = f.request("check-attempt");
   const reserved = await reserveOrdinaryCheck(
     command,
     f.digest,
@@ -81,6 +98,19 @@ it("stores a stopped check and mandatory stage failure with the exact attempt an
     kind: "rejected",
   });
   const now = store.readRun(f.owner.runId)!.version;
+  return { f, session, s, reserved, now };
+}
+
+it("stores a stopped check and mandatory stage failure with the exact attempt and observation", async () => {
+  // given: an independently verified earlier card chain and ordinary stage subject
+  using temp = temporaryHome();
+  using store = openSqliteRunner(temp.home);
+  using seed = openStorage(temp.home);
+  const { f, session, s, reserved, now } = await startOrdinaryChecker(
+    store,
+    seed,
+    "stage",
+  );
   const recipe = reserved.attempt.recipe;
   const execution = {
     id: "checker-exit",
@@ -257,3 +287,195 @@ it("retains the original observed sync absence when a forward repin admits a suc
   expect(effects.effect(original.id)).toEqual(originalSlot);
   expect(effects.observation(absent.id)).toEqual(absent);
 });
+
+it.each([
+  { scope: "stage", passed: true, phase: "checked", disposition: "passed" },
+  { scope: "stage", passed: false, phase: "paused", disposition: "paused" },
+  { scope: "card", passed: false, phase: "fixing", disposition: "correction" },
+] as const)(
+  "settles the observed ordinary $scope check atomically ($disposition)",
+  async ({ scope, passed, phase, disposition }) => {
+    // given: an executing checker with a verified result and an occupied settlement event ID
+    using temp = temporaryHome();
+    using store = openSqliteRunner(temp.home);
+    using seed = openStorage(temp.home);
+    const { f, s, reserved, now } = await startOrdinaryChecker(
+      store,
+      seed,
+      scope,
+    );
+    const { owner } = f;
+    const { attempt } = reserved;
+    const key = [owner.runId, owner.planRef];
+    const diagnosticKey = [...key, attempt.id];
+    const gateKey = ordinaryCheckKey(attempt.subject);
+    const effect = s.effects.effect(reserved.effect.id);
+    const gate = s.ordinary.port.ordinaryCheckGate(gateKey);
+    const { subject, recipe, checker } = attempt;
+    const receipt = machineReceipt.parse({
+      version: 1,
+      kind: "check",
+      id: "ordinary-receipt",
+      runId: owner.runId,
+      planRef: owner.planRef,
+      scope,
+      ...(subject.origin && { cardId: subject.origin.cardId }),
+      recipeId: recipe.recipeId,
+      attemptId: attempt.id,
+      candidate: subject.tree,
+      checkerDigest: checker.digest,
+      imageId: checker.imageId,
+      checkId: recipe.name,
+      argv: recipe.argv,
+      assertions: recipe.assertions,
+      observedExitCode: passed ? 0 : 1,
+      observedDigest: passed ? recipe.assertions[1].digest : null,
+      passed,
+    });
+    const diagnostic = {
+      kind: "observed",
+      disposition: passed ? "passed" : "required-test-failed",
+      cleanup: "confirmed",
+      containers: ["observed-container"],
+      names: ["observed-name"],
+      receipt,
+      probe: null,
+      failingAssertions: passed ? [] : ["exit-zero"],
+      reproduction: {
+        recipeId: recipe.recipeId,
+        tree: subject.tree,
+        checkerDigest: checker.digest,
+        imageId: checker.imageId,
+      },
+    } satisfies OfflineCheckResult;
+    const execution: OrdinaryCheckExecution = {
+      id: "ordinary-execution",
+      attemptId: attempt.id,
+      subject,
+      effectGeneration: now,
+      startedVersion: now,
+      observedVersion: now,
+      receipt,
+    };
+    const command = {
+      owner,
+      attemptId: attempt.id,
+      observationId: execution.id,
+      expectedVersion: now,
+      eventId: "ordinary-check-finished",
+    };
+    const eventKey = [command.eventId];
+    expect(
+      seed.write((tx) => tx.insert("event-id", eventKey, { occupied: true })),
+    ).toBe("recorded");
+    const complete = (
+      result: Extract<OfflineCheckResult, { kind: "observed" }> = diagnostic,
+      observed = execution,
+    ) =>
+      recordOrdinaryCheck(
+        command,
+        s.ordinary.checkWithObservation(observed, result, 42),
+      );
+
+    // when: the completed check cannot publish its settlement event
+    expect(await complete()).toMatchObject({ kind: "rejected" });
+
+    // then: a reopened reader verifies that the entire attempt remains unchanged
+    using reopened = openStorage(temp.home, "read-only");
+    reopened.inspect((tx) => {
+      expect(tx.get("checker-diagnostics", diagnosticKey)).toBeNull();
+      expect(tx.get("checker-measurement", diagnosticKey)).toBeNull();
+      expect(tx.get("ordinary-execution", [execution.id])).toBeNull();
+      expect(tx.get("ordinary-execution-used", [execution.id])).toBeNull();
+      expect(tx.get("ordinary-check", [attempt.id])).toBeNull();
+      expect(tx.get("check-receipt", [receipt.id])).toBeNull();
+      expect(tx.get("ordinary-gate", gateKey)).toEqual(gate);
+      expect(tx.get("effect", [attempt.id])).toEqual(effect);
+      expect(tx.get("run", [owner.runId])).toMatchObject({ version: now });
+      expect(holds(tx, owner).checker).toMatchObject({
+        attemptId: attempt.id,
+        generation: now,
+        state: "executing",
+      });
+      if (subject.origin)
+        expect(
+          tx.get("current-correction", [...key, subject.origin.cardId]),
+        ).toBeNull();
+    });
+
+    // when: the event is available and the checker evidence still needs verification
+    expect(seed.write((tx) => tx.delete("event-id", eventKey))).toBe(
+      "recorded",
+    );
+    expect(
+      await complete({ ...diagnostic, cleanup: "uncertain" }),
+    ).toMatchObject({ kind: "rejected" });
+    expect(
+      await complete({
+        ...diagnostic,
+        receipt: { ...receipt, id: "foreign-receipt" },
+      }),
+    ).toMatchObject({ kind: "rejected" });
+    expect(
+      await complete(diagnostic, { ...execution, effectGeneration: now - 1 }),
+    ).toMatchObject({ kind: "rejected" });
+
+    // then: only the verified result can commit and repeating it returns the same receipt
+    expect(await complete()).toMatchObject({ kind: "recorded", disposition });
+    expect(await complete()).toMatchObject({
+      kind: "duplicate",
+      receiptId: receipt.id,
+    });
+
+    // then: evidence, phase, gate, effect, custody and event agree after reopening
+    reopened.inspect((tx) => {
+      expect(tx.get("checker-diagnostics", diagnosticKey)).toEqual(diagnostic);
+      expect(tx.get("checker-measurement", diagnosticKey)).toEqual({
+        receiptId: receipt.id,
+        durationMs: 42,
+      });
+      expect(tx.get("ordinary-execution", [execution.id])).toEqual(execution);
+      expect(tx.get("ordinary-execution-used", [execution.id])).toBe(
+        attempt.id,
+      );
+      expect(tx.get("check-receipt", [receipt.id])).toEqual(receipt);
+      expect(tx.get("ordinary-check", [attempt.id])).toMatchObject({
+        attempt,
+        execution,
+        recordedVersion: now + 1,
+        eventId: command.eventId,
+      });
+      expect(tx.get("ordinary-gate", gateKey)).toMatchObject({
+        pending: [],
+        current: passed
+          ? [{ attemptId: attempt.id, receiptId: receipt.id }]
+          : [],
+        failures: passed
+          ? []
+          : [{ attemptId: attempt.id, receiptId: receipt.id }],
+      });
+      expect(tx.get("effect", [attempt.id])).toMatchObject({
+        state: "observed",
+      });
+      expect(tx.get("run", [owner.runId])).toMatchObject({
+        phase,
+        version: now + 1,
+      });
+      expect(holds(tx, owner).checker).toBeNull();
+      expect(tx.all("event", [owner.runId])).toContainEqual(
+        expect.objectContaining({
+          id: command.eventId,
+          kind: "ordinary-check-recorded",
+        }),
+      );
+      if (subject.origin) {
+        expect(
+          tx.get("current-correction", [...key, subject.origin.cardId]),
+        ).toMatchObject({ head: subject.head, evidence: receipt });
+        expect(tx.get("schedule", key)).toMatchObject({
+          corrections: [subject.origin.cardId],
+        });
+      }
+    });
+  },
+);

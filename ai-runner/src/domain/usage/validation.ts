@@ -15,6 +15,8 @@ const identity = z.strictObject({
   role: z.enum([
     "planner",
     "coordinator",
+    "setup",
+    "manual",
     "implementer",
     "reviewer",
     "correction",

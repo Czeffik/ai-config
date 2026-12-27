@@ -16,6 +16,8 @@ export type Identity = Readonly<{
   role:
     | "planner"
     | "coordinator"
+    | "setup"
+    | "manual"
     | "implementer"
     | "reviewer"
     | "correction"

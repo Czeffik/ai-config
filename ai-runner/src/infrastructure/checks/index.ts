@@ -7,6 +7,7 @@ import type { SyncCheckAttempt } from "../../domain/conflicts/checks.js";
 import type { OrdinaryCheckAttempt } from "../../domain/coordination/ordinary-checks.js";
 import {
   approvedProfile,
+  checkRecipeId,
   freeze,
   relativePath,
   type ApprovedProfile,
@@ -50,7 +51,7 @@ const manifest = z
     probes: z
       .array(
         z.strictObject({
-          recipeId: z.string().min(1),
+          recipeId: checkRecipeId,
           artifact: relativePath,
           argv: z.tuple(
             [z.string().regex(/^\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+$/u)],
@@ -151,6 +152,8 @@ export interface CheckerAuthority {
    * been superseded, termination is unresolved or admission cannot be verified.
    * The original dispatch still requires the application's single-winner CAS. */
   readStart(owner: Owner, attemptId: string): CheckerStartEvidence | null;
+  /** Fence the first effectful Docker dispatch after read-only preflight. */
+  authorizeDispatch?(evidence: CheckerStartEvidence): boolean;
 }
 
 type ProbeObservation = Readonly<{
@@ -429,6 +432,11 @@ export class OfflineChecker {
         ))
       ) {
         return blocked(interruption(deadline, signal) ?? "image-unavailable");
+      }
+      if (this.#authority.authorizeDispatch) {
+        const latest = durableStart(request, this.#authority);
+        if (!latest || !this.#authority.authorizeDispatch(latest))
+          return blocked("unverified-start");
       }
       const submitted = await execute("submitted", npmTest, "");
       if (submitted.kind !== "exited")
