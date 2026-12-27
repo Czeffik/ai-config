@@ -63,3 +63,25 @@ it.each([
   // then: no hold intent can be applied
   expect(outcome).toMatchObject({ kind: "rejected" });
 });
+
+it("recognizes an exact hold replay after pausing advanced the version", () => {
+  // given: recording the original hold paused the run at its next version
+  const paused = { ...facts, phase: "paused", version: 10, previous: command };
+  // when: the same stopped resolver asks the same question again
+  const outcome = decideConflictOwnerHold(command, paused);
+  // then: replay takes precedence over a fresh hold's version check
+  expect(outcome).toEqual({ kind: "duplicate" });
+  expect(Object.isFrozen(outcome)).toBe(true);
+});
+
+it("rejects a resolver question with a blank recommendation", () => {
+  // given: the resolver stopped on the correct task but omitted its recommendation
+  const question = { ...command.question, recommendation: " " };
+  // when: requesting a new hold
+  const outcome = decideConflictOwnerHold({ ...command, question }, facts);
+  // then: the owner receives no incomplete question
+  expect(outcome).toEqual({
+    kind: "rejected",
+    reason: "conflict-hold-unverified",
+  });
+});

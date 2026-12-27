@@ -342,6 +342,21 @@ export function prepareSyncCheckAttempt(
     : null;
 }
 
+function validCheckAttemptInput(
+  attemptId: string,
+  version: number,
+  subject: CheckSubject,
+) {
+  return (
+    id.safeParse(attemptId).success &&
+    validVersion(version) &&
+    validVersion(version + 1) &&
+    validVersion(subject.generation) &&
+    version >= subject.generation &&
+    gitObject.safeParse(subject.tree).success
+  );
+}
+
 export function prepareCheckAttempt<S extends CheckSubject>(
   attemptId: string,
   version: number,
@@ -350,15 +365,7 @@ export function prepareCheckAttempt<S extends CheckSubject>(
   checker: ApprovedProfile["checker"],
   retryId: string | null,
 ) {
-  if (
-    !id.safeParse(attemptId).success ||
-    !validVersion(version) ||
-    !validVersion(version + 1) ||
-    !validVersion(subject.generation) ||
-    version < subject.generation ||
-    !gitObject.safeParse(subject.tree).success
-  )
-    return null;
+  if (!validCheckAttemptInput(attemptId, version, subject)) return null;
   const attempt: CheckAttempt<S> = {
     id: attemptId,
     subject,
@@ -497,16 +504,9 @@ export function settleCheck<S extends CheckSubject, G extends CheckGate<S>>(
       : [...otherRecipes, checkBinding(record)];
   return { ...gate, pending, retry: retried ? null : retry, failures, current };
 }
-export async function recordSyncCheck(
-  c: CheckCompletion,
-  f: CheckFacts,
-  port: SyncCheckPort,
-) {
-  const { attempt, execution, previous } = f;
-  const rejected = snapshot({
-    kind: "rejected" as const,
-    reason: "sync-check-observation-unverified" as const,
-  });
+
+function validateCheckCompletion(c: CheckCompletion, f: CheckFacts) {
+  const { attempt, execution } = f;
   if (
     !attempt ||
     !execution ||
@@ -516,12 +516,28 @@ export async function recordSyncCheck(
     !validVersion(c.expectedVersion + 1) ||
     !executionMatches(attempt, execution)
   )
-    return rejected;
+    return null;
+  return { attempt, execution };
+}
+
+export async function recordSyncCheck(
+  c: CheckCompletion,
+  f: CheckFacts,
+  port: SyncCheckPort,
+) {
+  const rejected = snapshot({
+    kind: "rejected" as const,
+    reason: "sync-check-observation-unverified" as const,
+  });
+  const input = validateCheckCompletion(c, f);
+  if (!input) return rejected;
+  const { attempt, execution } = input;
   const record = snapshot({
     attempt,
     execution,
     recordedVersion: c.expectedVersion + 1,
   });
+  const previous = f.previous;
   if (previous)
     return same(record, previous)
       ? snapshot({

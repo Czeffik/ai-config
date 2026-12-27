@@ -53,21 +53,26 @@ export type ConflictHoldFacts = Readonly<{
   previous: ConflictOwnerHold | null;
 }>;
 
-/** The hold never grants a replacement attempt or changes a card's questions. */
-export function decideConflictOwnerHold(
+function isConflictHoldReplay(
   hold: ConflictOwnerHold,
   facts: ConflictHoldFacts,
 ) {
-  const { owner, binding, stop, question, expectedVersion, eventId } = hold;
-  if (
-    facts.previous &&
+  const { owner, binding, stop } = hold;
+  return (
+    !!facts.previous &&
     same(facts.previous, hold) &&
     sameOwner(facts.owner, owner) &&
     same(facts.binding, binding) &&
     same(facts.stop, stop) &&
     facts.phase === "paused"
-  )
-    return snapshot({ kind: "duplicate" as const });
+  );
+}
+
+function validateConflictHoldInput(
+  hold: ConflictOwnerHold,
+  facts: ConflictHoldFacts,
+) {
+  const { owner, binding, stop, question, expectedVersion, eventId } = hold;
   if (
     !sameOwner(facts.owner, owner) ||
     !same(facts.binding, binding) ||
@@ -100,8 +105,20 @@ export function decideConflictOwnerHold(
       kind: "rejected" as const,
       reason: "conflict-hold-unverified" as const,
     });
+  return { kind: "validated" as const, hold };
+}
+
+/** The hold never grants a replacement attempt or changes a card's questions. */
+export function decideConflictOwnerHold(
+  hold: ConflictOwnerHold,
+  facts: ConflictHoldFacts,
+) {
+  if (isConflictHoldReplay(hold, facts))
+    return snapshot({ kind: "duplicate" as const });
+  const input = validateConflictHoldInput(hold, facts);
+  if (input.kind !== "validated") return input;
   return snapshot({
     kind: "eligible" as const,
-    intent: { hold, phase: "paused" as const },
+    intent: { hold: input.hold, phase: "paused" as const },
   });
 }
