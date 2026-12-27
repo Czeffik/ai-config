@@ -1,18 +1,13 @@
-import { rmSync } from "node:fs";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { GitSession } from "../../../src/infrastructure/git/repository.js";
 import { LocalTargetSync } from "../../../src/infrastructure/target-sync/git.js";
 import { syncRepository } from "../../fixtures/target-sync/repository.js";
-
-const roots: string[] = [];
-afterEach(() => {
-  for (const root of roots.splice(0))
-    rmSync(root, { force: true, recursive: true });
-});
+import { syncRoots } from "./fixtures.js";
 
 it("previews a clean merge from exact local refs without changing either checkout", async () => {
   // given: independent task and main changes
-  const fixture = await syncRepository(roots);
+  using owned = syncRoots();
+  const fixture = await syncRepository(owned.roots);
   const git = new LocalTargetSync(fixture.options);
   const { integration, binding } = fixture;
 
@@ -37,7 +32,8 @@ it("previews a clean merge from exact local refs without changing either checkou
 
 it("observes exact ordered conflicted history and limits an isolated edit to the unmerged path", async () => {
   // given: two edits to the same regular text file and a separate main addition
-  const fixture = await syncRepository(roots, "conflict");
+  using owned = syncRoots();
+  const fixture = await syncRepository(owned.roots, "conflict");
   const git = new LocalTargetSync(fixture.options);
   const { integration, binding } = fixture;
 
@@ -94,7 +90,8 @@ it.each(["forward", "forked"])(
   "revalidates owned main advancement when the tip moves during its proof (%s)",
   async (lineage) => {
     // given: main has advanced and will move again as the adapter proves ancestry
-    const fixture = await syncRepository(roots);
+    using owned = syncRoots();
+    const fixture = await syncRepository(owned.roots);
     const { integration, binding } = fixture;
     const git = new LocalTargetSync(fixture.options);
     const observed = fixture.moveMain();
@@ -139,12 +136,13 @@ it.each(["forward", "forked"])(
       spy.mockRestore();
     }
   },
-  30_000,
+  10_000,
 );
 
 it("holds an unsupported binary conflict and rejects a superseded main pin", async () => {
   // given: a binary conflict Git cannot represent as textual evidence
-  const fixture = await syncRepository(roots, "binary");
+  using owned = syncRoots();
+  const fixture = await syncRepository(owned.roots, "binary");
   const git = new LocalTargetSync(fixture.options);
 
   // when: inspecting this conflict and then observing a further advance
@@ -162,7 +160,8 @@ it("holds an unsupported binary conflict and rejects a superseded main pin", asy
 
 it("holds custom Git conflict marker sizes before opening a resolver attempt", async () => {
   // given: the conflicting text path uses twelve-character Git markers
-  const fixture = await syncRepository(roots, "wide-conflict");
+  using owned = syncRoots();
+  const fixture = await syncRepository(owned.roots, "wide-conflict");
   const { integration, binding } = fixture;
   const git = new LocalTargetSync(fixture.options);
 

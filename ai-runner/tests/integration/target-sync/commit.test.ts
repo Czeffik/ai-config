@@ -6,7 +6,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { LocalTargetSync } from "../../../src/infrastructure/target-sync/git.js";
 import {
   reconcileTargetSync,
@@ -24,15 +24,11 @@ import {
 import { same } from "../../../src/domain/coordination/identity.js";
 import { writeCommit } from "../../../src/infrastructure/git/objects.js";
 import { GitSession } from "../../../src/infrastructure/git/repository.js";
+import { syncRoots } from "./fixtures.js";
 
 type Step = EffectIntent["expected"];
-const roots: string[] = [];
-afterEach(() => {
-  for (const root of roots.splice(0))
-    rmSync(root, { force: true, recursive: true });
-});
 
-async function ready() {
+async function ready(roots: string[]) {
   const context = await reviewedCleanSync(roots);
   const { fixture, git, integration, binding, owner, commit } = context;
   const { reservation, expected } = commit;
@@ -151,7 +147,8 @@ async function ready() {
 
 it("starts exactly one checked ref effect and recovers the exact two-parent commit from a new adapter", async () => {
   // given: current stage gate and a durably reserved task-side update
-  const fixture = await ready();
+  using owned = syncRoots();
+  const fixture = await ready(owned.roots);
   const { integration, signature, ports, update, command } = fixture;
 
   // when: simulating restart after the physical update and redelivering the attempt
@@ -213,7 +210,8 @@ it("starts exactly one checked ref effect and recovers the exact two-parent comm
 
 it("records the original stopped update after local main advances", async () => {
   // given: the authorized writer installed the two-parent commit
-  const fixture = await ready();
+  using owned = syncRoots();
+  const fixture = await ready(owned.roots);
   const { integration, signature, ports, update, command } = fixture;
   const started = await startTargetSync(command, integration, signature, ports);
   expect(started.kind).toBe("executed");
@@ -249,7 +247,8 @@ it.each(["before-writer", "after-prepare", "after-cas"] as const)(
   "recovers only the original writer's ref update after interruption at %s",
   async (interruption) => {
     // given: an exact reserved commit and a stoppage at a selected writer boundary
-    const fixture = await ready();
+    using owned = syncRoots();
+    const fixture = await ready(owned.roots);
     const { integration, options, ports, update, command, signature } = fixture;
     writeCommit(new GitSession(options), { update, signature });
     const refs = fixture.gitSource("for-each-ref", "--format=%(refname)");
@@ -342,7 +341,8 @@ it.each(["before-writer", "after-prepare", "after-cas"] as const)(
 
 it("withholds the receipt when the original linked checkout is replaced at the same path", async () => {
   // given: the authorized writer completed its exact transaction
-  const fixture = await ready();
+  using owned = syncRoots();
+  const fixture = await ready(owned.roots);
   const { command, integration, signature, ports, options, update } = fixture;
   expect(
     (await startTargetSync(command, integration, signature, ports)).kind,
@@ -371,7 +371,8 @@ it("withholds the receipt when the original linked checkout is replaced at the s
 it("does not touch the task ref when main moves during review or during durable effect admission", async () => {
   for (const timing of ["before-start", "during-start"]) {
     // given: reviewed evidence for an older main
-    const fixture = await ready();
+    using owned = syncRoots();
+    const fixture = await ready(owned.roots);
     let later: string;
     if (timing === "before-start") later = fixture.moveMain();
     else
@@ -415,7 +416,8 @@ it.each([
   async (scenario) => {
     const changeTask = scenario === "dirty";
     // given: a writer that advances fixture main only when Git reaches update-ref
-    const fixture = await ready();
+    using owned = syncRoots();
+    const fixture = await ready(owned.roots);
     const { integration, binding, options, ports } = fixture;
     const tree = fixture.gitSource("rev-parse", "main^{tree}");
     const later = fixture.gitSource(
@@ -524,7 +526,8 @@ it.each([
 
 it("refuses a missing independent review or a substituted check receipt before any Git effect", async () => {
   // given: independently produced evidence for an exact tree
-  const fixture = await ready();
+  using owned = syncRoots();
+  const fixture = await ready(owned.roots);
   const { command, facts, source } = fixture.commitInput;
 
   // when: supplying only a review ID or a check lookup that cannot verify its receipt
