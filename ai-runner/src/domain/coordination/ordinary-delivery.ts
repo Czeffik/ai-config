@@ -610,7 +610,7 @@ function currentJvmBlockingReview(
     scope.cardId !== subject.cardId ||
     !same(reservation.expected.run.subject, run.subject) ||
     !sameJvmReviewReservation(reservation, intent, expected) ||
-    !matchesBlockingAssignment(intent) ||
+    !matchesCardReviewAssignment(intent) ||
     !currentJvmReviewChecks(basis, settlement)
   )
     return null;
@@ -621,7 +621,7 @@ function currentJvmBlockingReview(
     : null;
 }
 
-function matchesBlockingAssignment({
+function matchesCardReviewAssignment({
   assignment,
   subject,
   contributors,
@@ -791,11 +791,11 @@ function evaluateOrdinaryFailurePlan(
 
 type Verification = FinishIntent["verification"];
 type StageReview = DeepReadonly<ReturnType<typeof reviewReceipt.parse>>;
-type JvmStageReview = Readonly<{
+type JvmPassingReview = Readonly<{
   reservation: OrdinaryReviewReservation;
   settlement: OrdinaryReviewSettlement;
 }>;
-type StageReviewBasis = Pick<
+type PassingReviewBasis = Pick<
   StageVerificationIntent,
   "review" | "subject" | "contributors" | "planReviewId" | "approvalProofId"
 >;
@@ -809,7 +809,7 @@ export type OrdinaryVerificationRecord = Readonly<{
   links: OrdinaryRun["links"];
   subject: StageVerificationIntent["subject"];
   review: StageReview;
-  jvmReview?: JvmStageReview;
+  jvmReview?: JvmPassingReview;
   recordedVersion: number;
   eventId: string;
 }>;
@@ -883,7 +883,7 @@ function validateStageVerification(
   )
     return null;
   const jvmReview = expected.proof.jvmBuild
-    ? validateJvmStageReview(c, expected, approval, port)
+    ? validateJvmPassingReview(c, expected, approval, port)
     : undefined;
   if (expected.proof.jvmBuild && !jvmReview) return null;
   return {
@@ -893,12 +893,12 @@ function validateStageVerification(
   };
 }
 
-function validateJvmStageReview(
-  verification: StageReviewBasis,
+function validateJvmPassingReview(
+  verification: PassingReviewBasis,
   current: Evidence,
   reservation: OrdinaryReviewReservation,
   port: OrdinaryReviewLookup,
-): JvmStageReview | null {
+): JvmPassingReview | null {
   const settlement = port.ordinaryReviewSettlement?.(
     verification.review.attemptId,
   );
@@ -1125,7 +1125,7 @@ function validateJvmFinishReview(
 
   const reservation = port.ordinaryReview(review.review.attemptId);
   if (!reservation) return null;
-  const currentReview = validateJvmStageReview(
+  const currentReview = validateJvmPassingReview(
     {
       review: review.review,
       subject,
@@ -1238,11 +1238,35 @@ function validateCardCommitEvidence(
     expected.run.refEffect?.state === "reserved"
   )
     return null;
-  return expected;
+  if (!expected.proof.jvmBuild) return { expected };
+
+  const jvmReview = validateJvmPassingReview(
+    { ...delivery, contributors: delivery.proof.contributors },
+    expected,
+    review,
+    source,
+  );
+  const reservedWorker = review.intent.reservation;
+  if (
+    !jvmReview ||
+    !matchesCardReviewAssignment(jvmReview.settlement.intent) ||
+    review.intent.scope.kind !== "card" ||
+    review.intent.scope.cardId !== origin.cardId ||
+    review.intent.workerAttemptId !== origin.attemptId ||
+    reservedWorker?.attemptId !== origin.attemptId ||
+    reservedWorker.generation !== origin.generation ||
+    reservedWorker.claimId !== origin.claimId ||
+    reservedWorker.path !== origin.path ||
+    !same(review.expected.run.subject, expected.run.subject) ||
+    !same(jvmReview.settlement.expected.run.subject, expected.run.subject) ||
+    !same(delivery.jvmProof?.reviewedSubject, delivery.subject)
+  )
+    return null;
+  return { expected, jvmReview };
 }
 
-/** Fence the F3b commit and its deferred Git effect with the same current checker
- * and independent review basis. The caller CASes this exact intent to reserve. */
+/** Fence the F3b commit with the current checker and independent review basis.
+ * The caller compares these records under the reservation guard. */
 export function decideOrdinaryCardCommit(
   raw: unknown,
   guard: Parameters<typeof inspectGuardedCommit>[1],
@@ -1252,11 +1276,12 @@ export function decideOrdinaryCardCommit(
   const result = inspectGuardedCommit(raw, guard, source);
   if (result.kind !== "eligible") return result;
   const { delivery } = result;
-  const expected = validateCardCommitEvidence(delivery, guard, digest, source);
-  if (!expected) return rejected("ordinary-card-evidence-unverified");
+  const evidence = validateCardCommitEvidence(delivery, guard, digest, source);
+  if (!evidence) return rejected("ordinary-card-evidence-unverified");
+  const { expected } = evidence;
   return snapshot({
     ...result,
-    expected,
+    ...evidence,
     reservation: {
       id: guard.reservationId,
       expectedVersion: guard.expectedVersion,

@@ -33,3 +33,7 @@ At JVM checker start, reread the current run, held attempt and gate independentl
 ## JVM role reservations
 
 Supply the trusted lookup separately to [role reservation](roles.ts). Verify the durable reservation and current holds at the effect version, replay the identical active approval, and reobserve task HEAD and history. Rebuild the reviewer's proof from live Git facts and the exact check settlements. For corrections, compare the original failure and sealed build against the current observations and owner holds. Compare the returned verified JVM facts again under the effect write guard. Dispatch requires separate authority. Run [the JVM role cases](../../../tests/unit/coordination/jvm-role-reservation.test.ts).
+
+## JVM commit reservation
+
+Before [reserving a commit](ordinary-delivery.ts), recheck the passing review against its independently loaded settlement and original reservation. Require the exact approved card, checked build, stopped worker and contributor inventory. Compare those retained records again under the reservation guard. For example, a matching receipt with a missing settlement cannot justify a commit. Run [the card commit cases](../../../tests/unit/coordination/jvm-ordinary-commit.test.ts).
