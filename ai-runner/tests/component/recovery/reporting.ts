@@ -147,6 +147,21 @@ it("retains a trusted price for a stopped failed turn and excludes a rejected th
       "implementer-role-reserved",
     );
     expect(reserved.signal, reserved.stderr).toBe("SIGKILL");
+    expect(fixture.interruption()).toMatchObject({
+      bucket: "role-approval",
+      value: {
+        kind: "delivery",
+        intent: {
+          cardId: "C",
+          step: {
+            runId: "unstarted",
+            planRef: unstarted,
+            role: "implementer",
+            generation: 1,
+          },
+        },
+      },
+    });
     expect(fixture.turns()).toHaveLength(3);
     const quoteLog = readQuoteLog();
     expect(quoteLog.requests).toEqual(
