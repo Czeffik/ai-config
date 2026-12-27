@@ -139,7 +139,7 @@ export function writeRun(
 ) {
   return store.write((tx) => {
     requireSupervisor(tx, runId, supervisor);
-    change(tx);
+    return change(tx);
   });
 }
 

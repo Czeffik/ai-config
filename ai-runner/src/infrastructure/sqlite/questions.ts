@@ -25,7 +25,12 @@ import {
   type Reader,
   type Supervisor,
 } from "./ledger.js";
-import { requireCurrent, type Storage, type Transaction } from "./storage.js";
+import {
+  requireCurrent,
+  requireSynchronousWrite,
+  type Storage,
+  type Transaction,
+} from "./storage.js";
 
 type OpenQuestion = ExecutionAnswerIntent["previousQuestion"];
 type Question = OpenQuestion | ExecutionAnswerIntent["question"];
@@ -322,7 +327,7 @@ export function questions(
           if (q.answer.kind === "clarification")
             releaseClarifiedSteps(tx, owner);
           runEvent(tx, owner, intent.event.id, intent.event.kind, q);
-          recordAnswer?.(tx, intent);
+          requireSynchronousWrite(recordAnswer?.(tx, intent));
           bump(tx, run, {
             state: intent.state,
             ...(q.answer.kind === "requirement-change"

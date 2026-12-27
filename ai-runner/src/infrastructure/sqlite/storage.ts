@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import * as sqlite from "node:sqlite";
+import { isPromise } from "node:util/types";
 import { same, snapshot } from "../../domain/coordination/identity.js";
 
 // The pinned runtime exports Database. Its declarations still use the legacy alias.
@@ -317,33 +318,76 @@ function records(db: sqlite.DatabaseSync): Transaction {
   };
 }
 
+function scopedReader(rows: Reader, requireActive: () => void): Reader {
+  return {
+    get<T>(collection: string, key: Key) {
+      requireActive();
+      return rows.get<T>(collection, key);
+    },
+    all<T>(collection: string, prefix?: Key) {
+      requireActive();
+      return rows.all<T>(collection, prefix);
+    },
+    expect(collection, key, value) {
+      requireActive();
+      rows.expect(collection, key, value);
+    },
+  };
+}
+
+function requireSynchronous(result: unknown) {
+  if (isPromise(result)) {
+    // The callback can already have started. Surface the synchronous failure
+    // and handle any later rejection when the expired methods refuse access.
+    void result.catch(() => undefined);
+    throw new Error("A SQLite transaction must complete synchronously");
+  }
+}
+
 function inspectRows<R>(rows: Reader, operation: (tx: Reader) => R): R {
   let active = true;
   const requireActive = () => {
     if (!active) throw new Error("The SQLite read has ended");
   };
   try {
+    const result = operation(scopedReader(rows, requireActive));
+    requireSynchronous(result);
+    return result;
+  } finally {
+    active = false;
+  }
+}
+
+export function requireSynchronousWrite(result: unknown) {
+  requireSynchronous(result);
+  if (result !== undefined)
+    throw new Error("A SQLite transaction must complete synchronously");
+}
+
+function writeRows(rows: Transaction, operation: (tx: Transaction) => void) {
+  // A later transaction can reuse this connection. The lifetime belongs to
+  // this callback, even when a caller retains an individual method.
+  let active = true;
+  const requireActive = () => {
+    if (!active) throw new Error("The SQLite write has ended");
+  };
+  try {
     const result = operation({
-      get<T>(collection: string, key: Key) {
+      ...scopedReader(rows, requireActive),
+      insert(collection, key, value) {
         requireActive();
-        return rows.get<T>(collection, key);
+        rows.insert(collection, key, value);
       },
-      all<T>(collection: string, prefix?: Key) {
+      put(collection, key, value) {
         requireActive();
-        return rows.all<T>(collection, prefix);
+        rows.put(collection, key, value);
       },
-      expect(collection, key, value) {
+      delete(collection, key) {
         requireActive();
-        rows.expect(collection, key, value);
+        rows.delete(collection, key);
       },
     });
-    if (result instanceof Promise) {
-      // The callback can already have started. The caller receives the
-      // synchronous error and the expired reader guards any continuation.
-      void result.catch(() => undefined);
-      throw new Error("A SQLite transaction must complete synchronously");
-    }
-    return result;
+    requireSynchronousWrite(result);
   } finally {
     active = false;
   }
@@ -374,13 +418,14 @@ export function openStorage(path: string, mode?: StorageMode) {
     db.close();
     throw error;
   }
+  const reader: Reader = { get: rows.get, all: rows.all, expect: rows.expect };
   return {
     home,
     [Symbol.dispose]() {
       db.close();
     },
     read<R>(operation: (tx: Reader) => R): R {
-      return operation(rows);
+      return operation(reader);
     },
     inspect<R>(operation: (tx: Reader) => R): R {
       // Nested readers share the outer snapshot or the writer's uncommitted
@@ -410,8 +455,7 @@ export function openStorage(path: string, mode?: StorageMode) {
         throw new Error("The store was opened for read-only inspection");
       db.exec("BEGIN IMMEDIATE");
       try {
-        if (operation(rows) !== undefined)
-          throw new Error("A SQLite transaction must complete synchronously");
+        writeRows(rows, operation);
         db.exec("COMMIT");
         return "recorded";
       } catch (error) {
