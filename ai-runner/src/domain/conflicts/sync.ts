@@ -9,6 +9,7 @@ import {
   finishStage,
   type FinishIntent,
   type FinishPort,
+  type JvmFinishObservation,
 } from "../delivery/finish.js";
 import {
   checksEvidenceComplete,
@@ -2944,9 +2945,21 @@ type FinishVerificationBinding = Readonly<{
   position: VerificationPosition;
   verifiedApproval?: SyncedStageIntent["verifiedApproval"];
 }>;
-export interface SyncedFinishPort extends SyncedVerificationLookup {
+export interface SyncedFinishPort
+  extends
+    SyncedVerificationLookup,
+    Pick<FinishPort, "authenticatedAcceptance"> {
+  /** Observe the current run phase, version and authenticated authority independently. */
+  currentJvmHandoff?(
+    owner: Owner,
+    proofId: string,
+  ): Pick<
+    JvmFinishObservation,
+    "runId" | "version" | "phase" | "authority"
+  > | null;
   /** CAS the authoritative verification record, current and ready pointers, stage
-   * evidence and run phase with readiness or authenticated human acceptance. */
+   * evidence and run phase with readiness or authenticated human acceptance.
+   * For JVM recheck the verified approval, live Git custody and decision proof. */
   apply(
     intent: FinishIntent,
     expected: FinishVerificationBinding,
@@ -2954,7 +2967,7 @@ export interface SyncedFinishPort extends SyncedVerificationLookup {
 }
 type SyncedFinishCommand = Omit<
   FinishIntent,
-  "planReviewId" | "approvalProofId"
+  "planReviewId" | "approvalProofId" | "jvm"
 > &
   Readonly<{ digest: (payload: string) => string }>;
 
@@ -2979,7 +2992,10 @@ function validateSyncedFinishInput(
     !same(stored.evidence, checked.expected) ||
     !validVersion(stored.recordedVersion) ||
     stored.recordedVersion > c.expectedVersion ||
-    (c.action === "accept" && position.readyId !== verification.id)
+    (c.action === "accept" && position.readyId !== verification.id) ||
+    (!!checked.verifiedApproval &&
+      c.action === "ready" &&
+      position.readyId !== null)
   )
     return rejected("sync-stage-verification-stale");
   const expected = snapshot({
@@ -3018,8 +3034,41 @@ export async function finishSyncedStage(
   if (input.kind !== "validated") return input;
   const { expected } = input;
   return finishStage(c, {
+    readCurrentApproval: (runId) => source.readCurrentApproval?.(runId) ?? null,
+    authenticatedAcceptance: (runId, id) =>
+      port.authenticatedAcceptance?.(runId, id) ?? null,
+    observeJvmFinish: (intent) =>
+      observeJvmSyncedFinish(intent, expected, port),
     verification: (id) =>
       id === checked.verification.id ? expected.record.verification : null,
     apply: (intent) => port.apply(intent, expected),
   });
+}
+
+function observeJvmSyncedFinish(
+  intent: FinishIntent,
+  expected: FinishVerificationBinding,
+  port: SyncedFinishPort,
+): JvmFinishObservation | null {
+  const owner = expected.evidence.syncHead?.receipt?.owner;
+  const observed = expected.evidence.observed;
+  const approval = expected.verifiedApproval;
+  if (
+    !owner ||
+    !observed ||
+    !approval ||
+    approval.stateVersion !== intent.expectedVersion ||
+    !same(approval.state, intent.state)
+  )
+    return null;
+  const current = port.currentJvmHandoff?.(owner, intent.authority.proofId);
+  return current
+    ? {
+        ...current,
+        observedHead: observed.commit,
+        observedTree: observed.tree,
+        observedRef: observed.taskRef.replace(/^refs\/heads\//, ""),
+        clean: observed.clean,
+      }
+    : null;
 }

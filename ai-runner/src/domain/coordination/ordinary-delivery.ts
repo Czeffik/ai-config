@@ -7,6 +7,7 @@ import {
   finishStage,
   type FinishIntent,
   type FinishPort,
+  type JvmFinishObservation,
 } from "../delivery/finish.js";
 import {
   decideReview,
@@ -18,13 +19,26 @@ import {
   type ReviewResultIntent,
   type ReviewResultPort,
 } from "../delivery/review-result.js";
-import { readSubject, type Subject } from "../delivery/subject.js";
+import {
+  readSubject,
+  sameReviewedSubject,
+  type Subject,
+} from "../delivery/subject.js";
 import {
   decideStageVerification,
   type StageVerificationIntent,
   type StageVerificationPort,
 } from "../delivery/stage.js";
-import { reviewReceipt } from "../delivery/review-binding.js";
+import {
+  passingCodeReview,
+  reviewReceipt,
+} from "../delivery/review-binding.js";
+import {
+  includesAuthors,
+  readContributors,
+  type Contributor,
+} from "../delivery/contributors.js";
+import { deliveryLink, validateDeliveryChain } from "../delivery/links.js";
 import { matchingCheckRecord } from "../conflicts/checks.js";
 import { evaluatePlanAuthorization } from "../plans/lifecycle.js";
 import type { DeepReadonly } from "../contracts.js";
@@ -480,14 +494,21 @@ export type OrdinaryFinishIntent = Readonly<{
   intent: FinishIntent;
   expected: Evidence;
   verification: OrdinaryVerificationRecord;
+  contributors?: readonly Contributor[];
   position: OrdinaryVerificationPosition;
   nextPosition: OrdinaryVerificationPosition;
 }>;
 export interface OrdinaryFinishPort
   extends
     OrdinaryVerificationLookup,
-    Pick<StageVerificationPort, "currentSubject" | "codeReview"> {
+    Pick<
+      StageVerificationPort,
+      "currentSubject" | "codeReview" | "contributors"
+    >,
+    Pick<FinishPort, "authenticatedAcceptance"> {
   acceptance(id: string): unknown;
+  /** Compare the current record, evidence and position under the run guard.
+   * For JVM recheck the contributor inventory, verified approval, Git observations and decision proof. */
   finish(intent: OrdinaryFinishIntent): ReturnType<FinishPort["apply"]>;
 }
 function validateStageFinish(
@@ -506,20 +527,102 @@ function validateStageFinish(
     !record ||
     !same(record.verification, intent.verification) ||
     !same(record.proof, expected.proof) ||
-    !same(record.links, expected.run.links) ||
-    !same(
-      record.subject,
-      readSubject(port, intent.state.runId, intent.planRef, "reviewed"),
-    ) ||
-    !same(record.review, validateCodeReview(port, record.subject)) ||
+    !same(record.links, expected.run.links)
+  )
+    return null;
+  const subject = readSubject(
+    port,
+    intent.state.runId,
+    intent.planRef,
+    "reviewed",
+  );
+  if (!subject || !same(record.subject, subject)) return null;
+  const review = validateCodeReview(port, record.subject);
+  if (
+    !review ||
+    !same(record.review, review) ||
     (intent.action === "ready"
       ? cursor.position.readyId !== null
       : cursor.position.readyId !== record.verification.id ||
-        !intent.acceptance ||
-        !same(intent.acceptance, port.acceptance(intent.acceptance.id)))
+        (!intent.jvm &&
+          (!intent.acceptance ||
+            !same(intent.acceptance, port.acceptance(intent.acceptance.id)))))
   )
     return null;
-  return { expected, record, position: cursor.position };
+  const contributors = intent.jvm
+    ? validateJvmFinishReview(intent, expected, subject, review, port)
+    : null;
+  if (intent.jvm && !contributors) return null;
+  return {
+    expected,
+    record,
+    position: cursor.position,
+    ...(contributors ? { contributors } : {}),
+  };
+}
+
+function validateJvmFinishReview(
+  intent: FinishIntent,
+  expected: Evidence,
+  subject: Subject,
+  review: ReturnType<typeof reviewReceipt.parse>,
+  port: OrdinaryFinishPort,
+) {
+  const { run, proof } = expected;
+  const active = run.state.history.at(-1);
+  if (
+    !active ||
+    !same(
+      intent.jvm?.observation,
+      observeJvmOrdinaryFinish(run, intent, port),
+    ) ||
+    !proof.jvmBuild ||
+    !isCurrentSubject(expected, subject) ||
+    !sameReviewedSubject(subject, { ...review, jvmBuild: proof.jvmBuild }, null)
+  )
+    return null;
+
+  const { runId, planRef } = subject;
+  const links = deliveryLink.array().safeParse(run.links);
+  const chain =
+    links.success &&
+    validateDeliveryChain(active, runId, planRef, links.data, port);
+  const contributors = readContributors(
+    port,
+    runId,
+    planRef,
+    active.plan.cards.map(({ id }) => id),
+  );
+  const receipts = [
+    review.review.id,
+    intent.verification.id,
+    ...subject.checkReceipts.map(({ id }) => id),
+  ];
+  const attempts = [
+    review.review.attemptId,
+    ...subject.checkReceipts.map(({ attemptId }) => attemptId),
+  ];
+  if (
+    !chain ||
+    !contributors ||
+    !includesAuthors(contributors, chain.authors) ||
+    new Set(receipts).size !== receipts.length ||
+    receipts.some((id) => chain.receipts.includes(id)) ||
+    new Set(attempts).size !== attempts.length ||
+    attempts.some((id) => chain.attempts.includes(id)) ||
+    !passingCodeReview(review, {
+      runId,
+      planRef,
+      cardId: null,
+      head: subject.head,
+      candidate: subject.candidate,
+      review: review.review,
+      checkReceipts: subject.checkReceipts,
+      contributors,
+    })
+  )
+    return null;
+  return contributors;
 }
 
 /** Keep the projection accepted by F3b while requiring the current checked and
@@ -530,11 +633,16 @@ export async function finishOrdinaryStage(
   port: OrdinaryFinishPort,
 ) {
   return finishStage(raw, {
+    readCurrentApproval: (runId) => port.readCurrentApproval?.(runId) ?? null,
+    authenticatedAcceptance: (runId, id) =>
+      port.authenticatedAcceptance?.(runId, id) ?? null,
+    observeJvmFinish: (intent) =>
+      observeJvmOrdinaryFinish(port.ordinaryRun(owner(intent)), intent, port),
     verification: (id) => port.ordinaryVerification(id)?.verification ?? null,
     async apply(intent) {
       const evidence = validateStageFinish(intent, digest, port);
       if (!evidence) return { kind: "conflict" };
-      const { expected, record, position } = evidence;
+      const { expected, record, position, contributors } = evidence;
       const next = {
         currentId: record.verification.id,
         readyId: record.verification.id,
@@ -544,6 +652,7 @@ export async function finishOrdinaryStage(
           intent,
           expected,
           verification: record,
+          ...(contributors ? { contributors } : {}),
           position,
           nextPosition: next,
         }),
@@ -551,6 +660,31 @@ export async function finishOrdinaryStage(
     },
   });
 }
+function observeJvmOrdinaryFinish(
+  run: OrdinaryRun | null,
+  intent: FinishIntent,
+  port: OrdinaryFinishPort,
+): JvmFinishObservation | null {
+  if (
+    !run ||
+    (run.phase !== "verified" && run.phase !== "ready") ||
+    !same(run.state, intent.state) ||
+    !authenticOrdinaryAuthority(run, intent.authority, port)
+  )
+    return null;
+  const { head, tree, ref, clean } = run.subject;
+  return {
+    runId: run.state.runId,
+    version: run.version,
+    phase: run.phase,
+    authority: intent.authority,
+    observedHead: head,
+    observedTree: tree,
+    observedRef: ref,
+    clean,
+  };
+}
+
 function validateCodeReview(
   port: OrdinaryFinishPort,
   subject: Pick<Subject, "reviewId">,

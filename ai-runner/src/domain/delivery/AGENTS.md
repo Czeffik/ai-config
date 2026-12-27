@@ -37,3 +37,9 @@ The compare-and-swap port must recheck the complete snapshot, time and uniquenes
 ## Subscription admission
 
 [The subscription decision](subscription.ts) returns a redacted diagnostic for a version 1 subscription-only policy. Even matching claims of eligibility and available quota cannot authorize a session. The current SDK lacks independent proof of isolated sign-in, a provider block on paid usage for every request and retry, and settlement under the same entitlement. Keep the metered route separate. A mode, account, entitlement or limit change requires fresh independent review and owner approval. Preserve any unresolved hold and reconcile the same attempt. Run [the denial cases](../../../tests/unit/delivery/subscription.test.ts) before changing these checks.
+
+## JVM handoff
+
+For [readiness and acceptance](finish.ts), read the current verification from the trusted owner of the stage evidence. Revalidate the exact record and current pointer, plan approval, run version, phase, authenticated authority and clean task checkout. For example, a new commit with an identical tree still invalidates readiness. A human must approve this exact receipt at the ready version. Never construct a decision from the request or the ready record. Check reviewer independence against a fresh contributor inventory that includes the verified chain authors. Compare all these observations in the guarded write and return a conflict on movement.
+
+Run [the decision cases](../../../tests/unit/delivery/jvm-finish.test.ts), [ordinary handoff](../../../tests/unit/coordination/jvm-ordinary-finish.test.ts) and [post-sync handoff](../../../tests/unit/conflicts/jvm-sync-finish.test.ts) before connecting the storage and Git adapters.
