@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, it } from "vitest";
+import type { EffectReservation } from "../../../src/domain/coordination/effects.js";
 import type { OrdinaryVerificationRecord } from "../../../src/domain/coordination/ordinary-delivery.js";
 import type { Run } from "../../../src/infrastructure/sqlite/ledger.js";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
@@ -424,6 +427,85 @@ it.each(["during the check", "after the checked checkpoint"] as const)(
   },
   120_000,
 );
+
+it("holds the reviewer session without launching or retrying when main moves after reservation", () => {
+  // given: main catches up to a ready task, requiring a fresh stage review
+  using protocol = refundCheckProtocol();
+  const fixture = refundWorkspace({
+    ...protocol,
+    scenario: "sync-clean",
+    preload: new URL(
+      "../../fixtures/target-sync/move-main-after-review-reservation.mjs",
+      import.meta.url,
+    ),
+  });
+  try {
+    const ref = approve(fixture, "task", fixture.draft);
+    const live = ["execute", "task", "--ref", ref, "--authorize", "--live"];
+    const initial = fixture.invoke(live);
+    expect(initial.code, initial.stderr).toBe(0);
+    expect(initial.data).toMatchObject({ phase: "ready", sessionsStarted: 3 });
+    const turns = fixture.turns();
+    expect(turns).toHaveLength(3);
+    fixture.git("merge", "--ff-only", "codex/cli-fixture");
+    const pin = fixture.git("rev-parse", "main");
+
+    // when: main advances again as the reviewer reservation commits
+    const resume = [...live, "--resume"];
+    const refused = fixture.invoke(resume);
+
+    // then: the exact reservation survives without a launch or a runtime result
+    expect(refused.code, refused.stderr).toBe(1);
+    expect(refused.stderr).toContain("model-start-refused");
+    const reservation = JSON.parse(
+      readFileSync(join(fixture.root, "review-reservation.json"), "utf8"),
+    ) as EffectReservation;
+    expect(reservation).toMatchObject({
+      owner: { runId: "task", planRef: ref },
+      target: {
+        kind: "model",
+        assignment: { role: "reviewer", scope: { kind: "stage" } },
+        ordinaryChecks: { target: { taskHead: pin, mainTip: pin } },
+      },
+    });
+    expect(fixture.git("rev-parse", "main^")).toBe(pin);
+    const refs = fixture.git("show-ref");
+    expect(fixture.turns()).toEqual(turns);
+    const custody = () => {
+      using db = openStorage(fixture.store, "read-only");
+      return db.read((tx) => ({
+        sessions: tx.get<Run>("run", ["task"])?.sessionsStarted,
+        slot: tx.get("effect", [reservation.id]),
+        launch: tx.get("codex-launch", [reservation.id]),
+        stop: tx.get("runtime-stop", [reservation.id]),
+      }));
+    };
+    const held = custody();
+    expect(held).toMatchObject({
+      sessions: 4,
+      slot: { state: "reserved", reservation },
+      launch: null,
+      stop: null,
+    });
+
+    // when: the owner resumes with stable refs
+    const replay = fixture.invoke(resume);
+
+    // then: reconciliation takes precedence over another reviewer attempt
+    expect(replay.code, replay.stderr).toBe(0);
+    expect(replay.data).toMatchObject({
+      phase: "checked",
+      sessionsStarted: 4,
+      readyReceipt: null,
+      delivery: { kind: "wait", reason: "reconciliation-required" },
+    });
+    expect(custody()).toEqual(held);
+    expect(fixture.turns()).toEqual(turns);
+    expect(fixture.git("show-ref")).toBe(refs);
+  } finally {
+    fixture.dispose();
+  }
+}, 120_000);
 
 it.each([
   { outcome: "failed", reason: "owner-decision", phase: "paused" },

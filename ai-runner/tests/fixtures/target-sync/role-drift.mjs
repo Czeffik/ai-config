@@ -12,6 +12,11 @@ export function moveMainAtRoleBoundary(
 ) {
   const role = (value) => value.reservation?.target?.assignment?.role;
   const matches = {
+    "pinned-ordinary-review": (bucket, value) =>
+      bucket === "effect" &&
+      value.state === "reserved" &&
+      role(value) === "reviewer" &&
+      value.reservation.target.ordinaryChecks?.target?.pin,
     "review-claim": (bucket, value) =>
       bucket === "effect" &&
       value.state === "reserved" &&
