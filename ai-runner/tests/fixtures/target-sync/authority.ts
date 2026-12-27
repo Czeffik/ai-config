@@ -27,6 +27,8 @@ export async function syncAuthority(
   const fixture = await syncRepository(roots, kind);
   const { binding, head } = fixture;
   const profile = validProfile();
+  // Bound the scripted launcher independently if it misses the case cancellation.
+  if (kind === "conflict") profile.limits.timeoutSeconds = 4;
   profile.target = {
     repository: binding.repository,
     branch: binding.taskRef.slice("refs/heads/".length),

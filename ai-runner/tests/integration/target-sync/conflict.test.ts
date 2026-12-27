@@ -22,11 +22,21 @@ import {
 import { conflictRoleOutputSchema } from "../../../src/interfaces/conflict-role/index.js";
 import type { ConflictDecisionSubject } from "../../../src/interfaces/conflict-role/decision-context.js";
 import { conflictAuthority } from "../../fixtures/target-sync/authority.js";
+import { joinCleanup } from "../../fixtures/cli/children.js";
 import { syncRoots } from "./fixtures.js";
 
 const caseTimeout = 10_000;
 
-async function ready(roots: string[], scenario: string) {
+async function ready(
+  roots: string[],
+  scenario: string,
+  testSignal: AbortSignal,
+) {
+  // Start before Git setup and leave time to reap the launcher and remove the view.
+  const signal = AbortSignal.any([
+    testSignal,
+    AbortSignal.timeout(caseTimeout - 2000),
+  ]);
   const harness = await conflictAuthority(roots);
   const { fixture, git, initialEffect, source } = harness;
   const executable = join(fixture.root, "offline-conflict");
@@ -90,6 +100,17 @@ async function ready(roots: string[], scenario: string) {
     ...harness,
     ports,
     bindings,
+    async start() {
+      signal.throwIfAborted();
+      const result = await startConflictRole(
+        harness.command,
+        harness.integration,
+        ports,
+        signal,
+      );
+      signal.throwIfAborted();
+      return result;
+    },
     changeCurrent(patch: Partial<typeof current>) {
       current = { ...current, ...patch };
     },
@@ -98,15 +119,16 @@ async function ready(roots: string[], scenario: string) {
 
 it(
   "runs one bounded read-only SDK attempt and isolates a proposal that retains both behaviors",
-  async () => {
+  async (testContext) => {
+    using _cleanup = joinCleanup(testContext);
     // given: an approved reservation and real conflict on pinned main
     using owned = syncRoots();
-    const fixture = await ready(owned.roots, "compatible");
-    const { ports, integration, command } = fixture;
+    const fixture = await ready(owned.roots, "compatible", testContext.signal);
+    const { ports, integration, start } = fixture;
 
     // when: starting, then redelivering that same reservation
-    const launch = await startConflictRole(command, integration, ports);
-    const duplicate = await startConflictRole(command, integration, ports);
+    const launch = await start();
+    const duplicate = await start();
 
     // then: only one SDK attempt observes a scoped read-only projection
     if (launch.kind !== "dispatched") throw Error(launch.kind);
@@ -148,20 +170,23 @@ it(
   caseTimeout,
 );
 
-it.each([
+it.for([
   ["question", "hold-for-owner", undefined],
   ["unknown", "rejected", "unknown-main-source"],
   ["outside", "rejected", "invalid-edit-scope"],
-])(
+] as const)(
   "handles %s with no task ref effect",
-  async (scenario, kind, reason) => {
+  { timeout: caseTimeout },
+  async ([scenario, kind, reason], testContext) => {
+    using _cleanup = joinCleanup(testContext);
     // given: an approved conflict with a scripted response from the locked SDK
     using owned = syncRoots();
-    const { ports, integration, command, fixture } = await ready(
+    const { ports, integration, start, fixture } = await ready(
       owned.roots,
       scenario,
+      testContext.signal,
     );
-    const launched = await startConflictRole(command, integration, ports);
+    const launched = await start();
     if (launched.kind !== "dispatched") throw Error(launched.kind);
     expect(launched.observation).toMatchObject({
       kind: "completed",
@@ -189,17 +214,17 @@ it.each([
     );
     expect(fixture.git("rev-parse", "main")).toBe(fixture.binding.mainTip);
   },
-  caseTimeout,
 );
 
 it(
   "rereads the trusted receipt chain and rejects a restored response that exceeds the approved UTF-8 limit",
-  async () => {
+  async (testContext) => {
+    using _cleanup = joinCleanup(testContext);
     // given: a stopped exact reservation and a serialized request reconstructed after restart
     using owned = syncRoots();
-    const harness = await ready(owned.roots, "compatible");
-    const { ports, integration, command } = harness;
-    const launched = await startConflictRole(command, integration, ports);
+    const harness = await ready(owned.roots, "compatible", testContext.signal);
+    const { ports, integration, start, command } = harness;
+    const launched = await start();
     if (
       launched.kind !== "dispatched" ||
       !("output" in launched.observation) ||
@@ -256,12 +281,13 @@ it(
 
 it(
   "blocks a plausible scoped proposal that drops the main behavior at the independent stage check",
-  async () => {
+  async (testContext) => {
+    using _cleanup = joinCleanup(testContext);
     // given: a stopped syntactically valid proposal and its isolated resolution tree
     using owned = syncRoots();
-    const context = await ready(owned.roots, "loses-main");
-    const { ports, integration, command, fixture } = context;
-    const launch = await startConflictRole(command, integration, ports);
+    const context = await ready(owned.roots, "loses-main", testContext.signal);
+    const { ports, integration, start, fixture } = context;
+    const launch = await start();
     if (launch.kind !== "dispatched") throw Error(launch.kind);
     const applied = await inspectStoppedConflict(
       launch.prepared,
