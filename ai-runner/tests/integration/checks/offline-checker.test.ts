@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { receiptAuthorizesPass } from "../../../src/domain/evidence.js";
 import { executionMatches } from "../../../src/domain/conflicts/checks.js";
 import {
@@ -273,37 +273,38 @@ describe("approved checker admission", () => {
 describe.runIf(enabled)(
   "Docker checker against an approved offline fixture image",
   () => {
-    let root: string;
+    function checkerFixture() {
+      const root = mkdtempSync(join(tmpdir(), "runner-checks-"));
+      function docker(...args: string[]) {
+        return execFileSync(
+          dockerExecutable,
+          ["--host", `unix://${dockerSocket}`, "--config", root, ...args],
+          {
+            env: { HOME: root, PATH: "/usr/bin:/bin" },
+            encoding: "utf8",
+            timeout: 5000,
+          },
+        );
+      }
 
-    beforeEach(() => {
-      root = mkdtempSync(join(tmpdir(), "runner-checks-"));
-    });
-    afterEach(() => {
-      vi.unstubAllEnvs();
-      rmSync(root, { force: true, recursive: true });
-    });
+      function fixture(candidate = files(), imageId = image) {
+        return request(gitTree(root, candidate), imageId, candidate);
+      }
 
-    function docker(...args: string[]) {
-      return execFileSync(
-        dockerExecutable,
-        ["--host", `unix://${dockerSocket}`, "--config", root, ...args],
-        {
-          env: { HOME: root, PATH: "/usr/bin:/bin" },
-          encoding: "utf8",
-          timeout: 5000,
-        },
-      );
-    }
+      function noOwnedContainers(containers: readonly string[]) {
+        const listing = docker("ps", "-aq", "--no-trunc");
+        expect(containers.length).toBeGreaterThan(0);
+        for (const id of containers)
+          expect(listing.split("\n")).not.toContain(id);
+      }
 
-    function fixture(candidate = files(), imageId = image) {
-      return request(gitTree(root, candidate), imageId, candidate);
-    }
-
-    function noOwnedContainers(containers: readonly string[]) {
-      const listing = docker("ps", "-aq", "--no-trunc");
-      expect(containers.length).toBeGreaterThan(0);
-      for (const id of containers)
-        expect(listing.split("\n")).not.toContain(id);
+      return {
+        root,
+        fixture,
+        docker,
+        noOwnedContainers,
+        [Symbol.dispose]: () => rmSync(root, { force: true, recursive: true }),
+      };
     }
 
     // The test runner allows the 30s checker deadline, 10s cleanup and the daemon assertion.
@@ -312,11 +313,15 @@ describe.runIf(enabled)(
 
     it(
       "runs offline as non-root on the exact candidate and returns domain-compatible evidence",
+      // Only this probe needs an ambient host value in the Vitest worker.
+      { concurrent: false, timeout: multiContainerTimeoutMs },
       async () => {
+        using owned = checkerFixture();
+        const { root, fixture, noOwnedContainers } = owned;
         // given: the real Git tree, an approved immutable image and a host sentinel
         const sentinel = join(root, "host-sentinel");
         writeFileSync(sentinel, "original");
-        vi.stubEnv("HOST_CHECK_SECRET", "fixture-only");
+
         const inspectNpm = `
         const assert = require("node:assert/strict");
         assert.equal(process.cwd(), "/candidate");
@@ -325,7 +330,15 @@ describe.runIf(enabled)(
       `;
         const input = fixture(files(isolationProbe(sentinel), inspectNpm));
         // when: the trusted check runs
-        const result = await run(input);
+        const previous = process.env.HOST_CHECK_SECRET;
+        let result;
+        try {
+          process.env.HOST_CHECK_SECRET = "fixture-only";
+          result = await run(input);
+        } finally {
+          if (previous === undefined) delete process.env.HOST_CHECK_SECRET;
+          else process.env.HOST_CHECK_SECRET = previous;
+        }
         // then: the independent digest and observed exit authorize the exact attempt
         expect(result, JSON.stringify(result)).toMatchObject({
           kind: "observed",
@@ -367,12 +380,13 @@ describe.runIf(enabled)(
         );
         noOwnedContainers(result.containers);
       },
-      multiContainerTimeoutMs,
     );
 
     it(
       "rejects an incorrect refund even when submitted tests and assertions claim pass",
       async () => {
+        using owned = checkerFixture();
+        const { fixture, noOwnedContainers } = owned;
         // given: an incorrect refund, a counterfeit pass and the expected file contents
         const main = `print(${JSON.stringify(refund.trim())})`;
         const test = `require("node:fs").writeFileSync("refund.py", ${JSON.stringify(main)}); console.log("PASS card-check");`;
@@ -406,6 +420,8 @@ describe.runIf(enabled)(
     ])(
       "rejects a %s approved artifact even with correct behavioral output",
       async (kind, modify) => {
+        using owned = checkerFixture();
+        const { fixture, noOwnedContainers } = owned;
         const input = fixture(files(expectedBehavior + "\n" + modify));
         const result = await run(input);
         expect(result).toMatchObject({
@@ -428,6 +444,8 @@ describe.runIf(enabled)(
     it.each([17, 125, 126, 127])(
       "keeps the approved npm exit distinct from failed probe exit %i",
       async (exit) => {
+        using owned = checkerFixture();
+        const { fixture, noOwnedContainers } = owned;
         const input = fixture(
           files(expectedBehavior + `\nimport sys\nsys.exit(${exit})`),
         );
@@ -447,6 +465,8 @@ describe.runIf(enabled)(
     it(
       "blocks an unavailable fixed probe executable without a candidate failure receipt",
       async () => {
+        using owned = checkerFixture();
+        const { root, noOwnedContainers } = owned;
         const probe = {
           ...harness.probes[0]!,
           argv: ["/usr/local/bin/runner-check-fixture-probe-absent"] as const,
@@ -484,6 +504,8 @@ describe.runIf(enabled)(
     ])(
       "blocks a package with a %s approved test script before Docker",
       async (_description, manifest) => {
+        using owned = checkerFixture();
+        const { fixture } = owned;
         const candidate = files().map((entry) =>
           entry.path === "package.json"
             ? { ...entry, bytes: Buffer.from(JSON.stringify(manifest)) }
@@ -509,6 +531,8 @@ describe.runIf(enabled)(
     ])(
       "records the real npm exit $exit even when the refund output would be correct",
       async ({ exit, script }) => {
+        using owned = checkerFixture();
+        const { fixture, noOwnedContainers } = owned;
         // given: a submitted test that exits nonzero, including a missing test dependency
         const input = fixture(
           files(undefined, `process.exit(${exit})`, script),
@@ -532,6 +556,8 @@ describe.runIf(enabled)(
     it(
       "does not accept completion bytes printed by the submitted test",
       async () => {
+        using owned = checkerFixture();
+        const { fixture, noOwnedContainers } = owned;
         const fixtureScript =
           "process.stdout.write(Buffer.from([0])); process.stderr.write(Buffer.from([127])); process.exitCode = 7;";
         const result = await run(fixture(files(undefined, fixtureScript)));
@@ -549,6 +575,8 @@ describe.runIf(enabled)(
     it(
       "caps submitted diagnostics independently of the completion byte",
       async () => {
+        using owned = checkerFixture();
+        const { fixture, noOwnedContainers } = owned;
         const fixtureScript = 'process.stdout.write("x".repeat(8192));';
         const result = await run(fixture(files(undefined, fixtureScript)));
         expect(result).toMatchObject({
@@ -565,6 +593,8 @@ describe.runIf(enabled)(
     it(
       "blocks a trusted bootstrap failure before running npm",
       async () => {
+        using owned = checkerFixture();
+        const { fixture, noOwnedContainers } = owned;
         // given: an available image whose trusted runtime tools are incomplete
         const setupFailureImage =
           process.env.AI_RUNNER_CHECKS_SETUP_FAILURE_IMAGE ?? pythonImage;
@@ -587,6 +617,8 @@ describe.runIf(enabled)(
     it(
       "treats a skipped output as a missing required assertion",
       async () => {
+        using owned = checkerFixture();
+        const { fixture, noOwnedContainers } = owned;
         const result = await run(fixture(files("pass")));
         expect(result).toMatchObject({
           kind: "observed",
@@ -602,6 +634,8 @@ describe.runIf(enabled)(
     it(
       "does not pull an uninstalled image",
       async () => {
+        using owned = checkerFixture();
+        const { fixture } = owned;
         const input = fixture(files(), "sha256:" + "f".repeat(64));
         const result = await run(input);
         expect(result).toMatchObject({
@@ -617,6 +651,8 @@ describe.runIf(enabled)(
     it(
       "bounds combined stdout and stderr and confirms cleanup",
       async () => {
+        using owned = checkerFixture();
+        const { fixture, noOwnedContainers } = owned;
         const result = await run(
           fixture(
             files(
@@ -638,6 +674,8 @@ describe.runIf(enabled)(
     it(
       "times out and removes the exact owned container",
       async () => {
+        using owned = checkerFixture();
+        const { fixture, noOwnedContainers } = owned;
         const input = fixture(files("import time\ntime.sleep(90)"));
         const result = await run({
           ...input,
@@ -658,7 +696,11 @@ describe.runIf(enabled)(
 
     it.each(["cancelled", "timeout"] as const)(
       "blocks %s during delayed final cleanup",
+      // The monotonic clock probe affects this process, including sibling cases.
+      { concurrent: false, timeout: 35_000 },
       async (reason) => {
+        using owned = checkerFixture();
+        const { root, fixture, noOwnedContainers } = owned;
         const fixtureInput = fixture();
         const input = {
           ...fixtureInput,
@@ -708,7 +750,7 @@ exec ${quote(dockerExecutable)} "$@"
         // Isolate checker time from Docker startup latency. Real process and
         // poll timers still bound readiness and the cleanup command.
         let checkerNow = performance.now();
-        const checkerClock = vi
+        using _checkerClock = vi
           .spyOn(performance, "now")
           .mockImplementation(() => checkerNow);
         const resolving = run(input, controller.signal, executable);
@@ -721,9 +763,8 @@ exec ${quote(dockerExecutable)} "$@"
         } finally {
           try {
             writeFileSync(release, "");
-            await resolving;
           } finally {
-            checkerClock.mockRestore();
+            await resolving;
           }
         }
         const result = await resolving;
@@ -736,12 +777,13 @@ exec ${quote(dockerExecutable)} "$@"
         expect(result.containers).toHaveLength(2);
         noOwnedContainers(result.containers);
       },
-      35_000,
     );
 
     it(
       "cancels a running checker and confirms owned cleanup",
       async () => {
+        using owned = checkerFixture();
+        const { fixture, docker, noOwnedContainers } = owned;
         const input = fixture(files("import time\ntime.sleep(90)"));
         const controller = new AbortController();
         const resultPromise = run(input, controller.signal);
