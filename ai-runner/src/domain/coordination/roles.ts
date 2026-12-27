@@ -21,7 +21,13 @@ import {
   sameJvmBuildContext,
   verifyJvmBuildContext,
 } from "../jvm-build-context.js";
-import type { PlanState } from "../plans/lifecycle.js";
+import type {
+  CurrentDraftPlanApprovalReader,
+  PlanState,
+} from "../plans/lifecycle.js";
+import { budgetStatus } from "../delivery/limits.js";
+import { checksEvidenceComplete, type JvmBuildFacts } from "../evidence.js";
+import { usdAmount } from "../usage.js";
 import {
   outboxEvent,
   roleTransition,
@@ -65,6 +71,9 @@ import {
   checkBinding,
   matchingCheckRecord,
   matchingSyncCheck,
+  stageCheckKey,
+  type SyncCheckLookup,
+  type SyncCheckSubject,
   type StageCheckGate,
   type SyncCheckRecord,
   type StageReviewBinding,
@@ -104,7 +113,7 @@ export type ConflictApproval = Readonly<{
   approvalProofId: string;
   planReviewId: string;
 }>;
-/** Both sync review phases use the normal read-only role start and F7a result path. */
+/** Both sync review phases bind a read-only reviewer to F7a result evidence. */
 export type SyncReviewApproval = Readonly<{
   kind: "sync-review";
   assignment: ModelAssignment;
@@ -179,7 +188,145 @@ type ModelReservation = EffectReservation<
   Extract<EffectTarget, { kind: "model" }>
 >;
 
-function jvmRoleApproval(approval: LaunchFacts["approval"]) {
+type CurrentJvmSyncReview = Readonly<{
+  owner: Owner;
+  state: PlanState;
+  version: number;
+  reservedVersion: number;
+  approval: SyncReviewApproval;
+  status: CurrentJvmRole["status"];
+  registered: Worktree;
+  environment: RoleLaunch["environment"];
+  effectSlot: EffectSlot | null;
+  sync: SyncBinding;
+  liveRole: OrdinaryRun["liveRole"];
+  checkerEffect: OrdinaryRun["checkerEffect"];
+  refEffect: OrdinaryRun["refEffect"];
+  ownerHold: string | null;
+  sessionsStarted: number;
+  spentUsd: string | null;
+}>;
+
+export interface JvmSyncReviewLaunchLookup extends SyncCheckLookup {
+  /** The held review and bound projection at the independently observed run version. */
+  currentJvmSyncReview(
+    owner: Owner,
+    attemptId: string,
+  ): CurrentJvmSyncReview | null;
+  digest(value: string): string;
+  readCurrentApproval: CurrentDraftPlanApprovalReader;
+  /** Read live Git for the current pin and independently recover the merge for post-sync. */
+  syncJvmBuildFacts(subject: SyncCheckSubject): JvmBuildFacts | null;
+}
+
+function verifyJvmSyncReview(
+  c: RoleLaunch,
+  facts: LaunchFacts,
+  approval: SyncReviewApproval,
+  source: JvmSyncReviewLaunchLookup,
+) {
+  const { runId, repository, planRef, attemptId, profileId, requested } =
+    c.assignment;
+  const owner = { runId, repository, planRef };
+  const current = source.currentJvmSyncReview(owner, attemptId);
+  if (
+    !current ||
+    !sameOwner(current.owner, owner) ||
+    current.state.runId !== runId ||
+    current.state.repository !== repository ||
+    current.version !== c.expectedVersion ||
+    !validVersion(current.reservedVersion) ||
+    current.reservedVersion === 0 ||
+    current.reservedVersion > current.version ||
+    current.status !== "reserved" ||
+    current.liveRole !== "none" ||
+    current.checkerEffect !== null ||
+    (current.refEffect !== null &&
+      current.refEffect?.state !== "observed" &&
+      current.refEffect?.state !== "verified-absent") ||
+    current.ownerHold !== null ||
+    current.effectSlot !== null ||
+    !same(current.approval, approval) ||
+    !same(current.registered, facts.registered) ||
+    current.registered.head !== c.observedHead ||
+    !same(current.environment, c.environment) ||
+    !same(current.sync, facts.sync) ||
+    !syncBindingMatches(approval.binding, current.sync)
+  )
+    return null;
+
+  const plan = approvedPlanSnapshot(
+    planSnapshot(current.state),
+    {
+      digest: source.digest.bind(source),
+      authority: { actor: current.state.owner },
+      operator: current.state.owner,
+      planRef,
+      expectedVersion: current.version,
+    },
+    source,
+  );
+  if (!plan) return null;
+  const { profile } = plan.active;
+  if (
+    profile.version !== 2 ||
+    profile.id !== profileId ||
+    profile.sync.policy !== "merge-pinned-main" ||
+    profile.target.repository !== repository ||
+    `refs/heads/${profile.target.branch}` !== current.sync.taskRef ||
+    current.sync.mainRef !== "refs/heads/main" ||
+    plan.active.approval.proofId !== approval.approvalProofId ||
+    plan.active.review.receiptId !== approval.planReviewId ||
+    !same(profile.roles.reviewer, requested) ||
+    !validVersion(current.sessionsStarted) ||
+    current.sessionsStarted === 0 ||
+    current.sessionsStarted > profile.limits.sessions ||
+    !usdAmount.nullable().safeParse(current.spentUsd).success ||
+    budgetStatus(current.spentUsd, profile.limits.budgetUsd) !== "available"
+  )
+    return null;
+
+  const { stageReview, checkRecords } = approval;
+  const gate = source.stageCheckGate?.(stageCheckKey(stageReview.subject));
+  if (
+    !gate ||
+    !same(gate, facts.stageCheckGate) ||
+    !checkRecords.every(
+      (record) =>
+        record.recordedVersion < current.reservedVersion &&
+        same(record.attempt.checker, profile.checker) &&
+        same(source.syncCheck?.(record.attempt.id), record) &&
+        profile.checks.some((recipe) => same(record.attempt.recipe, recipe)),
+    ) ||
+    !checksEvidenceComplete(
+      profile,
+      { scope: "stage" },
+      stageReview.checks.map(({ recipeId, receiptId }) => ({
+        recipeId,
+        receiptId,
+      })),
+      checkRecords.map(({ execution }) => execution.receipt),
+      {
+        runId,
+        planRef,
+        candidate: stageReview.subject.tree,
+        attempts: Object.fromEntries(
+          checkRecords.map(({ attempt }) => [
+            attempt.recipe.recipeId,
+            attempt.id,
+          ]),
+        ),
+        jvmBuild: checkRecords[0]?.attempt.jvmBuild,
+      },
+    )
+  )
+    return null;
+
+  const git = source.syncJvmBuildFacts(stageReview.subject);
+  return git ? { current, git, gate } : null;
+}
+
+function ordinaryJvmRoleApproval(approval: LaunchFacts["approval"]) {
   return approval.kind !== "conflict" &&
     approval.kind !== "sync-review" &&
     approval.intent.state.history.at(-1)?.profile.version === 2
@@ -374,6 +521,7 @@ function authorized(
   observedHead: string,
   source: ConflictChainLookup | undefined,
   jvm: boolean,
+  jvmSyncBuild?: JvmBuildFacts,
 ) {
   const b = f.approval;
   if (b.kind === "sync-review") {
@@ -397,6 +545,7 @@ function authorized(
             record.execution.receipt,
             f.stateVersion,
             record,
+            jvmSyncBuild,
           ),
       ) &&
       stageCheckAllowsReview(f.stageCheckGate, b.stageReview) &&
@@ -580,8 +729,13 @@ function matchesLaunchEnvironment(
 function modelTarget(
   assignment: ModelAssignment,
   approval: LaunchFacts["approval"],
+  jvm: boolean,
 ): ModelReservation["target"] {
-  const target = { kind: "model" as const, assignment };
+  const target = {
+    kind: "model" as const,
+    assignment,
+    ...(jvm ? { jvmModel: true as const } : {}),
+  };
   switch (approval.kind) {
     case "conflict":
       return {
@@ -614,36 +768,100 @@ export function decideRoleLaunch(
   f: LaunchFacts | null,
   source?: ConflictChainLookup,
   jvmSource?: OrdinaryJvmRoleLookup,
+  syncReviewSource?: JvmSyncReviewLaunchLookup,
 ) {
   const input = validateRoleLaunchInput(c, f);
   if (input.kind === "rejected") return input;
   const { facts } = input;
   const { assignment: a, environment: e } = c;
-  const jvm = jvmRoleApproval(facts.approval);
-  const assignmentAuthorized =
-    authorized(a, facts, c.observedHead, source, !!jvm) &&
-    matchesLaunchEnvironment(a, e);
-  const verifiedJvm =
-    jvm && assignmentAuthorized ? verifiedJvmRole(c, jvm, jvmSource) : null;
-  if (!assignmentAuthorized || (jvm && !verifiedJvm))
-    return snapshot({
-      kind: "rejected" as const,
-      reason: "launch-unverified" as const,
-    });
+  const rejected = {
+    kind: "rejected" as const,
+    reason: "launch-unverified" as const,
+  };
+  if (!matchesLaunchEnvironment(a, e)) return snapshot(rejected);
+
+  const { approval } = facts;
+  const jvm = ordinaryJvmRoleApproval(approval);
+  const verifiedSyncReview =
+    approval.kind === "sync-review" && syncReviewSource
+      ? verifyJvmSyncReview(c, facts, approval, syncReviewSource)
+      : null;
+  if (
+    (approval.kind === "sync-review" &&
+      syncReviewSource &&
+      !verifiedSyncReview) ||
+    !authorized(
+      a,
+      facts,
+      c.observedHead,
+      source,
+      !!jvm,
+      verifiedSyncReview?.git,
+    )
+  )
+    return snapshot(rejected);
+
+  const verifiedJvm = jvm ? verifiedJvmRole(c, jvm, jvmSource) : null;
+  if (jvm && !verifiedJvm) return snapshot(rejected);
   const reservation: ModelReservation = {
     id: c.reservationId,
     expectedVersion: c.expectedVersion,
     owner: { runId: a.runId, planRef: a.planRef, repository: a.repository },
-    target: modelTarget(a, facts.approval),
+    target: modelTarget(a, approval, !!(verifiedJvm || verifiedSyncReview)),
   };
   return snapshot({
     kind: "eligible" as const,
     reservation,
     expected: facts,
     ...(verifiedJvm ? { verifiedJvm } : {}),
+    ...(verifiedSyncReview
+      ? { verifiedJvmSyncReview: verifiedSyncReview }
+      : {}),
     environment: e,
     effectKey: effectKey(reservation),
   });
+}
+
+type JvmSyncReviewLaunchIntent = Extract<
+  ReturnType<typeof decideRoleLaunch>,
+  { kind: "eligible" }
+> &
+  Readonly<{
+    verifiedJvmSyncReview: NonNullable<ReturnType<typeof verifyJvmSyncReview>>;
+  }>;
+
+export interface JvmSyncReviewLaunchPort {
+  /** Under one guard, re-read the exact held review, fresh approval, Git, checks,
+   * holds and projection. Reserve a unique ID and the vacant effect slot together. */
+  apply(intent: JvmSyncReviewLaunchIntent): Promise<"recorded" | "conflict">;
+}
+
+export async function reserveJvmSyncReviewLaunch(
+  c: RoleLaunch,
+  f: LaunchFacts | null,
+  source: JvmSyncReviewLaunchLookup,
+  port: JvmSyncReviewLaunchPort,
+) {
+  if (f?.approval.kind !== "sync-review")
+    return snapshot({
+      kind: "rejected" as const,
+      reason: "launch-unverified" as const,
+    });
+  const result = decideRoleLaunch(c, f, undefined, undefined, source);
+  if (result.kind !== "eligible") return result;
+  const { verifiedJvmSyncReview } = result;
+  if (!verifiedJvmSyncReview)
+    return snapshot({
+      kind: "rejected" as const,
+      reason: "launch-unverified" as const,
+    });
+  return (await port.apply(snapshot({ ...result, verifiedJvmSyncReview }))) ===
+    "recorded"
+    ? snapshot({ kind: "reserved" as const, reservation: result.reservation })
+    : snapshot({
+        kind: "rejected" as const,
+        reason: "state-conflict" as const,
+      });
 }
 
 type RoleResult =

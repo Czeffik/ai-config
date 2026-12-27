@@ -34,6 +34,10 @@ At JVM checker start, reread the current run, held attempt and gate independentl
 
 Supply the trusted lookup separately to [role reservation](roles.ts). Verify the durable reservation and current holds at the effect version, replay the identical active approval, and reobserve task HEAD and history. Rebuild the reviewer's proof from live Git facts and the exact check settlements. For corrections, compare the original failure and sealed build against the current observations and owner holds. Compare the returned verified JVM facts again under the effect write guard. Dispatch requires separate authority. Run [the JVM role cases](../../../tests/unit/coordination/jvm-role-reservation.test.ts).
 
+For pre-sync and post-sync reviewer reservations, independently read the held review, isolated read-only environment, current pin and exact stage check records at the observed run version. Replay the plan approval and verify the check seals with current Git facts. Post-sync requires the recovered merge and ordered parents. A JVM reservation writer rechecks those facts before claiming the vacant effect slot. See [the sync reviewer cases](../../../tests/unit/conflicts/jvm-sync.test.ts).
+
+The effect START gate rejects marked JVM model reservations for ordinary roles and sync reviewers. Profile classification requires independent custody, including for reservations created before the marker. Composition must verify the approved profile and exact held attempt under the write guard before granting any model START. Wiring the JVM sync reviewer reservation writer requires that custody.
+
 ## JVM commit reservation
 
 Before [reserving a commit](ordinary-delivery.ts), recheck the passing review against its independently loaded settlement and original reservation. Require the exact approved card, checked build, stopped worker and contributor inventory. Compare those retained records again under the reservation guard. For example, a matching receipt with a missing settlement cannot justify a commit. Run [the card commit cases](../../../tests/unit/coordination/jvm-ordinary-commit.test.ts).

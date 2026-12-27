@@ -69,6 +69,8 @@ export type EffectTarget =
   | Readonly<{
       kind: "model";
       assignment: ModelAssignment;
+      /** Veto START on a verified JVM reservation. Profile classification needs independent custody. */
+      jvmModel?: true;
       sync?: SyncBinding;
       conflictPacket?: ConflictPacket;
       conflictChain?: CompletedConflictChain;
@@ -493,6 +495,12 @@ function decideStart(
   facts: EffectState,
   source?: EffectLookup,
 ) {
+  const target = facts.reservation.target;
+  if (target.kind === "model" && target.jvmModel)
+    return snapshot({
+      kind: "rejected" as const,
+      reason: "jvm-model-start-unqualified" as const,
+    });
   const checker = checkerStartEvidence(facts, source);
   if (!checker)
     return snapshot({

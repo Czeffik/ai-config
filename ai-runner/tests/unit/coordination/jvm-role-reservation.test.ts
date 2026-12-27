@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { recordEffect } from "../../../src/domain/coordination/effects.js";
 import { reserveAuthorized } from "../../../src/domain/delivery/authorization.js";
 import {
   decideRoleLaunch,
@@ -333,6 +334,44 @@ it("requires a trusted lookup and fresh authority for an earlier JVM delivery re
   // then: the approval and prior direct-child proof were actually read
   expect(fixture.lookup.readCurrentApproval).toHaveBeenCalledTimes(1);
   expect(fixture.lookup.jvmCardProof).toHaveBeenCalledTimes(1);
+});
+
+it("rejects model start through the legacy effect entry point for a verified JVM role", async () => {
+  const fixture = await deliveryFixture();
+  const decision = decide(fixture);
+  if (decision.kind !== "eligible") throw Error("No JVM model reservation");
+  const { reservation } = decision;
+  expect(reservation.target.jvmModel).toBe(true);
+  const authority = {
+    owner: reservation.owner,
+    reservationId: reservation.id,
+    executor: "executor",
+    leaseId: "lease",
+    until: 10,
+  };
+  const expectedVersion = reservation.expectedVersion + 1;
+  const apply = vi.fn(async () => "recorded" as const);
+  expect(
+    await recordEffect(
+      {
+        kind: "start",
+        expectedVersion,
+        reservation,
+        authority,
+        now: 1,
+        observation: null,
+      },
+      {
+        version: expectedVersion,
+        reservation,
+        state: "reserved",
+        slot: { reservation, state: "reserved" },
+        authority,
+      },
+      { apply },
+    ),
+  ).toEqual({ kind: "rejected", reason: "jvm-model-start-unqualified" });
+  expect(apply).not.toHaveBeenCalled();
 });
 
 it.each([

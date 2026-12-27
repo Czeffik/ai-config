@@ -12,7 +12,15 @@ import {
   reserveSyncCommit,
   type SyncReviewPort,
 } from "../../../src/domain/conflicts/sync.js";
-import { decideRoleCompletion } from "../../../src/domain/coordination/roles.js";
+import { recordEffect } from "../../../src/domain/coordination/effects.js";
+import {
+  decideRoleCompletion,
+  decideRoleLaunch,
+  reserveJvmSyncReviewLaunch,
+  type JvmSyncReviewLaunchLookup,
+  type JvmSyncReviewLaunchPort,
+} from "../../../src/domain/coordination/roles.js";
+import { same } from "../../../src/domain/coordination/identity.js";
 import type { JvmBuildFacts } from "../../../src/domain/evidence.js";
 import { approvedJvmPlan } from "../../fixtures/jvm-approval.js";
 import { port as f7aFacts } from "../review/fixtures.js";
@@ -21,6 +29,144 @@ import {
   mergeCommit,
   syncReviewer,
 } from "./jvm-sync-fixture.js";
+
+type SyncFixture = ReturnType<typeof jvmSyncFixture>;
+type ApprovedReview = Extract<
+  ReturnType<typeof decideSyncReview>,
+  { kind: "eligible" }
+>;
+type CurrentReview = NonNullable<
+  ReturnType<JvmSyncReviewLaunchLookup["currentJvmSyncReview"]>
+>;
+
+function launchSyncReview(fixture: SyncFixture, review: ApprovedReview) {
+  const { approval } = review;
+  const { assignment, binding } = approval;
+  const version = review.expected.version + 1;
+  const environment = {
+    assignmentId: assignment.id,
+    worktree: assignment.worktree,
+    settings: assignment.requested,
+    input: assignment.input,
+    mode: "isolated" as const,
+    gitWrite: false,
+    stateWrite: false,
+    restricted: true,
+  };
+  const launch = {
+    assignment,
+    expectedVersion: version,
+    reservationId: `model-${assignment.attemptId}`,
+    observedHead: binding.taskHead,
+    environment,
+  };
+  const facts = {
+    assignment,
+    approval,
+    registered: assignment.worktree,
+    stateVersion: version,
+    effectSlot: null,
+    sync: binding,
+    stageCheckGate: review.expected.stageCheckGate,
+    approvalProofId: approval.approvalProofId,
+    planReviewId: approval.planReviewId,
+  };
+  const current: CurrentReview = {
+    owner: fixture.owner,
+    state: fixture.request.plan.state,
+    approval,
+    registered: assignment.worktree,
+    environment,
+    reservedVersion: version,
+    version,
+    status: "reserved",
+    liveRole: "none",
+    checkerEffect: null,
+    refEffect: null,
+    ownerHold: null,
+    effectSlot: null,
+    sync: binding,
+    sessionsStarted: review.expected.sessionsStarted + 1,
+    spentUsd: review.expected.spentUsd,
+  };
+  fixture.readApprovalAt(version);
+  const source = {
+    ...fixture.source,
+    digest: fixture.request.plan.digest,
+    currentJvmSyncReview: vi.fn(() => current),
+    readCurrentApproval: vi.fn(fixture.source.readCurrentApproval),
+    syncJvmBuildFacts: vi.fn(fixture.source.syncJvmBuildFacts),
+    syncCheck: vi.fn(fixture.source.syncCheck),
+    stageCheckGate: vi.fn(fixture.source.stageCheckGate),
+  };
+  return { launch, facts, current, source };
+}
+
+async function scheduledPreSyncLaunch() {
+  const fixture = jvmSyncFixture();
+  const { facts, checkCommand, preBuild, request, source } = fixture;
+  const check = decideSyncCheck(checkCommand, facts, source);
+  if (check.kind !== "eligible") throw Error("No pre-sync check");
+  const checked = await fixture.settleCheck(
+    check.attempt,
+    check.stageCheckGate,
+    preBuild,
+    facts,
+  );
+  const review = decideSyncReview(
+    {
+      request,
+      purpose: "pre-sync",
+      expectedVersion: checked.stateVersion,
+      assignment: syncReviewer(facts.candidate, fixture, "pre-launch"),
+    },
+    checked,
+    source,
+  );
+  if (review.kind !== "eligible") throw Error("No pre-sync reviewer");
+  return launchSyncReview(fixture, review);
+}
+
+async function expectNoModelStart(
+  reservation: Extract<
+    ReturnType<typeof decideRoleLaunch>,
+    { kind: "eligible" }
+  >["reservation"],
+  facts: ReturnType<typeof launchSyncReview>["facts"],
+) {
+  const authority = {
+    owner: reservation.owner,
+    reservationId: reservation.id,
+    executor: "executor",
+    leaseId: "lease",
+    until: 10,
+  };
+  const version = reservation.expectedVersion + 1;
+  const apply = vi.fn(async () => "recorded" as const);
+  expect(
+    await recordEffect(
+      {
+        kind: "start",
+        reservation,
+        expectedVersion: version,
+        authority,
+        now: 1,
+        observation: null,
+      },
+      {
+        version,
+        reservation,
+        state: "reserved",
+        slot: { reservation, state: "reserved" },
+        authority,
+        sync: facts.sync,
+        stageCheckGate: facts.stageCheckGate,
+      },
+      { apply },
+    ),
+  ).toEqual({ kind: "rejected", reason: "jvm-model-start-unqualified" });
+  expect(apply).not.toHaveBeenCalled();
+}
 
 it("requires an approval from the independently observed sync state version", () => {
   const { command, currentApproval } = approvedJvmPlan();
@@ -135,7 +281,8 @@ it("requires exact current Git facts before reserving a pre-sync attempt and its
     reason: "sync-not-approved",
   });
   fixture.readApprovalAt(checked.stateVersion);
-  expect(decideSyncReview(review, checked, source)).toMatchObject({
+  const scheduled = decideSyncReview(review, checked, source);
+  expect(scheduled).toMatchObject({
     kind: "eligible",
     expected: {
       verifiedApproval: {
@@ -144,6 +291,250 @@ it("requires exact current Git facts before reserving a pre-sync attempt and its
       },
     },
     approval: { stageReview: { subject: check.attempt.subject } },
+  });
+  if (scheduled.kind !== "eligible") throw Error("No pre-sync reviewer");
+  const launch = launchSyncReview(fixture, scheduled);
+  const decision = decideRoleLaunch(
+    launch.launch,
+    launch.facts,
+    undefined,
+    undefined,
+    launch.source,
+  );
+  expect(decision.kind).toBe("eligible");
+  expect(decision).toMatchObject({
+    reservation: {
+      expectedVersion: checked.stateVersion + 1,
+      target: {
+        assignment: review.assignment,
+        stageReview: scheduled.approval.stageReview,
+        jvmModel: true,
+      },
+    },
+    verifiedJvmSyncReview: { current: launch.current, git: preBuild },
+  });
+  expect(launch.source.currentJvmSyncReview).toHaveBeenCalledExactlyOnceWith(
+    fixture.owner,
+    review.assignment.attemptId,
+  );
+  expect(launch.source.readCurrentApproval).toHaveBeenCalledExactlyOnceWith(
+    fixture.owner.runId,
+  );
+  expect(launch.source.syncJvmBuildFacts).toHaveBeenCalledExactlyOnceWith(
+    check.attempt.subject,
+  );
+  expect(launch.source.syncCheck).toHaveBeenCalledExactlyOnceWith(
+    check.attempt.id,
+  );
+  if (decision.kind !== "eligible")
+    throw Error("No reviewer effect reservation");
+  expect(Object.isFrozen(decision.verifiedJvmSyncReview)).toBe(true);
+  await expectNoModelStart(decision.reservation, launch.facts);
+});
+
+type ScheduledLaunch = Awaited<ReturnType<typeof scheduledPreSyncLaunch>>;
+type LaunchLookupChange = (
+  f: ScheduledLaunch,
+) => Partial<JvmSyncReviewLaunchLookup>;
+
+it.each<[string, LaunchLookupChange]>([
+  [
+    "the held reservation is absent",
+    () => ({ currentJvmSyncReview: () => null }),
+  ],
+  [
+    "the role is already running",
+    ({ current }) => ({
+      currentJvmSyncReview: () => ({ ...current, status: "running" }),
+    }),
+  ],
+  [
+    "an owner hold was recorded",
+    ({ current }) => ({
+      currentJvmSyncReview: () => ({ ...current, ownerHold: "owner-decision" }),
+    }),
+  ],
+  [
+    "the reservation version advanced",
+    ({ current }) => ({
+      currentJvmSyncReview: () => ({
+        ...current,
+        version: current.version + 1,
+      }),
+    }),
+  ],
+  [
+    "worktree custody changed",
+    ({ current }) => ({
+      currentJvmSyncReview: () => ({
+        ...current,
+        registered: { ...current.registered, path: "/fixture/another-view" },
+      }),
+    }),
+  ],
+  [
+    "the effective settings changed",
+    ({ current }) => ({
+      currentJvmSyncReview: () => ({
+        ...current,
+        environment: {
+          ...current.environment,
+          settings: {
+            ...current.environment.settings,
+            model: "different-model",
+          },
+        },
+      }),
+    }),
+  ],
+  [
+    "the spend is unknown",
+    ({ current }) => ({
+      currentJvmSyncReview: () => ({ ...current, spentUsd: null }),
+    }),
+  ],
+  [
+    "the pin changed",
+    ({ current }) => ({
+      currentJvmSyncReview: () => ({
+        ...current,
+        sync: { ...current.sync, targetPinId: "different-pin" },
+      }),
+    }),
+  ],
+  ["approval is missing", () => ({ readCurrentApproval: () => null })],
+  [
+    "approval was read at the scheduling version",
+    ({ source }) => ({
+      readCurrentApproval: (id) => {
+        const current = source.readCurrentApproval(id)!;
+        return {
+          ...current,
+          facts: {
+            ...current.facts,
+            review: {
+              ...current.facts.review,
+              stateVersion: current.facts.review.stateVersion - 1,
+            },
+          },
+        };
+      },
+    }),
+  ],
+  ["Git build facts are absent", () => ({ syncJvmBuildFacts: () => null })],
+  [
+    "Git source metadata changed for the same tree",
+    ({ source }) => ({
+      syncJvmBuildFacts: () => {
+        const build = source.syncJvmBuildFacts()!;
+        return {
+          ...build,
+          source: {
+            ...build.source,
+            revisionCount: build.source.revisionCount + 1,
+          },
+        };
+      },
+    }),
+  ],
+  ["the stage gate disappeared", () => ({ stageCheckGate: () => null })],
+  ["the check settlement disappeared", () => ({ syncCheck: () => null })],
+  [
+    "the exact check settlement changed",
+    ({ source }) => ({
+      syncCheck: (id) => {
+        const record = source.syncCheck(id)!;
+        return {
+          ...record,
+          execution: { ...record.execution, id: "another-exit" },
+        };
+      },
+    }),
+  ],
+])("cannot reserve a JVM sync reviewer when %s", async (_label, substitute) => {
+  const f = await scheduledPreSyncLaunch();
+  const apply = vi.fn<JvmSyncReviewLaunchPort["apply"]>(async () => "recorded");
+  const original = structuredClone(f.facts);
+
+  expect(
+    await reserveJvmSyncReviewLaunch(
+      f.launch,
+      f.facts,
+      { ...f.source, ...substitute(f) },
+      { apply },
+    ),
+  ).toEqual({ kind: "rejected", reason: "launch-unverified" });
+  expect(apply).not.toHaveBeenCalled();
+  expect(f.facts).toEqual(original);
+});
+
+it("checks the reserved JVM reviewer again under the write guard", async () => {
+  const { launch, facts, source } = await scheduledPreSyncLaunch();
+  expect(decideRoleLaunch(launch, facts)).toEqual({
+    kind: "rejected",
+    reason: "launch-unverified",
+  });
+  const held: unknown[] = [];
+  const apply = vi.fn<JvmSyncReviewLaunchPort["apply"]>(async (intent) => {
+    const currentGit = source.syncJvmBuildFacts()!;
+    source.syncJvmBuildFacts.mockReturnValueOnce(null);
+    const reread = decideRoleLaunch(
+      launch,
+      facts,
+      undefined,
+      undefined,
+      source,
+    );
+    expect(intent.verifiedJvmSyncReview.git).toEqual(currentGit);
+    if (!same(reread, intent)) return "conflict";
+    held.push(intent.reservation);
+    return "recorded";
+  });
+  expect(
+    await reserveJvmSyncReviewLaunch(launch, facts, source, { apply }),
+  ).toEqual({ kind: "rejected", reason: "state-conflict" });
+  expect(apply).toHaveBeenCalledTimes(1);
+  expect(held).toEqual([]);
+});
+
+it("lets only one writer reserve the held JVM sync reviewer", async () => {
+  const { launch, facts, source } = await scheduledPreSyncLaunch();
+  let effectSlot: CurrentReview["effectSlot"] = null;
+  const apply = vi.fn<JvmSyncReviewLaunchPort["apply"]>(async (intent) => {
+    await Promise.resolve();
+    const runnable = {
+      ...source,
+      currentJvmSyncReview: () => ({
+        ...source.currentJvmSyncReview(),
+        effectSlot,
+      }),
+    };
+    const reread = decideRoleLaunch(
+      { ...launch, reservationId: intent.reservation.id },
+      facts,
+      undefined,
+      undefined,
+      runnable,
+    );
+    if (!same(intent, reread)) return "conflict";
+    effectSlot = { reservation: intent.reservation, state: "reserved" };
+    return "recorded";
+  });
+  const results = await Promise.all([
+    reserveJvmSyncReviewLaunch(launch, facts, source, { apply }),
+    reserveJvmSyncReviewLaunch(
+      { ...launch, reservationId: "competing-reservation" },
+      facts,
+      source,
+      { apply },
+    ),
+  ]);
+  expect(results.map(({ kind }) => kind)).toEqual(["reserved", "rejected"]);
+  expect(results[1]).toEqual({ kind: "rejected", reason: "state-conflict" });
+  expect(apply).toHaveBeenCalledTimes(2);
+  expect(effectSlot).toMatchObject({
+    state: "reserved",
+    reservation: { id: launch.reservationId, target: { jvmModel: true } },
   });
 });
 
@@ -171,19 +562,19 @@ it("binds the post-sync seal to the recorded merge and replaces it on a renewed 
   );
   if (preReview.kind !== "eligible")
     throw Error("No pre-sync review reservation");
-  // Model custody is supplied as settled in-memory evidence for the sync decisions.
   const { approval } = preReview;
-  const reservation = {
-    id: "model-reservation",
-    owner: fixture.owner,
-    expectedVersion: checked.stateVersion + 1,
-    target: {
-      kind: "model" as const,
-      assignment,
-      sync: approval.binding,
-      stageReview: approval.stageReview,
-    },
-  };
+  const preLaunch = launchSyncReview(fixture, preReview);
+  const decision = decideRoleLaunch(
+    preLaunch.launch,
+    preLaunch.facts,
+    undefined,
+    undefined,
+    preLaunch.source,
+  );
+  if (decision.kind !== "eligible")
+    throw Error("No pre-sync model reservation");
+  const { reservation } = decision;
+  // Supply terminal in-memory observations to exercise settlement separately.
   const version = reservation.expectedVersion + 2;
   const observation = {
     assignment,
@@ -437,10 +828,70 @@ it("binds the post-sync seal to the recorded merge and replaces it on a renewed 
     expectedVersion: postChecked.stateVersion,
     assignment: syncReviewer(postCandidate, fixture, "post-merge"),
   };
-  expect(decideSyncReview(postReview, postChecked, source)).toMatchObject({
+  const scheduledPost = decideSyncReview(postReview, postChecked, source);
+  if (scheduledPost.kind !== "eligible") throw Error("No post-sync reviewer");
+  const postLaunch = launchSyncReview(fixture, scheduledPost);
+  const postDecision = decideRoleLaunch(
+    postLaunch.launch,
+    postLaunch.facts,
+    undefined,
+    undefined,
+    postLaunch.source,
+  );
+  expect(postDecision).toMatchObject({
     kind: "eligible",
-    approval: { purpose: "post-sync" },
+    reservation: {
+      target: { stageReview: scheduledPost.approval.stageReview },
+    },
+    verifiedJvmSyncReview: { git: postBuild },
   });
+  const applyPost = vi.fn<JvmSyncReviewLaunchPort["apply"]>(async (intent) => {
+    const current = decideRoleLaunch(
+      postLaunch.launch,
+      postLaunch.facts,
+      undefined,
+      undefined,
+      postLaunch.source,
+    );
+    return same(current, intent) ? "recorded" : "conflict";
+  });
+  fixture.readBuild({
+    ...postBuild,
+    observedParents: [...observedSync.parents].reverse(),
+  });
+  expect(
+    await reserveJvmSyncReviewLaunch(
+      postLaunch.launch,
+      postLaunch.facts,
+      postLaunch.source,
+      { apply: applyPost },
+    ),
+  ).toEqual({ kind: "rejected", reason: "launch-unverified" });
+  fixture.readBuild({
+    ...postBuild,
+    syncHead: { ...head.receipt, id: "substituted-merge" },
+  });
+  expect(
+    await reserveJvmSyncReviewLaunch(
+      postLaunch.launch,
+      postLaunch.facts,
+      postLaunch.source,
+      { apply: applyPost },
+    ),
+  ).toEqual({ kind: "rejected", reason: "launch-unverified" });
+  expect(applyPost).not.toHaveBeenCalled();
+  fixture.readBuild(postBuild);
+  const postReservation = await reserveJvmSyncReviewLaunch(
+    postLaunch.launch,
+    postLaunch.facts,
+    postLaunch.source,
+    { apply: applyPost },
+  );
+  expect(applyPost).toHaveBeenCalledExactlyOnceWith(postDecision);
+  expect(postReservation.kind).toBe("reserved");
+  if (postReservation.kind !== "reserved")
+    throw Error("No post-sync model reservation");
+  await expectNoModelStart(postReservation.reservation, postLaunch.facts);
 
   const renewedVersion = postChecked.stateVersion + 1;
   const renewedPin = {
