@@ -3,9 +3,9 @@ import type { CodexObservation } from "../../../src/infrastructure/codex/adapter
 import { createLocalTelemetry } from "../../../src/infrastructure/observability/local.js";
 import { captureSinks } from "../../fixtures/observability/sinks.js";
 
-it("reports model outcomes through the diagnostic sinks without provider payloads", async () => {
+it("reports model outcomes through the diagnostic sinks without provider payloads", async (context) => {
   // given: isolated Pino and OpenTelemetry sinks and the SDK's static outcomes
-  const capture = captureSinks();
+  const capture = captureSinks(context);
   const telemetry = capture.instance(
     createLocalTelemetry({ key: Buffer.alloc(32, 23), ...capture.sinks }),
   );

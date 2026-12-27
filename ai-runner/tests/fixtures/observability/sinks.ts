@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect } from "vitest";
+import type { TestContext } from "vitest";
 import { readRecords } from "./records.js";
 import type {
   BoundaryTelemetry,
@@ -10,13 +10,17 @@ import type {
   LocalSpan,
 } from "../../../src/infrastructure/observability/local.js";
 
-const fixtures: (() => Promise<void>)[] = [];
-afterEach(async () => {
-  await Promise.all(fixtures.splice(0).map((dispose) => dispose()));
-});
-
-export function captureSinks() {
+export function captureSinks({ expect, onTestFinished }: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "runner-telemetry-"));
+  let instance: BoundaryTelemetry | undefined;
+  onTestFinished(async () => {
+    try {
+      await instance?.close?.();
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
   const logs: unknown[] = [];
   const metrics: LocalMetric[] = [];
   const spans: LocalSpan[] = [];
@@ -25,11 +29,6 @@ export function captureSinks() {
     metric: { file: join(root, "metric.jsonl") },
     span: { file: join(root, "span.jsonl") },
   };
-  let instance: BoundaryTelemetry | undefined;
-  fixtures.push(async () => {
-    await instance?.close?.();
-    await rm(root, { force: true, recursive: true });
-  });
   return {
     logs,
     metrics,

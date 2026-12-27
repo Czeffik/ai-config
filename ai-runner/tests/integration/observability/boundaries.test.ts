@@ -37,9 +37,9 @@ const claim = {
   until: 20,
 };
 
-it("records local Pino JSON and OpenTelemetry points and spans with monotonic time and opaque correlation", async () => {
+it("records local Pino JSON and OpenTelemetry points and spans with monotonic time and opaque correlation", async (context) => {
   // given: isolated local sinks and a UTC clock that steps backwards after start
-  const capture = captureSinks();
+  const capture = captureSinks(context);
   let elapsed = 0n;
   let wallReads = 0;
   const telemetry = capture.instance(
@@ -125,7 +125,7 @@ it("records local Pino JSON and OpenTelemetry points and spans with monotonic ti
   );
 
   // and: a restart with the same local key preserves correlation without retaining the trace
-  const restart = captureSinks();
+  const restart = captureSinks(context);
   await restart
     .instance(createLocalTelemetry({ key, ...restart.sinks }))
     .observe("process", { runId: event.runId }, async () => {});
@@ -138,9 +138,9 @@ it("records local Pino JSON and OpenTelemetry points and spans with monotonic ti
   );
 });
 
-it("preserves delivery and original failures when the local sinks cannot open their destinations", async () => {
+it("preserves delivery and original failures when the local sinks cannot open their destinations", async (context) => {
   // given: two independently failing sinks and an operational local span sink
-  const capture = captureSinks();
+  const capture = captureSinks(context);
   await mkdir(capture.sinks.log);
   await mkdir(capture.sinks.metric.file);
   const telemetry = capture.instance(
@@ -184,7 +184,7 @@ it("preserves delivery and original failures when the local sinks cannot open th
   expect(JSON.stringify(spans)).not.toContain("PRIVATE_PROCESS_FAILURE");
 
   // and: turning off tracing leaves logging and metrics available
-  const disabled = captureSinks();
+  const disabled = captureSinks(context);
   const silent = disabled.instance(
     createLocalTelemetry({
       key,
@@ -199,9 +199,9 @@ it("preserves delivery and original failures when the local sinks cannot open th
   expect(disabled.spans).toHaveLength(0);
 });
 
-it("records nested boundaries under the current local trace and leaves separate work independent", async () => {
+it("records nested boundaries under the current local trace and leaves separate work independent", async (context) => {
   // given: one local telemetry instance with isolated sinks
-  const capture = captureSinks();
+  const capture = captureSinks(context);
   const telemetry = capture.instance(
     createLocalTelemetry({ key, ...capture.sinks }),
   );
@@ -246,9 +246,9 @@ it("records nested boundaries under the current local trace and leaves separate 
   expect(command?.attributes.card).toBe(model?.attributes.card);
 });
 
-it("distinguishes an absent span file from a final record without a newline", async () => {
+it("distinguishes an absent span file from a final record without a newline", async (context) => {
   // given: an isolated destination with no worker
-  const path = captureSinks().sinks.span.file;
+  const path = captureSinks(context).sinks.span.file;
   expect(await readRecords(path)).toEqual([]);
   await writeFile(path, "");
   expect(await readRecords(path)).toEqual([]);
@@ -260,9 +260,9 @@ it("distinguishes an absent span file from a final record without a newline", as
   expect(await readRecords(path)).toEqual([{ name: "runner.process" }]);
 });
 
-it("rejects malformed or unreadable diagnostics instead of reporting an empty sink", async () => {
+it("rejects malformed or unreadable diagnostics instead of reporting an empty sink", async (context) => {
   // given: one good record followed by a malformed row and a directory in place of another file
-  const { log, span } = captureSinks().sinks;
+  const { log, span } = captureSinks(context).sinks;
   await writeFile(log, '{"result":"recorded"}\ninvalid\n');
   await mkdir(span.file);
 
