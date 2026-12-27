@@ -6,8 +6,7 @@ import {
 import { facts } from "../../../src/infrastructure/config/execution.js";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
 import { joinCleanup } from "../../fixtures/cli/children.js";
-import { gitProbeTimeout } from "./fixtures.js";
-import { forkFixture } from "../../fixtures/workers/child.js";
+import { forkGitProbe, gitProbeTimeout } from "./fixtures.js";
 import { withTask } from "./renewal.js";
 import type { RenewalResponse } from "./renewal-process.js";
 import { cliWorkspace } from "../../fixtures/cli/workspace.js";
@@ -72,7 +71,7 @@ it.for([false, true])(
       expect(decision(["approve", "task", "--ref", ref]).code).toBe(0);
 
       // when: a real Git observation allows an unrelated database write
-      await using probe = forkFixture<RenewalResponse>(
+      await using probe = forkGitProbe<RenewalResponse>(
         new URL("./renewal-entry.mjs", import.meta.url),
         [
           fixture.store,

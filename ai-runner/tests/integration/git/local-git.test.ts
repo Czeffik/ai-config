@@ -11,20 +11,21 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
 import { decideWorktree } from "../../../src/domain/coordination/worktrees.js";
 import { recordEffect } from "../../../src/domain/coordination/effects.js";
 import {
+  forkGitProbe,
   gitFixture,
   gitProbeTimeout,
   incorporated,
   type Fixture,
   type Owned,
 } from "./fixtures.js";
+import type { ObservationResponse } from "./observe-process.js";
 import { joinCleanup } from "../../fixtures/cli/children.js";
-import { forkFixture } from "../../fixtures/workers/child.js";
 import { signature } from "../../fixtures/git/repository.js";
 
 // Each scenario synchronously runs real Git commands with fsync in a disposable repository.
@@ -339,7 +340,7 @@ it("rejects symlink projection content, traversal, missing changes and a modifie
   );
 });
 
-it("ignores foreign Git environment before initial repository observation", (context) => {
+it("ignores foreign Git environment before initial repository observation", async (context) => {
   using cleanup = joinCleanup(context);
   // given: environment overrides for another Git installation and a shell control
   using f = gitFixture();
@@ -350,17 +351,15 @@ it("ignores foreign Git environment before initial repository observation", (con
   f.git("worktree", "add", "-b", "foreign", foreign, f.head);
 
   // when: a separate process creates and observes its own checkout under those overrides
-  const output = execFileSync(
-    process.execPath,
-    [
-      "--import",
-      new URL("../sqlite/resolve-typescript.mjs", import.meta.url).href,
-      fileURLToPath(new URL("./observe-process.ts", import.meta.url)),
-    ],
+  await using probe = forkGitProbe<ObservationResponse>(
+    new URL("./observe-process.ts", import.meta.url),
+    [],
     {
-      encoding: "utf8",
+      execArgv: [
+        "--import",
+        new URL("../sqlite/resolve-typescript.mjs", import.meta.url).href,
+      ],
       timeout: gitProbeTimeout(cleanup.deadline),
-      killSignal: "SIGKILL",
       env: {
         HOME: f.home,
         TMPDIR: f.root,
@@ -375,11 +374,13 @@ it("ignores foreign Git environment before initial repository observation", (con
     },
   );
 
+  const { observed, expected } = await probe.receive();
+  expect(await probe.closed).toEqual([0, null]);
+
   // then: only the registered repository and worktree were used
   expect(existsSync(sentinel)).toBe(false);
   expect(existsSync(join(f.root, "foreign-index"))).toBe(false);
   expect(f.gitAt(foreign, "rev-parse", "HEAD")).toBe(f.head);
-  const { observed, expected } = JSON.parse(output);
   expect(expected).toMatchObject({
     ref: "refs/heads/codex/one-integration",
     head: expect.stringMatching(/^[0-9a-f]{40}$/),
@@ -906,7 +907,7 @@ it("refuses a declared common directory with its own common-directory marker", (
 it("reaps a stalled writer before the Git fixture needs cleanup", async () => {
   // given: setup left only a short time before the cleanup window
   const timeout = gitProbeTimeout(10_000, 8_980);
-  await using writer = forkFixture(
+  await using writer = forkGitProbe(
     new URL("../../fixtures/git/parallel-child.mjs", import.meta.url),
     [],
     { env: {}, execArgv: [], timeout },
@@ -921,6 +922,42 @@ it("reaps a stalled writer before the Git fixture needs cleanup", async () => {
   );
   expect(await writer.closed).toEqual([null, "SIGKILL"]);
 });
+
+it.for(["timeout", "stop"])(
+  "joins a blocked Git reader before releasing its workspace on %s",
+  async (reason, context) => {
+    using cleanup = joinCleanup(context);
+    // given: Git cannot finish until this test closes the writer, even if Node exits
+    using f = gitFixture();
+    const fifo = join(f.root, "input");
+    execFileSync("/usr/bin/mkfifo", [fifo], { timeout: 1_000 });
+    await using _writer = await open(fifo, "r+");
+    await using probe = forkGitProbe<number>(
+      new URL("../../fixtures/git/blocked-reader.mjs", import.meta.url),
+      [f.executable, fifo],
+      {
+        env: { HOME: f.home, PATH: "/usr/bin:/bin", TMPDIR: f.root },
+        execArgv: [],
+        timeout: Math.min(500, gitProbeTimeout(cleanup.deadline)),
+      },
+    );
+    const pid = await probe.receive();
+    expect(process.kill(pid, 0)).toBe(true);
+
+    // when: the deadline expires or a failed peer requires early disposal
+    if (reason === "timeout")
+      await expect(probe.receive()).rejects.toThrow(
+        "blocked-reader.mjs exceeded",
+      );
+    else await Promise.all([probe.stop(), probe.stop()]);
+
+    // then: closure includes Git while the workspace and writer are still owned
+    expect(await probe.closed).toEqual([null, "SIGKILL"]);
+    expect(() => process.kill(pid, 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
+    );
+  },
+);
 
 it("caps a Git probe and refuses launch when only cleanup time remains", () => {
   // given: a fast case with a fixed deadline
@@ -966,7 +1003,7 @@ it("advances two independent processes through overlapping durable intents in on
 
   // when: both child processes independently run real Git up to their recorded start
   const writer = () =>
-    forkFixture<
+    forkGitProbe<
       { status: string; pid: number },
       (typeof jobs)[number] | "advance"
     >(new URL("../../fixtures/git/parallel-child.mjs", import.meta.url), [], {

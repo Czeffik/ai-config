@@ -1,8 +1,21 @@
+import type { Serializable } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import type { Candidate } from "../../../src/infrastructure/git/index.js";
 import { repository } from "../../fixtures/git/repository.js";
+import { forkFixture } from "../../fixtures/workers/child.js";
+
+export function forkGitProbe<Message, Command extends Serializable = never>(
+  entry: URL,
+  args: string[],
+  options: { env: NodeJS.ProcessEnv; execArgv: string[]; timeout: number },
+) {
+  return forkFixture<Message, Command>(entry, args, {
+    ...options,
+    ownProcessGroup: true,
+  });
+}
 
 export function gitProbeTimeout(deadline: number, now = performance.now()) {
   // Leave one second for joining the children and removing the workspace.

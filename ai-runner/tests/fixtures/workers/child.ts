@@ -1,5 +1,6 @@
 import { fork, type Serializable } from "node:child_process";
 import { basename } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { TestContext } from "vitest";
 import { joinCleanup } from "../cli/children.js";
@@ -20,6 +21,27 @@ export function workerCase(context: TestContext) {
   };
 }
 
+// Only detached probes own their process group. A supervisor crash must
+// still leave its worker alive for the custody checks.
+function signalGroup(pid: number, signal: "SIGKILL" | 0) {
+  try {
+    return process.kill(-pid, signal);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+    throw error;
+  }
+}
+
+async function joinGroup(pid: number) {
+  // Node's close event covers the wrapper, not Git inside spawnSync.
+  const deadline = performance.now() + 400;
+  while (signalGroup(pid, 0)) {
+    if (performance.now() >= deadline)
+      throw Error(`Fixture process group ${pid} did not exit`);
+    await delay(5);
+  }
+}
+
 /** One deadline covers startup, all IPC barriers and exit. Dispose before the home. */
 export function forkFixture<Message, Command extends Serializable = never>(
   entry: URL,
@@ -28,8 +50,10 @@ export function forkFixture<Message, Command extends Serializable = never>(
     env: NodeJS.ProcessEnv;
     execArgv: string[];
     timeout: number;
-    signal?: AbortSignal;
-  },
+  } & (
+    | { ownProcessGroup?: false; signal?: AbortSignal }
+    | { ownProcessGroup: true; signal?: never }
+  ),
 ) {
   const { env, execArgv, timeout, signal } = options;
   signal?.throwIfAborted();
@@ -38,15 +62,26 @@ export function forkFixture<Message, Command extends Serializable = never>(
     env,
     execArgv,
     signal,
+    detached: options.ownProcessGroup ?? false,
     killSignal: "SIGKILL",
     stdio: ["ignore", "ignore", "inherit", "ipc"],
   });
   const name = basename(path);
-  const kill = () => {
-    if (child.exitCode === null && child.signalCode === null)
-      child.kill("SIGKILL");
-  };
+  const group = options.ownProcessGroup ? child.pid : undefined;
   let failure: Error | undefined;
+  // A peer can fail after our deadline fires but before Node reports exit.
+  let stopping = false;
+  const kill = () => {
+    if (stopping || child.exitCode !== null || child.signalCode !== null)
+      return;
+    stopping = true;
+    try {
+      if (group && signalGroup(group, "SIGKILL")) return;
+    } catch (error) {
+      failure = error as Error;
+    }
+    child.kill("SIGKILL");
+  };
   child.on("error", (error) => {
     failure ??= error;
   });
@@ -60,7 +95,16 @@ export function forkFixture<Message, Command extends Serializable = never>(
         clearTimeout(timer);
         resolve([code, killedBy]);
       }),
-  );
+  ).then(async (result) => {
+    if (group) {
+      try {
+        await joinGroup(group);
+      } catch (error) {
+        failure = error as Error;
+      }
+    }
+    return result;
+  });
   // Report timer and spawn errors once, even when disposal follows a failed wait.
   function checkFailure() {
     if (!failure) return;
