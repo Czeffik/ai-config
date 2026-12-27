@@ -1,0 +1,48 @@
+#!/bin/bash -p
+set -eu
+unset CDPATH
+
+usage() {
+    printf '%s\n' 'Usage: ai-runner-demo [correction|blocked|--doctor|--help]'
+}
+
+fail() { printf 'ai-runner-demo: %s\n' "$1" >&2; exit 2; }
+
+if [ "$#" -gt 1 ]; then
+    usage >&2
+    exit 2
+fi
+scenario=${1-correction}
+case "$scenario" in
+    --help)
+        usage
+        printf '%s\n' \
+            'correction (default) demonstrates a correction and a ready receipt.' \
+            'blocked demonstrates a stage review finding that pauses delivery.' \
+            '--doctor checks the pinned Node, local dependencies and Docker fixture image.'
+        exit 0 ;;
+    correction|blocked|--doctor) ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+case "$0" in */*) launcher=$0 ;; *) launcher=./$0 ;; esac
+while [ -L "$launcher" ]; do
+    target=$(/usr/bin/readlink "$launcher")
+    case "$target" in
+        /*) launcher=$target ;;
+        *) launcher=${launcher%/*}/$target ;;
+    esac
+done
+checkout=$(cd -- "${launcher%/*}/.." && pwd -P)
+application=$checkout/ai-runner
+IFS= read -r version < "$application/.nvmrc" || fail 'Read the runner Node pin in ai-runner/.nvmrc.'
+
+path_node=$(type -P node || :)
+nvm_node=${HOME:-}/.nvm/versions/node/v$version/bin/node
+for node in "$path_node" "$nvm_node"; do
+    if [ -f "$node" ] && [ -x "$node" ] &&
+        [ "$(/usr/bin/env -i PATH=/usr/bin:/bin "$node" --version 2>/dev/null)" = "v$version" ]; then
+        exec /usr/bin/env -i PATH=/usr/bin:/bin "$node" "$application/scripts/offline-demo.mjs" "$scenario"
+    fi
+done
+fail "Put the pinned Node $version on PATH, or install it in the default nvm directory."
