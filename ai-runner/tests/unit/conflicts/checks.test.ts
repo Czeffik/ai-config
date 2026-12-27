@@ -47,6 +47,8 @@ it("preserves the truthful failed check while denying a receipt from another sub
     profile,
   );
   if (!attempt) throw Error("attempt");
+  if (attempt.recipe.name !== "npm-test")
+    throw new Error("Expected npm fixture");
   const receipt = {
     version: 1 as const,
     kind: "check" as const,
@@ -185,6 +187,7 @@ it("indexes pending checks by stable stage and preserves out-of-order results wi
     version: number,
     { passed = true, live = true } = {},
   ) {
+    if (a.recipe.name !== "npm-test") throw new Error("Expected npm fixture");
     const receipt = {
       version: 1 as const,
       kind: "check" as const,

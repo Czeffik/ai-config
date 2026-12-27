@@ -97,6 +97,12 @@ canonical primary, local SHA-1 checkout with a `main` ref before plan approval.
 
 The same approved profile governs both modes. Save a version-1 `{profile, plan}` document with the exact canonical target repository, local target and task branch, current human `identity`, role settings, scope, checker recipes and evidence requirements, limits and consumer counts. Use the [profile and evidence design](runner-design.md#profile-and-cli) and the [draft example](../ai-runner/tests/fixtures/cli/local-plan.json) to prepare it. A reference binds the full profile and plan to its Git baseline and revision. Changed requirements or approval inputs require an independently reviewed replacement and a new human decision.
 
+### JVM draft compatibility
+
+The CLI can also save and reopen a version-2 JVM draft. It binds the approved runtime, issuer, spending allocations and fixed Maven or Gradle recipes, including wrapper and Spring Boot packaging inputs. See the [synthetic profile builder](../ai-runner/tests/fixtures/jvm-profile.ts) and [receipt examples](../ai-runner/tests/fixtures/jvm-contracts.ts) for the shapes. The examples contain synthetic pins and cannot run a real build.
+
+Version-2 support currently ends at draft inspection. The old plan-review record cannot approve a JVM draft, and an invalidated JVM version cannot be replaced with a version-1 profile. A matching schema alone does not establish a trusted launch or execution result. The following execution instructions apply to version 1.
+
 ### Independent plan review prerequisite
 
 A fresh installation can save and inspect a draft. It stops before approval because this package supplies no production plan-review issuer or CLI setting to configure one. `plan-review` attaches a passing receipt already recorded for the exact run and saved plan reference. `approve` requires that attached receipt. Keep the draft and report the missing integration if you have no trusted source. Standalone planning and review are available through the [delivery skill](../skills/deliver-task/SKILL.md).

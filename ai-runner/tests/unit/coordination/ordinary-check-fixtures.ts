@@ -362,6 +362,7 @@ export function fixture(
     }
     const reserved = attempts.get(id)!;
     const recipe = reserved.recipe;
+    if (recipe.name !== "npm-test") throw new Error("Expected npm fixture");
     execution = {
       id: `observed-${id}`,
       attemptId: id,

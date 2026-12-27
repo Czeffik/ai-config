@@ -538,6 +538,7 @@ it.each(["accepted", "retired"] as const)(
       "recorded",
     );
     // given: an observation for the started attempt
+    if (recipe.name !== "npm-test") throw new Error("Expected npm fixture");
     const receipt = machineReceipt.parse({
       version: 1,
       kind: "check",

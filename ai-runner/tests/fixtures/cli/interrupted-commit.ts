@@ -52,6 +52,7 @@ export function interruptedCommit(
   const run = db.read((tx) => currentRun(tx, runId))!;
   const profile = run.state.history.at(-1)!.profile;
   const recipe = profile.checks.find((check) => check.scope === "card")!;
+  if (recipe.name !== "npm-test") throw new Error("Expected npm fixture");
   if (recipe.scope !== "card") throw new Error("Expected card recipe");
   const cardId = recipe.cardId;
   const check: CommitProof["link"]["checkReceipts"][number] = {

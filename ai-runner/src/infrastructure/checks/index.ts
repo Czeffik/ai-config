@@ -281,7 +281,7 @@ function validateApprovedInputs(
   harnesses: ReadonlyMap<string, CheckHarness>,
 ) {
   const profile = approvedProfile.safeParse(request.profile);
-  if (!profile.success) return null;
+  if (!profile.success || profile.data.version !== 1) return null;
   const { attempt } = request;
   const settings = profile.data;
   if (

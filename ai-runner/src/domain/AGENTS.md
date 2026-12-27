@@ -18,3 +18,9 @@ Follow the [operation flow](../AGENTS.md). Keep a command's shape, required fiel
 - Require a distinct passing receipt for each applicable recipe and independent review of the exact candidate before a commit or approved task sync. Must fix and Should fix both block.
 - Bind human answers to the question ID and generation. A clarification releases affected work for reconsideration. A requirement change reopens planning. Stale generations reject.
 - Preserve unknown usage and distinguish it from attested absence. Reimporting an identical observation is idempotent. Reject conflicting observations.
+
+## JVM planning contracts
+
+Version 2 in [the profile](contracts.ts) pins [runtime approval](runtime-contracts.ts) and [JVM recipes](jvm-contracts.ts) together. Preserve version 1 encoding for npm. Require the exact command, toolchain, wrapper, dependency snapshot and independent suite and probe evidence at the application boundary. Supply verified source metadata separately from a receipt. A candidate tree and the Git commit used to compute its version are separate identities.
+
+A [draft review](plans/draft-review.ts) is distinct from an execution review. Parsing its schema cannot establish issuer authority, fresh session ownership or durable settlement. Never adapt a legacy boolean pass into a version 2 receipt. Run the [contract cases](../../tests/contracts/) and [CLI draft regression](../../tests/integration/cli/jvm-draft.test.ts).

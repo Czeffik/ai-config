@@ -35,6 +35,7 @@ it.each(["check", "review", "review then check"] as const)(
     const recipe = profile.checks.find(
       (entry: { scope: string }) => entry.scope === "card",
     )!;
+    if (recipe.name !== "npm-test") throw new Error("Expected npm fixture");
     const oldTree = "c".repeat(40),
       newTree = "d".repeat(40),
       commit = "e".repeat(40);

@@ -125,6 +125,7 @@ describe("evidence contracts", () => {
     expect(
       machineReceipt.safeParse({ ...receipt, scope: "stage" }).success,
     ).toBe(false);
+    if (parsed.version !== 1) throw new Error("Expected npm fixture");
     expect(Object.isFrozen(parsed.assertions[1])).toBe(true);
     expect(
       machineReceipt.safeParse({ ...receipt, candidate: "" }).success,

@@ -165,10 +165,13 @@ function validState(s: State, digest: Digest): boolean {
     s.history.every(
       (v, index) =>
         v.revision === index + 1 &&
+        (index === 0 ||
+          s.history[index - 1]!.profile.version <= v.profile.version) &&
         v.repository === s.repository &&
         v.profile.identity.operator === s.owner &&
         (!v.review ||
-          (v.review.reviewer !== v.plan.author &&
+          (v.profile.version === 1 &&
+            v.review.reviewer !== v.plan.author &&
             ordered(v.savedAt, v.review.at))) &&
         (!v.approval ||
           (!!v.review &&
@@ -314,7 +317,8 @@ function validateSaveInput(raw: unknown) {
   const previous = state.history.at(-1);
   if (
     previous &&
-    (previous.status !== "invalidated" ||
+    (previous.profile.version > profile.version ||
+      previous.status !== "invalidated" ||
       !previous.invalidation ||
       !ordered(previous.invalidation.at, at))
   )
@@ -365,6 +369,8 @@ export function reviewPlan(raw: unknown) {
     s.questions.some((q) => !q.answer) ||
     !v ||
     v.head !== s.head ||
+    // The legacy receipt ID alone has no authority for a JVM draft.
+    v.profile.version !== 1 ||
     v.status !== "draft" ||
     v.plan.author !== author ||
     author === reviewer ||

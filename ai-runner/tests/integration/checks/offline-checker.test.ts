@@ -395,6 +395,8 @@ describe.runIf(enabled)(
         // and: the private host file, original Git tree and image are isolated
         expect(readFileSync(sentinel, "utf8")).toBe("original");
         expect(result.containers).toHaveLength(2);
+        if (result.receipt.version !== 1)
+          throw new Error("Expected npm fixture");
         expect(result.receipt.observedDigest).toBe(
           harness.probes[0]!.expectedArtifactDigest,
         );
@@ -458,6 +460,8 @@ describe.runIf(enabled)(
           probe: { exitCode: 0, passed: true },
         });
         if (result.kind === "observed") {
+          if (result.receipt.version !== 1)
+            throw new Error("Expected npm fixture");
           if (kind === "wrong")
             expect(result.receipt.observedDigest).toMatch(/^sha256:/);
           else expect(result.receipt.observedDigest).toBeNull();

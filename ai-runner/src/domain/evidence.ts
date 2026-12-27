@@ -1,5 +1,10 @@
 import { z } from "zod";
 import {
+  jvmMachineReceipt,
+  jvmReceiptMatchesCheck,
+  type JvmExpectedCheckContext,
+} from "./jvm-contracts.js";
+import {
   approvedProfile,
   check,
   checkAssertions,
@@ -31,7 +36,7 @@ const receiptFields = {
   observedDigest: digest.nullable(),
   passed: z.boolean(),
 };
-export const machineReceipt = z
+const npmReceipt = z
   .discriminatedUnion("scope", [
     z.strictObject({ ...receiptFields, scope: z.literal("card"), cardId: id }),
     z.strictObject({ ...receiptFields, scope: z.literal("stage") }),
@@ -44,14 +49,22 @@ export const machineReceipt = z
     { message: "Result disagrees with observed assertions" },
   )
   .transform(freeze);
-export type ExpectedCheckContext = Readonly<{
-  runId: string;
-  planRef: string;
-  attemptId: string;
-  candidate: string;
-  checkerDigest: string;
-  imageId: string;
-}>;
+export const machineReceipt = z.union([npmReceipt, jvmMachineReceipt]);
+type BuildMetadata = Partial<
+  Pick<
+    JvmExpectedCheckContext,
+    "source" | "applicationVersion" | "candidateKind"
+  >
+>;
+export type ExpectedCheckContext = BuildMetadata &
+  Readonly<{
+    runId: string;
+    planRef: string;
+    attemptId: string;
+    candidate: string;
+    checkerDigest: string;
+    imageId: string;
+  }>;
 /** Match an observation, including failures; this does not authorize a pass. */
 export function receiptMatchesCheck(
   rawReceipt: unknown,
@@ -63,7 +76,22 @@ export function receiptMatchesCheck(
   if (!receipt.success || !approved.success) return false;
   const r = receipt.data;
   const c = approved.data;
+  if (r.version === 2) {
+    const { source, applicationVersion, candidateKind } = expected;
+    return (
+      !!source &&
+      !!candidateKind &&
+      !!applicationVersion &&
+      jvmReceiptMatchesCheck(r, c, {
+        ...expected,
+        source,
+        candidateKind,
+        applicationVersion,
+      })
+    );
+  }
   return (
+    c.name === "npm-test" &&
     r.runId === expected.runId &&
     r.planRef === expected.planRef &&
     r.attemptId === expected.attemptId &&
@@ -124,12 +152,13 @@ export function checksEvidenceComplete(
   rawScope: unknown,
   rawBindings: unknown,
   rawReceipts: unknown,
-  expected: Readonly<{
-    runId: string;
-    planRef: string;
-    candidate: string;
-    attempts: Readonly<Record<string, string>>;
-  }>,
+  expected: BuildMetadata &
+    Readonly<{
+      runId: string;
+      planRef: string;
+      candidate: string;
+      attempts: Readonly<Record<string, string>>;
+    }>,
 ): boolean {
   const profile = approvedProfile.safeParse(rawProfile);
   const scope = z
@@ -175,6 +204,13 @@ export function checksEvidenceComplete(
         planRef: expected.planRef,
         candidate: expected.candidate,
         attemptId,
+        ...(expected.candidateKind && {
+          candidateKind: expected.candidateKind,
+        }),
+        ...(expected.source && { source: expected.source }),
+        ...(expected.applicationVersion && {
+          applicationVersion: expected.applicationVersion,
+        }),
         checkerDigest: profile.data.checker.digest,
         imageId: profile.data.checker.imageId,
       })

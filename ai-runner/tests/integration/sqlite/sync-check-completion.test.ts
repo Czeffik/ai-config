@@ -120,6 +120,7 @@ it.each([
     expect(sync.authorizeCheckDispatch(attempt, generation, generation)).toBe(
       "recorded",
     );
+    if (recipe.name !== "npm-test") throw new Error("Expected npm fixture");
     const receipt = machineReceipt.parse({
       version: 1,
       kind: "check",

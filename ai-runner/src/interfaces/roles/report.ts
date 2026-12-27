@@ -253,6 +253,8 @@ function validDefectEvidence({
     !same(before.record.attempt.checker, after.record.attempt.checker) ||
     oldReceipt.id === newReceipt.id ||
     oldReceipt.attemptId === newReceipt.attemptId ||
+    oldReceipt.version !== 1 ||
+    newReceipt.version !== 1 ||
     oldReceipt.observedExitCode !== 0 ||
     oldReceipt.passed ||
     oldReceipt.observedDigest !== null ||

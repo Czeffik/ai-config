@@ -89,7 +89,7 @@ function validatePlanInput(raw: unknown, repository: string) {
   if (!parsed.success)
     throw new CliError(
       "usage",
-      "Provide a version-1 profile and a plan in the JSON document.",
+      "Provide a supported profile and a plan in the JSON document.",
       2,
     );
   const { target } = parsed.data.profile;

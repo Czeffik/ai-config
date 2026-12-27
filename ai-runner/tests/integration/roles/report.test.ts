@@ -142,6 +142,7 @@ it("cannot attribute a reproduction to another finding in the same recheck", () 
 it("excludes a behavioral probe if npm failed before the checker could run it", () => {
   const evidence = checkedDefect();
   const execution = evidence.before.record.execution;
+  if (execution.receipt.version !== 1) throw new Error("Expected npm fixture");
   expect(
     preventedDefect(
       {

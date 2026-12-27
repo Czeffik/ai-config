@@ -115,6 +115,7 @@ const preflight = (reason: string) => new CliError("preflight", reason);
 
 function validateRuntimeProfile(runtime: Runtime, profile: ApprovedProfile) {
   if (
+    profile.version !== 1 ||
     runtime.version !== profile.runtimeVersion ||
     typeof runtime.verifyBoundary !== "function" ||
     typeof runtime.readScopedCredential !== "function" ||

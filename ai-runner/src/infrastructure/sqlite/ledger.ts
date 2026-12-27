@@ -238,7 +238,7 @@ export function planReviewMatches(tx: Reader, state: PlanState, id: string) {
   const active = state.history.at(-1);
   const review = tx.get<PlanReview>("plan-review", [id]);
   return (
-    active &&
+    active?.profile.version === 1 &&
     review &&
     review.passed &&
     review.runId === state.runId &&
@@ -447,7 +447,8 @@ export function plans(store: Storage, supervisor: Supervisor) {
         const active = run?.state.history.at(-1);
         requireCurrent(
           review.runId === supervisor.runId &&
-            active?.ref === review.planRef &&
+            active?.profile.version === 1 &&
+            active.ref === review.planRef &&
             active.plan.author === review.author &&
             review.author !== review.reviewer,
         );

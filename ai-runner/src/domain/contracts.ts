@@ -1,49 +1,17 @@
 import { z } from "zod";
+import { jvmCheck } from "./jvm-contracts.js";
+import { runtimeApproval } from "./runtime-contracts.js";
 
-export type DeepReadonly<T> = T extends (...args: never[]) => unknown
-  ? T
-  : T extends object
-    ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
-    : T;
-
-export function freeze<T>(value: T): DeepReadonly<T> {
-  if (value !== null && typeof value === "object") {
-    for (const child of Object.values(value)) freeze(child);
-    Object.freeze(value);
-  }
-  return value as DeepReadonly<T>;
-}
+import {
+  freeze,
+  containsCredential,
+  type DeepReadonly,
+} from "./contract-values.js";
+export { freeze, type DeepReadonly } from "./contract-values.js";
 
 const id = z.string().min(1);
 const hash = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const identifier = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/);
-const recognizableCredential =
-  /(?:^|[^A-Za-z0-9])sk-(?:proj-)?[A-Za-z0-9_-]{16,}|(?:npm_|github_pat_|gh[pousr]_|xox[baprs]-)[A-Za-z0-9_-]{16,}|[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s/@]+@|authorization\s*:\s*bearer\s+\S+|-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/i;
-const awsAccessKey = /(?:^|[^A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?:$|[^A-Z0-9])/;
-const authorizationScheme =
-  /(?:^|[^A-Za-z0-9])(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}/i;
-const namedSecret =
-  /(?:^|[^A-Za-z0-9])["']?(?:api[ _-]?key|(?:access|refresh|id)[ _-]?token|token|password|passwd|client[ _-]?secret|authorization)["']?\s*[:=]\s*["']?[^\s"'&,;]+/i;
-function isCredential(value: string): boolean {
-  return (
-    recognizableCredential.test(value) ||
-    awsAccessKey.test(value) ||
-    authorizationScheme.test(value) ||
-    namedSecret.test(value)
-  );
-}
-function containsCredential(
-  value: unknown,
-  seen = new WeakSet<object>(),
-): boolean {
-  if (typeof value === "string") return isCredential(value);
-  if (value === null || typeof value !== "object" || seen.has(value))
-    return false;
-  seen.add(value);
-  return Object.entries(value).some(
-    ([key, child]) => isCredential(key) || containsCredential(child, seen),
-  );
-}
 const role = z.strictObject({
   provider: identifier,
   client: identifier,
@@ -85,79 +53,108 @@ const recipe = {
   argv: z.tuple([z.literal("npm"), z.literal("test")]),
   assertions: checkAssertions,
 };
-export const check = z.discriminatedUnion("scope", [
+const npmCheck = z.discriminatedUnion("scope", [
   z.strictObject({ ...recipe, scope: z.literal("card"), cardId: id }),
   z.strictObject({ ...recipe, scope: z.literal("stage") }),
 ]);
 
+export const check = z.union([npmCheck, jvmCheck]);
+
 // Data in an approval is immutable and fully bound to the policy which interprets it.
+const npmProfile = z.strictObject({
+  version: z.literal(1),
+  policyVersion: z.literal("1"),
+  runtimeVersion: z.literal("1"),
+  id: identifier,
+  target: z.strictObject({
+    repository: z.string().startsWith("/"),
+    branch: z
+      .string()
+      .regex(/^[A-Za-z0-9_][A-Za-z0-9._/-]*$/)
+      .refine(
+        (branch) =>
+          branch !== "HEAD" &&
+          branch !== "main" &&
+          !branch.startsWith("refs/") &&
+          !branch.includes("..") &&
+          !branch.includes("//") &&
+          !branch.endsWith(".") &&
+          branch
+            .split("/")
+            .every(
+              (part) =>
+                part !== "" && !part.startsWith(".") && !part.endsWith(".lock"),
+            ),
+        { message: "Invalid task branch" },
+      ),
+    mainTip: z.string().regex(/^[a-f0-9]{40}$/),
+  }),
+  identity: z.strictObject({
+    operator: id,
+    gitName: id,
+    gitEmail: z.email(),
+  }),
+  roles: z.strictObject({ implementer: role, reviewer: role }),
+  limits: z.strictObject({
+    sessions: z.number().int().positive(),
+    corrections: z.number().int().nonnegative(),
+    notificationAttempts: z.number().int().positive(),
+    conflictAttempts: z.number().int().nonnegative(),
+    timeoutSeconds: z.number().positive(),
+    outputBytes: z.number().int().positive(),
+    processes: z.number().int().positive(),
+    budgetUsd: z.string().regex(/^(0|[1-9][0-9]*)(\.[0-9]+)?$/),
+  }),
+  consumers: z.strictObject({
+    candidate: z.number().int().nonnegative(),
+    usage: z.number().int().nonnegative(),
+    review: z.number().int().nonnegative(),
+    worktree: z.number().int().nonnegative(),
+  }),
+  allowedFiles: z.array(relativePattern).min(1),
+  checker: z.strictObject({ digest: hash, imageId: hash }),
+  cards: z
+    .array(
+      z.strictObject({ id, allowedFiles: z.array(relativePattern).min(1) }),
+    )
+    .min(1),
+  checks: z.array(npmCheck).min(1),
+  sync: z.strictObject({
+    policy: z.enum(["none", "merge-pinned-main"]),
+    conflictRole: z.literal("implementer"),
+  }),
+});
+const jvmProfile = npmProfile.extend({
+  version: z.literal(2),
+  policyVersion: z.literal("2"),
+  runtimeVersion: z.literal("2"),
+  runtime: runtimeApproval,
+  checks: z.array(jvmCheck).min(1),
+});
+function validJvmBindings(profile: z.infer<typeof jvmProfile>) {
+  const { runtime, limits, roles, checks, checker } = profile;
+  return (
+    limits.budgetUsd === runtime.billingPolicy.executionCapUsd &&
+    Object.values(roles).every(
+      (role) => role.provider === "openai" && role.client === "codex",
+    ) &&
+    checks.every(
+      ({ pins }) =>
+        pins.harnessDigest === checker.digest &&
+        pins.imageId === checker.imageId &&
+        pins.limits.timeoutSeconds <= limits.timeoutSeconds &&
+        pins.limits.outputBytes <= limits.outputBytes,
+    )
+  );
+}
 const profileSchema = z
-  .strictObject({
-    version: z.literal(1),
-    policyVersion: z.literal("1"),
-    runtimeVersion: z.literal("1"),
-    id: identifier,
-    target: z.strictObject({
-      repository: z.string().startsWith("/"),
-      branch: z
-        .string()
-        .regex(/^[A-Za-z0-9_][A-Za-z0-9._/-]*$/)
-        .refine(
-          (branch) =>
-            branch !== "HEAD" &&
-            branch !== "main" &&
-            !branch.startsWith("refs/") &&
-            !branch.includes("..") &&
-            !branch.includes("//") &&
-            !branch.endsWith(".") &&
-            branch
-              .split("/")
-              .every(
-                (part) =>
-                  part !== "" &&
-                  !part.startsWith(".") &&
-                  !part.endsWith(".lock"),
-              ),
-          { message: "Invalid task branch" },
-        ),
-      mainTip: z.string().regex(/^[a-f0-9]{40}$/),
-    }),
-    identity: z.strictObject({
-      operator: id,
-      gitName: id,
-      gitEmail: z.email(),
-    }),
-    roles: z.strictObject({ implementer: role, reviewer: role }),
-    limits: z.strictObject({
-      sessions: z.number().int().positive(),
-      corrections: z.number().int().nonnegative(),
-      notificationAttempts: z.number().int().positive(),
-      conflictAttempts: z.number().int().nonnegative(),
-      timeoutSeconds: z.number().positive(),
-      outputBytes: z.number().int().positive(),
-      processes: z.number().int().positive(),
-      budgetUsd: z.string().regex(/^(0|[1-9][0-9]*)(\.[0-9]+)?$/),
-    }),
-    consumers: z.strictObject({
-      candidate: z.number().int().nonnegative(),
-      usage: z.number().int().nonnegative(),
-      review: z.number().int().nonnegative(),
-      worktree: z.number().int().nonnegative(),
-    }),
-    allowedFiles: z.array(relativePattern).min(1),
-    checker: z.strictObject({ digest: hash, imageId: hash }),
-    cards: z
-      .array(
-        z.strictObject({ id, allowedFiles: z.array(relativePattern).min(1) }),
-      )
-      .min(1),
-    checks: z.array(check).min(1),
-    sync: z.strictObject({
-      policy: z.enum(["none", "merge-pinned-main"]),
-      conflictRole: z.literal("implementer"),
-    }),
-  })
+  .discriminatedUnion("version", [npmProfile, jvmProfile])
   .superRefine((profile, context) => {
+    if (profile.version === 2 && !validJvmBindings(profile))
+      context.addIssue({
+        code: "custom",
+        message: "Inconsistent runtime, budget or checker binding",
+      });
     const totalConsumers = Object.values(profile.consumers).reduce(
       (sum, count) => sum + count,
       0,

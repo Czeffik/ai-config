@@ -87,6 +87,7 @@ export function storedReview(
 ): PlanReview {
   const review = store.read((tx) => tx.get<PlanReview>("plan-review", [id]));
   if (
+    run.state.history.at(-1)?.profile.version !== 1 ||
     !review ||
     !review.passed ||
     review.runId !== run.state.runId ||

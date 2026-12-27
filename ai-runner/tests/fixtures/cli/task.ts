@@ -29,6 +29,7 @@ export function recordReview(
   receipt: string,
   reviewer: string,
   whileClaimed?: () => void,
+  expected: "recorded" | "conflict" = "recorded",
 ) {
   using db = openSqliteRunner(fixture.store);
   const supervisor = db.claimSupervisor("task", null);
@@ -42,7 +43,7 @@ export function recordReview(
       reviewer,
       passed: true,
     }),
-  ).toBe("recorded");
+  ).toBe(expected);
   whileClaimed?.();
   using raw = openStorage(fixture.store);
   expect(
