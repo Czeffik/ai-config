@@ -19,6 +19,7 @@ import {
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { approve } from "../../fixtures/delivery/approved.js";
+import { joinCleanup } from "../../fixtures/cli/children.js";
 import { refundWorkspace } from "../../fixtures/delivery/refund.js";
 
 const image = process.env.AI_RUNNER_CHECKS_IMAGE;
@@ -766,7 +767,8 @@ it.skipIf(!image)(
 
 it.skipIf(!image)(
   "keeps concurrent runs in one Git repository under separate local custody",
-  async () => {
+  async (context) => {
+    using cleanup = joinCleanup(context);
     // given: two independently approved plans and task refs in one repository
     const fixture = refundWorkspace({
       image: image!,
@@ -776,6 +778,7 @@ it.skipIf(!image)(
       socket:
         process.env.AI_RUNNER_CHECKS_DOCKER_SOCKET ?? "/var/run/docker.sock",
       scenario: "manual",
+      holdIndependentCard: true,
     });
     try {
       const draft = JSON.parse(fixture.draft);
@@ -783,21 +786,18 @@ it.skipIf(!image)(
       draft.profile.target.branch = "codex/other-task";
       const second = approve(fixture, "second", JSON.stringify(draft));
       // when: both owners' foreground admissions and model turns overlap
-      const outcomes = await Promise.all(
-        [
-          ["first", first],
-          ["second", second],
-        ].map(([id, ref]) =>
-          fixture.invokeAsync([
-            "execute",
-            id!,
-            "--ref",
-            ref!,
-            "--live",
-            "--authorize",
-          ]),
-        ),
+      await using children = fixture.foregrounds(
+        context.signal,
+        135_000,
+        cleanup.deadline,
       );
+      const execute = (id: string, ref: string) =>
+        children.run(["execute", id, "--ref", ref, "--live", "--authorize"]);
+      const runs = [execute("first", first), execute("second", second)];
+      expect(first).not.toBe(second);
+      await children.waitForCards(first, second);
+      fixture.releaseIndependentCard();
+      const outcomes = await Promise.all(runs);
       // then: each run has its own verified attempt roster, receipts, commit and task ref
       for (const result of outcomes) expect(result.code, result.stderr).toBe(0);
       const firstState = fixture.cli(["status", "first"]).data;

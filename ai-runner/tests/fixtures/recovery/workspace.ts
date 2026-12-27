@@ -42,6 +42,15 @@ export function recoveryWorkspace(scenario?: string, imageId = image!) {
       process.env.AI_RUNNER_CHECKS_DOCKER_SOCKET ?? "/var/run/docker.sock",
     ...(scenario ? { scenario } : {}),
   });
+  try {
+    return prepareRecovery(base);
+  } catch (error) {
+    base.dispose();
+    throw error;
+  }
+}
+
+function prepareRecovery(base: ReturnType<typeof refundWorkspace>) {
   const control = join(base.root, "recovery-control.json");
   const witness = join(base.root, "interrupted.json");
   const clock = join(base.root, "clock");

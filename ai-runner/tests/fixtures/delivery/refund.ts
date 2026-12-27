@@ -1,13 +1,16 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
   harnessDigest,
   type CheckHarness,
 } from "../../../src/infrastructure/checks/index.js";
+import { cliChildren } from "../cli/children.js";
 import { cliWorkspace } from "../cli/workspace.js";
+import { verifyCheckerShutdown, verificationMs } from "./checker-shutdown.js";
 
 const digest = (value: string) =>
   `sha256:${createHash("sha256").update(value).digest("hex")}`;
@@ -48,9 +51,10 @@ if (conflict) {
 const role = task.assignment.role;
 const card = task.card?.id ?? null;
 const mixed = SCENARIO.startsWith("mixed-");
-const previous = (await readFile(LOG, "utf8")).split("\\n").filter(Boolean).map((line) => JSON.parse(line));
+const previous = SCENARIO === "manual" ? [] : (await readFile(LOG, "utf8")).split("\\n").filter(Boolean).map((line) => JSON.parse(line));
 await appendFile(LOG, JSON.stringify({role, card, task})+"\\n");
 if (HOLD && role === "implementer" && card === "C") {
+  await writeFile(HOLD + "-" + encodeURIComponent(task.approval.ref), task.assignment.sessionId);
   for (;;) {
     try {
       await access(HOLD);
@@ -114,7 +118,7 @@ for (const event of [
 ]) console.log(JSON.stringify(event));
 `;
 
-export function refundWorkspace(environment: {
+type RefundEnvironment = {
   image: string;
   docker: string;
   socket: string;
@@ -130,8 +134,22 @@ export function refundWorkspace(environment: {
   pausedConsumer?: "candidate" | "review" | "usage";
   holdIndependentCard?: boolean;
   preload?: URL;
-}) {
+};
+
+export function refundWorkspace(environment: RefundEnvironment) {
   const workspace = cliWorkspace();
+  try {
+    return prepareRefund(workspace, environment);
+  } catch (error) {
+    workspace.dispose();
+    throw error;
+  }
+}
+
+function prepareRefund(
+  workspace: ReturnType<typeof cliWorkspace>,
+  environment: RefundEnvironment,
+) {
   const { root, repository, git } = workspace;
   const log = join(root, "turns.json");
   const config = join(root, "runtime.mjs");
@@ -343,11 +361,12 @@ export default {
       GIT_CONFIG_NOSYSTEM: "1",
     },
   };
+  const release = () => writeFileSync(releaseIndependentCard, "");
   return {
     ...workspace,
     draft: JSON.stringify(draft),
     mainTip,
-    releaseIndependentCard: () => writeFileSync(releaseIndependentCard, ""),
+    releaseIndependentCard: release,
     turns: () =>
       readFileSync(log, "utf8")
         .split("\n")
@@ -368,20 +387,47 @@ export default {
         data: result.stdout ? JSON.parse(result.stdout) : undefined,
       };
     },
-    invokeAsync: (args: string[]) =>
-      new Promise<{ code: number | null; stderr: string }>(
-        (resolve, reject) => {
-          const child = spawn(process.execPath, command(args), {
-            ...options,
-            stdio: ["ignore", "ignore", "pipe"],
-          });
-          let stderr = "";
-          child.stderr.setEncoding("utf8").on("data", (text: string) => {
-            stderr += text;
-          });
-          child.once("error", reject);
-          child.once("close", (code) => resolve({ code, stderr }));
+    foregrounds(signal: AbortSignal, timeout: number, caseDeadline: number) {
+      const children = cliChildren(signal, timeout, options, release);
+      return {
+        async [Symbol.asyncDispose]() {
+          try {
+            await children[Symbol.asyncDispose]();
+          } finally {
+            if (children.interrupted)
+              verifyCheckerShutdown(workspace, environment);
+          }
         },
-      ),
+        run(args: string[]) {
+          if (!args.includes("--live")) return children.run(command(args));
+          // The checker has 10s for removal and the supervisor has 1s to stop.
+          // Leave room for both and confirm absence before the case ends.
+          const grace = 13_000;
+          const budget =
+            caseDeadline - performance.now() - grace - verificationMs - 1_000;
+          return children.run(command(args), {
+            timeout: Math.min(timeout, budget),
+            grace,
+          });
+        },
+        async waitForCards(...refs: string[]) {
+          const markers = refs.map(
+            (ref) => releaseIndependentCard + "-" + encodeURIComponent(ref),
+          );
+          const deadline = AbortSignal.any([
+            signal,
+            AbortSignal.timeout(15_000),
+          ]);
+          while (children.running === refs.length) {
+            deadline.throwIfAborted();
+            if (markers.every((path) => existsSync(path))) return;
+            await delay(25, undefined, { signal: deadline });
+          }
+          throw Error(
+            "A foreground exited before all independent cards were waiting",
+          );
+        },
+      };
+    },
   };
 }
