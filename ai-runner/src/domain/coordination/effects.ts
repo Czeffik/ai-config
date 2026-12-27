@@ -373,249 +373,283 @@ export function decideEffect(
       kind: "rejected" as const,
       reason: "stale-reservation" as const,
     });
-  const target = facts.reservation.target;
-  const checker =
-    target.kind === "ordinary-check" ? facts.ordinaryChecker : undefined;
-  const generation = facts.slot.generation;
-  if (
-    target.kind === "ordinary-check" &&
-    (!pendingOrdinaryChecker(target.attempt, checker, facts.version) ||
-      !same(facts.checkerHold, checker?.run.checkerEffect) ||
-      !same(facts.refHold, checker?.run.refEffect) ||
-      generation === undefined ||
-      !validVersion(generation) ||
-      generation < target.attempt.reservedVersion ||
-      generation > facts.version ||
-      !validVersion(facts.version + 1) ||
-      ((facts.state === "executing" || facts.state === "uncertain") &&
-        !same(checker?.run.checkerEffect, {
-          attemptId: target.attempt.id,
-          generation,
-          state: facts.state,
-        })))
-  )
+  if (staleCheckerReservation(facts, facts.slot.generation))
     return snapshot({
       kind: "rejected" as const,
       reason: "ordinary-check-reservation-stale" as const,
     });
-  const checkerTransition = (next: EffectStatus) => {
-    if (target.kind !== "ordinary-check") return {};
-    const effectGeneration = facts.version + 1;
+
+  if (command.kind === "settle-unstarted")
+    return settleUnstarted(command, facts);
+  if (command.kind === "start") return decideStart(command, facts, source);
+  return decideRecovery(command, facts);
+}
+
+function staleCheckerReservation(
+  facts: EffectState,
+  generation: number | undefined,
+) {
+  const target = facts.reservation.target;
+  if (target.kind !== "ordinary-check") return false;
+  const checker = facts.ordinaryChecker;
+  return (
+    !pendingOrdinaryChecker(target.attempt, checker, facts.version) ||
+    !same(facts.checkerHold, checker?.run.checkerEffect) ||
+    !same(facts.refHold, checker?.run.refEffect) ||
+    generation === undefined ||
+    !validVersion(generation) ||
+    generation < target.attempt.reservedVersion ||
+    generation > facts.version ||
+    !validVersion(facts.version + 1) ||
+    ((facts.state === "executing" || facts.state === "uncertain") &&
+      !same(checker?.run.checkerEffect, {
+        attemptId: target.attempt.id,
+        generation,
+        state: facts.state,
+      }))
+  );
+}
+
+function checkerTransition(facts: EffectState, next: EffectStatus) {
+  const target = facts.reservation.target;
+  if (target.kind !== "ordinary-check") return {};
+  const effectGeneration = facts.version + 1;
+  if (next === "executing" || next === "uncertain")
     return {
       effectGeneration,
-      ...(next === "executing" || next === "uncertain"
-        ? {
-            checkerHold: {
-              attemptId: target.attempt.id,
-              generation: effectGeneration,
-              state: next,
-            },
-          }
-        : checker?.run.checkerEffect?.attemptId === target.attempt.id
-          ? { checkerHold: null }
-          : {}),
+      checkerHold: {
+        attemptId: target.attempt.id,
+        generation: effectGeneration,
+        state: next,
+      },
     };
+  if (facts.ordinaryChecker?.run.checkerEffect?.attemptId === target.attempt.id)
+    return { effectGeneration, checkerHold: null };
+  return { effectGeneration };
+}
+
+function checkerRelease(facts: EffectState) {
+  const target = facts.reservation.target;
+  const checker = facts.ordinaryChecker;
+  if (target.kind !== "ordinary-check" || !checker) return {};
+  return {
+    nextCheckerGate: settleAbsentOrdinaryChecker(target.attempt, checker.gate),
   };
-  const checkerRelease = () =>
-    checker && target.kind === "ordinary-check"
-      ? {
-          nextCheckerGate: settleAbsentOrdinaryChecker(
-            target.attempt,
-            checker.gate,
-          ),
-        }
-      : {};
-  if (command.kind === "settle-unstarted") {
-    if (facts.state !== "reserved" || !validVersion(facts.version + 1))
-      return snapshot({
-        kind: "rejected" as const,
-        reason: "effect-not-unstarted" as const,
-      });
-    if (!currentAuthority(command, facts))
-      return snapshot({
-        kind: "rejected" as const,
-        reason: "authority-unverified" as const,
-      });
-    const observation = command.observation;
-    if (
-      !exactObservation(observation, facts) ||
-      observation.status !== "absent"
-    )
-      return snapshot({
-        kind: "rejected" as const,
-        reason: "absence-unverified" as const,
-      });
+}
+
+function settleUnstarted(
+  command: Extract<EffectCommand, { kind: "settle-unstarted" }>,
+  facts: EffectState,
+) {
+  if (facts.state !== "reserved" || !validVersion(facts.version + 1))
     return snapshot({
-      kind: "eligible" as const,
-      intent: {
-        expected: facts,
-        observation,
-        at: command.now,
-        ...checkerRelease(),
-        ...checkerTransition("verified-absent"),
-        ...refHoldChange(facts, "verified-absent"),
-        next: "verified-absent" as const,
-        disposition: "preserve" as const,
-      },
+      kind: "rejected" as const,
+      reason: "effect-not-unstarted" as const,
     });
+  if (!currentAuthority(command, facts))
+    return snapshot({
+      kind: "rejected" as const,
+      reason: "authority-unverified" as const,
+    });
+  const observation = command.observation;
+  if (!exactObservation(observation, facts) || observation.status !== "absent")
+    return snapshot({
+      kind: "rejected" as const,
+      reason: "absence-unverified" as const,
+    });
+  return snapshot({
+    kind: "eligible" as const,
+    intent: {
+      expected: facts,
+      observation,
+      at: command.now,
+      ...checkerRelease(facts),
+      ...checkerTransition(facts, "verified-absent"),
+      ...refHoldChange(facts, "verified-absent"),
+      next: "verified-absent" as const,
+      disposition: "preserve" as const,
+    },
+  });
+}
+
+function decideStart(
+  command: Extract<EffectCommand, { kind: "start" }>,
+  facts: EffectState,
+  source?: ConflictChainLookup,
+) {
+  const blocked =
+    startActivityBlock(facts) ?? startEvidenceBlock(facts, source);
+  if (blocked) return blocked;
+  if (!currentAuthority(command, facts))
+    return snapshot({
+      kind: "rejected" as const,
+      reason: "authority-unverified" as const,
+    });
+  if (facts.state === "executing" || facts.state === "uncertain")
+    return snapshot({
+      kind: "paused" as const,
+      reason: "effect-uncertain" as const,
+    });
+  if (facts.state !== "reserved")
+    return snapshot({
+      kind: "rejected" as const,
+      reason: "effect-already-settled" as const,
+    });
+  return snapshot({
+    kind: "eligible" as const,
+    intent: {
+      expected: facts,
+      observation: null,
+      at: command.now,
+      ...checkerTransition(facts, "executing"),
+      ...refHoldChange(facts, "executing"),
+      next: "executing" as const,
+      disposition: "start" as const,
+    },
+  });
+}
+
+function startActivityBlock(facts: EffectState) {
+  const target = facts.reservation.target;
+  const checker = facts.ordinaryChecker;
+  if (
+    target.kind === "ordinary-check" &&
+    facts.state === "reserved" &&
+    (!checker || !ordinaryCheckerMayStart(target.attempt, checker))
+  )
+    return snapshot({
+      kind: "rejected" as const,
+      reason: "ordinary-check-source-stale" as const,
+    });
+  if (
+    (target.kind === "commit" || target.kind === "sync") &&
+    facts.state !== "reserved"
+  ) {
+    return facts.state === "executing" || facts.state === "uncertain"
+      ? snapshot({
+          kind: "paused" as const,
+          reason: "effect-uncertain" as const,
+        })
+      : snapshot({
+          kind: "rejected" as const,
+          reason: "effect-already-settled" as const,
+        });
   }
-  if (command.kind === "start") {
-    if (
-      target.kind === "ordinary-check" &&
-      facts.state === "reserved" &&
-      (!checker || !ordinaryCheckerMayStart(target.attempt, checker))
+  if (
+    (target.kind === "commit" || target.kind === "sync") &&
+    (facts.checkerHold !== null ||
+      !same(facts.refHold, refEffectHold(facts.reservation, "reserved")))
+  )
+    return snapshot({
+      kind: "rejected" as const,
+      reason: "ref-or-checker-activity-unresolved" as const,
+    });
+  if (
+    (target.kind === "create-worktree" || target.kind === "remove-worktree") &&
+    !holdsCustody(
+      facts.custody,
+      target.worktree,
+      target.gitCommonDirectory,
+      target.kind === "create-worktree" ? "pending" : "linked",
     )
-      return snapshot({
-        kind: "rejected" as const,
-        reason: "ordinary-check-source-stale" as const,
-      });
-    if (
-      (target.kind === "commit" || target.kind === "sync") &&
-      facts.state !== "reserved"
-    ) {
-      return facts.state === "executing" || facts.state === "uncertain"
-        ? snapshot({
-            kind: "paused" as const,
-            reason: "effect-uncertain" as const,
-          })
-        : snapshot({
-            kind: "rejected" as const,
-            reason: "effect-already-settled" as const,
-          });
-    }
-    if (
-      (target.kind === "commit" || target.kind === "sync") &&
-      (facts.checkerHold !== null ||
-        !same(facts.refHold, refEffectHold(facts.reservation, "reserved")))
+  )
+    return snapshot({
+      kind: "rejected" as const,
+      reason: "worktree-custody-unverified" as const,
+    });
+  return null;
+}
+
+function startEvidenceBlock(facts: EffectState, source?: ConflictChainLookup) {
+  const target = facts.reservation.target;
+  if (
+    target.kind === "model" &&
+    target.assignment.role === "conflict-resolution" &&
+    target.sync &&
+    target.conflictPacket
+  ) {
+    const blocked = conflictStageBlock(
+      facts.stageCheckGate,
+      {
+        owner: facts.reservation.owner,
+        binding: target.sync,
+        packet: target.conflictPacket,
+        assignmentId: target.assignment.id,
+        attemptId: target.assignment.attemptId,
+        version: facts.version,
+        permit: target.conflictRecovery ?? null,
+      },
+      "reserved",
+    );
+    if (blocked)
+      return snapshot({ kind: "rejected" as const, reason: blocked });
+  }
+  if (
+    target.kind === "model" &&
+    target.assignment.role === "conflict-resolution" &&
+    (!target.conflictChain ||
+      !target.sync ||
+      !conflictChainCurrent(
+        target.conflictChain,
+        target.sync,
+        facts.conflictChain,
+        source,
+      ))
+  )
+    return snapshot({
+      kind: "rejected" as const,
+      reason: "sync-cards-unverified" as const,
+    });
+  if (
+    (target.kind === "model" || target.kind === "commit") &&
+    target.ordinaryChecks &&
+    !ordinaryCheckCurrent(
+      target.ordinaryChecks,
+      facts.ordinaryCheck,
+      facts.version,
+      target.kind === "commit" ? facts.reservation.id : undefined,
     )
-      return snapshot({
-        kind: "rejected" as const,
-        reason: "ref-or-checker-activity-unresolved" as const,
-      });
-    if (
-      (target.kind === "create-worktree" ||
-        target.kind === "remove-worktree") &&
-      !holdsCustody(
-        facts.custody,
-        target.worktree,
-        target.gitCommonDirectory,
-        target.kind === "create-worktree" ? "pending" : "linked",
-      )
-    )
-      return snapshot({
-        kind: "rejected" as const,
-        reason: "worktree-custody-unverified" as const,
-      });
-    if (
-      target.kind === "model" &&
-      target.assignment.role === "conflict-resolution" &&
-      target.sync &&
-      target.conflictPacket
-    ) {
-      const blocked = conflictStageBlock(
-        facts.stageCheckGate,
-        {
-          owner: facts.reservation.owner,
-          binding: target.sync,
-          packet: target.conflictPacket,
-          assignmentId: target.assignment.id,
-          attemptId: target.assignment.attemptId,
-          version: facts.version,
-          permit: target.conflictRecovery ?? null,
-        },
-        "reserved",
-      );
-      if (blocked)
-        return snapshot({ kind: "rejected" as const, reason: blocked });
-    }
-    if (
-      target.kind === "model" &&
-      target.assignment.role === "conflict-resolution" &&
-      (!target.conflictChain ||
-        !target.sync ||
-        !conflictChainCurrent(
-          target.conflictChain,
-          target.sync,
-          facts.conflictChain,
-          source,
-        ))
-    )
-      return snapshot({
-        kind: "rejected" as const,
-        reason: "sync-cards-unverified" as const,
-      });
-    if (
-      (target.kind === "model" || target.kind === "commit") &&
-      target.ordinaryChecks &&
-      !ordinaryCheckCurrent(
-        target.ordinaryChecks,
-        facts.ordinaryCheck,
-        facts.version,
-        target.kind === "commit" ? facts.reservation.id : undefined,
-      )
-    )
-      return snapshot({
-        kind: "rejected" as const,
-        reason: "ordinary-checks-superseded" as const,
-      });
-    const stageReview =
-      target.kind === "sync" || target.kind === "model"
-        ? target.stageReview
+  )
+    return snapshot({
+      kind: "rejected" as const,
+      reason: "ordinary-checks-superseded" as const,
+    });
+  const stageReview =
+    target.kind === "sync" || target.kind === "model"
+      ? target.stageReview
+      : undefined;
+  if (stageReview && !stageCheckAllowsReview(facts.stageCheckGate, stageReview))
+    return snapshot({
+      kind: "rejected" as const,
+      reason:
+        stageCheckBlock(facts.stageCheckGate, stageReview.subject) ??
+        "sync-checks-superseded",
+    });
+  const binding =
+    target.kind === "sync"
+      ? target.binding
+      : target.kind === "model"
+        ? target.sync
         : undefined;
-    if (
-      stageReview &&
-      !stageCheckAllowsReview(facts.stageCheckGate, stageReview)
-    )
-      return snapshot({
-        kind: "rejected" as const,
-        reason:
-          stageCheckBlock(facts.stageCheckGate, stageReview.subject) ??
-          "sync-checks-superseded",
-      });
-    const binding =
-      target.kind === "sync"
-        ? target.binding
-        : target.kind === "model"
-          ? target.sync
-          : undefined;
-    if (
-      (binding && !syncBindingMatches(binding, facts.sync)) ||
-      (target.kind === "model" &&
-        target.conflictPacket &&
-        !same(target.conflictPacket, facts.conflictPacket))
-    )
-      return snapshot({
-        kind: "rejected" as const,
-        reason: "sync-inputs-stale" as const,
-      });
-    if (!currentAuthority(command, facts))
-      return snapshot({
-        kind: "rejected" as const,
-        reason: "authority-unverified" as const,
-      });
-    if (facts.state === "executing" || facts.state === "uncertain")
-      return snapshot({
-        kind: "paused" as const,
-        reason: "effect-uncertain" as const,
-      });
-    if (facts.state !== "reserved")
-      return snapshot({
-        kind: "rejected" as const,
-        reason: "effect-already-settled" as const,
-      });
+  if (
+    (binding && !syncBindingMatches(binding, facts.sync)) ||
+    (target.kind === "model" &&
+      target.conflictPacket &&
+      !same(target.conflictPacket, facts.conflictPacket))
+  )
     return snapshot({
-      kind: "eligible" as const,
-      intent: {
-        expected: facts,
-        observation: null,
-        at: command.now,
-        ...checkerTransition("executing"),
-        ...refHoldChange(facts, "executing"),
-        next: "executing" as const,
-        disposition: "start" as const,
-      },
+      kind: "rejected" as const,
+      reason: "sync-inputs-stale" as const,
     });
-  }
+  return null;
+}
+
+function decideRecovery(
+  command: Extract<EffectCommand, { kind: "recover" }>,
+  facts: EffectState,
+) {
+  const target = facts.reservation.target;
+  const checker = facts.ordinaryChecker;
   const interruptedBeforeStart =
     target.kind === "ordinary-check" && facts.state === "reserved";
   if (
@@ -627,7 +661,7 @@ export function decideEffect(
       kind: "rejected" as const,
       reason: "effect-not-recoverable" as const,
     });
-  const o = command.observation;
+  const observation = command.observation;
   if (
     interruptedBeforeStart &&
     checker &&
@@ -637,18 +671,18 @@ export function decideEffect(
       kind: "paused" as const,
       reason: "effect-uncertain" as const,
     });
-  if (interruptedBeforeStart && o?.status === "absent")
+  if (interruptedBeforeStart && observation?.status === "absent")
     return snapshot({
       kind: "rejected" as const,
       reason: "checker-absence-requires-settlement" as const,
     });
-  const bound = exactObservation(o, facts);
+  const bound = exactObservation(observation, facts);
   const disposition: EffectIntent["disposition"] =
-    bound && o.status === "absent" && !interruptedBeforeStart
+    bound && observation.status === "absent" && !interruptedBeforeStart
       ? "preserve"
       : bound &&
-          o.status === "observed" &&
-          matchesResult(facts.reservation.target, o.result)
+          observation.status === "observed" &&
+          matchesResult(facts.reservation.target, observation.result)
         ? "recover"
         : "pause";
   const next: EffectStatus =
@@ -661,11 +695,11 @@ export function decideEffect(
     kind: "eligible" as const,
     intent: {
       expected: facts,
-      observation: o,
+      observation,
       next,
       disposition,
-      ...(disposition === "preserve" ? checkerRelease() : {}),
-      ...checkerTransition(next),
+      ...(disposition === "preserve" ? checkerRelease(facts) : {}),
+      ...checkerTransition(facts, next),
       ...refHoldChange(facts, next),
     },
   });
