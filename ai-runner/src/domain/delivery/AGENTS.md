@@ -6,6 +6,18 @@ Select from current dependencies and worker facts. A stopped blocked card can le
 
 Exercise [scheduling](../../../tests/unit/delivery/scheduling.test.ts) and the [correction ledger](../../../tests/unit/delivery/correction-ledger.test.ts). Assert stale subjects and missing rechecks prevent commit.
 
+## Select an offline JVM recipe
+
+[The prelaunch decision](jvm-selection.ts) takes recipes from the approved card or stage and compares them with fresh observations of the expected tree or HEAD. The observer enumerates every discovered build root and tool before looking up an approval. Supply the verified digests of all applicable build inputs, including newly discovered descriptors and configuration. Discovery must account for each conventional descriptor in those inputs. Report verified same-tool module descriptors as paths relative to their owning root using `moduleDescriptors`. A Maven POM or Gradle build script in a descendant directory can be a module when the observer verifies that relationship. A nested Gradle settings file identifies a separate root.
+
+For each discovered tool, report every conventional wrapper file's digest and Git mode or confirmed absence, plus the independently verified wrapper distribution where present. The selector reconciles those facts with the paths and digests observed in the project inputs before considering a recipe. Wrapper files at undiscovered roots and inconsistencies about a file's presence or content block selection. Supply installed platform, image, harness, fixture and artifact identities from the checker environment for the provisioned snapshot.
+
+For example, Maven and Gradle in the same root require an explicit approved recipe ID. A Gradle wrapper missing its jar rejects even if a distribution recipe is available. If two roots are observed, specifying a recipe still leaves the project ambiguous. A selected result provides the exact approved argv and working root for the caller's separate launch decision.
+
+Seal the parsed v1 [provision manifest](../jvm-contracts.ts) with `canonicalJvmProvision`. It omits `pins.dependencySnapshotDigest`, sorts object keys in JavaScript string order, keeps array order, and emits compact JSON. Hash the UTF-8 bytes with SHA-256, return the lowercase hex to `selectJvmRecipe`, and store it with the `sha256:` prefix. All remaining pins, inputs, origins and inventory entries contribute to the seal. Compare each observed installed artifact to its sealed path and digest before using the recipe. A changed input set requires a new seal and approval.
+
+From `ai-runner`, run `./node_modules/.bin/vitest run tests/unit/delivery/jvm-selection.test.ts tests/unit/delivery/jvm-receipts.test.ts`. The cases supply independent facts and check that stale inputs fail before selection and each required recipe has a separate current passing receipt.
+
 ## Single-request relay authority
 
 [Relay admission](relay-admission.ts) consumes a previously authorized hold for a single upstream request. Supply the verified current attempt and authenticated capability independently from the request. Include settled usage across every revision and all other open holds for both allocations. For example, a retry needs its own request identity and funded hold even when the previous operation timed out. A subscription, estimated amount or an unresolved effect cannot supply spending authority.
