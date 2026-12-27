@@ -1,12 +1,10 @@
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { beforeAll, expect, it } from "vitest";
-import { buildCli, cliWorkspace } from "../../fixtures/cli/workspace.js";
+import { expect, it } from "vitest";
+import { cliWorkspace } from "../../fixtures/cli/workspace.js";
 import { approve } from "../../fixtures/delivery/approved.js";
 import { refundWorkspace } from "../../fixtures/delivery/refund.js";
-
-beforeAll(buildCli, 25_000);
 
 it.each([
   { coverage: "complete", coordinator: "absent", total: "2" },

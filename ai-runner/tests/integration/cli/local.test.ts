@@ -16,11 +16,9 @@ import {
 import { join } from "node:path";
 import * as sqlite from "node:sqlite";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
-import { beforeAll, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { openSqliteRunner } from "../../../src/infrastructure/sqlite/index.js";
-import { buildCli, cliWorkspace } from "../../fixtures/cli/workspace.js";
-
-beforeAll(buildCli, 25_000);
+import { cliWorkspace } from "../../fixtures/cli/workspace.js";
 
 it("runs both model previews without a store or Python", () => {
   const fixture = cliWorkspace();

@@ -5,15 +5,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { beforeAll, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import type { EffectReservation } from "../../../src/domain/coordination/effects.js";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
-import { buildCli } from "../../fixtures/cli/workspace.js";
 import { approve } from "../../fixtures/delivery/approved.js";
 import { refundWorkspace } from "../../fixtures/delivery/refund.js";
 import { refundCheckProtocol } from "../../fixtures/target-sync/refund-check-protocol.js";
-
-beforeAll(buildCli, 25_000);
 
 const boundaries = [
   "review-claim",

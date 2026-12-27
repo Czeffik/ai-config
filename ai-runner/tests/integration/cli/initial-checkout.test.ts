@@ -1,6 +1,6 @@
 import { unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { beforeAll, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import {
   worktreeCustodyKeys,
   type Worktree,
@@ -8,9 +8,7 @@ import {
 } from "../../../src/domain/coordination/identity.js";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
 import { openSqliteRunner } from "../../../src/infrastructure/sqlite/index.js";
-import { buildCli, cliWorkspace } from "../../fixtures/cli/workspace.js";
-
-beforeAll(buildCli, 25_000);
+import { cliWorkspace } from "../../fixtures/cli/workspace.js";
 
 it(
   "preview, assignment and generation-bound answers use the exact owned checkout before the first commit",

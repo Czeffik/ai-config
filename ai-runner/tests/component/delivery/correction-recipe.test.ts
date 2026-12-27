@@ -1,4 +1,4 @@
-import { beforeAll, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import type { CorrectionReservation } from "../../../src/domain/delivery/correction-binding.js";
 import {
   validateDeliveryChain,
@@ -7,7 +7,7 @@ import {
 import type { OrdinaryCheckRecord } from "../../../src/domain/coordination/ordinary-checks.js";
 import { currentRun } from "../../../src/infrastructure/sqlite/ledger.js";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
-import { buildCli, cliWorkspace } from "../../fixtures/cli/workspace.js";
+import { cliWorkspace } from "../../fixtures/cli/workspace.js";
 import { approve } from "../../fixtures/delivery/approved.js";
 import { refundWorkspace } from "../../fixtures/delivery/refund.js";
 
@@ -18,7 +18,6 @@ const checker = () => ({
     process.env.AI_RUNNER_CHECKS_DOCKER_EXECUTABLE ?? "/usr/local/bin/docker",
   socket: process.env.AI_RUNNER_CHECKS_DOCKER_SOCKET ?? "/var/run/docker.sock",
 });
-beforeAll(buildCli, 25_000);
 
 function assignmentActivity(fixture: ReturnType<typeof refundWorkspace>) {
   using db = openStorage(fixture.store, "read-only");

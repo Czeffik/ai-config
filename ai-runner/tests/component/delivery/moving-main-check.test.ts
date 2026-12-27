@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { beforeAll, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import type { StageCheckGate } from "../../../src/domain/conflicts/checks.js";
 import type {
   SyncCheckRecord,
@@ -11,12 +11,10 @@ import type { OfflineCheckResult } from "../../../src/infrastructure/checks/inde
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
 import { approve } from "../../fixtures/delivery/approved.js";
 import { movingMainWorkspace } from "../../fixtures/delivery/moving-main.js";
-import { buildCli } from "../../fixtures/cli/workspace.js";
 
 const image = process.env.AI_RUNNER_CHECKS_IMAGE;
 const docker =
   process.env.AI_RUNNER_CHECKS_DOCKER_EXECUTABLE ?? "/usr/local/bin/docker";
-beforeAll(buildCli, 25_000);
 
 it.skipIf(!image).each([
   { phase: "pre-sync", moved: "main", passed: true },

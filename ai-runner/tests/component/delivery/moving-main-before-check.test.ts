@@ -1,18 +1,15 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { beforeAll, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import type {
   StageCheckGate,
   SyncCheckAttempt,
   SyncCheckRecord,
 } from "../../../src/domain/conflicts/checks.js";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
-import { buildCli } from "../../fixtures/cli/workspace.js";
 import { approve } from "../../fixtures/delivery/approved.js";
 import { refundWorkspace } from "../../fixtures/delivery/refund.js";
 import { refundCheckProtocol } from "../../fixtures/target-sync/refund-check-protocol.js";
-
-beforeAll(buildCli, 25_000);
 
 it("recomputes target sync after main moves before checker dispatch while retaining stale task custody", () => {
   // Given a completed card and an approved clean target sync.

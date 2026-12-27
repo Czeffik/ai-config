@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { beforeAll, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { executionAnswerHandler } from "../../../src/infrastructure/config/execution.js";
 import { acquireCustody } from "../../../src/infrastructure/processes/custody.js";
 import {
@@ -15,10 +15,8 @@ import {
   type Storage,
 } from "../../../src/infrastructure/sqlite/storage.js";
 import { startLocalSupervisor } from "../../../src/infrastructure/processes/local-supervisor.js";
-import { buildCli, cliWorkspace } from "../../fixtures/cli/workspace.js";
+import { cliWorkspace } from "../../fixtures/cli/workspace.js";
 import { approve } from "../../fixtures/delivery/approved.js";
-
-beforeAll(buildCli, 25_000);
 
 function seedQuestions(ledger: Storage, ref: string, ...ids: string[]) {
   expect(

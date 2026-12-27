@@ -14,14 +14,6 @@ import { validProfile } from "../../fixtures.js";
 const runner = fileURLToPath(new URL("../../../", import.meta.url));
 const entry = join(runner, "dist/infrastructure/config/main.js");
 
-export function buildCli() {
-  execFileSync(
-    process.execPath,
-    ["node_modules/typescript/bin/tsc", "-p", "tsconfig.build.json"],
-    { cwd: runner, stdio: "pipe" },
-  );
-}
-
 export function cliWorkspace() {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "runner-cli-"));
   const repository = join(root, "repo");

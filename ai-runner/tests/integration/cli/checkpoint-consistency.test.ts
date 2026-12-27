@@ -1,7 +1,5 @@
-import { beforeAll, expect, it } from "vitest";
-import { buildCli, cliWorkspace } from "../../fixtures/cli/workspace.js";
-
-beforeAll(buildCli, 25_000);
+import { expect, it } from "vitest";
+import { cliWorkspace } from "../../fixtures/cli/workspace.js";
 
 it(
   "presents the same committed question and event counts during a concurrent CLI write",

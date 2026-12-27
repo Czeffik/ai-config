@@ -7,15 +7,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { beforeAll, expect, it } from "vitest";
-import { buildCli } from "../../fixtures/cli/workspace.js";
+import { expect, it } from "vitest";
 import { withLocalRun } from "../../../src/infrastructure/processes/local-supervisor.js";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
 import { approve } from "../../fixtures/delivery/approved.js";
 import { refundWorkspace } from "../../fixtures/delivery/refund.js";
 
 const image = process.env.AI_RUNNER_CHECKS_IMAGE;
-beforeAll(buildCli, 25_000);
 
 function workspace(scenario: string) {
   return refundWorkspace({

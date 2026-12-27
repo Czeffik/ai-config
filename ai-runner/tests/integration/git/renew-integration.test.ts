@@ -1,6 +1,6 @@
 import childProcess, { type SpawnSyncOptions } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
-import { beforeAll, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import {
   git,
   integration,
@@ -12,10 +12,8 @@ import {
 import { withLocalRun } from "../../../src/infrastructure/processes/local-supervisor.js";
 import { currentRun } from "../../../src/infrastructure/sqlite/ledger.js";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
-import { buildCli, cliWorkspace } from "../../fixtures/cli/workspace.js";
+import { cliWorkspace } from "../../fixtures/cli/workspace.js";
 import { approve } from "../../fixtures/delivery/approved.js";
-
-beforeAll(buildCli, 25_000);
 
 it.each([false, true])(
   "observes renewal outside the writer and rechecks the run even when it changes during Git (%s)",

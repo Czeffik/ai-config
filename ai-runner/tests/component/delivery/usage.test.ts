@@ -1,14 +1,12 @@
 import { createHash } from "node:crypto";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { beforeAll, expect, it } from "vitest";
-import { buildCli, cliWorkspace } from "../../fixtures/cli/workspace.js";
+import { expect, it } from "vitest";
+import { cliWorkspace } from "../../fixtures/cli/workspace.js";
 import { approve } from "../../fixtures/delivery/approved.js";
 import { withLocalRun } from "../../../src/infrastructure/processes/local-supervisor.js";
 import { currentRun } from "../../../src/infrastructure/sqlite/ledger.js";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
-
-beforeAll(buildCli, 25_000);
 
 it("imports private usage once and refuses foreign source, run and plan identities while stopped", () => {
   // given: an approved but unstarted run, a trusted selection and a synthetic provider export

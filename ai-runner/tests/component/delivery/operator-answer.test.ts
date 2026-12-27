@@ -1,11 +1,9 @@
-import { beforeAll, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
-import { buildCli } from "../../fixtures/cli/workspace.js";
 import { approve } from "../../fixtures/delivery/approved.js";
 import { refundWorkspace } from "../../fixtures/delivery/refund.js";
 
 const image = process.env.AI_RUNNER_CHECKS_IMAGE;
-beforeAll(buildCli, 25_000);
 
 it.skipIf(!image).each(["automatic", "manual"])(
   "routes an owner decision during C to the %s foreground and applies it once after C exits",

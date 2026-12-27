@@ -1,11 +1,9 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { beforeAll, expect, it } from "vitest";
-import { buildCli, cliWorkspace } from "../../fixtures/cli/workspace.js";
+import { expect, it } from "vitest";
+import { cliWorkspace } from "../../fixtures/cli/workspace.js";
 import { approve } from "../../fixtures/delivery/approved.js";
-
-beforeAll(buildCli, 25_000);
 
 it("uses the same preflight denial for manual and automatic starts with no trusted runtime", () => {
   // given: an approved plan and a clean disposable Git repository

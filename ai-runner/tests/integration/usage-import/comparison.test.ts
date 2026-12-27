@@ -1,14 +1,12 @@
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { beforeAll, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { currentRun } from "../../../src/infrastructure/sqlite/ledger.js";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
 import { recordExecutionUsage } from "../../fixtures/cli/record-execution-usage.js";
-import { buildCli, cliWorkspace } from "../../fixtures/cli/workspace.js";
+import { cliWorkspace } from "../../fixtures/cli/workspace.js";
 import { approve } from "../../fixtures/delivery/approved.js";
-
-beforeAll(buildCli, 25_000);
 
 const segment = {
   sessionId: "shared-planner-session",
