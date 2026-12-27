@@ -64,7 +64,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { CliError, confirmation, required } from "../../interfaces/cli/cli.js";
 import type { Request } from "../../interfaces/cli/cli.js";
 import type { Run } from "../sqlite/ledger.js";
-import type { Storage } from "../sqlite/storage.js";
+import type { Storage, Transaction } from "../sqlite/storage.js";
 import { isInside } from "./repository.js";
 import type { RuntimeStop } from "./composition-roles.js";
 
@@ -777,6 +777,58 @@ function requireBillingApproval(
   return { runId, approvedRef: ref, planningRevision: String(plan.revision) };
 }
 
+function compatibleRoster(
+  existing: readonly UsageBinding[],
+  selection: UsageBinding,
+) {
+  const revision = [...existing, selection];
+  const declared = new Set(
+    revision.flatMap(({ segments }) =>
+      segments.map(({ category }) => category),
+    ),
+  );
+  for (const { roster } of revision) {
+    for (const category of costCategory.options) {
+      const earlier = roster[category];
+      const next = selection.roster[category];
+      if (earlier === "absent" && declared.has(category)) return false;
+      if (!earlier || !next || earlier === "unknown" || next === "unknown")
+        continue;
+      if (earlier !== next) return false;
+    }
+  }
+  return true;
+}
+
+function appendUsageBatch(
+  tx: Transaction,
+  selection: UsageBinding,
+  entries: readonly ImportedUsage[],
+) {
+  const { runId, planRef, source } = selection;
+  const existing = tx
+    .all<UsageBinding>("delivery-usage-binding", [runId])
+    .filter((binding) => binding.planRef === planRef);
+  requireCurrent(compatibleRoster(existing, selection));
+
+  let added = false;
+  for (const entry of entries) {
+    const key = [runId, entry.segmentId];
+    const previous = tx.get<ImportedUsage>("delivery-external-usage", key);
+    if (previous) requireCurrent(same(previous, entry));
+    else {
+      tx.insert("delivery-external-usage", key, entry);
+      added = true;
+    }
+  }
+
+  const key = [runId, planRef, source.id, source.digest];
+  const previous = tx.get<UsageBinding>("delivery-usage-binding", key);
+  if (previous) requireCurrent(same(previous, selection));
+  else tx.insert("delivery-usage-binding", key, selection);
+  return added;
+}
+
 export async function importUsage(
   request: Request,
   store: Storage,
@@ -840,59 +892,10 @@ export async function importUsage(
               );
               if (live.phase === "accepted")
                 requireAcceptedReportingPlan(tx, live, operator);
-              const bindings = tx
-                .all<UsageBinding>("delivery-usage-binding", [selection.runId])
-                .filter(({ planRef }) => planRef === ref);
-              const revisionBindings = [...bindings, selection];
-              const declared = new Set(
-                revisionBindings.flatMap(({ segments }) =>
-                  segments.map(({ category }) => category),
-                ),
-              );
-              for (const previous of revisionBindings) {
-                for (const category of costCategory.options) {
-                  const earlier = previous.roster[category];
-                  const next = selection.roster[category];
-                  requireCurrent(
-                    (earlier !== "absent" || !declared.has(category)) &&
-                      (!earlier ||
-                        !next ||
-                        earlier === "unknown" ||
-                        next === "unknown" ||
-                        earlier === next),
-                  );
-                }
-              }
-              for (const entry of entries) {
-                const key = [selection.runId, entry.segmentId];
-                const previous = tx.get<ImportedUsage>(
-                  "delivery-external-usage",
-                  key,
-                );
-                if (previous) requireCurrent(same(previous, entry));
-                else {
-                  tx.insert("delivery-external-usage", key, entry);
-                  added = true;
-                }
-              }
-              const key = [
-                selection.runId,
-                ref,
-                selection.source.id,
-                selection.source.digest,
-              ];
-              const previous = tx.get<UsageBinding>(
-                "delivery-usage-binding",
-                key,
-              );
-              if (previous) requireCurrent(same(previous, selection));
-              else tx.insert("delivery-usage-binding", key, selection);
+              added = appendUsageBatch(tx, selection, entries);
             });
-            return result === "conflict"
-              ? result
-              : added
-                ? "recorded"
-                : "duplicate";
+            if (result === "conflict") return result;
+            return added ? "recorded" : "duplicate";
           },
         },
       );
