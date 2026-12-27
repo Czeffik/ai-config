@@ -497,19 +497,71 @@ function observedExecutionSubtotal(
   return known.kind === "reported" ? known.executionUsd : null;
 }
 
+function invalidProjection(
+  summary: Readonly<{ kind: "rejected" }> = rejected("invalid-evidence"),
+) {
+  return {
+    summary,
+    external: [],
+    declaredExternal: [],
+    quarantinedExternal: [],
+  };
+}
+
+// A later trusted execution can claim an identity that was free at import time.
+function reconcileImports(
+  declarations: ReadonlyMap<string, TeamBinding["inventory"][number]>,
+  imports: readonly ImportedUsage[],
+  runnerIdentities: TeamBinding["inventory"],
+  assignmentIds: ExecutionEvidence["assignmentIds"],
+) {
+  const runnerSessions = new Set(
+    runnerIdentities.map(({ sessionId }) => sessionId),
+  );
+  const runnerSegments = new Set(
+    runnerIdentities.map(({ segmentId }) => segmentId),
+  );
+  const runnerAttempts = new Set(
+    runnerIdentities.map(({ attemptId }) => attemptId),
+  );
+  const runnerAssignments = new Set(assignmentIds);
+  const quarantined = new Set<string>();
+  for (const entry of declarations.values()) {
+    if (
+      runnerSegments.has(entry.segmentId) ||
+      runnerSessions.has(entry.sessionId) ||
+      runnerAttempts.has(entry.attemptId)
+    )
+      quarantined.add(entry.segmentId);
+  }
+
+  const entries: Entry[] = [];
+  for (const imported of imports) {
+    const entry = externalEntry(imported);
+    const declaration = declarations.get(entry.segmentId);
+    if (
+      !declaration ||
+      !matchesDeclaration(entry, declaration) ||
+      !label.safeParse(imported.assignmentId).success
+    )
+      return null;
+    if (
+      assignmentIds === undefined ||
+      runnerAssignments.has(imported.assignmentId)
+    )
+      quarantined.add(entry.segmentId);
+    entries.push(entry);
+  }
+  return { entries, quarantined };
+}
+
 export function projectTeamUsageWithRows(
   binding: TeamBinding,
   imports: readonly ImportedUsage[],
   execution: ExecutionEvidence,
   comparison?: ReadonlyMap<string, ExternalDisposition>,
 ) {
-  const noRows = {
-    external: [],
-    declaredExternal: [],
-    quarantinedExternal: [],
-  } as const;
-  if (!scopedTeam(binding))
-    return { summary: rejected("invalid-evidence"), ...noRows };
+  if (!scopedTeam(binding)) return invalidProjection();
   const runner = binding.inventory.filter(
     ({ category }) => category === "execution",
   );
@@ -534,50 +586,21 @@ export function projectTeamUsageWithRows(
     !Array.isArray(execution.entries) ||
     !z.array(label).safeParse(execution.assignmentIds ?? []).success
   )
-    return { summary: rejected("invalid-evidence"), ...noRows };
+    return invalidProjection();
 
   const verifiedUnstarted = new Set(execution.verifiedUnstartedSegments);
   const expectedRunner = runner.filter(
     ({ segmentId }) => !verifiedUnstarted.has(segmentId),
   );
   const receipts = verifiedExecution(execution, expectedRunner, binding);
-  // A later trusted execution can claim an identity that was free at import time.
-  const runnerIdentities = [...runner, ...receipts.observed];
-  const runnerSessions = new Set(
-    runnerIdentities.map(({ sessionId }) => sessionId),
+  const reconciled = reconcileImports(
+    declarations,
+    imports,
+    [...runner, ...receipts.observed],
+    execution.assignmentIds,
   );
-  const runnerSegments = new Set(
-    runnerIdentities.map(({ segmentId }) => segmentId),
-  );
-  const runnerAttempts = new Set(
-    runnerIdentities.map(({ attemptId }) => attemptId),
-  );
-  const runnerAssignments = new Set(execution.assignmentIds);
-  const quarantined = new Set(
-    external
-      .filter(
-        (entry) =>
-          runnerSegments.has(entry.segmentId) ||
-          runnerSessions.has(entry.sessionId) ||
-          runnerAttempts.has(entry.attemptId),
-      )
-      .map(({ segmentId }) => segmentId),
-  );
-  const entries = imports.map(externalEntry);
-  for (const [index, entry] of entries.entries()) {
-    const declaration = declarations.get(entry.segmentId);
-    if (
-      !declaration ||
-      !matchesDeclaration(entry, declaration) ||
-      !label.safeParse(imports[index]!.assignmentId).success
-    )
-      return { summary: rejected("invalid-evidence"), ...noRows };
-    if (
-      execution.assignmentIds === undefined ||
-      runnerAssignments.has(imports[index]!.assignmentId)
-    )
-      quarantined.add(entry.segmentId);
-  }
+  if (!reconciled) return invalidProjection();
+  const { entries, quarantined } = reconciled;
   const quarantinedExternal = external.filter(({ segmentId }) =>
     quarantined.has(segmentId),
   );
@@ -587,8 +610,7 @@ export function projectTeamUsageWithRows(
       { ...reportWindow(binding, external), entries },
       { execution: () => false },
     );
-    if (validation.kind === "rejected")
-      return { summary: validation, ...noRows };
+    if (validation.kind === "rejected") return invalidProjection(validation);
   }
   const independentlyDeclared = external.filter(
     ({ segmentId }) => !quarantined.has(segmentId),
@@ -609,7 +631,7 @@ export function projectTeamUsageWithRows(
     },
     { execution: receipts.confirms },
   );
-  if (result.kind === "rejected") return { summary: result, ...noRows };
+  if (result.kind === "rejected") return invalidProjection(result);
   const missing = actorCoverage(binding, independentlyDeclared)!;
   const unpriced = new Set(
     entries
