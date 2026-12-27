@@ -135,17 +135,20 @@ export type WorkerMessage =
     }
   | { kind: "end"; id: number; sample: Sample };
 
+function workerDestination(destination: Destination | undefined) {
+  if (!destination) return undefined;
+  const { file, providerModule } = destination;
+  if (providerModule && providerModule.protocol !== "file:")
+    throw Error("Telemetry provider must be a local module");
+  return { file, providerModule: providerModule?.href };
+}
+
 function isolatedSink(
   signal: Signal,
-  destination: Destination,
+  destination: ReturnType<typeof workerDestination>,
   capacity: number,
 ) {
-  if (
-    destination.providerModule &&
-    destination.providerModule.protocol !== "file:"
-  ) {
-    throw Error("Telemetry provider must be a local module");
-  }
+  if (!destination) return undefined;
   let worker: Worker;
   try {
     const entry = import.meta.url.endsWith(".ts")
@@ -153,11 +156,7 @@ function isolatedSink(
       : "./worker.js";
     worker = new Worker(new URL(entry, import.meta.url), {
       env: {},
-      workerData: {
-        signal,
-        file: destination.file,
-        providerModule: destination.providerModule?.href,
-      },
+      workerData: { signal, ...destination },
     });
   } catch {
     return undefined;
@@ -220,16 +219,17 @@ export function createLocalTelemetry(
   const capacity = Number.isSafeInteger(requestedCapacity)
     ? Math.min(1024, Math.max(1, requestedCapacity))
     : 128;
-  const log = options.log
-    ? isolatedSink("log", { file: options.log }, capacity)
-    : undefined;
-  const points = options.metric
-    ? isolatedSink("metric", options.metric, capacity)
-    : undefined;
-  const spans =
-    options.tracing !== false && options.span
-      ? isolatedSink("span", options.span, capacity)
-      : undefined;
+  // Validate all enabled providers before starting workers that need a close handle.
+  const logFile = options.log;
+  const logDestination = workerDestination(
+    logFile ? { file: logFile } : undefined,
+  );
+  const metricDestination = workerDestination(options.metric);
+  const spanDestination =
+    options.tracing === false ? undefined : workerDestination(options.span);
+  const log = isolatedSink("log", logDestination, capacity);
+  const points = isolatedSink("metric", metricDestination, capacity);
+  const spans = isolatedSink("span", spanDestination, capacity);
   const localContext = new AsyncLocalStorage<number>();
   let nextSpan = 0;
   return {

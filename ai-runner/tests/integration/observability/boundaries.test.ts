@@ -1,4 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises";
+import type { Worker } from "node:worker_threads";
 import { expect, it, vi } from "vitest";
 import {
   recordDelivery,
@@ -138,6 +139,39 @@ it("records local Pino JSON and OpenTelemetry points and spans with monotonic ti
   );
 });
 
+it(
+  "rejects a nonlocal provider before starting any telemetry worker",
+  // Node reports worker creation process-wide on the next tick.
+  { concurrent: false },
+  async (context) => {
+    // given: valid local destinations before an invalid metric or span provider
+    const capture = captureSinks(context);
+    const { log, metric, span } = capture.sinks;
+    const providerModule = new URL("https://example.invalid/provider");
+    const workers: Worker[] = [];
+    const record = (worker: Worker) => workers.push(worker);
+    process.on("worker", record);
+    try {
+      // when: setup rejects either enabled provider
+      for (const invalid of [
+        { metric: { ...metric, providerModule } },
+        { span: { ...span, providerModule } },
+      ]) {
+        expect(() =>
+          createLocalTelemetry({ key, log, metric, span, ...invalid }),
+        ).toThrow("Telemetry provider must be a local module");
+      }
+    } finally {
+      await new Promise<void>((resolve) => process.nextTick(resolve));
+      process.off("worker", record);
+      await Promise.all(workers.map((worker) => worker.terminate()));
+    }
+
+    // then: neither attempt started a worker that the caller cannot close
+    expect(workers.length).toBe(0);
+  },
+);
+
 it("preserves delivery and original failures when the local sinks cannot open their destinations", async (context) => {
   // given: two independently failing sinks and an operational local span sink
   const capture = captureSinks(context);
@@ -189,6 +223,10 @@ it("preserves delivery and original failures when the local sinks cannot open th
     createLocalTelemetry({
       key,
       ...disabled.sinks,
+      span: {
+        ...disabled.sinks.span,
+        providerModule: new URL("https://example.invalid/disabled"),
+      },
       tracing: false,
     }),
   );
