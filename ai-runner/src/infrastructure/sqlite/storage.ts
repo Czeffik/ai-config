@@ -260,8 +260,14 @@ function records(db: sqlite.DatabaseSync): Transaction {
   const get = db.prepare(
     "SELECT body FROM records WHERE collection = ? AND identity = ?",
   );
-  const all = db.prepare(`SELECT body FROM records WHERE collection = ?
-    AND (? = '[]' OR identity = ? OR substr(identity, 1, length(?)) = ?)
+  const byCollection = db.prepare(
+    "SELECT body FROM records WHERE collection = ? ORDER BY identity",
+  );
+  const byPrefix = db.prepare(`
+    SELECT identity, body FROM records WHERE collection = ? AND identity = ?
+    UNION ALL
+    SELECT identity, body FROM records
+    WHERE collection = ? AND identity >= ? AND identity < ?
     ORDER BY identity`);
   const insert = db.prepare("INSERT OR IGNORE INTO records VALUES (?, ?, ?)");
   const put = db.prepare(`INSERT INTO records VALUES (?, ?, ?)
@@ -278,11 +284,20 @@ function records(db: sqlite.DatabaseSync): Transaction {
   return {
     get: read,
     all<T>(collection: string, prefix: Key = []) {
+      if (prefix.length === 0)
+        return Object.freeze(byCollection.all(collection).map(parse<T>));
+      // JSON descendants replace the closing bracket with a comma. In BINARY
+      // order the next byte is a hyphen, so this range excludes adjacent keys.
       const key = JSON.stringify(prefix);
-      const partial = `${key.slice(0, -1)},`;
-      return Object.freeze(
-        all.all(collection, key, key, partial, partial).map(parse<T>),
+      const stem = key.slice(0, -1);
+      const rows = byPrefix.all(
+        collection,
+        key,
+        collection,
+        stem + ",",
+        stem + "-",
       );
+      return Object.freeze(rows.map(parse<T>));
     },
     expect(collection, key, value) {
       requireCurrent(same(read(collection, key), value));
