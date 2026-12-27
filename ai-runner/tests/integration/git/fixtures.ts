@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import type { Candidate } from "../../../src/infrastructure/git/index.js";
-import { rmSync } from "node:fs";
 import { repository } from "../../fixtures/git/repository.js";
 
 export function gitFixture() {
@@ -19,7 +18,7 @@ export function gitFixture() {
   return {
     ...f,
     owned,
-    [Symbol.dispose]: () => rmSync(f.root, { recursive: true, force: true }),
+    [Symbol.dispose]: f.dispose,
   };
 }
 

@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { createWorkspace } from "../workspace.js";
 import { join } from "node:path";
 import {
   same,
@@ -18,7 +18,10 @@ import {
 import { GitSession } from "../../../src/infrastructure/git/repository.js";
 
 export function repository() {
-  const root = mkdtempSync(join(realpathSync(tmpdir()), "runner-git-"));
+  return createWorkspace("runner-git-", initialize);
+}
+
+function initialize(root: string) {
   const home = join(root, "home");
   const repository = join(root, "repository");
   const worktreeRoot = join(root, "owned");
@@ -161,7 +164,6 @@ export function repository() {
     return worktree;
   };
   return {
-    root,
     home,
     executable,
     privateRoot,

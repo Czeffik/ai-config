@@ -1,12 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import {
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { createWorkspace } from "../workspace.js";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validProfile } from "../../fixtures.js";
@@ -15,7 +9,10 @@ const runner = fileURLToPath(new URL("../../../", import.meta.url));
 const entry = join(runner, "dist/infrastructure/config/main.js");
 
 export function cliWorkspace() {
-  const root = mkdtempSync(join(realpathSync(tmpdir()), "runner-cli-"));
+  return createWorkspace("runner-cli-", initialize);
+}
+
+function initialize(root: string) {
   const repository = join(root, "repo");
   const home = join(root, "home");
   const store = join(home, "v2");
@@ -102,7 +99,6 @@ export function cliWorkspace() {
     });
   };
   return {
-    root,
     repository,
     store,
     backup,
@@ -111,6 +107,5 @@ export function cliWorkspace() {
     cli,
     git,
     draft,
-    dispose: () => rmSync(root, { force: true, recursive: true }),
   };
 }
