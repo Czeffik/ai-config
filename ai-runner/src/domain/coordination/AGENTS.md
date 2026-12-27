@@ -37,3 +37,7 @@ Supply the trusted lookup separately to [role reservation](roles.ts). Verify the
 ## JVM commit reservation
 
 Before [reserving a commit](ordinary-delivery.ts), recheck the passing review against its independently loaded settlement and original reservation. Require the exact approved card, checked build, stopped worker and contributor inventory. Compare those retained records again under the reservation guard. For example, a matching receipt with a missing settlement cannot justify a commit. Run [the card commit cases](../../../tests/unit/coordination/jvm-ordinary-commit.test.ts).
+
+## Classify ordinary model starts
+
+[The start decision](model-start.ts) needs an independently verified profile identity and exact held slot at the effect version. A missing JVM marker cannot identify a legacy reservation. Unknown or contradictory observations block start. Only verified v1 can reach the existing effect gate, with a second classification comparison under the write guard. All JVM model starts remain blocked pending qualification and explicit activation. Composition must supply this trusted observation and guarded writer before switching ordinary model starts to this entry point. Run [the model start cases](../../../tests/unit/coordination/jvm-model-start.test.ts).
