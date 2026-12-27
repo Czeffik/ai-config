@@ -18,9 +18,11 @@ A reviewer reservation and its result each require a current approval, verified 
 
 For example, an older stage review for the same tree cannot verify a new commit. Rebuild the current proof and compare it with the original reservation and settled review before advancing the verification pointer. Preserve the previous record and reject stale writes. Run [the card and stage review tests](../../../tests/unit/coordination/jvm-ordinary-review.test.ts).
 
-## Failed JVM card checks
+## JVM card corrections
 
 [Correction admission](ordinary-delivery.ts) reads the stopped worker, original attempt, settlement and the current Git observation for the selected card. Read the session and correction counts, spend and owner holds from the same run version. For example, an uncompleted reserved correction counts against its limit. A dispute or changed requirement requires an owner decision. Preserve every earlier finding due for recheck even when a later build fails.
+
+A Must fix or Should fix finding on a card can also require correction. Verify the exact independent review reservation and settlement against the checked subject and every current passing recipe. Load both from trusted custody. The review must identify the worker and the independent reviewer. Preserve all earlier obligations. Reserve a fresh recheck ID distinct from the current trigger, check receipts, chain and prior correction evidence. Run [the review correction cases](../../../tests/unit/coordination/jvm-review-correction.test.ts) alongside the failed-check cases.
 
 The guarded JVM reservation compares the complete evidence and counters again before recording the event. Keep the legacy writer separate. Run [the correction cases](../../../tests/unit/coordination/jvm-ordinary-correction.test.ts) to check stale evidence, absent writers, reserved attempts and version conflicts.
 

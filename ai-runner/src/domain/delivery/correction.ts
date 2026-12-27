@@ -103,6 +103,7 @@ export type JvmCorrectionQuery = Readonly<{
 export type JvmCorrectionObservation = Readonly<{
   status: JvmCorrectionStatus;
   evidence: MachineReceipt | ReviewEvidence;
+  currentCheckReceiptIds: readonly string[];
   sealedBuild: JvmBuildContext;
   git: JvmBuildFacts;
 }>;
@@ -123,6 +124,7 @@ export type AuthorizedCorrectionIntent = DeepReadonly<
     jvmCorrection?: {
       status: JvmCorrectionStatus;
       build: JvmBuildContext;
+      currentCheckReceiptIds: string[];
     };
   }
 >;
@@ -131,8 +133,8 @@ export type AuthorizedCorrectionIntent = DeepReadonly<
  * owned attempt, identity, budget and bindings;
  * external usage imports cannot supply authorization. For JVM, compare the
  * verified approval and expected version, the current independent evidence and
- * status, and reobserve Git against the build seal under the guard. Then
- * persist a unique correction reservation and event before launch. */
+ * status, reobserve Git against the build seal, and confirm the recheck ID is
+ * unused under the guard. Then persist the correction reservation and event. */
 export interface AuthorizedCorrectionPort
   extends
     IntegrationLookup,
@@ -146,8 +148,8 @@ export interface AuthorizedCorrectionPort
   /** Sole outstanding failure for this card, independent of any proposed receipt.
    * CAS it with the current chain and schedule. Its old tree is context only. */
   currentCorrection?(runId: string, planRef: string, cardId: string): unknown;
-  /** Independently verify the current actor, source settlement and versioned
-   * limits for the current card subject. Git facts must come from live custody. */
+  /** Independently verify the current actor, source settlement, check receipt IDs
+   * and versioned limits for the card. Git facts must come from live custody. */
   currentJvmCorrection?(
     query: JvmCorrectionQuery,
   ): JvmCorrectionObservation | null;
@@ -229,6 +231,23 @@ export async function requestAuthorizedCorrection(
   );
   if (obligations.kind !== "valid") return obligations;
   const { history, starts, requiredFindings } = obligations;
+  const { recheckId } = c;
+  if (
+    (requiredFindings.length === 0) !== (recheckId === null) ||
+    (jvm &&
+      recheckId !== null &&
+      (recheckId === trigger.id ||
+        jvm.currentCheckReceiptIds.includes(recheckId) ||
+        chain.receipts.includes(recheckId) ||
+        history.some(
+          (item) =>
+            item.recheckId === recheckId || item.sourceReceiptId === recheckId,
+        )))
+  )
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-recheck" as const,
+    });
 
   const budget = budgetStatus(c.spentUsd, active.profile.limits.budgetUsd);
   if (budget !== "available")
@@ -304,6 +323,7 @@ type Trigger = z.infer<typeof source>["evidence"];
 const parseJvmStatus = jvmStatus.safeParse;
 const parseJvmBuild = jvmBuildContext.safeParse;
 const parseCorrectionEvidence = source.shape.evidence.safeParse;
+const parseCheckReceiptIds = z.array(id).safeParse;
 function validateJvmCorrection(
   { c, state }: CorrectionInput,
   port: AuthorizedCorrectionPort,
@@ -328,7 +348,17 @@ function validateJvmCorrection(
   const status = parseJvmStatus(observation.status);
   const seal = parseJvmBuild(observation.sealedBuild);
   const evidence = parseCorrectionEvidence(observation.evidence);
-  if (!status.success || !seal.success || !evidence.success) return null;
+  const checkReceiptIds = parseCheckReceiptIds(
+    observation.currentCheckReceiptIds,
+  );
+  if (
+    !status.success ||
+    !seal.success ||
+    !evidence.success ||
+    !checkReceiptIds.success ||
+    (c.review && !checkReceiptIds.data.length)
+  )
+    return null;
   const sealedBuild = seal.data;
   const build = verifyJvmBuildContext(
     {
@@ -350,7 +380,11 @@ function validateJvmCorrection(
     build.generation <= c.expectedVersion &&
     sameJvmBuildContext(sealedBuild, build) &&
     JSON.stringify(evidence.data) === JSON.stringify(proposed)
-    ? { build, status: status.data }
+    ? {
+        build,
+        status: status.data,
+        currentCheckReceiptIds: checkReceiptIds.data,
+      }
     : null;
 }
 
@@ -514,16 +548,6 @@ function validateCorrectionHistory(
     return freeze({
       kind: "paused" as const,
       reason: "ambiguous-finding" as const,
-    });
-  if (
-    (requiredFindings.length === 0) !== (c.recheckId === null) ||
-    (active.profile.version === 2 &&
-      c.recheckId !== null &&
-      history.some((item) => item.recheckId === c.recheckId))
-  )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-recheck" as const,
     });
   return {
     kind: "valid" as const,

@@ -29,7 +29,7 @@ import {
   sameReviewedSubject,
   type Subject,
 } from "../delivery/subject.js";
-import { sameJvmBuildContext } from "../evidence.js";
+import { checksEvidenceComplete, sameJvmBuildContext } from "../evidence.js";
 import {
   decideStageVerification,
   type StageVerificationIntent,
@@ -45,12 +45,13 @@ import {
   type Contributor,
 } from "../delivery/contributors.js";
 import { deliveryLink, validateDeliveryChain } from "../delivery/links.js";
-import { matchingCheckRecord } from "../conflicts/checks.js";
+import { checkBinding, matchingCheckRecord } from "../conflicts/checks.js";
 import { evaluatePlanAuthorization } from "../plans/lifecycle.js";
 import type { DeepReadonly } from "../contracts.js";
 import type { ReviewFacts } from "../review/contract.js";
 import {
   authenticOrdinaryAuthority,
+  ordinaryCheckCurrent,
   ordinaryCheckKey,
   ordinaryRefAvailable,
   ordinaryCheckProof,
@@ -329,15 +330,25 @@ type FailedCardBasis = Readonly<{
   gate: OrdinaryCheckGate;
   record: OrdinaryCheckRecord;
 }>;
-type JvmCorrectionBasis = Readonly<{
-  run: OrdinaryRun;
-  gate: OrdinaryCheckGate;
-  observation: JvmCorrectionObservation;
-  record: OrdinaryCheckRecord;
-}>;
+type JvmTriggerSettlement =
+  | Readonly<{ kind: "check"; record: OrdinaryCheckRecord }>
+  | Readonly<{
+      kind: "review";
+      reservation: OrdinaryReviewReservation;
+      settlement: OrdinaryReviewSettlement;
+    }>;
+type JvmCorrectionBasis = JvmTriggerSettlement &
+  Readonly<{
+    run: OrdinaryRun;
+    gate: OrdinaryCheckGate;
+    observation: JvmCorrectionObservation;
+  }>;
 export interface OrdinaryCorrectionPort
   extends
     OrdinaryCheckLookup,
+    Partial<
+      Pick<OrdinaryReviewLookup, "ordinaryReview" | "ordinaryReviewSettlement">
+    >,
     Omit<
       AuthorizedCorrectionPort,
       "apply" | "checkAttempt" | "currentJvmCorrection"
@@ -348,8 +359,9 @@ export interface OrdinaryCorrectionPort
     cardId: string,
   ): JvmCorrectionStatus | null;
   /** Under a single guard compare the intent, run, ledger, limits and current
-   * check settlement. Revalidate complete plan approval and live Git
-   * against its sealed build before persisting the reservation and event. */
+   * trigger, including any review reservation. Revalidate complete approval,
+   * the stopped worker, check records and live Git against the sealed build.
+   * Then persist the correction reservation and event together. */
   reserveJvmCorrection?(
     intent: AuthorizedCorrectionIntent,
     expected: JvmCorrectionBasis,
@@ -454,15 +466,14 @@ function currentJvmCorrectionRun(
 }
 
 type JvmCorrectionRun = NonNullable<ReturnType<typeof currentJvmCorrectionRun>>;
-type JvmCorrectionRecord = Pick<
-  JvmCorrectionObservation,
-  "evidence" | "sealedBuild"
->;
+type JvmCorrectionTrigger = JvmTriggerSettlement &
+  Pick<JvmCorrectionObservation, "evidence" | "sealedBuild">;
 
 function approvedJvmRecord(
   record: OrdinaryCheckRecord,
   run: JvmCorrectionRun,
   git: JvmCorrectionObservation["git"],
+  version = run.version,
 ) {
   const active = run.state.history.at(-1);
   return (
@@ -477,7 +488,7 @@ function approvedJvmRecord(
     matchingCheckRecord(
       run.subject,
       record.execution.receipt,
-      run.version,
+      version,
       record,
       git,
     )
@@ -490,9 +501,7 @@ function currentJvmFailure(
   gate: OrdinaryCheckGate,
   git: JvmCorrectionObservation["git"],
   port: OrdinaryCorrectionPort,
-):
-  | (JvmCorrectionRecord & { kind: "check"; record: OrdinaryCheckRecord })
-  | null {
+): JvmCorrectionTrigger | null {
   const [failure] = gate.failures;
   const record = port.ordinaryCheckRecord(attemptId);
   if (
@@ -517,11 +526,144 @@ function currentJvmFailure(
   };
 }
 
+function currentJvmReviewChecks(
+  { run, gate, git, port }: JvmCorrectionReads,
+  { expected, intent }: OrdinaryReviewSettlement,
+) {
+  const active = run.state.history.at(-1);
+  const card = run.subject.origin;
+  const { proof } = expected;
+  return (
+    !!active &&
+    !!card &&
+    !!proof.jvmBuild &&
+    ordinaryCheckCurrent(proof, { run, gate }, run.version) &&
+    proof.records.length === gate.current.length &&
+    proof.records.every(
+      (record) =>
+        same(record, port.ordinaryCheckRecord(record.attempt.id)) &&
+        same(record.attempt, port.ordinaryCheckAttempt(record.attempt.id)) &&
+        gate.current.some((binding) => same(checkBinding(record), binding)) &&
+        approvedJvmRecord(record, run, git, expected.run.version) &&
+        sameJvmBuildContext(proof.jvmBuild, record.attempt.jvmBuild),
+    ) &&
+    isCurrentSubject(expected, intent.subject) &&
+    checksEvidenceComplete(
+      active.profile,
+      { scope: "card", cardId: card.cardId },
+      gate.current.map(({ recipeId, receiptId }) => ({ recipeId, receiptId })),
+      proof.records.map(({ execution }) => execution.receipt),
+      {
+        runId: run.state.runId,
+        planRef: active.ref,
+        candidate: run.subject.tree,
+        jvmBuild: proof.jvmBuild,
+        attempts: Object.fromEntries(
+          gate.current.map(({ recipeId, attemptId }) => [recipeId, attemptId]),
+        ),
+      },
+    )
+  );
+}
+
+type JvmCorrectionReads = Readonly<{
+  run: JvmCorrectionRun;
+  gate: OrdinaryCheckGate;
+  git: JvmCorrectionObservation["git"];
+  port: OrdinaryCorrectionPort;
+}>;
+
+function currentJvmBlockingReview(
+  attemptId: string,
+  basis: JvmCorrectionReads,
+): JvmCorrectionTrigger | null {
+  const { port, run } = basis;
+  const settlement = port.ordinaryReviewSettlement?.(attemptId);
+  const reservation = port.ordinaryReview?.(attemptId);
+  const active = run.state.history.at(-1);
+  if (!settlement || !reservation || !active) return null;
+  const { intent, expected, recordedVersion } = settlement;
+  const { subject } = intent;
+  const sealedBuild = expected.proof.jvmBuild;
+  const scope = reservation.intent.scope;
+  if (
+    !sealedBuild ||
+    !validVersion(recordedVersion) ||
+    recordedVersion !== intent.expectedVersion + 1 ||
+    recordedVersion > run.version ||
+    expected.run.version !== intent.expectedVersion ||
+    expected.run.phase !== "checked" ||
+    expected.run.liveRole !== "none" ||
+    !same(expected.run.subject, run.subject) ||
+    !same(expected.run.state, run.state) ||
+    !same(expected.run.links, run.links) ||
+    !same(intent.state, run.state) ||
+    intent.kind !== "review" ||
+    intent.phase !== "checked" ||
+    intent.disposition !== "continue" ||
+    intent.result.kind !== "blocked" ||
+    intent.planRef !== active.ref ||
+    intent.planReviewId !== active.review?.receiptId ||
+    intent.approvalProofId !== active.approval?.proofId ||
+    intent.attemptId !== attemptId ||
+    scope.kind !== "card" ||
+    scope.cardId !== subject.cardId ||
+    !same(reservation.expected.run.subject, run.subject) ||
+    !sameJvmReviewReservation(reservation, intent, expected) ||
+    !matchesBlockingAssignment(intent) ||
+    !currentJvmReviewChecks(basis, settlement)
+  )
+    return null;
+  const evidence = reviewResultEvidence(intent);
+  return evidence &&
+    evidence.findings.some(({ severity }) => severity !== "nice-to-have")
+    ? { kind: "review", reservation, settlement, evidence, sealedBuild }
+    : null;
+}
+
+function matchesBlockingAssignment({
+  assignment,
+  subject,
+  contributors,
+  attemptId,
+}: ReviewResultIntent) {
+  return (
+    assignment.kind === "review-assignment" &&
+    assignment.scope === "card" &&
+    assignment.runId === subject.runId &&
+    assignment.planRef === subject.planRef &&
+    assignment.cardId === subject.cardId &&
+    assignment.candidate === subject.candidate &&
+    assignment.ref === subject.ref &&
+    assignment.worker === subject.worker &&
+    assignment.reviewer !== subject.worker &&
+    assignment.attemptId === attemptId &&
+    subject.phase === "checked" &&
+    subject.reviewAttemptId === attemptId &&
+    assignment.submissionId === subject.reviewId &&
+    same(assignment.subject, subject) &&
+    contributors.some(
+      ({ cardId, actor, attemptId, role }) =>
+        cardId === subject.cardId &&
+        actor === subject.worker &&
+        attemptId === subject.workerAttemptId &&
+        (role === "correction") === (subject.correctionAttemptId !== null),
+    ) &&
+    !contributors.some(
+      ({ cardId, actor }) =>
+        cardId === subject.cardId && actor === assignment.reviewer,
+    ) &&
+    subject.checkReceipts.every(
+      ({ attemptId: checkAttemptId, id }) =>
+        checkAttemptId !== attemptId && id !== subject.reviewId,
+    )
+  );
+}
+
 function readJvmCorrectionBasis(
   query: JvmCorrectionQuery,
   port: OrdinaryCorrectionPort,
 ): JvmCorrectionBasis | null {
-  if (query.trigger.kind !== "check") return null;
   const run = currentJvmCorrectionRun(query, port);
   if (!run) return null;
   const gate = port.ordinaryCheckGate(ordinaryCheckKey(run.subject));
@@ -537,20 +679,24 @@ function readJvmCorrectionBasis(
     status.stateVersion !== run.version
   )
     return null;
-  const trigger = currentJvmFailure(
-    query.trigger.attemptId,
-    run,
-    gate,
-    git,
-    port,
-  );
+  const { attemptId, kind } = query.trigger;
+  const trigger =
+    kind === "check"
+      ? currentJvmFailure(attemptId, run, gate, git, port)
+      : currentJvmBlockingReview(attemptId, { run, gate, git, port });
   if (!trigger) return null;
   const { evidence, sealedBuild, ...settlement } = trigger;
   return snapshot({
     ...settlement,
     run,
     gate,
-    observation: { status, sealedBuild, git, evidence },
+    observation: {
+      status,
+      sealedBuild,
+      git,
+      evidence,
+      currentCheckReceiptIds: gate.current.map(({ receiptId }) => receiptId),
+    },
   });
 }
 
@@ -565,6 +711,7 @@ function reserveJvmCorrection(
     basis.run.version !== intent.expectedVersion ||
     basis.run.subject.origin?.attemptId === intent.attemptId ||
     port.ordinaryCheckAttempt(intent.attemptId) !== null ||
+    port.ordinaryReview?.(intent.attemptId) != null ||
     !same(basis.run.state, intent.state) ||
     !same(basis.run.links, intent.links) ||
     !same(basis.run.workerEffects, intent.schedule.workerEffects) ||
@@ -575,7 +722,7 @@ function reserveJvmCorrection(
   return port.reserveJvmCorrection(intent, basis);
 }
 
-/** Project the trusted checker settlement to the bounded correction decision. */
+/** Project the trusted check or review settlement to the bounded correction decision. */
 export async function requestOrdinaryCorrection(
   raw: unknown,
   digest: Digest,

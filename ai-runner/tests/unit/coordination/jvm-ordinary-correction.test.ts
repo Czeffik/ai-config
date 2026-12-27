@@ -452,6 +452,7 @@ it("retains every older review finding when a later JVM check fails", async () =
       git: { ...f.facts, planRef },
       evidence: failedCheck,
       sealedBuild,
+      currentCheckReceiptIds: [],
     }),
     checkAttempt: () => ({
       id: record.attempt.id,
@@ -473,7 +474,12 @@ it("retains every older review finding when a later JVM check fails", async () =
   } satisfies AuthorizedCorrectionPort;
 
   // when: a retry drops or reuses the required independent recheck
-  for (const recheckId of [null, "first-recheck"]) {
+  for (const recheckId of [
+    null,
+    prior.recheckId,
+    prior.sourceReceiptId,
+    failedCheck.id,
+  ]) {
     expect(
       await requestAuthorizedCorrection({ ...retry, recheckId }, source),
     ).toEqual({ kind: "rejected", reason: "invalid-recheck" });
