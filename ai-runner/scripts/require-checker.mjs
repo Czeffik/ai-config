@@ -35,6 +35,7 @@ try {
       env: { HOME: home, PATH: "/usr/bin:/bin" },
       encoding: "utf8",
       timeout: 2_000,
+      killSignal: "SIGKILL",
     },
   );
   if (id.trim() !== image) throw Error("The local checker image ID changed.");
