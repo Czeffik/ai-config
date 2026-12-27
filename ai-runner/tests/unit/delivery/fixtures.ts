@@ -594,3 +594,35 @@ export function blockerFacts(
     effect: { attemptId, status: "verified-stopped" },
   };
 }
+
+export function clarification(
+  plan:
+    ReturnType<typeof fixture> | ReturnType<typeof workflowFixture>["input"],
+  cardId: string,
+  generation: number,
+) {
+  return {
+    state: plan.state,
+    digest: plan.digest,
+    planRef: plan.planRef,
+    operator: plan.operator,
+    authority: plan.authority,
+    expectedVersion: plan.expectedVersion,
+    eventId: "answer-event",
+    observedHead: plan.observedHead,
+    links: plan.links,
+    workerEffects: plan.workerEffects,
+    question: {
+      id: "q",
+      generation,
+      affectedCards: [cardId],
+      text: "Which behavior?",
+      askedAt: "2026-01-01T00:01:00Z",
+      answer: null,
+    },
+    generation,
+    answer: "clarify",
+    answerKind: "clarification",
+    at: "2026-01-01T00:02:00Z",
+  };
+}
