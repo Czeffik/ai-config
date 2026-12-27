@@ -1,4 +1,4 @@
-import { verifiedUsageThread } from "./usage-thread.js";
+import { verifiedStoppedUsage } from "./usage-thread.js";
 import { reportPrices } from "./comparison-prices.js";
 import { constants, realpathSync } from "node:fs";
 import { open, writeFile } from "node:fs/promises";
@@ -407,10 +407,8 @@ function executionInventory(tx: Reader, run: Run) {
     ]);
     const usage = same(inventory?.assignment, assignment) ? inventory : null;
     const tokenEvidence =
-      stop &&
-      stop.reservation.id === effectId &&
-      verifiedUsageThread(tx, stop.reservation, stop.observation)
-        ? stop.observation.usage
+      stop && stop.reservation.id === effectId
+        ? verifiedStoppedUsage(tx, stop)
         : null;
     const verifiedUnstarted =
       inventory === null &&
@@ -467,9 +465,16 @@ function executionInventory(tx: Reader, run: Run) {
                   ),
               )
               .map((receipt) => {
+                const boundReceipt =
+                  stop?.usageCapture === undefined ||
+                  (id === `segment:${assignment.sessionId}` &&
+                    receipt.mode === "cumulative" &&
+                    receipt.epoch === assignment.sessionId &&
+                    receipt.sequence === 0);
                 const verified =
                   tokenEvidence &&
                   segments.length === 1 &&
+                  boundReceipt &&
                   receipt.receiptId === segment.evidenceId &&
                   receipt.input === tokenEvidence.inputTokens &&
                   receipt.cachedInput === tokenEvidence.cachedInputTokens &&

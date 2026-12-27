@@ -1,4 +1,3 @@
-import { verifiedUsageThread } from "./usage-thread.js";
 import { randomUUID } from "node:crypto";
 import { addAbortListener } from "node:events";
 import type { EffectSlot } from "../../domain/coordination/effects.js";
@@ -18,7 +17,7 @@ import {
   type CodexRoleRequest,
   type ThreadBinding,
 } from "../codex/adapter.js";
-import { requireRun } from "../sqlite/ledger.js";
+import { requireRun, type Reader } from "../sqlite/ledger.js";
 import type { UsageInventory } from "../sqlite/outbox.js";
 import { requireCurrent } from "../sqlite/storage.js";
 import { sealRoleHome } from "./composition-artifacts.js";
@@ -32,10 +31,15 @@ import {
 } from "./execution.js";
 import { integrationCheckout } from "./store.js";
 
-export type RuntimeStop = Readonly<{
-  reservation: RoleAdmission["reservation"];
-  observation: CodexObservation;
-}>;
+import {
+  canQuoteStoppedThread,
+  captureUsageThread,
+  recordThreadBinding,
+  verifiedStoppedUsage,
+  type RuntimeStop,
+} from "./usage-thread.js";
+
+export type { RuntimeStop } from "./usage-thread.js";
 
 function ordinaryThread(binding: ThreadBinding): RoleThread | null {
   const { outputMode, ...identity } = binding;
@@ -144,12 +148,9 @@ export function codex(
       return (
         write(c, (tx) => {
           requireRun(tx, a);
-          requireCurrent(
-            tx.get<EffectSlot>("effect", [reservation.id])?.state ===
-              "executing" && tx.get("codex-artifacts", [reservation.id]),
-          );
-          tx.insert("codex-thread-id", [binding.threadId], reservation.id);
-          tx.insert("codex-thread", [a.runId, reservation.id], binding);
+          requireExecutingReservation(tx, reservation);
+          requireCurrent(tx.get("codex-artifacts", [reservation.id]));
+          recordThreadBinding(tx, reservation, binding);
         }) === "recorded"
       );
     },
@@ -190,6 +191,16 @@ export function startOrdinaryRole(
   );
 }
 
+function requireExecutingReservation(
+  tx: Reader,
+  reservation: RoleAdmission["reservation"],
+) {
+  const slot = tx.get<EffectSlot>("effect", [reservation.id]);
+  requireCurrent(
+    slot?.state === "executing" && same(slot.reservation, reservation),
+  );
+}
+
 export async function recordRuntimeStop(
   c: Context,
   reservation: RoleAdmission["reservation"],
@@ -201,9 +212,7 @@ export async function recordRuntimeStop(
   recorded(
     write(c, (tx) => {
       requireRun(tx, a);
-      requireCurrent(
-        tx.get<EffectSlot>("effect", [reservation.id])?.state === "executing",
-      );
+      requireExecutingReservation(tx, reservation);
       tx.expect("codex-artifacts", [reservation.id], sdk.artifacts);
       if (sdk.threadId) {
         const binding = tx.get<ThreadBinding>("codex-thread", [
@@ -217,6 +226,7 @@ export async function recordRuntimeStop(
       tx.insert("runtime-stop", [reservation.id], {
         reservation,
         observation: sdk,
+        usageCapture: captureUsageThread(tx, reservation, sdk),
       } satisfies RuntimeStop);
     }),
     "verified process stop",
@@ -236,6 +246,21 @@ function validatePrice(
   return result;
 }
 
+function exactRuntimeStop(
+  tx: Reader,
+  reservation: RoleAdmission["reservation"],
+  sdk: CodexObservation,
+) {
+  const slot = tx.get<EffectSlot>("effect", [reservation.id]);
+  const stop = tx.get<RuntimeStop>("runtime-stop", [reservation.id]);
+  return stop &&
+    same(slot?.reservation, reservation) &&
+    same(stop.reservation, reservation) &&
+    same(stop.observation, sdk)
+    ? stop
+    : null;
+}
+
 async function observedPrice(
   c: Context,
   reservation: RoleAdmission["reservation"],
@@ -253,9 +278,6 @@ async function observedPrice(
     return null;
 
   const a = reservation.target.assignment;
-  const bound = c.store.read((tx) => verifiedUsageThread(tx, reservation, sdk));
-  if (!bound) return null;
-
   const observation: PricingObservation = {
     ...sdk,
     exit: sdk.exit,
@@ -282,7 +304,13 @@ async function observedPrice(
         try {
           result = await Promise.race([
             stopped,
-            Promise.resolve().then(() => price(observation, signal)),
+            Promise.resolve().then(() => {
+              const bound = c.store.inspect((tx) => {
+                const stop = exactRuntimeStop(tx, reservation, sdk);
+                return stop && canQuoteStoppedThread(tx, stop);
+              });
+              return bound ? price(observation, signal) : null;
+            }),
           ]);
         } finally {
           cancellation?.[Symbol.dispose]();
@@ -302,10 +330,10 @@ export async function inventory(
   const a = reservation.target.assignment;
   const receiptId = randomUUID();
   const segmentId = `segment:${a.sessionId}`;
-  const usage =
-    sdk.usage && c.store.read((tx) => verifiedUsageThread(tx, reservation, sdk))
-      ? sdk.usage
-      : null;
+  const usage = c.store.inspect((tx) => {
+    const stop = exactRuntimeStop(tx, reservation, sdk);
+    return stop ? verifiedStoppedUsage(tx, stop) : null;
+  });
   const pricing = await observedPrice(c, reservation, sdk);
   const observed = usage !== null || pricing !== null;
   return {
