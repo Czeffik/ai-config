@@ -7,8 +7,13 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 
-type Barrier =
-  | { interruption: "after-prepare" | "after-cas"; checkpoint: string }
+// Include setup and reserve two seconds for recovery assertions and cleanup.
+export function writerDeadline(budgetMs = 8000) {
+  return Number(process.hrtime.bigint() / 1_000_000n) + budgetMs;
+}
+
+type Barrier = { deadline: number; checkpoint: string } & (
+  | { interruption: "after-prepare" | "after-cas" }
   | {
       common: string;
       before: string;
@@ -17,7 +22,8 @@ type Barrier =
       changeTask: boolean;
       genericFailure?: boolean;
       afterRejection?: string | null;
-    };
+    }
+);
 
 export function refWriter(root: string, executable: string, barrier: Barrier) {
   const script =
@@ -26,6 +32,10 @@ export function refWriter(root: string, executable: string, barrier: Barrier) {
   const writer = join(directory, "dispatch");
   symlinkSync(executable, join(directory, "git"));
   symlinkSync(process.execPath, join(directory, "node"));
+  copyFileSync(
+    new URL("./writer-git.mjs", import.meta.url),
+    join(directory, "writer-git.mjs"),
+  );
   copyFileSync(
     new URL(script, import.meta.url),
     join(directory, "barrier.mjs"),

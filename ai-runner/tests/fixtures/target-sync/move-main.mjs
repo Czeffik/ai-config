@@ -1,9 +1,8 @@
-import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { barrier, runGit } from "./writer-git.mjs";
 
 const {
-  executable,
   common,
   before,
   after,
@@ -11,13 +10,11 @@ const {
   changeTask,
   genericFailure,
   afterRejection,
-} = JSON.parse(
-  readFileSync(new URL("./barrier.json", import.meta.url), "utf8"),
-);
+  checkpoint,
+} = barrier;
 const args = process.argv.slice(2);
 function moveMain(expected, next) {
-  const moved = spawnSync(
-    executable,
+  const moved = runGit(
     [
       `--git-dir=${common}`,
       "update-ref",
@@ -28,16 +25,18 @@ function moveMain(expected, next) {
     ],
     { stdio: "ignore" },
   );
-  if (moved.status !== 0) process.exit(2);
+  if (moved !== 0) process.exit(2);
 }
 
 moveMain(before, after);
 if (genericFailure) {
   process.stdout.write("start: ok\n");
   process.stderr.write("fatal: prepare: transaction failure\n");
+  writeFileSync(checkpoint, "generic-failure");
   process.exit(128);
 }
 if (changeTask) writeFileSync(join(taskPath, "unfamiliar"), "keep this edit\n");
-const result = spawnSync(executable, args, { stdio: "inherit" });
-if (afterRejection && result.status === 128) moveMain(after, afterRejection);
-process.exit(result.status ?? 1);
+const result = runGit(args, { stdio: "inherit" });
+if (afterRejection && result === 128) moveMain(after, afterRejection);
+writeFileSync(checkpoint, "replayed");
+process.exit(result);

@@ -1,5 +1,12 @@
-import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { LocalTargetSync } from "../../../src/infrastructure/target-sync/git.js";
@@ -11,7 +18,10 @@ import {
   refEffectHold,
   type EffectIntent,
 } from "../../../src/domain/coordination/effects.js";
-import { refWriter } from "../../fixtures/target-sync/ref-writer.js";
+import {
+  refWriter,
+  writerDeadline,
+} from "../../fixtures/target-sync/ref-writer.js";
 import { createWorkspace } from "../../fixtures/workspace.js";
 import { reviewedCleanSync } from "../../fixtures/target-sync/stage.js";
 import {
@@ -242,10 +252,12 @@ it("records the original stopped update after local main advances", async () => 
 
 it("passes transaction words in ordinary arguments to Git unchanged", () => {
   // given: a private writer with shell metacharacters in its path and arguments
+  const deadline = writerDeadline();
   const fixture = createWorkspace("writer ' $& (test) ", () => ({}));
   try {
     const checkpoint = join(fixture.root, "ref-writer-checkpoint");
     const writer = refWriter(fixture.root, "/usr/bin/git", {
+      deadline,
       interruption: "after-prepare",
       checkpoint,
     });
@@ -280,9 +292,71 @@ it("passes transaction words in ordinary arguments to Git unchanged", () => {
   }
 });
 
+it.each(["after-prepare", "after-cas", "move-main", "replay"] as const)(
+  "reaps stalled Git at %s without claiming a completed transaction",
+  (step) => {
+    // given: a writer that ignores graceful termination at the selected boundary
+    const deadline = writerDeadline(800);
+    const fixture = createWorkspace("stalled-writer-", () => ({}));
+    try {
+      const checkpoint = join(fixture.root, "checkpoint");
+      const git = join(fixture.root, "git");
+      writeFileSync(
+        git,
+        `#!/bin/sh
+if [ "$STEP" = replay ] && [ "$1" != update-ref ]; then exit 0; fi
+trap '' TERM
+echo $$ > pid
+exec /bin/sleep 1.8
+`,
+        { mode: 0o700 },
+      );
+      const writer = refWriter(fixture.root, git, {
+        deadline,
+        checkpoint,
+        ...(step === "move-main" || step === "replay"
+          ? {
+              common: fixture.root,
+              before: "a",
+              after: "b",
+              taskPath: fixture.root,
+              changeTask: false,
+            }
+          : { interruption: step }),
+      });
+
+      // when: the private transaction runs out of time
+      const started = performance.now();
+      const result = spawnSync(
+        writer,
+        ["update-ref", "--create-reflog", "-m", "fixture", "--stdin"],
+        {
+          cwd: fixture.root,
+          env: { HOME: fixture.root, PATH: "/usr/bin:/bin", STEP: step },
+          input: "prepare\ncommit\n",
+          timeout: 3000,
+          killSignal: "SIGKILL",
+        },
+      );
+
+      // then: the wrapper reports expiry only after Git has stopped
+      expect(performance.now() - started).toBeLessThan(1800);
+      expect(result.status).toBe(124);
+      expect(existsSync(checkpoint)).toBe(false);
+      const pid = Number(readFileSync(join(fixture.root, "pid"), "utf8"));
+      expect(() => process.kill(pid, 0)).toThrow(
+        expect.objectContaining({ code: "ESRCH" }),
+      );
+    } finally {
+      fixture.dispose();
+    }
+  },
+);
+
 it.each(["before-writer", "after-prepare", "after-cas"] as const)(
   "recovers only the original writer's ref update after interruption at %s",
   async (interruption) => {
+    const deadline = writerDeadline();
     // given: an exact reserved commit and a stoppage at a selected writer boundary
     using owned = syncRoots();
     const fixture = await ready(owned.roots);
@@ -296,6 +370,7 @@ it.each(["before-writer", "after-prepare", "after-cas"] as const)(
       });
     } else {
       const executable = refWriter(fixture.root, options.executable, {
+        deadline,
         interruption,
         checkpoint: join(fixture.root, "ref-writer-checkpoint"),
       });
@@ -436,6 +511,7 @@ it.each([
   "settles only a verified forward main compare failure at the Git transaction (%s)",
   async (scenario) => {
     const changeTask = scenario === "dirty";
+    const deadline = writerDeadline();
     // given: a writer that advances fixture main only when Git reaches update-ref
     using owned = syncRoots();
     const fixture = await ready(owned.roots);
@@ -466,7 +542,10 @@ it.each([
           "Change main after the exact Git compare rejection",
         )
       : null;
+    const checkpoint = join(fixture.root, "ref-writer-checkpoint");
     const executable = refWriter(fixture.root, options.executable, {
+      deadline,
+      checkpoint,
       common: options.gitCommonDirectory,
       before: binding.mainTip,
       after: later,
@@ -486,6 +565,9 @@ it.each([
     );
 
     // then: only the fixture's external main movement occurred
+    expect(readFileSync(checkpoint, "utf8")).toBe(
+      scenario === "other Git failure" ? "generic-failure" : "replayed",
+    );
     expect(result.kind).toBe(
       scenario === "forward" || scenario === "forward again after rejection"
         ? "stopped-absent"
