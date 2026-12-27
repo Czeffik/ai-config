@@ -14,10 +14,12 @@ import {
   checksEvidenceComplete,
   checkReceiptBindings,
   machineReceipt,
+  type JvmBuildFacts,
 } from "../evidence.js";
 import { conflictPacket, type ConflictPacket } from "../operations.js";
 import {
   evaluatePlanAuthorization,
+  type CurrentDraftPlanApprovalReader,
   type PlanState,
 } from "../plans/lifecycle.js";
 import { usdAmount } from "../usage.js";
@@ -159,20 +161,47 @@ const rejected = (reason: string) =>
 const paused = (reason: string) =>
   snapshot({ kind: "paused" as const, reason });
 
+interface SyncApprovalLookup {
+  readCurrentApproval?: CurrentDraftPlanApprovalReader;
+}
+type SyncPlanLookup = IntegrationLookup & SyncApprovalLookup;
+type VerifiedSyncApproval = NonNullable<
+  Extract<
+    ReturnType<typeof evaluatePlanAuthorization>,
+    { kind: "eligible" }
+  >["verifiedApproval"]
+>;
+
+function syncPlanAuthorization(
+  plan: PlanCommand,
+  repository: string,
+  head: string,
+  version: number,
+  source: SyncApprovalLookup,
+) {
+  return evaluatePlanAuthorization(
+    { ...plan, repository, head },
+    source.readCurrentApproval && {
+      expectedStateVersion: version,
+      readCurrentApproval: source.readCurrentApproval.bind(source),
+    },
+  );
+}
+
 function approvedBranches(
   c: SyncRequest,
-  priorSyncs: readonly SyncHeadReceipt[],
-  port: IntegrationLookup,
+  f: Pick<SyncFacts, "priorSyncs" | "stateVersion">,
+  port: SyncPlanLookup,
 ) {
   const { plan: p, branch: b } = c;
   const active = p.state.history.at(-1);
+  const priorSyncs = f.priorSyncs ?? [];
+  const authorization =
+    active &&
+    syncPlanAuthorization(p, b.repository, active.head, f.stateVersion, port);
   if (
     !active ||
-    evaluatePlanAuthorization({
-      ...p,
-      repository: p.state.repository,
-      head: active.head,
-    }).kind !== "eligible" ||
+    authorization?.kind !== "eligible" ||
     !active.approval ||
     !active.review ||
     active.profile.sync.policy !== "merge-pinned-main" ||
@@ -209,10 +238,19 @@ function approvedBranches(
     )
   )
     return paused("stale-refs");
-  return { kind: "pinned" as const, active, chain, owner, priorSyncs };
+  return {
+    kind: "pinned" as const,
+    active,
+    chain,
+    owner,
+    priorSyncs,
+    ...(authorization.verifiedApproval
+      ? { verifiedApproval: authorization.verifiedApproval }
+      : {}),
+  };
 }
-function pin(c: SyncRequest, f: SyncFacts, port: IntegrationLookup) {
-  const approved = approvedBranches(c, f.priorSyncs ?? [], port);
+function pin(c: SyncRequest, f: SyncFacts, port: SyncPlanLookup) {
+  const approved = approvedBranches(c, f, port);
   if (approved.kind !== "pinned") return approved;
   if (!onBranches(c.branch, f)) return paused("stale-refs");
   const p = f.targetPin;
@@ -266,10 +304,10 @@ type TargetPinFacts = SyncFacts &
 function validateTargetPinInput(
   c: TargetPinCommand,
   f: TargetPinFacts,
-  port: IntegrationLookup,
+  port: SyncPlanLookup,
 ) {
   const b = c.request.branch;
-  const approved = approvedBranches(c.request, f.priorSyncs ?? [], port);
+  const approved = approvedBranches(c.request, f, port);
   if (approved.kind !== "pinned") return approved;
   const a = f.authority;
   const previous = f.targetPin;
@@ -318,7 +356,7 @@ function validateTargetPinInput(
 export function decideTargetPin(
   c: TargetPinCommand,
   f: TargetPinFacts,
-  port: IntegrationLookup,
+  port: SyncPlanLookup,
 ) {
   const input = validateTargetPinInput(c, f, port);
   if (input.kind !== "validated") return input;
@@ -350,6 +388,9 @@ export function decideTargetPin(
       authority,
       previous: previous ?? null,
       advancement: c.advancement,
+      ...(approved.verifiedApproval
+        ? { verifiedApproval: approved.verifiedApproval }
+        : {}),
     },
   });
 }
@@ -428,7 +469,7 @@ function validateConflictInput(
 export function decideSyncPreview(
   c: SyncRequest,
   f: SyncFacts,
-  port: IntegrationLookup,
+  port: SyncPlanLookup,
 ) {
   const bound = pin(c, f, port);
   if (bound.kind !== "pinned") return bound;
@@ -489,6 +530,9 @@ export function decideSyncPreview(
     settings: approved.roles.implementer,
     approvalProofId: bound.active.approval!.proofId,
     planReviewId: bound.active.review!.receiptId,
+    ...(bound.verifiedApproval
+      ? { verifiedApproval: bound.verifiedApproval }
+      : {}),
   });
 }
 
@@ -773,12 +817,7 @@ function supersedeStageRecovery(
       reservation.id !== permit.checkAttemptId ||
       reservation.retryId !== permit.id ||
       !same(reservation.subject.binding, permit.binding) ||
-      !matchingSyncCheck(
-        reservation.subject,
-        receipt.execution.receipt,
-        version,
-        receipt,
-      )
+      !historicalSyncCheckMatches(receipt, version, source)
     )
       return null;
   }
@@ -849,12 +888,8 @@ function validateRecoveryFailure(
 
   if (
     !same(stageCheckKey(record.attempt.subject), stageKey) ||
-    !matchingSyncCheck(
-      record.attempt.subject,
-      record.execution.receipt,
-      f.stateVersion,
-      record,
-    ) ||
+    record.attempt.id !== failure.attemptId ||
+    !historicalSyncCheckMatches(record, f.stateVersion, source) ||
     record.recordedVersion !== failure.recordedVersion ||
     record.execution.receipt.passed ||
     record.execution.receipt.id !== failure.receiptId ||
@@ -1334,18 +1369,49 @@ function matchesPreview(
   return result.kind === "prepare-checks" && same(result.candidate, candidate);
 }
 type Pinned = Extract<ReturnType<typeof pin>, { kind: "pinned" }>;
-type SyncLookup = IntegrationLookup &
+interface SyncJvmBuildLookup {
+  /** Read live Git facts for this exact subject and current pin from trusted custody. */
+  syncJvmBuildFacts?(subject: SyncCheckSubject): JvmBuildFacts | null;
+}
+interface HistoricalSyncJvmBuildLookup {
+  /** Read independently verified facts from the original reserved checkout.
+   * Recover a post-sync attempt against its original durable merge receipt. */
+  historicalSyncJvmBuildFacts?(attempt: SyncCheckAttempt): JvmBuildFacts | null;
+}
+type SyncLookup = SyncPlanLookup &
   SyncCheckLookup &
-  RecoverySupersessionLookup;
+  RecoverySupersessionLookup &
+  SyncJvmBuildLookup &
+  HistoricalSyncJvmBuildLookup;
+
+function historicalSyncCheckMatches(
+  record: SyncCheckRecord,
+  version: number,
+  source: HistoricalSyncJvmBuildLookup,
+) {
+  const { attempt, execution } = record;
+  return matchingSyncCheck(
+    attempt.subject,
+    execution.receipt,
+    version,
+    record,
+    attempt.recipe.name === "npm-test"
+      ? undefined
+      : source.historicalSyncJvmBuildFacts?.(attempt),
+  );
+}
 type ReviewSubject = Readonly<{
   pinned: Pinned;
   candidate: SyncCandidate;
-  purpose: "pre-sync" | "post-sync";
   subjectId: string;
   generation: number;
   previousReceipts: readonly string[];
   previousAttempts: readonly string[];
-}>;
+}> &
+  (
+    | Readonly<{ purpose: "pre-sync" }>
+    | Readonly<{ purpose: "post-sync"; syncHead: SyncHeadReceipt }>
+  );
 type ReviewBasis = ReviewSubject &
   Readonly<{
     checks: SyncCheckSet;
@@ -1386,6 +1452,33 @@ function syncCheckSubject(b: ReviewSubject): SyncCheckSubject {
     generation: b.generation,
   };
 }
+
+function currentSyncBuildFacts(
+  basis: ReviewSubject,
+  subject: SyncCheckSubject,
+  source: SyncJvmBuildLookup,
+) {
+  if (basis.pinned.active.profile.version === 1) return undefined;
+  const observed = source.syncJvmBuildFacts?.(subject);
+  if (!observed || basis.purpose === "pre-sync") return observed;
+  // The trusted read supplies Git observations. Only the recovered sync receipt
+  // can identify which durable merge the post-sync subject came from.
+  const { id, owner, head, candidate, parents } = basis.syncHead;
+  const receipt = observed.syncHead;
+  return receipt?.id === id &&
+    receipt.owner?.runId === owner.runId &&
+    receipt.owner?.planRef === owner.planRef &&
+    receipt.head === head &&
+    receipt.candidate === candidate &&
+    same(receipt.parents, parents) &&
+    same(observed.observedParents, parents)
+    ? observed
+    : null;
+}
+
+const parseSyncCheckBindings = checkReceiptBindings.safeParse;
+const parseSyncCheckReceipts = z.array(machineReceipt).safeParse;
+
 function checkedBasis(
   basis: ReviewSubject,
   checks: SyncCheckSet | null,
@@ -1401,25 +1494,20 @@ function checkedBasis(
   if (
     !checks ||
     !same(checks.candidate, candidate) ||
-    new Set(Object.values(checks.attempts)).size !== checks.bindings.length ||
-    !checksEvidenceComplete(
-      pinned.active.profile,
-      { scope: "stage" },
-      checks.bindings,
-      checks.receipts,
-      {
-        runId: pinned.owner.runId,
-        planRef: pinned.owner.planRef,
-        candidate: candidate.tree,
-        attempts: checks.attempts,
-      },
-    )
+    new Set(Object.values(checks.attempts)).size !== checks.bindings.length
   )
     return rejected("sync-checks-unverified");
 
+  const bindings = parseSyncCheckBindings(checks.bindings);
+  const receipts = parseSyncCheckReceipts(checks.receipts);
+  if (!bindings.success || !receipts.success)
+    return rejected("sync-checks-unverified");
+
+  const profile = pinned.active.profile;
+  const jvmBuildFacts = currentSyncBuildFacts(basis, subject, source);
   const checkRecords: SyncCheckRecord[] = [];
-  for (const binding of checks.bindings) {
-    const receipt = checks.receipts.find(
+  for (const binding of bindings.data) {
+    const receipt = receipts.data.find(
       (entry) => entry.id === binding.receiptId,
     );
     const record = receipt && source.syncCheck?.(receipt.attemptId);
@@ -1428,11 +1516,33 @@ function checkedBasis(
       !record ||
       previousReceipts.includes(receipt.id) ||
       previousAttempts.includes(receipt.attemptId) ||
-      !matchingSyncCheck(subject, receipt, version, record)
+      !matchingSyncCheck(subject, receipt, version, record, jvmBuildFacts) ||
+      (profile.version === 2 &&
+        (!same(record.attempt.checker, profile.checker) ||
+          !profile.checks.some((recipe) =>
+            same(record.attempt.recipe, recipe),
+          )))
     )
       return rejected("sync-checks-unverified");
     checkRecords.push(record);
   }
+  if (
+    !checksEvidenceComplete(
+      profile,
+      { scope: "stage" },
+      bindings.data,
+      receipts.data,
+      {
+        runId: pinned.owner.runId,
+        planRef: pinned.owner.planRef,
+        candidate: candidate.tree,
+        attempts: checks.attempts,
+        jvmBuild: checkRecords[0]?.attempt.jvmBuild,
+      },
+    )
+  )
+    return rejected("sync-checks-unverified");
+
   const stageReview: StageReviewBinding = {
     subject,
     checks: checkRecords.map(checkBinding),
@@ -1453,7 +1563,7 @@ function checkedBasis(
 function preSyncSubject(
   c: SyncRequest,
   f: SyncFacts & CandidateFacts,
-  port: IntegrationLookup,
+  port: SyncPlanLookup,
 ) {
   const pinned = pin(c, f, port);
   if (pinned.kind !== "pinned") return pinned;
@@ -1736,16 +1846,23 @@ export function decideSyncReview(
       sessionsStarted: f.sessionsStarted,
       spentUsd: f.spentUsd,
       stageCheckGate: basis.stageCheckGate ?? null,
+      ...(basis.pinned.verifiedApproval
+        ? { verifiedApproval: basis.pinned.verifiedApproval }
+        : {}),
     },
   });
 }
-export interface SyncReviewPort extends SyncCheckLookup {
+export interface SyncReviewPort
+  extends SyncCheckLookup, SyncJvmBuildLookup, SyncApprovalLookup {
   /** CAS the recorded role transition, effect and the exact durable review approval with
-   * the current authoritative check receipts and stage gate before storing this receipt. */
+   * the current authoritative check receipts and stage gate before storing this receipt.
+   * Compare the verified JVM approval and revalidate live Git facts against the
+   * recorded check seals under the write guard. */
   apply(
     record: SyncReviewRecord,
     expectedVersion: number,
     gate: StageCheckGate,
+    verifiedApproval?: VerifiedSyncApproval,
   ): Promise<"recorded" | "conflict">;
 }
 
@@ -1753,7 +1870,7 @@ function validateReviewChecks(
   expectedVersion: number,
   version: number,
   review: SyncReviewRecord,
-  port: SyncCheckLookup,
+  port: SyncReviewPort,
 ) {
   const { approval, completion } = review;
   const stageReview = approval.stageReview;
@@ -1766,7 +1883,16 @@ function validateReviewChecks(
     expectedVersion !== version ||
     expectedVersion <= completion.transition.expectedStateVersion ||
     !stageCheckAllowsReview(gate, stageReview) ||
-    !same(approval.checkRecords.map(checkBinding), stageReview.checks) ||
+    !same(approval.checkRecords.map(checkBinding), stageReview.checks)
+  )
+    return rejected("sync-review-unverified");
+
+  const jvmBuildFacts = approval.checkRecords.some(
+    ({ attempt }) => attempt.recipe.name !== "npm-test",
+  )
+    ? port.syncJvmBuildFacts?.(stageReview.subject)
+    : undefined;
+  if (
     !approval.checkRecords.every(
       (record) =>
         record.execution.receipt.passed &&
@@ -1776,11 +1902,42 @@ function validateReviewChecks(
           record.execution.receipt,
           completion.expected.reservation.expectedVersion,
           record,
+          jvmBuildFacts,
         ),
     )
   )
     return rejected("sync-review-unverified");
   return { kind: "validated" as const, gate };
+}
+
+function validateReviewPromotionApproval(
+  plan: PlanCommand | undefined,
+  expectedVersion: number,
+  version: number,
+  approval: SyncReviewApproval,
+  source: SyncApprovalLookup,
+) {
+  const active = plan?.state.history.at(-1);
+  if (
+    !plan ||
+    active?.profile.version !== 2 ||
+    expectedVersion !== version ||
+    plan.state.runId !== approval.assignment.runId ||
+    plan.planRef !== approval.assignment.planRef ||
+    active.approval?.proofId !== approval.approvalProofId ||
+    active.review?.receiptId !== approval.planReviewId
+  )
+    return null;
+  const authorization = syncPlanAuthorization(
+    plan,
+    approval.assignment.repository,
+    active.head,
+    version,
+    source,
+  );
+  return authorization.kind === "eligible"
+    ? (authorization.verifiedApproval ?? null)
+    : null;
 }
 
 export async function recordSyncReview(
@@ -1791,6 +1948,8 @@ export async function recordSyncReview(
     completion: RoleCompletionIntent;
     effect: EffectSlot | null;
     previous: SyncReviewRecord | null;
+    /** The plan snapshot observed alongside the current effect's version. */
+    plan?: PlanCommand;
   }>,
   port: SyncReviewPort,
 ) {
@@ -1806,6 +1965,23 @@ export async function recordSyncReview(
       ? snapshot({ kind: "duplicate" as const, reviewId: c.reviewId })
       : rejected("sync-review-conflict");
 
+  const requiresCurrentApproval =
+    f.plan?.state.history.at(-1)?.profile.version === 2 ||
+    approval.checkRecords.some(
+      ({ attempt }) => attempt.recipe.name !== "npm-test",
+    );
+  const verifiedApproval = requiresCurrentApproval
+    ? validateReviewPromotionApproval(
+        f.plan,
+        c.expectedVersion,
+        f.version,
+        approval,
+        port,
+      )
+    : null;
+  if (requiresCurrentApproval && !verifiedApproval)
+    return rejected("sync-review-unverified");
+
   const checks = validateReviewChecks(
     c.expectedVersion,
     f.version,
@@ -1817,6 +1993,7 @@ export async function recordSyncReview(
     snapshot(review),
     c.expectedVersion,
     snapshot(checks.gate),
+    ...(verifiedApproval ? [verifiedApproval] : []),
   )) === "recorded"
     ? snapshot({ kind: "recorded" as const, reviewId: c.reviewId })
     : rejected("sync-state-conflict");
@@ -1909,6 +2086,9 @@ export function decideSyncCommit(
       checkRecords: basis.checkRecords,
       effectSlot: f.effectSlot,
       pin: f.targetPin ?? null,
+      ...(pinned.verifiedApproval
+        ? { verifiedApproval: pinned.verifiedApproval }
+        : {}),
       ...(pinned.priorSyncs.length ? { priorSyncs: pinned.priorSyncs } : {}),
     },
   });
@@ -1945,7 +2125,8 @@ export interface SyncCommitPort {
   /** Compare the current refs and authorized pin, complete check records, bound review,
    * stage gate, run version and logical effect slot. Reserve the unused effect ID and
    * advance the active slot atomically. Preserve any exact absent predecessor and its
-   * settlement observations as history, including its original reservation ID. */
+   * settlement observations as history, including its original reservation ID.
+   * For JVM, compare the verified approval and revalidate live Git facts against the seals. */
   apply(intent: SyncIntent): Promise<"recorded" | "conflict">;
 }
 
@@ -2159,7 +2340,7 @@ export function refreshedSyncStageCandidate(
 function postSyncSubject(
   c: SyncRequest,
   f: SyncReviewFacts,
-  port: IntegrationLookup,
+  port: SyncPlanLookup,
 ) {
   const sync = f.syncHead;
   const stored = sync?.receipt;
@@ -2216,6 +2397,7 @@ function postSyncSubject(
   const basis: ReviewSubject = {
     pinned: { ...pinned, priorSyncs },
     candidate,
+    syncHead: recovered.receipt,
     generation: refresh?.previewVersion ?? stored.recordedVersion,
     purpose: "post-sync",
     subjectId: refresh?.previewId ?? stored.id,
@@ -2295,16 +2477,12 @@ function validateStageRetryInput(
         gate.retry.attemptId === decision.attemptId ||
         gate.pending.some((entry) => entry.id === gate.retry?.attemptId))) ||
     !same(stageCheckKey(recorded.attempt.subject), stageCheckKey(subject)) ||
+    recorded.attempt.id !== failure.attemptId ||
     recorded.execution.receipt.passed ||
     recorded.execution.receipt.id !== failure.receiptId ||
     recorded.execution.receipt.recipeId !== failure.recipeId ||
     recorded.recordedVersion !== failure.recordedVersion ||
-    !matchingSyncCheck(
-      recorded.attempt.subject,
-      recorded.execution.receipt,
-      f.stateVersion,
-      recorded,
-    )
+    !historicalSyncCheckMatches(recorded, f.stateVersion, source)
   )
     return rejected("stage-retry-unverified");
 
@@ -2323,12 +2501,37 @@ function validateStageRetryInput(
     source.syncCheck?.(decision.attemptId)
   )
     return rejected("stage-retry-unverified");
-  return { kind: "validated" as const, gate, subject, failure, decision };
+  const { pinned } = result.basis;
+  const verifiedApproval = pinned.verifiedApproval;
+  const retryBuild = verifiedApproval
+    ? prepareSyncCheckAttempt(
+        decision.attemptId,
+        failure.recipeId,
+        c.expectedVersion,
+        subject,
+        pinned.active.profile,
+        decision.id,
+        currentSyncBuildFacts(result.basis, subject, source),
+      )?.jvmBuild
+    : undefined;
+  if (verifiedApproval && !retryBuild)
+    return rejected("stage-retry-unverified");
+  return {
+    kind: "validated" as const,
+    gate,
+    subject,
+    failure,
+    decision,
+    recorded,
+    verifiedApproval,
+    retryBuild,
+  };
 }
 
 /** Record a trusted human decision for one failed stage recipe and one new attempt.
  * The adapter compares the exact owner authentication and stage gate with the
- * version, and reserves the approval independently of the model/review path. */
+ * version. For JVM it also compares the current plan approval, historical failed
+ * check and live Git facts for the retry subject under that write guard. */
 export function decideStageCheckRetry(
   c: StageRetryCommand,
   f: StageRetryFacts,
@@ -2357,6 +2560,13 @@ export function decideStageCheckRetry(
     expected: gate,
     decision,
     next,
+    ...(input.verifiedApproval
+      ? {
+          verifiedApproval: input.verifiedApproval,
+          failure: input.recorded,
+          retryBuild: input.retryBuild,
+        }
+      : {}),
   });
 }
 
@@ -2513,7 +2723,8 @@ function stageCheckReservationBlock(
 }
 
 /** Reserve an exact check attempt before the adapter starts the independent checker.
- * CAS the current run version, subjects and recipe, and unique attempt ID. */
+ * CAS the current run version, subjects, recipe and unique attempt ID. For JVM,
+ * compare the verified approval and revalidate live Git facts against the attempt seal. */
 export function decideSyncCheck(
   c: SyncCheckCommand,
   f: SyncCheckFacts,
@@ -2530,6 +2741,7 @@ export function decideSyncCheck(
   );
   const blocked = stageCheckReservationBlock(c, subject, gate);
   if (blocked) return blocked;
+  const jvmBuildFacts = currentSyncBuildFacts(basis, subject, source);
   const attempt = prepareSyncCheckAttempt(
     c.attemptId,
     c.recipeId,
@@ -2537,8 +2749,9 @@ export function decideSyncCheck(
     subject,
     basis.pinned.active.profile,
     gate.retry?.id ?? null,
+    jvmBuildFacts,
   );
-  const next = attempt && reserveStageCheck(gate, attempt);
+  const next = attempt && reserveStageCheck(gate, attempt, jvmBuildFacts);
   // Reserve the attempt and replace/insert the stable gate in one CAS. A new
   // preview or pin can invalidate evidence but cannot insert a second stage index.
   return attempt && next
@@ -2548,6 +2761,9 @@ export function decideSyncCheck(
         stageKey: key,
         expectedGate,
         stageCheckGate: next,
+        ...(basis.pinned.verifiedApproval
+          ? { verifiedApproval: basis.pinned.verifiedApproval }
+          : {}),
       })
     : rejected("sync-check-attempt-unverified");
 }
@@ -2598,6 +2814,9 @@ export function decideSyncedStageVerification(
     kind: "eligible" as const,
     expectedVersion: c.expectedVersion,
     eventId: c.eventId,
+    ...(pinned.verifiedApproval
+      ? { verifiedApproval: pinned.verifiedApproval }
+      : {}),
     expected: {
       syncHead: f.syncHead,
       observed: f.observedSync,
@@ -2723,6 +2942,7 @@ type FinishVerificationBinding = Readonly<{
   record: SyncedVerificationRecord;
   evidence: SyncedStageIntent["expected"];
   position: VerificationPosition;
+  verifiedApproval?: SyncedStageIntent["verifiedApproval"];
 }>;
 export interface SyncedFinishPort extends SyncedVerificationLookup {
   /** CAS the authoritative verification record, current and ready pointers, stage
@@ -2766,6 +2986,9 @@ function validateSyncedFinishInput(
     record: stored,
     evidence: checked.expected,
     position,
+    ...(checked.verifiedApproval
+      ? { verifiedApproval: checked.verifiedApproval }
+      : {}),
   });
   return { kind: "validated" as const, expected };
 }
