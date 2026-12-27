@@ -171,19 +171,9 @@ export async function reconcileTargetSync(
   ports: ReconcilePorts,
 ) {
   const before = ports.readEffect(reservationId);
-  const slot = before?.slot;
-  const reservation = slot?.reservation;
-  if (
-    !before ||
-    !slot ||
-    !reservation ||
-    reservation.id !== reservationId ||
-    reservation.target.kind !== "sync" ||
-    !sameOwner(reservation.owner, integration) ||
-    !same(before.reservation, reservation) ||
-    before.state !== slot.state
-  )
-    return uncertain;
+  const input = validateSyncSlot(before, reservationId, integration);
+  if (input.kind === "paused") return input;
+  const { slot, reservation, target } = input;
   if (slot.state === "verified-absent")
     return { kind: "verified-absent" } as const;
   if (slot.state === "reserved" || !ports.writerStopped(reservation))
@@ -205,7 +195,7 @@ export async function reconcileTargetSync(
   if (observed.status === "unknown" && slot.state !== "executing")
     return uncertain;
   if (slot.state !== "observed") {
-    const { target, owner } = reservation;
+    const { owner } = reservation;
     const evidence = {
       id: `${reservationId}:ref:${observed.status}`,
       reservationId,
@@ -265,4 +255,30 @@ export async function reconcileTargetSync(
     },
     ports.head,
   );
+}
+
+function validateSyncSlot(
+  before: EffectFacts,
+  reservationId: string,
+  integration: Worktree,
+) {
+  const slot = before?.slot;
+  const reservation = slot?.reservation;
+  if (
+    !before ||
+    !slot ||
+    !reservation ||
+    reservation.id !== reservationId ||
+    reservation.target.kind !== "sync" ||
+    !sameOwner(reservation.owner, integration) ||
+    !same(before.reservation, reservation) ||
+    before.state !== slot.state
+  )
+    return uncertain;
+  return {
+    kind: "valid" as const,
+    slot,
+    reservation,
+    target: reservation.target,
+  };
 }

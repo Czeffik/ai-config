@@ -83,6 +83,8 @@ export type StageReviewContext = DeepReadonly<{
   decisions: z.infer<typeof stageDecision>[];
 }>;
 
+const parseStageDecisions = z.array(stageDecision).safeParse;
+
 /** Only current owner decisions for the approved cards can reach a stage reviewer. */
 export function stageReviewDecisions(
   source: StageReviewContext | null | undefined,
@@ -92,7 +94,7 @@ export function stageReviewDecisions(
 ) {
   if (!source || !sameOwner(source.owner, owner) || source.version !== version)
     return null;
-  const parsed = z.array(stageDecision).safeParse(source.decisions);
+  const parsed = parseStageDecisions(source.decisions);
   if (!parsed.success) return null;
   const generations = new Set<string>();
   for (const decision of parsed.data) {
@@ -203,7 +205,7 @@ export function roleThreadAvailable(
   );
 }
 
-function checkedChange(
+function validateCheckedChange(
   input: Change | undefined,
   approval: Extract<OrdinaryApproval, { kind: "ordinary-review" }>,
 ) {
@@ -231,18 +233,80 @@ function checkedChange(
 /** Maps an already reserved assignment. The caller supplies authority from the
  * runner and an independently bound projection, outside model-controlled input. */
 export function prepareRoleRequest(input: RoleAdmission) {
-  const { launch, facts, reservation, projection, priorThreads } = input;
-  const decision = decideRoleLaunch(launch, facts);
+  const decision = decideRoleLaunch(input.launch, input.facts);
   if (decision.kind !== "eligible") return decision;
-  if (!same(decision.reservation, reservation))
-    return deny("stale-reservation");
+  const admission = validateRoleAdmission(input, decision.reservation);
+  if (admission.kind !== "valid") return admission;
+  const {
+    assignment,
+    approval,
+    projection,
+    priorThreads,
+    reservation,
+    active: { profile },
+  } = admission;
+  const preparedContext = prepareRoleContext(input, admission);
+  if (preparedContext.kind !== "available") return preparedContext;
+  const { context } = preparedContext;
+
+  let correction: PreparedRole["correction"] = null;
+  let task: object = context;
+  let outputMode: OutputMode | undefined;
+  if (approval.kind === "correction") {
+    correction = correctionPacket(approval, input.correction);
+    if (!correction)
+      return evidenceUnavailable("correction-evidence-unavailable");
+    outputMode = { kind: "correction", correctionId: correction.correlationId };
+    task = { ...context, correction: correction.instructions };
+  } else if (approval.kind === "ordinary-review") {
+    const review = prepareReviewTask(input, admission, approval, context);
+    if (review.kind !== "available") return review;
+    correction = review.correction;
+    outputMode = review.outputMode;
+    task = review.task;
+  }
+  const limits = validateRoleLimits(
+    input.maxPromptBytes,
+    profile.limits.timeoutSeconds,
+  );
+  if (limits.kind !== "valid") return limits;
+  const { timeoutMs } = limits;
+
+  const request: RoleRequest = {
+    reservationId: reservation.id,
+    assignment,
+    ...(outputMode ? { outputMode } : {}),
+    projection,
+    profile: {
+      id: profile.id,
+      timeoutMs,
+      maxPromptBytes: input.maxPromptBytes,
+      maxOutputBytes: profile.limits.outputBytes,
+    },
+    rules: input.rules,
+    task: JSON.stringify(task),
+  };
+  const prepared: PreparedRole = {
+    kind: "prepared",
+    request,
+    reservation,
+    approval,
+    priorThreads,
+    correction,
+  };
+  return snapshot(prepared);
+}
+
+function validateRoleAdmission(input: RoleAdmission, expected: Reservation) {
+  const { launch, facts, reservation, projection, priorThreads } = input;
+  if (!same(expected, reservation)) return deny("stale-reservation");
   const { approval } = facts;
   if (approval.kind === "conflict" || approval.kind === "sync-review")
     return deny("unsupported-role");
   const { assignment } = launch;
   const { intent } = approval;
   const active = intent.state.history.at(-1)!;
-  const { plan, profile } = active;
+  const { plan } = active;
   if (!priorThreads) return evidenceUnavailable("session-history-unavailable");
   if (!threadHistoryAvailable(priorThreads, assignment, reservation))
     return deny("role-session-reused");
@@ -258,6 +322,30 @@ export function prepareRoleRequest(input: RoleAdmission) {
     projection.directory === assignment.repository
   )
     return deny("projection-mismatch");
+  return {
+    kind: "valid" as const,
+    assignment,
+    approval,
+    reservation,
+    projection,
+    priorThreads,
+    card,
+    active,
+  };
+}
+
+type Admission = Extract<
+  ReturnType<typeof validateRoleAdmission>,
+  { kind: "valid" }
+>;
+
+function prepareRoleContext(
+  input: RoleAdmission,
+  { card, assignment, active, approval }: Admission,
+) {
+  const { facts } = input;
+  const { intent } = approval;
+  const { plan, profile } = active;
   let cardProjection: Extract<
     ReturnType<typeof projectCard>,
     { kind: "projected" }
@@ -352,111 +440,93 @@ export function prepareRoleRequest(input: RoleAdmission) {
   if (context.prerequisites.includes(null))
     return evidenceUnavailable("prerequisite-receipt-unavailable");
 
+  return { kind: "available" as const, context };
+}
+
+function prepareReviewTask(
+  input: RoleAdmission,
+  { card, assignment, priorThreads, active: { profile, plan } }: Admission,
+  approval: Extract<OrdinaryApproval, { kind: "ordinary-review" }>,
+  context: Extract<
+    ReturnType<typeof prepareRoleContext>,
+    { kind: "available" }
+  >["context"],
+) {
   let correction: PreparedRole["correction"] = null;
-  let task: object = context;
   let outputMode: OutputMode | undefined;
-  if (approval.kind === "correction") {
+  const checked = validateCheckedChange(input.change, approval);
+  const { intent: review, expected } = approval;
+  if (!checked) return evidenceUnavailable("checked-change-unavailable");
+  if (
+    !pathsWithinScope(card?.allowedFiles ?? profile.allowedFiles, checked.paths)
+  )
+    return deny("change-outside-approved-scope");
+  if (
+    review.contributors.some(
+      (author) =>
+        (review.scope.kind === "stage" || author.cardId === card?.id) &&
+        !priorThreads.some(
+          (row) =>
+            row.planRef === assignment.planRef &&
+            row.attemptId === author.attemptId &&
+            row.role === author.role,
+        ),
+    )
+  )
+    return evidenceUnavailable("contributor-thread-unavailable");
+  const coverage = card
+    ? []
+    : plan.cards.map((entry) => {
+        const link = review.links.find(({ cardId }) => cardId === entry.id);
+        return link && { outcome: entry.outcome, ...linkSummary(link) };
+      });
+  if (
+    coverage.includes(undefined) ||
+    (!card && coverage.length !== review.links.length)
+  )
+    return evidenceUnavailable("stage-coverage-unavailable");
+  if (review.subject.correctionAttemptId) {
     correction = correctionPacket(approval, input.correction);
     if (!correction)
       return evidenceUnavailable("correction-evidence-unavailable");
-    outputMode = { kind: "correction", correctionId: correction.correlationId };
-    task = { ...context, correction: correction.instructions };
-  } else if (approval.kind === "ordinary-review") {
-    const checked = checkedChange(input.change, approval);
-    const { intent: review, expected } = approval;
-    if (!checked) return evidenceUnavailable("checked-change-unavailable");
-    if (
-      !pathsWithinScope(
-        card?.allowedFiles ?? profile.allowedFiles,
-        checked.paths,
-      )
-    )
-      return deny("change-outside-approved-scope");
-    if (
-      review.contributors.some(
-        (author) =>
-          (review.scope.kind === "stage" || author.cardId === card?.id) &&
-          !priorThreads.some(
-            (row) =>
-              row.planRef === assignment.planRef &&
-              row.attemptId === author.attemptId &&
-              row.role === author.role,
-          ),
-      )
-    )
-      return evidenceUnavailable("contributor-thread-unavailable");
-    const coverage = card
-      ? []
-      : plan.cards.map((entry) => {
-          const link = review.links.find(({ cardId }) => cardId === entry.id);
-          return link && { outcome: entry.outcome, ...linkSummary(link) };
-        });
-    if (
-      coverage.includes(undefined) ||
-      (!card && coverage.length !== review.links.length)
-    )
-      return evidenceUnavailable("stage-coverage-unavailable");
-    if (review.subject.correctionAttemptId) {
-      correction = correctionPacket(approval, input.correction);
-      if (!correction)
-        return evidenceUnavailable("correction-evidence-unavailable");
-      if (correction.requiredIds.length)
-        outputMode = {
-          kind: "review-and-recheck",
-          correctionId: correction.correlationId,
-        };
-    }
-    task = {
-      ...context,
-      review: {
-        id: assignment.reviewId,
-        ref: review.candidateRef,
-        tree: checked.tree,
-        head: checked.head,
-        change: {
-          base: checked.base,
-          paths: checked.paths,
-          diff: checked.diff,
-        },
-        checkReceipts: expected.proof.records.map(
-          (record) => record.execution.receipt,
-        ),
-        coverage,
-        ...(correction ? { correction: correction.instructions } : {}),
-      },
-    };
+    if (correction.requiredIds.length)
+      outputMode = {
+        kind: "review-and-recheck",
+        correctionId: correction.correlationId,
+      };
   }
-  const timeoutMs = profile.limits.timeoutSeconds * 1_000;
+  const task = {
+    ...context,
+    review: {
+      id: assignment.reviewId,
+      ref: review.candidateRef,
+      tree: checked.tree,
+      head: checked.head,
+      change: {
+        base: checked.base,
+        paths: checked.paths,
+        diff: checked.diff,
+      },
+      checkReceipts: expected.proof.records.map(
+        (record) => record.execution.receipt,
+      ),
+      coverage,
+      ...(correction ? { correction: correction.instructions } : {}),
+    },
+  };
+  return { kind: "available" as const, correction, outputMode, task };
+}
+
+function validateRoleLimits(maxPromptBytes: number, timeoutSeconds: number) {
+  const timeoutMs = timeoutSeconds * 1_000;
   if (
-    !Number.isSafeInteger(input.maxPromptBytes) ||
-    input.maxPromptBytes <= 0 ||
+    !Number.isSafeInteger(maxPromptBytes) ||
+    maxPromptBytes <= 0 ||
     !Number.isSafeInteger(timeoutMs) ||
     timeoutMs <= 0 ||
     timeoutMs >= 2 ** 31 - 1
   )
     return deny("invalid-role-limits");
 
-  const request: RoleRequest = {
-    reservationId: reservation.id,
-    assignment,
-    ...(outputMode ? { outputMode } : {}),
-    projection,
-    profile: {
-      id: profile.id,
-      timeoutMs,
-      maxPromptBytes: input.maxPromptBytes,
-      maxOutputBytes: profile.limits.outputBytes,
-    },
-    rules: input.rules,
-    task: JSON.stringify(task),
-  };
-  const prepared: PreparedRole = {
-    kind: "prepared",
-    request,
-    reservation,
-    approval,
-    priorThreads,
-    correction,
-  };
-  return snapshot(prepared);
+  return { kind: "valid" as const, timeoutMs };
 }

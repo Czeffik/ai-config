@@ -339,19 +339,8 @@ function collectTeam(
       : selection.kind === "inventory"
         ? selection.runIds
         : [];
-  const selected = new Set(runs);
-  const data = new Map<string, z.infer<typeof teamSummary>>();
-  for (const { runId, summary } of snapshot.team ?? []) {
-    if (!selected.has(runId)) continue;
-    const parsed = teamSummary.safeParse(summary);
-    if (!parsed.success) return null;
-    if (
-      data.has(runId) &&
-      JSON.stringify(data.get(runId)) !== JSON.stringify(parsed.data)
-    )
-      return null;
-    data.set(runId, parsed.data);
-  }
+  const data = validateTeamSummaries(runs, snapshot);
+  if (!data) return null;
   return runs.map((runId) => {
     const summary = data.get(runId);
     return {
@@ -481,59 +470,14 @@ function projectAttempts(
   authority: ReturnType<typeof indexDeclarations>,
   alias: Alias,
 ) {
-  const segments = new Map(
-    expected.map((entry) => [attemptKey(entry.identity), entry]),
+  const validated = validateAttemptRoster(
+    selection,
+    snapshot,
+    expected,
+    authority,
   );
-  const roster = new Map<string, Attempt>();
-  for (const candidate of snapshot.attempts) {
-    const i = candidate.identity;
-    const key = attemptKey(i);
-    if (!segments.has(key) && !selected(selection, i, candidate.sessionId))
-      continue;
-    if (
-      !attemptResult.safeParse(candidate.result).success ||
-      (candidate.retry !== null && typeof candidate.retry !== "boolean")
-    )
-      return null;
-    const prior = roster.get(key);
-    if (
-      prior &&
-      (prior.result !== candidate.result ||
-        prior.retry !== candidate.retry ||
-        prior.followUpTo !== candidate.followUpTo ||
-        prior.sessionId !== candidate.sessionId ||
-        prior.verifiedUnstarted !== candidate.verifiedUnstarted ||
-        roleKey(prior.identity) !== roleKey(i))
-    )
-      return null;
-    const linked = authority.byAttempt.get(key);
-    if (
-      linked &&
-      (candidate.verifiedUnstarted ||
-        linked.scopes.size !== 1 ||
-        !linked.scopes.has(roleKey(i)))
-    )
-      return null;
-    if (
-      linked &&
-      candidate.sessionId !== undefined &&
-      !linked.declarations.some(
-        (entry) =>
-          entry.sessionId === candidate.sessionId &&
-          authority.owner(entry.identity),
-      )
-    )
-      return null;
-    roster.set(key, candidate);
-  }
-  for (const [key, { identity }] of segments)
-    if (!roster.has(key))
-      roster.set(key, {
-        identity,
-        result: null,
-        retry: null,
-        followUpTo: null,
-      });
+  if (!validated) return null;
+  const { segments, roster } = validated;
   const lineage = new Set(
     [...snapshot.attempts, ...snapshot.expected].map(({ identity }) =>
       JSON.stringify([scopeKey(identity), identity.attemptId]),
@@ -724,14 +668,8 @@ export async function privateReport(
   reader: PrivateReportReader,
   key: Uint8Array,
 ) {
-  const selection = selectionSchema.safeParse(rawSelection);
-  if (!selection.success || key.byteLength < 32) return rejected;
-  let command = selection.data;
-  if (
-    command.kind === "inventory" &&
-    new Set(command.runIds).size !== command.runIds.length
-  )
-    return rejected;
+  const selection = validateReportInput(rawSelection, key);
+  if (!selection) return rejected;
   const privateKey = Buffer.from(key);
   const alias: Alias = (kind, value) =>
     createHmac("sha256", privateKey)
@@ -740,24 +678,10 @@ export async function privateReport(
       .update(value)
       .digest("hex")
       .slice(0, 32);
-  const snapshot = await reader.read(command);
+  const snapshot = await reader.read(selection);
   if (!snapshot || !identitiesAreValid(snapshot)) return rejected;
-  if (command.kind === "session") {
-    const { runId, sessionId } = command;
-    const matches = new Set(
-      [...snapshot.expected, ...snapshot.attempts].flatMap((entry) =>
-        entry.identity.runId === runId &&
-        entry.sessionId !== undefined &&
-        (entry.sessionId === sessionId ||
-          alias("session", entry.sessionId) === sessionId)
-          ? [entry.sessionId]
-          : [],
-      ),
-    );
-    if (matches.size > 1) return rejected;
-    const [resolved] = matches;
-    if (resolved) command = { ...command, sessionId: resolved };
-  }
+  const command = resolveSession(selection, snapshot, alias);
+  if (!command) return rejected;
   const segments = selectSegments(command, snapshot);
   if (!segments) return rejected;
   const usage = summarizeSegments(segments, snapshot, alias);
@@ -771,21 +695,7 @@ export async function privateReport(
   const reviews = collectReviews(snapshot.reviews, roster, alias);
   const team = collectTeam(command, snapshot, alias);
   if (!reviews || !team) return rejected;
-  const checkCorrections = (snapshot.checkCorrections ?? [])
-    .filter(({ identity }) => {
-      const attempt = roster.get(attemptKey(identity));
-      return (
-        attempt &&
-        roleKey(attempt.identity) === roleKey(identity) &&
-        identity.role === "correction"
-      );
-    })
-    .map(({ identity, recipeId, before, after }) => ({
-      identity: safeAttempt(identity, alias),
-      recipe: alias("recipe", recipeId),
-      before: alias("evidence", before),
-      after: alias("evidence", after),
-    }));
+  const checkCorrections = projectCheckCorrections(snapshot, roster, alias);
   const requested =
     command.kind === "inventory" ? command.runIds : [command.runId];
   const inventoryCoverage =
@@ -881,4 +791,144 @@ export function serializePrivateReport(
   report: Awaited<ReturnType<typeof privateReport>>,
 ): string {
   return JSON.stringify(report) + "\n";
+}
+
+function validateTeamSummaries(
+  runs: readonly string[],
+  snapshot: ReportSnapshot,
+) {
+  const selected = new Set(runs);
+  const data = new Map<string, z.infer<typeof teamSummary>>();
+  for (const { runId, summary } of snapshot.team ?? []) {
+    if (!selected.has(runId)) continue;
+    const parsed = teamSummary.safeParse(summary);
+    if (!parsed.success) return null;
+    if (
+      data.has(runId) &&
+      JSON.stringify(data.get(runId)) !== JSON.stringify(parsed.data)
+    )
+      return null;
+    data.set(runId, parsed.data);
+  }
+  return data;
+}
+
+function validateAttemptRoster(
+  selection: Selection,
+  snapshot: ReportSnapshot,
+  expected: readonly Expected[],
+  authority: ReturnType<typeof indexDeclarations>,
+) {
+  const segments = new Map(
+    expected.map((entry) => [attemptKey(entry.identity), entry]),
+  );
+  const roster = new Map<string, Attempt>();
+  for (const candidate of snapshot.attempts) {
+    const i = candidate.identity;
+    const key = attemptKey(i);
+    if (!segments.has(key) && !selected(selection, i, candidate.sessionId))
+      continue;
+    if (
+      !attemptResult.safeParse(candidate.result).success ||
+      (candidate.retry !== null && typeof candidate.retry !== "boolean")
+    )
+      return null;
+    const prior = roster.get(key);
+    if (
+      prior &&
+      (prior.result !== candidate.result ||
+        prior.retry !== candidate.retry ||
+        prior.followUpTo !== candidate.followUpTo ||
+        prior.sessionId !== candidate.sessionId ||
+        prior.verifiedUnstarted !== candidate.verifiedUnstarted ||
+        roleKey(prior.identity) !== roleKey(i))
+    )
+      return null;
+    const linked = authority.byAttempt.get(key);
+    if (
+      linked &&
+      (candidate.verifiedUnstarted ||
+        linked.scopes.size !== 1 ||
+        !linked.scopes.has(roleKey(i)))
+    )
+      return null;
+    if (
+      linked &&
+      candidate.sessionId !== undefined &&
+      !linked.declarations.some(
+        (entry) =>
+          entry.sessionId === candidate.sessionId &&
+          authority.owner(entry.identity),
+      )
+    )
+      return null;
+    roster.set(key, candidate);
+  }
+  for (const [key, { identity }] of segments)
+    if (!roster.has(key))
+      roster.set(key, {
+        identity,
+        result: null,
+        retry: null,
+        followUpTo: null,
+      });
+  return { segments, roster };
+}
+
+function validateReportInput(rawSelection: unknown, key: Uint8Array) {
+  const selection = selectionSchema.safeParse(rawSelection);
+  if (!selection.success || key.byteLength < 32) return null;
+  const command = selection.data;
+  if (
+    command.kind === "inventory" &&
+    new Set(command.runIds).size !== command.runIds.length
+  )
+    return null;
+  return command;
+}
+
+function resolveSession(
+  command: Selection,
+  snapshot: ReportSnapshot,
+  alias: Alias,
+) {
+  if (command.kind === "session") {
+    const { runId, sessionId } = command;
+    const matches = new Set(
+      [...snapshot.expected, ...snapshot.attempts].flatMap((entry) =>
+        entry.identity.runId === runId &&
+        entry.sessionId !== undefined &&
+        (entry.sessionId === sessionId ||
+          alias("session", entry.sessionId) === sessionId)
+          ? [entry.sessionId]
+          : [],
+      ),
+    );
+    if (matches.size > 1) return null;
+    const [resolved] = matches;
+    if (resolved) return { ...command, sessionId: resolved };
+  }
+  return command;
+}
+
+function projectCheckCorrections(
+  snapshot: ReportSnapshot,
+  roster: ReadonlyMap<string, Attempt>,
+  alias: Alias,
+) {
+  return (snapshot.checkCorrections ?? [])
+    .filter(({ identity }) => {
+      const attempt = roster.get(attemptKey(identity));
+      return (
+        attempt &&
+        roleKey(attempt.identity) === roleKey(identity) &&
+        identity.role === "correction"
+      );
+    })
+    .map(({ identity, recipeId, before, after }) => ({
+      identity: safeAttempt(identity, alias),
+      recipe: alias("recipe", recipeId),
+      before: alias("evidence", before),
+      after: alias("evidence", after),
+    }));
 }

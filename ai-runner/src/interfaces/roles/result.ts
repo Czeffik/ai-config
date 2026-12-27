@@ -54,7 +54,9 @@ export type RoleSettlement = Readonly<{
   }>;
 }>;
 
-const completion = z.strictObject({ kind: z.literal("completed") });
+const validateCompletion = z.strictObject({
+  kind: z.literal("completed"),
+}).safeParse;
 const review = z.strictObject({
   kind: z.literal("review"),
   findings: z.array(z.unknown()),
@@ -118,16 +120,9 @@ function candidate(prepared: PreparedRole, settled: RoleSettlement) {
 }
 
 function corrected(prepared: PreparedRole, settled: RoleSettlement) {
-  const packet = prepared.correction;
-  const output = workerOutput.safeParse(settled.sdk.output);
-  const a = prepared.request.assignment;
-  if (
-    !packet ||
-    !output.success ||
-    output.data.correctionId !== packet.correlationId ||
-    output.data.worker !== a.actor
-  )
-    return deny("correction-output-unverified");
+  const verified = validateCorrectionOutput(prepared, settled);
+  if (verified.kind === "rejected") return verified;
+  const { packet, output } = verified;
   const result = candidate(prepared, settled);
   if (!result) return evidenceUnavailable("candidate-observation-unavailable");
   if (packet.reservation.recheckId) {
@@ -137,10 +132,10 @@ function corrected(prepared: PreparedRole, settled: RoleSettlement) {
     return snapshot({
       kind: "correction-observed" as const,
       observation: disposition.intent.evidence.observation,
-      output: output.data,
+      output,
     });
   }
-  if (!exactIds(packet.requiredIds, output.data.responses))
+  if (!exactIds(packet.requiredIds, output.responses))
     return deny("finding-ids-mismatch");
   if (result.tree === packet.reservation.originalTree)
     return evidenceUnavailable("correction-tree-unchanged");
@@ -193,6 +188,74 @@ const reviewedCorrection = recheckOutput.extend({
 
 function rechecked(prepared: PreparedRole, settled: RoleSettlement) {
   if (!canProjectStop(settled)) return deny("stale-role-response");
+  const decoded = validateRecheckOutput(prepared, settled);
+  if (decoded.kind === "rejected") return decoded;
+  const { reviewFindings, ...output } = decoded.data;
+  const observation = reviewObservation(prepared, settled, reviewFindings);
+  return observation
+    ? snapshot({ kind: "review-observed" as const, observation, output })
+    : deny("recheck-output-unverified");
+}
+
+/** Map the stopped SDK evidence to one role observation. The trusted store
+ * records review, blocker and structured correction evidence before evaluation. */
+export function mapRoleResult(prepared: PreparedRole, settled: RoleSettlement) {
+  const input = validateRoleResultInput(prepared, settled);
+  if (input.kind === "rejected") return input;
+  const { sdk, request } = input;
+  if (sdk.exit === "unknown")
+    return decide(
+      prepared,
+      settled,
+      { kind: "uncertain", reason: sdk.reason ?? "unverified-process-exit" },
+      "unknown",
+    );
+  if (sdk.exit === "not-started")
+    return evidenceUnavailable("role-did-not-start");
+  if (sdk.kind !== "completed" && sdk.kind !== "blocker")
+    return decide(prepared, settled, {
+      kind: sdk.kind === "cancelled" ? "cancelled" : "failed",
+      reason: sdk.reason ?? "role-result-unavailable",
+    });
+  const refusal = validateStoppedRole(prepared, settled);
+  if (refusal) return refusal;
+
+  if (sdk.kind === "blocker") return decodeBlocker(prepared, settled);
+  if (request.outputMode?.kind === "correction")
+    return corrected(prepared, settled);
+  if (request.outputMode?.kind === "review-and-recheck")
+    return rechecked(prepared, settled);
+  if (request.assignment.role === "reviewer")
+    return decodeReview(prepared, settled);
+  if (!validateCompletion(sdk.output).success)
+    return deny("worker-output-unverified");
+  const result = candidate(prepared, settled);
+  return result
+    ? decide(prepared, settled, result)
+    : evidenceUnavailable("candidate-observation-unavailable");
+}
+
+function validateCorrectionOutput(
+  prepared: PreparedRole,
+  settled: RoleSettlement,
+) {
+  const packet = prepared.correction;
+  const output = workerOutput.safeParse(settled.sdk.output);
+  const a = prepared.request.assignment;
+  if (
+    !packet ||
+    !output.success ||
+    output.data.correctionId !== packet.correlationId ||
+    output.data.worker !== a.actor
+  )
+    return deny("correction-output-unverified");
+  return { kind: "valid" as const, packet, output: output.data };
+}
+
+function validateRecheckOutput(
+  prepared: PreparedRole,
+  settled: RoleSettlement,
+) {
   const packet = prepared.correction;
   const a = prepared.request.assignment;
   const decoded = reviewedCorrection.safeParse(settled.sdk.output);
@@ -204,17 +267,14 @@ function rechecked(prepared: PreparedRole, settled: RoleSettlement) {
     decoded.data.tree !== a.input
   )
     return deny("recheck-output-unverified");
-  const { reviewFindings, ...output } = decoded.data;
-  const observation = reviewObservation(prepared, settled, reviewFindings);
-  return observation
-    ? snapshot({ kind: "review-observed" as const, observation, output })
-    : deny("recheck-output-unverified");
+  return { kind: "valid" as const, data: decoded.data };
 }
 
-/** Map the stopped SDK evidence to one role observation. The trusted store
- * records review, blocker and structured correction evidence before evaluation. */
-export function mapRoleResult(prepared: PreparedRole, settled: RoleSettlement) {
-  const { command, facts, sdk, binding, priorThreads } = settled;
+function validateRoleResultInput(
+  prepared: PreparedRole,
+  settled: RoleSettlement,
+) {
+  const { command, facts, sdk } = settled;
   const { request } = prepared;
   if (
     !same(command.assignment, request.assignment) ||
@@ -232,20 +292,12 @@ export function mapRoleResult(prepared: PreparedRole, settled: RoleSettlement) {
       sdk.observed.effort !== request.assignment.requested.effort)
   )
     return deny("stale-role-response");
-  if (sdk.exit === "unknown")
-    return decide(
-      prepared,
-      settled,
-      { kind: "uncertain", reason: sdk.reason ?? "unverified-process-exit" },
-      "unknown",
-    );
-  if (sdk.exit === "not-started")
-    return evidenceUnavailable("role-did-not-start");
-  if (sdk.kind !== "completed" && sdk.kind !== "blocker")
-    return decide(prepared, settled, {
-      kind: sdk.kind === "cancelled" ? "cancelled" : "failed",
-      reason: sdk.reason ?? "role-result-unavailable",
-    });
+  return { kind: "valid" as const, sdk, request };
+}
+
+function validateStoppedRole(prepared: PreparedRole, settled: RoleSettlement) {
+  const { priorThreads, binding, sdk, facts } = settled;
+  const { request } = prepared;
   if (!priorThreads || !binding)
     return evidenceUnavailable("thread-observation-unavailable");
   if (
@@ -264,41 +316,34 @@ export function mapRoleResult(prepared: PreparedRole, settled: RoleSettlement) {
   )
     return evidenceUnavailable("checked-candidate-stale");
 
-  if (sdk.kind === "blocker") {
-    if (!canProjectStop(settled)) return deny("stale-role-response");
-    const question = blocker.safeParse(sdk.output);
-    if (!question.success || request.assignment.scope.kind !== "card")
-      return deny("blocker-output-unverified");
-    return snapshot({
-      kind: "blocker-observed" as const,
-      observation: roleObservation(prepared, settled, {
-        kind: "blocker",
-        question: question.data.question,
-      }),
-    });
-  }
-  if (request.outputMode?.kind === "correction")
-    return corrected(prepared, settled);
-  if (request.outputMode?.kind === "review-and-recheck")
-    return rechecked(prepared, settled);
-  if (request.assignment.role === "reviewer") {
-    if (!canProjectStop(settled)) return deny("stale-role-response");
-    const output = review.safeParse(sdk.output);
-    const observation = output.success
-      ? reviewObservation(prepared, settled, output.data.findings)
-      : null;
-    return observation
-      ? snapshot({
-          kind: "review-observed" as const,
-          observation,
-          output: undefined,
-        })
-      : deny("review-output-unverified");
-  }
-  if (!completion.safeParse(sdk.output).success)
-    return deny("worker-output-unverified");
-  const result = candidate(prepared, settled);
-  return result
-    ? decide(prepared, settled, result)
-    : evidenceUnavailable("candidate-observation-unavailable");
+  return null;
+}
+
+function decodeBlocker(prepared: PreparedRole, settled: RoleSettlement) {
+  if (!canProjectStop(settled)) return deny("stale-role-response");
+  const question = blocker.safeParse(settled.sdk.output);
+  if (!question.success || prepared.request.assignment.scope.kind !== "card")
+    return deny("blocker-output-unverified");
+  return snapshot({
+    kind: "blocker-observed" as const,
+    observation: roleObservation(prepared, settled, {
+      kind: "blocker",
+      question: question.data.question,
+    }),
+  });
+}
+
+function decodeReview(prepared: PreparedRole, settled: RoleSettlement) {
+  if (!canProjectStop(settled)) return deny("stale-role-response");
+  const output = review.safeParse(settled.sdk.output);
+  const observation = output.success
+    ? reviewObservation(prepared, settled, output.data.findings)
+    : null;
+  return observation
+    ? snapshot({
+        kind: "review-observed" as const,
+        observation,
+        output: undefined,
+      })
+    : deny("review-output-unverified");
 }

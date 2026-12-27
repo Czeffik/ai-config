@@ -74,103 +74,14 @@ export function preventedDefect(
   evidence: PreventionEvidence,
   reader: FindingReproductionReader,
 ) {
-  const { findingId, sourceReviewId, before, after } = evidence;
-  const reproductionCase = reproduction.safeParse(evidence.scenario);
-  const oldProbe = probe.safeParse(before.probe);
-  const newProbe = probe.safeParse(after.probe);
-  const correction = correctionRecheck.safeParse(evidence.recheck);
-  const oldReceipt = before.record.execution.receipt;
-  const newReceipt = after.record.execution.receipt;
-  const oldSubject = before.record.attempt.subject;
-  const newSubject = after.record.attempt.subject;
-  if (
-    !reproductionCase.success ||
-    !oldProbe.success ||
-    !newProbe.success ||
-    !correction.success ||
-    !findingId ||
-    oldSubject.phase !== "ordinary-card" ||
-    newSubject.phase !== "ordinary-card" ||
-    oldReceipt.scope !== "card" ||
-    newReceipt.scope !== "card"
-  )
-    return null;
-  const scenario = reproductionCase.data;
-  const checked = correction.data;
-  const { runId, planRef } = oldSubject.owner;
-  const bound = findingCase.safeParse(
-    reader?.findingReproduction({
-      runId,
-      planRef,
-      sourceReviewId,
-      findingId,
-    }),
-  );
-  if (
-    !bound.success ||
-    !same(bound.data, {
-      runId,
-      planRef,
-      cardId: oldReceipt.cardId,
-      sourceReviewId,
-      findingId,
-      recheckId: checked.id,
-      before: { receipt: oldReceipt, probe: oldProbe.data },
-      after: { receipt: newReceipt, probe: newProbe.data },
-      scenario,
-    })
-  )
-    return null;
-  if (
-    !checked.requiredFindingIds.includes(findingId) ||
-    new Set(checked.requiredFindingIds).size !==
-      checked.requiredFindingIds.length ||
-    checked.runId !== oldSubject.owner.runId ||
-    checked.planRef !== oldSubject.owner.planRef ||
-    checked.cardId !== oldReceipt.cardId ||
-    checked.cardId !== newReceipt.cardId ||
-    checked.originalTree !== oldSubject.tree ||
-    checked.candidate !== newSubject.tree ||
-    checked.attemptId !== newSubject.origin.attemptId ||
-    checked.attemptId === oldSubject.origin.attemptId ||
-    oldSubject.tree === newSubject.tree ||
-    newSubject.generation <= oldSubject.generation ||
-    !sameOwner(oldSubject.owner, newSubject.owner) ||
-    !same(before.record.attempt.recipe, after.record.attempt.recipe) ||
-    !same(before.record.attempt.checker, after.record.attempt.checker) ||
-    oldReceipt.id === newReceipt.id ||
-    oldReceipt.attemptId === newReceipt.attemptId ||
-    oldReceipt.observedExitCode !== 0 ||
-    oldReceipt.passed ||
-    oldReceipt.observedDigest !== null ||
-    !newReceipt.passed ||
-    newReceipt.recipeId !== scenario.recipeId ||
-    newReceipt.assertions[1].path !== scenario.artifact ||
-    newReceipt.assertions[1].digest !== scenario.expectedArtifactDigest ||
-    oldProbe.data.passed ||
-    oldProbe.data.exitCode !== 0 ||
-    oldProbe.data.outputDigest === null ||
-    oldProbe.data.outputDigest === scenario.expectedDigest ||
-    !newProbe.data.passed ||
-    newProbe.data.exitCode !== 0 ||
-    newProbe.data.outputDigest !== scenario.expectedDigest ||
-    before.record.recordedVersion > after.record.attempt.expectedVersion ||
-    !matchingCheckRecord(
-      oldSubject,
-      oldReceipt,
-      before.record.recordedVersion,
-      before.record,
-    ) ||
-    !matchingCheckRecord(
-      newSubject,
-      newReceipt,
-      after.record.recordedVersion,
-      after.record,
-    )
-  )
+  const input = validatePreventionInput(evidence);
+  if (!input) return null;
+  const { lookup, scenario, oldReceipt, newReceipt } = input;
+  const stored = reader?.findingReproduction({ ...lookup });
+  if (!matchesReproduction(stored, input) || !validDefectEvidence(input))
     return null;
   return snapshot({
-    findingId,
+    findingId: lookup.findingId,
     scenario: scenario.recipeId,
     before: oldReceipt.id,
     after: newReceipt.id,
@@ -238,4 +149,138 @@ export async function reportRoleValue(
     };
   });
   return snapshot({ ...report, attempts });
+}
+
+function validatePreventionInput(evidence: PreventionEvidence) {
+  const { findingId, sourceReviewId, before, after } = evidence;
+  const reproductionCase = reproduction.safeParse(evidence.scenario);
+  const oldProbe = probe.safeParse(before.probe);
+  const newProbe = probe.safeParse(after.probe);
+  const correction = correctionRecheck.safeParse(evidence.recheck);
+  const oldReceipt = before.record.execution.receipt;
+  const newReceipt = after.record.execution.receipt;
+  const oldSubject = before.record.attempt.subject;
+  const newSubject = after.record.attempt.subject;
+  if (
+    !reproductionCase.success ||
+    !oldProbe.success ||
+    !newProbe.success ||
+    !correction.success ||
+    !findingId ||
+    oldSubject.phase !== "ordinary-card" ||
+    newSubject.phase !== "ordinary-card" ||
+    oldReceipt.scope !== "card" ||
+    newReceipt.scope !== "card"
+  )
+    return null;
+  const scenario = reproductionCase.data;
+  const checked = correction.data;
+  const { runId, planRef } = oldSubject.owner;
+  return {
+    lookup: { runId, planRef, sourceReviewId, findingId },
+    before,
+    after,
+    scenario,
+    checked,
+    oldReceipt,
+    newReceipt,
+    oldSubject,
+    newSubject,
+    oldProbe: oldProbe.data,
+    newProbe: newProbe.data,
+  };
+}
+type PreventionInput = NonNullable<ReturnType<typeof validatePreventionInput>>;
+
+function matchesReproduction(
+  raw: unknown,
+  {
+    lookup,
+    checked,
+    oldReceipt,
+    newReceipt,
+    oldProbe,
+    newProbe,
+    scenario,
+  }: PreventionInput,
+) {
+  const bound = findingCase.safeParse(raw);
+  return (
+    bound.success &&
+    same(bound.data, {
+      runId: lookup.runId,
+      planRef: lookup.planRef,
+      cardId: oldReceipt.cardId,
+      sourceReviewId: lookup.sourceReviewId,
+      findingId: lookup.findingId,
+      recheckId: checked.id,
+      before: { receipt: oldReceipt, probe: oldProbe },
+      after: { receipt: newReceipt, probe: newProbe },
+      scenario,
+    })
+  );
+}
+
+function validDefectEvidence({
+  lookup: { findingId },
+  checked,
+  oldSubject,
+  newSubject,
+  oldReceipt,
+  newReceipt,
+  oldProbe,
+  newProbe,
+  before,
+  after,
+  scenario,
+}: PreventionInput) {
+  if (
+    !checked.requiredFindingIds.includes(findingId) ||
+    new Set(checked.requiredFindingIds).size !==
+      checked.requiredFindingIds.length ||
+    checked.runId !== oldSubject.owner.runId ||
+    checked.planRef !== oldSubject.owner.planRef ||
+    checked.cardId !== oldReceipt.cardId ||
+    checked.cardId !== newReceipt.cardId ||
+    checked.originalTree !== oldSubject.tree ||
+    checked.candidate !== newSubject.tree ||
+    checked.attemptId !== newSubject.origin.attemptId ||
+    checked.attemptId === oldSubject.origin.attemptId ||
+    oldSubject.tree === newSubject.tree ||
+    newSubject.generation <= oldSubject.generation ||
+    !sameOwner(oldSubject.owner, newSubject.owner) ||
+    !same(before.record.attempt.recipe, after.record.attempt.recipe) ||
+    !same(before.record.attempt.checker, after.record.attempt.checker) ||
+    oldReceipt.id === newReceipt.id ||
+    oldReceipt.attemptId === newReceipt.attemptId ||
+    oldReceipt.observedExitCode !== 0 ||
+    oldReceipt.passed ||
+    oldReceipt.observedDigest !== null ||
+    !newReceipt.passed ||
+    newReceipt.recipeId !== scenario.recipeId ||
+    newReceipt.assertions[1].path !== scenario.artifact ||
+    newReceipt.assertions[1].digest !== scenario.expectedArtifactDigest ||
+    oldProbe.passed ||
+    oldProbe.exitCode !== 0 ||
+    oldProbe.outputDigest === null ||
+    oldProbe.outputDigest === scenario.expectedDigest ||
+    !newProbe.passed ||
+    newProbe.exitCode !== 0 ||
+    newProbe.outputDigest !== scenario.expectedDigest ||
+    before.record.recordedVersion > after.record.attempt.expectedVersion ||
+    !matchingCheckRecord(
+      oldSubject,
+      oldReceipt,
+      before.record.recordedVersion,
+      before.record,
+    ) ||
+    !matchingCheckRecord(
+      newSubject,
+      newReceipt,
+      after.record.recordedVersion,
+      after.record,
+    )
+  )
+    return false;
+  return true;
 }

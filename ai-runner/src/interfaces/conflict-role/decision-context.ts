@@ -76,6 +76,15 @@ export async function readConflictClarifications(
   } catch {
     return null;
   }
+  return validateClarifications(evidence, subject, approvedAt, approvedCards);
+}
+
+function validateClarifications(
+  evidence: Awaited<ReturnType<ReadConflictDecisions>>,
+  subject: ConflictDecisionSubject,
+  approvedAt: string,
+  approvedCards: readonly string[],
+) {
   if (evidence?.kind !== "verified" || !same(evidence.subject, subject))
     return null;
   const parsed = clarifications.safeParse(evidence.clarifications);

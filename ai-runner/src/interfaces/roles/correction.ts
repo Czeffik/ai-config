@@ -74,14 +74,8 @@ export function exactIds(
 }
 
 function blockingFindings(history: Slot[], source: readonly unknown[]) {
-  const byId = new Map<string, ReviewEvidence>();
-  for (const raw of source) {
-    const parsed = reviewEvidence.safeParse(raw);
-    if (!parsed.success) return null;
-    const previous = byId.get(parsed.data.id);
-    if (previous && !same(previous, parsed.data)) return null;
-    byId.set(parsed.data.id, parsed.data);
-  }
+  const byId = validateSourceReviews(source);
+  if (!byId) return null;
   const findings = new Map<
     string,
     ReviewEvidence["findings"][number] & {
@@ -197,6 +191,53 @@ export function correctionPacket(
   basis: CorrectionBasis | undefined,
 ) {
   if (!basis) return null;
+  const input = validateCorrectionInput(approval, basis);
+  if (!input) return null;
+  const { slot, history } = input;
+  const findings = blockingFindings(history, basis.sourceReviews);
+  if (!findings || !exactIds(slot.requiredFindingIds, findings)) return null;
+  const checks = previousChecks(approval, slot, basis);
+  if (!checks) return null;
+  const correlationId = slot.recheckId ?? slot.attemptId;
+  let worker: CompletedCorrection | null = null;
+  if (approval.kind === "ordinary-review") {
+    worker = validateCompletedCorrection(
+      basis.worker,
+      approval.intent,
+      slot,
+      correlationId,
+    );
+    if (!worker) return null;
+  }
+  return {
+    correlationId,
+    requiredIds: slot.requiredFindingIds,
+    reservation: slot,
+    worker,
+    instructions: {
+      originalTree: slot.originalTree,
+      sourceReceiptId: slot.sourceReceiptId,
+      checks,
+      findings,
+      requiredIds: slot.requiredFindingIds,
+      ...(worker ? { responses: worker.output.responses } : {}),
+    },
+  };
+}
+
+function validateSourceReviews(source: readonly unknown[]) {
+  const byId = new Map<string, ReviewEvidence>();
+  for (const raw of source) {
+    const parsed = reviewEvidence.safeParse(raw);
+    if (!parsed.success) return null;
+    const previous = byId.get(parsed.data.id);
+    if (previous && !same(previous, parsed.data)) return null;
+    byId.set(parsed.data.id, parsed.data);
+  }
+  return byId;
+}
+
+function validateCorrectionInput(approval: Approval, basis: CorrectionBasis) {
   const reservation = correctionReservation.safeParse(basis.reservation);
   const earlier = z.array(correctionReservation).safeParse(basis.earlier);
   if (!reservation.success || !earlier.success) return null;
@@ -243,46 +284,29 @@ export function correctionPacket(
     !basis.sourceReviews.some((source) => same(source, approval.intent.review))
   )
     return null;
-  const findings = blockingFindings(
-    [...earlier.data, slot],
-    basis.sourceReviews,
-  );
-  if (!findings || !exactIds(slot.requiredFindingIds, findings)) return null;
-  const checks = previousChecks(approval, slot, basis);
-  if (!checks) return null;
-  const correlationId = slot.recheckId ?? slot.attemptId;
-  let worker: CompletedCorrection | null = null;
-  if (approval.kind === "ordinary-review") {
-    const completed = basis.worker;
-    const output = workerOutput.safeParse(completed?.output);
-    if (
-      !completed ||
-      !output.success ||
-      !completed.observationId ||
-      completed.attemptId !== slot.attemptId ||
-      completed.worker !== approval.intent.worker ||
-      completed.tree !== approval.intent.candidate ||
-      output.data.worker !== completed.worker ||
-      output.data.correctionId !== correlationId ||
-      !exactIds(slot.requiredFindingIds, output.data.responses) ||
-      output.data.responses.some(({ decision }) => decision === "disputed") ||
-      slot.originalTree === completed.tree
-    )
-      return null;
-    worker = { ...completed, output: output.data };
-  }
-  return {
-    correlationId,
-    requiredIds: slot.requiredFindingIds,
-    reservation: slot,
-    worker,
-    instructions: {
-      originalTree: slot.originalTree,
-      sourceReceiptId: slot.sourceReceiptId,
-      checks,
-      findings,
-      requiredIds: slot.requiredFindingIds,
-      ...(worker ? { responses: worker.output.responses } : {}),
-    },
-  };
+  return { slot, history: [...earlier.data, slot] };
+}
+
+function validateCompletedCorrection(
+  completed: CompletedCorrection | undefined,
+  intent: OrdinaryReviewReservation["intent"],
+  slot: Slot,
+  correlationId: string,
+) {
+  const output = workerOutput.safeParse(completed?.output);
+  if (
+    !completed ||
+    !output.success ||
+    !completed.observationId ||
+    completed.attemptId !== slot.attemptId ||
+    completed.worker !== intent.worker ||
+    completed.tree !== intent.candidate ||
+    output.data.worker !== completed.worker ||
+    output.data.correctionId !== correlationId ||
+    !exactIds(slot.requiredFindingIds, output.data.responses) ||
+    output.data.responses.some(({ decision }) => decision === "disputed") ||
+    slot.originalTree === completed.tree
+  )
+    return null;
+  return { ...completed, output: output.data };
 }

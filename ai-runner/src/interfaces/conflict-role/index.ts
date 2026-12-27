@@ -96,7 +96,10 @@ function sameList(expected: readonly unknown[], received: unknown) {
 }
 
 /** Derive the role envelope from an F8a reservation and its exact observed packet. */
-function conflictEnvelope(reservation: EffectReservation, observed: unknown) {
+function validateConflictEnvelope(
+  reservation: EffectReservation,
+  observed: unknown,
+) {
   const { owner, target } = reservation;
   if (
     target.kind !== "model" ||
@@ -156,7 +159,7 @@ function conflictEnvelope(reservation: EffectReservation, observed: unknown) {
   });
 }
 
-function snapshotMainHistory(
+function validateMainHistory(
   history: readonly MainCommit[],
   expectedCommits: readonly string[],
 ) {
@@ -202,30 +205,19 @@ export async function prepareConflictRole(
   read: ReadProcedure,
   readDecisions: ReadConflictDecisions,
 ) {
-  if (
-    decision.kind !== "eligible" ||
-    decision.intent.disposition !== "start" ||
-    decision.intent.next !== "executing"
-  )
-    return { kind: "skipped" } as const;
-  const { reservation, conflictChain } = decision.intent.expected;
-  const { target } = reservation;
-  if (
-    target.kind !== "model" ||
-    target.assignment.role !== "conflict-resolution"
-  )
-    return { kind: "skipped" } as const;
+  const validated = validateConflictInput(decision, mainHistory);
+  if (validated.kind !== "valid") return validated;
+  const {
+    reservation,
+    target,
+    subject: { owner, sync, input: envelope },
+    active,
+    approval,
+    verifiedHistory,
+    version,
+  } = validated;
 
-  const subject = conflictEnvelope(reservation, target.conflictPacket);
-  const active = conflictChain?.state.history.at(-1);
-  if (!subject || !active?.approval)
-    return { kind: "rejected", reason: "conflict-source-unverified" } as const;
-  const { owner, sync, input: envelope, targetHistory } = subject;
   const { files } = envelope;
-  const verifiedHistory = snapshotMainHistory(mainHistory, targetHistory);
-  if (!verifiedHistory)
-    return { kind: "rejected", reason: "main-history-unverified" } as const;
-
   const affectedCards = active.plan.cards.flatMap(
     ({ id, outcome, allowedFiles }) => {
       const cardFiles = files.filter((path) =>
@@ -242,15 +234,15 @@ export async function prepareConflictRole(
     readDecisions,
     freeze({
       owner,
-      operator: active.approval.operator,
+      operator: approval.operator,
       reservationId: reservation.id,
-      version: decision.intent.expected.version,
+      version,
       sync,
       base: envelope.binding.base,
       files,
       cardIds,
     }),
-    active.approval.at,
+    approval.at,
     active.plan.cards.map(({ id }) => id),
   );
   if (!clarifications)
@@ -319,7 +311,7 @@ function currentSubject(request: Request, current: CurrentConflict) {
       return null;
     const reservation = snapshot(slot.reservation);
     if (!same(reservation, request.reservation)) return null;
-    const subject = conflictEnvelope(reservation, packet);
+    const subject = validateConflictEnvelope(reservation, packet);
     if (!subject || !syncBindingMatches(subject.sync, sync)) return null;
 
     const { input, targetHistory } = subject;
@@ -331,7 +323,7 @@ function currentSubject(request: Request, current: CurrentConflict) {
       !sameList(input.approvedScope, prepared.approvedScope) ||
       !sameList(input.files, prepared.files) ||
       !sameList(input.hunks, prepared.hunks) ||
-      !snapshotMainHistory(prepared.mainHistory, targetHistory)
+      !validateMainHistory(prepared.mainHistory, targetHistory)
     )
       return null;
 
@@ -413,4 +405,45 @@ export function decodeConflictRoleResult(
   if (!result.mainCommits.length)
     return { kind: "rejected", reason: "unknown-main-source" } as const;
   return freeze({ kind: "proposal" as const, proposal: result });
+}
+
+function validateConflictInput(
+  decision: ConflictEntry,
+  mainHistory: readonly MainCommit[],
+) {
+  if (
+    decision.kind !== "eligible" ||
+    decision.intent.disposition !== "start" ||
+    decision.intent.next !== "executing"
+  )
+    return { kind: "skipped" } as const;
+  const { reservation, conflictChain } = decision.intent.expected;
+  const { target } = reservation;
+  if (
+    target.kind !== "model" ||
+    target.assignment.role !== "conflict-resolution"
+  )
+    return { kind: "skipped" } as const;
+
+  const subject = validateConflictEnvelope(reservation, target.conflictPacket);
+  const active = conflictChain?.state.history.at(-1);
+  if (!subject || !active?.approval)
+    return { kind: "rejected", reason: "conflict-source-unverified" } as const;
+  const verifiedHistory = validateMainHistory(
+    mainHistory,
+    subject.targetHistory,
+  );
+  if (!verifiedHistory)
+    return { kind: "rejected", reason: "main-history-unverified" } as const;
+
+  return {
+    kind: "valid" as const,
+    reservation,
+    target,
+    subject,
+    active,
+    approval: active.approval,
+    verifiedHistory,
+    version: decision.intent.expected.version,
+  };
 }

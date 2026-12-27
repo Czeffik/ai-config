@@ -128,17 +128,9 @@ export async function startConflictRole<T extends ConflictTurn>(
   signal?: AbortSignal,
 ) {
   const { reservation } = command;
-  const { target, owner } = reservation;
-  if (
-    target.kind !== "model" ||
-    target.assignment.role !== "conflict-resolution" ||
-    !target.conflictPacket ||
-    !target.conflictChain ||
-    !target.sync ||
-    !sameOwner(owner, integration)
-  )
-    return stale;
-  const { sync, conflictPacket } = target;
+  const input = validateConflictStart(reservation, integration);
+  if (input.kind === "rejected") return input;
+  const { sync, conflictPacket, chain } = input;
   const decision = decideEffect(
     command,
     ports.readEffect(reservation.id),
@@ -189,7 +181,7 @@ export async function startConflictRole<T extends ConflictTurn>(
       !same(sync, current.sync) ||
       !same(conflictPacket, current.packet) ||
       !conflictChainCurrent(
-        target.conflictChain,
+        chain,
         sync,
         current.conflictChain,
         current.source,
@@ -234,14 +226,8 @@ export async function inspectStoppedConflict(
   } catch {
     return { kind: "paused", reason: "conflict-result-unobserved" } as const;
   }
-  const output = stopped?.output;
-  if (
-    stopped?.exit !== "stopped" ||
-    stopped.kind !== "completed" ||
-    (output?.kind !== "proposal" && output?.kind !== "question") ||
-    typeof output.wire !== "string"
-  )
-    return { kind: "paused", reason: "conflict-result-unobserved" } as const;
+  const output = validateStoppedConflict(stopped);
+  if (output.kind === "paused") return output;
 
   const current = currentConflict(ports, reservation.id);
   const { target } = reservation;
@@ -298,4 +284,40 @@ export async function inspectStoppedConflict(
   return live
     ? ({ kind: "paused", reason: "resolution-unverified" } as const)
     : stale;
+}
+
+function validateConflictStart(
+  reservation: Start["reservation"],
+  integration: Worktree,
+) {
+  const { target, owner } = reservation;
+  if (
+    target.kind !== "model" ||
+    target.assignment.role !== "conflict-resolution" ||
+    !target.conflictPacket ||
+    !target.conflictChain ||
+    !target.sync ||
+    !sameOwner(owner, integration)
+  )
+    return stale;
+  const { sync, conflictPacket } = target;
+  return {
+    kind: "valid" as const,
+    sync,
+    conflictPacket,
+    chain: target.conflictChain,
+  };
+}
+
+function validateStoppedConflict(stopped: ConflictTurn | null) {
+  const output = stopped?.output;
+  if (
+    stopped?.exit !== "stopped" ||
+    stopped.kind !== "completed" ||
+    (output?.kind !== "proposal" && output?.kind !== "question") ||
+    typeof output.wire !== "string"
+  )
+    return { kind: "paused", reason: "conflict-result-unobserved" } as const;
+
+  return { kind: "valid" as const, wire: output.wire };
 }
