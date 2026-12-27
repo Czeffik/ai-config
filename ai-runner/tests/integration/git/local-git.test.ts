@@ -18,10 +18,12 @@ import { decideWorktree } from "../../../src/domain/coordination/worktrees.js";
 import { recordEffect } from "../../../src/domain/coordination/effects.js";
 import {
   gitFixture,
+  gitProbeTimeout,
   incorporated,
   type Fixture,
   type Owned,
 } from "./fixtures.js";
+import { joinCleanup } from "../../fixtures/cli/children.js";
 import { forkFixture } from "../../fixtures/workers/child.js";
 import { signature } from "../../fixtures/git/repository.js";
 
@@ -337,7 +339,8 @@ it("rejects symlink projection content, traversal, missing changes and a modifie
   );
 });
 
-it("ignores foreign Git environment before initial repository observation", () => {
+it("ignores foreign Git environment before initial repository observation", (context) => {
+  using cleanup = joinCleanup(context);
   // given: environment overrides for another Git installation and a shell control
   using f = gitFixture();
   const foreign = join(f.root, "foreign");
@@ -356,7 +359,8 @@ it("ignores foreign Git environment before initial repository observation", () =
     ],
     {
       encoding: "utf8",
-      timeout: 10_000,
+      timeout: gitProbeTimeout(cleanup.deadline),
+      killSignal: "SIGKILL",
       env: {
         HOME: f.home,
         TMPDIR: f.root,
@@ -899,9 +903,40 @@ it("refuses a declared common directory with its own common-directory marker", (
   expect(f.intents).toHaveLength(0);
 });
 
-it("advances two independent processes through overlapping durable intents in one repository", async () => {
-  // Include repository setup and leave time to reap both writers before 30 s.
-  const deadline = performance.now() + 29_000;
+it("reaps a stalled writer before the Git fixture needs cleanup", async () => {
+  // given: setup left only a short time before the cleanup window
+  const timeout = gitProbeTimeout(10_000, 8_980);
+  await using writer = forkFixture(
+    new URL("../../fixtures/git/parallel-child.mjs", import.meta.url),
+    [],
+    { env: {}, execArgv: [], timeout },
+  );
+
+  // when: both ends wait for the other to send the first message
+  const reservation = writer.receive();
+
+  // then: timeout interrupts IPC and the child has closed
+  await expect(reservation).rejects.toThrow(
+    "parallel-child.mjs exceeded 20 ms",
+  );
+  expect(await writer.closed).toEqual([null, "SIGKILL"]);
+});
+
+it("caps a Git probe and refuses launch when only cleanup time remains", () => {
+  // given: a fast case with a fixed deadline
+  const deadline = 10_000;
+
+  // when: requesting probe lifetimes at entry and after slow setup
+  const initial = gitProbeTimeout(deadline, 0);
+  const late = () => gitProbeTimeout(deadline, 9_000);
+
+  // then: even an early probe has a short limit and a late one cannot start
+  expect(initial).toBe(2_000);
+  expect(late).toThrow("Git probe");
+});
+
+it("advances two independent processes through overlapping durable intents in one repository", async (context) => {
+  using cleanup = joinCleanup(context);
   // given: two exact candidates, two per-run state records, and a dirty foreign checkout
   using f = gitFixture();
   const foreign = join(f.root, "foreign");
@@ -937,7 +972,7 @@ it("advances two independent processes through overlapping durable intents in on
     >(new URL("../../fixtures/git/parallel-child.mjs", import.meta.url), [], {
       env: { HOME: f.home, PATH: "/usr/bin:/bin", TMPDIR: f.root },
       execArgv: [],
-      timeout: Math.max(1, Math.floor(deadline - performance.now())),
+      timeout: gitProbeTimeout(cleanup.deadline),
     });
   await using first = writer();
   await using second = writer();

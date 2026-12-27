@@ -4,6 +4,14 @@ import assert from "node:assert/strict";
 import type { Candidate } from "../../../src/infrastructure/git/index.js";
 import { repository } from "../../fixtures/git/repository.js";
 
+export function gitProbeTimeout(deadline: number, now = performance.now()) {
+  // Leave one second for joining the children and removing the workspace.
+  const remaining = Math.floor(deadline - now) - 1_000;
+  if (remaining <= 0)
+    throw Error("No time left for a Git probe before cleanup");
+  return Math.min(remaining, 2_000);
+}
+
 export function gitFixture() {
   const f = repository();
 

@@ -5,18 +5,19 @@ import {
 } from "../../../src/infrastructure/config/composition-git.js";
 import { facts } from "../../../src/infrastructure/config/execution.js";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
+import { joinCleanup } from "../../fixtures/cli/children.js";
+import { gitProbeTimeout } from "./fixtures.js";
 import { forkFixture } from "../../fixtures/workers/child.js";
 import { withTask } from "./renewal.js";
 import type { RenewalResponse } from "./renewal-process.js";
 import { cliWorkspace } from "../../fixtures/cli/workspace.js";
 import { approve } from "../../fixtures/delivery/approved.js";
 
-it.each([false, true])(
+it.for([false, true])(
   "observes renewal outside the writer and rechecks the run even when it changes during Git (%s)",
   { timeout: 10_000 },
-  async (changeRun) => {
-    // Include both approvals and leave time to reap the probe before 20 s.
-    const deadline = performance.now() + 19_000;
+  async (changeRun, context) => {
+    using cleanup = joinCleanup(context);
     // given: two independently approved revisions share a registered task checkout
     const fixture = cliWorkspace();
     try {
@@ -86,7 +87,7 @@ it.each([false, true])(
             PATH: "/usr/bin:/bin",
           },
           execArgv: [],
-          timeout: Math.max(1, Math.floor(deadline - performance.now())),
+          timeout: gitProbeTimeout(cleanup.deadline),
         },
       );
       const { outcomes, renewed } = await probe.receive();
