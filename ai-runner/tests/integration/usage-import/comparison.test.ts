@@ -1,12 +1,7 @@
-import { createHash } from "node:crypto";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { expect, it } from "vitest";
-import { currentRun } from "../../../src/infrastructure/sqlite/ledger.js";
-import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
+import { preparePlanningComparison } from "../../fixtures/cli/planning-import.js";
 import { recordExecutionUsage } from "../../fixtures/cli/record-execution-usage.js";
 import { cliWorkspace } from "../../fixtures/cli/workspace.js";
-import { approve } from "../../fixtures/delivery/approved.js";
 
 const segment = {
   sessionId: "shared-planner-session",
@@ -26,106 +21,12 @@ const independent = {
   chargeUsd: "1",
 };
 
-function comparisonFixture(workspace: ReturnType<typeof cliWorkspace>) {
-  const { cli, git, root, store } = workspace;
-  const first = approve(workspace, "first", workspace.draft());
-  const draft = JSON.parse(workspace.draft());
-  draft.profile.target.branch = "codex/alternate";
-  draft.plan.goal = "A different approved plan";
-  const second = approve(workspace, "second", JSON.stringify(draft));
-  expect(first).not.toBe(second);
-
-  const importInvoice = (
-    runId: "first" | "second",
-    rows: readonly (Omit<typeof segment, "chargeUsd" | "pricingSource"> & {
-      chargeUsd: string | null;
-      pricingSource: string | null;
-    })[],
-    totalUsd: string | null,
-    sourceId = "planner-meter",
-  ) => {
-    const source = { kind: "provider-export", id: sourceId };
-    const planRef = runId === "first" ? first : second;
-    const file = join(root, runId + "-invoice.json");
-    const binding = join(root, runId + "-binding.json");
-    const invoice = JSON.stringify({
-      version: 1,
-      source,
-      rows: rows.map((row) => ({
-        ...row,
-        runId,
-        approvedRef: planRef,
-        planningRevision: "1",
-        observedAt: row.end,
-      })),
-      totalUsd,
-    });
-    writeFileSync(file, invoice, { mode: 0o600 });
-    const digest = createHash("sha256").update(invoice).digest("hex");
-    writeFileSync(
-      binding,
-      JSON.stringify({
-        version: 1,
-        runId,
-        planRef,
-        source: { ...source, digest },
-        roster: {
-          planning: "present",
-          "plan-review": "absent",
-          coordination: "absent",
-          manual: "absent",
-          setup: "absent",
-        },
-        segments: rows.map(({ chargeUsd: _charge, ...identity }) => ({
-          ...identity,
-          category: "planning",
-        })),
-      }),
-      { mode: 0o600 },
-    );
-    const result = cli([
-      "import-usage",
-      runId,
-      "--ref",
-      planRef,
-      "--file",
-      file,
-      "--binding",
-      binding,
-      "--source",
-      source.id,
-      "--digest",
-      digest,
-      "--authorize",
-    ]);
-    expect(result.code, result.stderr).toBe(0);
-    return result.data;
-  };
-  const compare = (reverse = false) => {
-    const ids = reverse ? ["second", "first"] : ["first", "second"];
-    const result = cli(["compare", ...ids]);
-    expect(result.code, result.stderr).toBe(0);
-    expect(result.data.kind).toBe("comparison");
-    return result.data.inventory;
-  };
-  const workflow = () => {
-    using db = openStorage(store, "read-only");
-    return {
-      refs: git("show-ref"),
-      runs: db.read((tx) =>
-        ["first", "second"].map((id) => currentRun(tx, id)),
-      ),
-    };
-  };
-  return { importInvoice, compare, workflow, first, second };
-}
-
 it("counts one two-minute USD 2 planning segment scoped to two independently approved runs", () => {
   // given: two run-scoped exports and an independently authorized binding for each
   const workspace = cliWorkspace();
   try {
-    const { compare, importInvoice, workflow, first, second } =
-      comparisonFixture(workspace);
+    const { compare, importInvoice, workflow, readReceipts, first, second } =
+      preparePlanningComparison(workspace);
     const before = workflow();
     expect(before.runs).toMatchObject([
       { spentUsd: "0", sessionsStarted: 0 },
@@ -174,14 +75,7 @@ it("counts one two-minute USD 2 planning segment scoped to two independently app
       expect(serialized).not.toContain(raw);
 
     // and: receipts retain their own plan bindings and never enter the budget
-    using db = openStorage(workspace.store, "read-only");
-    expect(
-      db.read((tx) =>
-        ["first", "second"].map((runId) =>
-          tx.get("delivery-external-usage", [runId, segment.segmentId]),
-        ),
-      ),
-    ).toMatchObject([
+    expect(readReceipts(segment.segmentId)).toMatchObject([
       { runId: "first", approvedRef: first, chargeUsd: "2" },
       { runId: "second", approvedRef: second, chargeUsd: "2" },
     ]);
@@ -215,7 +109,8 @@ it.each([
     // given: two approved runs and a disputed portion of one planner session
     const workspace = cliWorkspace();
     try {
-      const { compare, importInvoice, workflow } = comparisonFixture(workspace);
+      const { compare, importInvoice, workflow } =
+        preparePlanningComparison(workspace);
       const before = workflow();
       expect(importInvoice("first", [segment], "2").status).toBe("recorded");
       expect(
@@ -280,7 +175,7 @@ it.each([
     const workspace = cliWorkspace();
     try {
       const { compare, importInvoice, first, workflow } =
-        comparisonFixture(workspace);
+        preparePlanningComparison(workspace);
       const adjacent = {
         ...other,
         segmentId: independent.segmentId,
@@ -359,7 +254,7 @@ it("preserves adjacent nonoverlapping segments from the same planner session", (
   // given: the same session has two separately scoped segments that share an endpoint
   const workspace = cliWorkspace();
   try {
-    const { compare, importInvoice } = comparisonFixture(workspace);
+    const { compare, importInvoice } = preparePlanningComparison(workspace);
     expect(importInvoice("first", [segment], "2").status).toBe("recorded");
     expect(importInvoice("second", [independent], "1").status).toBe("recorded");
 
@@ -395,7 +290,7 @@ it("keeps a shared segment's unobserved charge unknown without doubling its obse
   // given: the selected export verifies the interval for both bindings and omits the charge
   const workspace = cliWorkspace();
   try {
-    const { compare, importInvoice } = comparisonFixture(workspace);
+    const { compare, importInvoice } = preparePlanningComparison(workspace);
     const unpriced = { ...segment, chargeUsd: null };
     expect(importInvoice("first", [unpriced], null).status).toBe("recorded");
     expect(importInvoice("second", [unpriced], null).status).toBe("recorded");
@@ -434,7 +329,7 @@ it("retains a priced adjacent segment as a known partial when shared pricing is 
   // given: both runs observed the same unpriced interval and one also observed a priced interval
   const workspace = cliWorkspace();
   try {
-    const { compare, importInvoice } = comparisonFixture(workspace);
+    const { compare, importInvoice } = preparePlanningComparison(workspace);
     const unpriced = { ...segment, chargeUsd: null, pricingSource: null };
     expect(importInvoice("first", [unpriced], null).status).toBe("recorded");
     expect(importInvoice("second", [unpriced, independent], null).status).toBe(
@@ -475,7 +370,7 @@ it("preserves concurrent segments in different sessions with distinct identities
   // given: two source exports observed work at the same time in different sessions
   const workspace = cliWorkspace();
   try {
-    const { compare, importInvoice } = comparisonFixture(workspace);
+    const { compare, importInvoice } = preparePlanningComparison(workspace);
     const concurrent = {
       ...segment,
       sessionId: "another-session",

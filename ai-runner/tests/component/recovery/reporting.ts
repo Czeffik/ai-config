@@ -1,14 +1,10 @@
-import { existsSync, readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import type { RuntimeStop } from "../../../src/infrastructure/config/composition-role-runtime.js";
 import type { ThreadBinding } from "../../../src/infrastructure/codex/adapter.js";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
 import { approve } from "../../fixtures/delivery/approved.js";
 import { refundWorkspace } from "../../fixtures/delivery/refund.js";
-import {
-  installPricingFixture,
-  pricingImage,
-} from "../../fixtures/recovery/pricing-binding.js";
+import { installOfflinePricing } from "../../fixtures/recovery/pricing.js";
 import {
   command,
   hasRecoveryImage,
@@ -94,11 +90,17 @@ it.skipIf(!hasRecoveryImage)(
   45_000,
 );
 
+const pricingImage = "sha256:" + "f".repeat(64);
+
 it("retains a trusted price for a stopped failed turn and excludes a rejected thread", () => {
   // given: an offline SDK and a price source that can quote one failed turn
   const fixture = recoveryWorkspace("manual", pricingImage);
   try {
-    const quotes = installPricingFixture(fixture.root);
+    const { readQuoteLog } = installOfflinePricing(fixture.root, {
+      image: pricingImage,
+      unpricedRun: "unpriced",
+      chargeUsd: "0.50",
+    });
     const draft = JSON.parse(fixture.draft);
     const priced = approve(fixture, "priced", fixture.draft);
     draft.profile.target.branch = "codex/unpriced";
@@ -146,13 +148,8 @@ it("retains a trusted price for a stopped failed turn and excludes a rejected th
     );
     expect(reserved.signal, reserved.stderr).toBe("SIGKILL");
     expect(fixture.turns()).toHaveLength(3);
-    const quoteRequests = readFileSync(quotes, "utf8");
-    expect(
-      quoteRequests
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line)),
-    ).toEqual(
+    const quoteLog = readQuoteLog();
+    expect(quoteLog.requests).toEqual(
       threads.map((threadId) => ({
         exit: "stopped",
         kind: "failed",
@@ -226,7 +223,7 @@ it("retains a trusted price for a stopped failed turn and excludes a rejected th
     );
     expect(compare("unpriced")).toEqual(unpricedComparison);
     expect(compare("reused")).toEqual(reusedComparison);
-    expect(readFileSync(quotes, "utf8")).toBe(quoteRequests);
+    expect(readQuoteLog().raw).toBe(quoteLog.raw);
     expect(fixture.turns()).toHaveLength(3);
   } finally {
     fixture.dispose();
@@ -237,7 +234,11 @@ it("keeps a timed-out turn with conflicting SDK threads unpriced after restart",
   // given: a confined SDK that announces two thread IDs before waiting past the deadline
   const fixture = recoveryWorkspace("manual", pricingImage);
   try {
-    const quotes = installPricingFixture(fixture.root);
+    const { hasQuoteLog } = installOfflinePricing(fixture.root, {
+      image: pricingImage,
+      unpricedRun: "unpriced",
+      chargeUsd: "0.50",
+    });
     const draft = JSON.parse(fixture.draft);
     draft.profile.limits.timeoutSeconds = 2;
     const ref = approve(fixture, "timeout", JSON.stringify(draft));
@@ -285,7 +286,7 @@ it("keeps a timed-out turn with conflicting SDK threads unpriced after restart",
     expect(resumed.code, resumed.stderr).toBe(0);
     expect(resumed.data).toMatchObject({ sessionsStarted: 1, spentUsd: null });
     expect(readReport().executionSpendUsd).toBeNull();
-    expect(existsSync(quotes)).toBe(false);
+    expect(hasQuoteLog()).toBe(false);
     expect(fixture.turns()).toHaveLength(1);
   } finally {
     fixture.dispose();
@@ -309,7 +310,11 @@ it.each([
       pausedConsumer: "candidate",
     });
     try {
-      const quotes = installPricingFixture(fixture.root);
+      const { readQuoteLog } = installOfflinePricing(fixture.root, {
+        image: pricingImage,
+        unpricedRun: "unpriced",
+        chargeUsd: "0.50",
+      });
       const ref = approve(fixture, "task", fixture.draft);
       const live = command("execute", "task", ref, "--live");
 
@@ -317,7 +322,7 @@ it.each([
       const interrupted = fixture.invoke(live, "candidate-captured");
       expect(interrupted.signal, interrupted.stderr).toBe("SIGKILL");
       expect(fixture.turns()).toHaveLength(1);
-      const originalRequests = readFileSync(quotes, "utf8").trim().split("\n");
+      const originalRequests = readQuoteLog().raw.trim().split("\n");
       expect(originalRequests).toHaveLength(1);
       using store = openStorage(fixture.store);
       const [binding] = store.read((tx) =>
@@ -349,7 +354,7 @@ it.each([
           spentUsd: charge,
           delivery: { kind: "wait", reason: "candidate-subscriber-pending" },
         });
-        expect(readFileSync(quotes, "utf8").trim().split("\n")).toEqual(
+        expect(readQuoteLog().raw.trim().split("\n")).toEqual(
           charge === null
             ? originalRequests
             : [...originalRequests, ...originalRequests],
