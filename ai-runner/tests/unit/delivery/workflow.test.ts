@@ -1,3 +1,7 @@
+import type {
+  AuthorizedCorrectionIntent,
+  AuthorizedCorrectionPort,
+} from "../../../src/domain/delivery/correction.js";
 import type { StageVerificationIntent } from "../../../src/domain/delivery/stage.js";
 import { selectAction } from "../../../src/domain/delivery/action.js";
 import { blockerFacts } from "./fixtures.js";
@@ -1091,229 +1095,92 @@ it("binds questions, claims, corrections and card review to trusted facts", asyn
           recipeId: a.checkBindings[0]!.recipeId,
         }
       : null;
-  const applyCorrection = vi.fn<
-    import("../../../src/domain/delivery/correction.js").AuthorizedCorrectionPort["apply"]
-  >(async () => ({ kind: "recorded" }));
-  expect(
-    (
-      await requestAuthorizedCorrection(correction, {
-        apply: applyCorrection,
-        correctionStarts: () => ({
-          runId: "run",
-          planRef,
-          cardId: "A",
-          attempts: [],
-        }),
-        currentCorrection: () => ({
-          runId: "run",
-          cardId: "A",
-          head: hc,
-          evidence: correction.review,
-        }),
-        integration,
-        checkAttempt,
-        activeEffects: () => [],
-        schedule: () => scheduling("fixing", ["A"]),
-        step: readyStep(),
-      })
-    ).kind,
-  ).toBe("requested");
-  expect(
-    (
-      await requestAuthorizedCorrection(
-        { ...correction, completed: 1 },
-        {
-          apply: applyCorrection,
-          correctionStarts: () => ({
-            runId: "run",
-            planRef,
-            cardId: "A",
-            attempts: [],
-          }),
-          currentCorrection: () => ({
-            runId: "run",
-            cardId: "A",
-            head: hc,
-            evidence: correction.review,
-          }),
-          integration,
-          checkAttempt,
-          activeEffects: () => [],
-          schedule: () => scheduling("fixing", ["A"]),
-          step: readyStep(),
-        },
-      )
-    ).kind,
-  ).toBe("paused");
-  expect(
-    (
-      await requestAuthorizedCorrection(
-        {
-          ...correction,
-          review: { ...correction.review, reviewer: correction.review.worker },
-        },
-        {
-          apply: applyCorrection,
-          correctionStarts: () => ({
-            runId: "run",
-            planRef,
-            cardId: "A",
-            attempts: [],
-          }),
-          currentCorrection: () => ({
-            runId: "run",
-            cardId: "A",
-            head: hc,
-            evidence: correction.review,
-          }),
-          integration,
-          checkAttempt,
-          activeEffects: () => [],
-          schedule: () => scheduling("fixing", ["A"]),
-          step: readyStep(),
-        },
-      )
-    ).kind,
-  ).toBe("rejected");
-  expect(applyCorrection).toHaveBeenCalledOnce();
+  // given: A has a current review and a single available correction
+  const correctionWrites: AuthorizedCorrectionIntent[] = [];
   const failedCheck = {
     ...a.checkReceipts[0]!,
     passed: false,
     observedExitCode: 1,
   };
+  const correctionPort = (
+    evidence: typeof correction.review | typeof failedCheck,
+  ): AuthorizedCorrectionPort => ({
+    async apply(intent) {
+      correctionWrites.push(intent);
+      return { kind: "recorded" };
+    },
+    correctionStarts: () => ({
+      runId: "run",
+      planRef,
+      cardId: "A",
+      attempts: [],
+    }),
+    currentCorrection: () => ({
+      runId: "run",
+      cardId: "A",
+      head: hc,
+      evidence,
+    }),
+    integration,
+    checkAttempt,
+    activeEffects: () => [],
+    schedule: () => scheduling("fixing", ["A"]),
+    step: readyStep(),
+  });
+  // when: requesting correction against the stored review
+  const reviewPort = correctionPort(correction.review);
+  expect((await requestAuthorizedCorrection(correction, reviewPort)).kind).toBe(
+    "requested",
+  );
+  // then: an exhausted allowance or a self-review cannot authorize another write
   expect(
-    (
-      await requestAuthorizedCorrection(
-        {
-          ...correction,
-          review: null,
-          failedCheck,
-          failedAttemptId: "check-attempt-A",
-          recheckId: null,
-        },
-        {
-          apply: applyCorrection,
-          correctionStarts: () => ({
-            runId: "run",
-            planRef,
-            cardId: "A",
-            attempts: [],
-          }),
-          currentCorrection: () => ({
-            runId: "run",
-            cardId: "A",
-            head: hc,
-            evidence: failedCheck,
-          }),
-          integration,
-          checkAttempt,
-          activeEffects: () => [],
-          schedule: () => scheduling("fixing", ["A"]),
-          step: readyStep(),
-        },
-      )
-    ).kind,
-  ).toBe("requested");
+    await requestAuthorizedCorrection(
+      { ...correction, completed: 1 },
+      reviewPort,
+    ),
+  ).toEqual({ kind: "paused", reason: "correction-unavailable" });
   expect(
-    (
-      await requestAuthorizedCorrection(
-        {
-          ...correction,
-          review: null,
-          failedCheck: a.checkReceipts[0],
-          failedAttemptId: "check-attempt-A",
-          recheckId: null,
-        },
-        {
-          apply: applyCorrection,
-          correctionStarts: () => ({
-            runId: "run",
-            planRef,
-            cardId: "A",
-            attempts: [],
-          }),
-          currentCorrection: () => ({
-            runId: "run",
-            cardId: "A",
-            head: hc,
-            evidence: failedCheck,
-          }),
-          integration,
-          checkAttempt,
-          activeEffects: () => [],
-          schedule: () => scheduling("fixing", ["A"]),
-          step: readyStep(),
-        },
-      )
-    ).kind,
-  ).toBe("rejected");
-  expect(
-    (
-      await requestAuthorizedCorrection(
-        {
-          ...correction,
-          review: null,
-          failedCheck: { ...failedCheck, attemptId: "foreign-attempt" },
-          failedAttemptId: "check-attempt-A",
-          recheckId: null,
-        },
-        {
-          apply: applyCorrection,
-          correctionStarts: () => ({
-            runId: "run",
-            planRef,
-            cardId: "A",
-            attempts: [],
-          }),
-          currentCorrection: () => ({
-            runId: "run",
-            cardId: "A",
-            head: hc,
-            evidence: failedCheck,
-          }),
-          integration,
-          checkAttempt,
-          activeEffects: () => [],
-          schedule: () => scheduling("fixing", ["A"]),
-          step: readyStep(),
-        },
-      )
-    ).kind,
-  ).toBe("rejected");
-  expect(
-    (
-      await requestAuthorizedCorrection(
-        {
-          ...correction,
-          review: null,
-          failedCheck: { ...failedCheck, attemptId: "foreign-attempt" },
-          failedAttemptId: "foreign-attempt",
-          recheckId: null,
-        },
-        {
-          apply: applyCorrection,
-          correctionStarts: () => ({
-            runId: "run",
-            planRef,
-            cardId: "A",
-            attempts: [],
-          }),
-          currentCorrection: () => ({
-            runId: "run",
-            cardId: "A",
-            head: hc,
-            evidence: failedCheck,
-          }),
-          integration,
-          checkAttempt,
-          activeEffects: () => [],
-          schedule: () => scheduling("fixing", ["A"]),
-          step: readyStep(),
-        },
-      )
-    ).kind,
-  ).toBe("rejected");
-  expect(applyCorrection).toHaveBeenCalledTimes(2);
+    await requestAuthorizedCorrection(
+      {
+        ...correction,
+        review: { ...correction.review, reviewer: correction.review.worker },
+      },
+      reviewPort,
+    ),
+  ).toEqual({ kind: "rejected", reason: "invalid-command" });
+  expect(correctionWrites).toMatchObject([{ review: correction.review }]);
+
+  // when: the current trigger is instead a failed check
+  const checkPort = correctionPort(failedCheck);
+  const fromCheck = {
+    ...correction,
+    review: null,
+    failedCheck,
+    failedAttemptId: "check-attempt-A",
+    recheckId: null,
+  };
+  expect((await requestAuthorizedCorrection(fromCheck, checkPort)).kind).toBe(
+    "requested",
+  );
+  // then: neither a pass nor a foreign attempt can substitute for the recorded failure
+  const foreign = { ...failedCheck, attemptId: "foreign-attempt" };
+  for (const [label, change] of [
+    ["passing receipt", { failedCheck: a.checkReceipts[0] }],
+    ["receipt from another attempt", { failedCheck: foreign }],
+    [
+      "unregistered attempt",
+      { failedCheck: foreign, failedAttemptId: foreign.attemptId },
+    ],
+  ] as const) {
+    expect(
+      await requestAuthorizedCorrection({ ...fromCheck, ...change }, checkPort),
+      label,
+    ).toEqual({ kind: "rejected", reason: "invalid-state" });
+  }
+  expect(correctionWrites).toMatchObject([
+    { review: correction.review },
+    { failedCheck },
+  ]);
 
   const reviewRequest = {
     state: approved.state,
