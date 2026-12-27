@@ -14,7 +14,7 @@ import { recordDelivery } from "../../../src/domain/coordination/delivery.js";
 import { openSqliteRunner } from "../../../src/infrastructure/sqlite/index.js";
 import type { Epoch } from "../../../src/interfaces/workers/protocol.js";
 import { markerExists, waitForEvidence } from "../../fixtures/readiness.js";
-import { forkFixture } from "../../fixtures/workers/child.js";
+import { forkFixture, workerCase } from "../../fixtures/workers/child.js";
 import { temporaryHome } from "../sqlite/fixtures.js";
 import {
   seedAcceptedPhase,
@@ -48,15 +48,34 @@ function options(home: string, root: string, runId: string, planRef: string) {
   };
 }
 
+async function waitForWorkerExit(
+  home: string,
+  runId: string,
+  deadline: AbortSignal,
+) {
+  for (;;) {
+    deadline.throwIfAborted();
+    using workers = acquireCustody(home, runId, "workers", "exclusive");
+    if (workers) return;
+    await setTimeout(25, undefined, { signal: deadline });
+  }
+}
+
 function foreground(
   temp: ReturnType<typeof temporaryHome>,
   owner: ReturnType<typeof seedRun>,
   flags: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
 ) {
   const child = forkFixture<Epoch>(
     new URL("../../fixtures/workers/supervisor-process.ts", import.meta.url),
     [temp.home, owner.runId, owner.planRef],
-    { execArgv, env: { ...flags, FIXTURE_ROOT: temp.root }, timeout: 3000 },
+    {
+      execArgv,
+      env: { ...flags, FIXTURE_ROOT: temp.root },
+      timeout: 3000,
+      ...(signal && { signal }),
+    },
   );
   return {
     receive: child.receive,
@@ -70,15 +89,11 @@ function foreground(
         await child.stop();
       } finally {
         // A crash can leave a worker holding its own lock until its gate opens.
-        await vi.waitFor(() => {
-          using workers = acquireCustody(
-            temp.home,
-            owner.runId,
-            "workers",
-            "exclusive",
-          );
-          expect(workers).toBeTruthy();
-        });
+        await waitForWorkerExit(
+          temp.home,
+          owner.runId,
+          AbortSignal.timeout(1000),
+        );
       }
     },
   };
@@ -90,7 +105,13 @@ function ownedSupervisor(config: Parameters<typeof startLocalSupervisor>[0]) {
   return {
     ...run,
     async [Symbol.asyncDispose]() {
-      await run.stop(run.epoch);
+      const stopped = await run.stop(run.epoch);
+      if (stopped.kind === "uncertain")
+        await waitForWorkerExit(
+          config.home,
+          config.runId,
+          AbortSignal.timeout(1000),
+        );
     },
   };
 }
@@ -217,10 +238,9 @@ it("checkpoints when a live run reaches the accepted phase", async () => {
   }
 });
 
-it("drains separate worker groups and isolates two runs in the same store", async ({
-  signal,
-}) => {
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(4500)]);
+it("drains separate worker groups and isolates two runs in the same store", async (context) => {
+  using scope = workerCase(context);
+  const deadline = scope.within(4500);
   // given: two approved runs in the same repository and a burst of role completions
   using temp = temporaryHome();
   const first = seedRun(temp.home, "first", ["a", "b", "c"]);
@@ -230,6 +250,7 @@ it("drains separate worker groups and isolates two runs in the same store", asyn
   const metric = join(temp.root, "metric.jsonl");
   await using one = ownedSupervisor({
     ...options(temp.home, temp.root, first.runId, first.planRef),
+    signal: scope.signal,
     handlerEnvironment: { FIXTURE_ROOT: temp.root, FIXTURE_GATED: "a" },
     telemetry: {
       key: Buffer.alloc(32, 99),
@@ -243,9 +264,10 @@ it("drains separate worker groups and isolates two runs in the same store", asyn
     },
   });
   try {
-    await using two = ownedSupervisor(
-      options(temp.home, temp.root, second.runId, second.planRef),
-    );
+    await using two = ownedSupervisor({
+      ...options(temp.home, temp.root, second.runId, second.planRef),
+      signal: scope.signal,
+    });
     using store = openSqliteRunner(temp.home);
     // when: one candidate process waits and the others drain independently
     // The second run may finish normally while the first is still gated.
@@ -372,7 +394,8 @@ it("retries a stopped transactional worker within its limit and does not replay 
   expect(existsSync(join(temp.root, "candidate-exhausted-3"))).toBe(false);
 });
 
-it("reconciles an inherited external delivery after it expires under continuous new custody", async () => {
+it("reconciles an inherited external delivery after it expires under continuous new custody", async (context) => {
+  using scope = workerCase(context);
   // given: an external handler that continues after its supervisor dies
   using temp = temporaryHome();
   const owner = seedRun(temp.home, "interrupted", ["orphan"]);
@@ -387,24 +410,32 @@ it("reconciles an inherited external delivery after it expires under continuous 
     until: Date.now() + 1,
   };
   const gate = join(temp.root, "candidate-orphan-gate");
-  await using child = foreground(temp, owner, {
-    FIXTURE_GATED: "orphan",
-    FIXTURE_IGNORE_ABORT: "yes",
-    FIXTURE_TIMEOUT_MS: "2500",
-    FIXTURE_EXTERNAL_RECEIPT: "yes",
-  });
+  await using child = foreground(
+    temp,
+    owner,
+    {
+      FIXTURE_GATED: "orphan",
+      FIXTURE_IGNORE_ABORT: "yes",
+      FIXTURE_TIMEOUT_MS: "2500",
+      FIXTURE_EXTERNAL_RECEIPT: "yes",
+    },
+    scope.signal,
+  );
   try {
     const oldEpoch = await child.receive();
     await waitForEvidence(
       "orphan start",
       child.closed,
-      AbortSignal.timeout(1000),
+      scope.within(1000),
       () => markerExists(join(temp.root, "candidate-orphan-1")),
     );
     const inherited = store.outbox.facts(event)!.row!;
     expect(inherited.status).toBe("leased");
     await child.crash();
-    const config = options(temp.home, temp.root, owner.runId, owner.planRef);
+    const config = {
+      ...options(temp.home, temp.root, owner.runId, owner.planRef),
+      signal: scope.signal,
+    };
     // when: two independent entry points try to take over while the worker still holds custody
     const attempt = startLocalSupervisor(config);
     if (attempt.kind === "started") await attempt.stop(attempt.epoch);
@@ -419,15 +450,7 @@ it("reconciles an inherited external delivery after it expires under continuous 
     ).toEqual({ kind: "rejected", reason: "workers-still-owned" });
     expect(store.outbox.facts(event)?.row).toEqual(inherited);
     await writeFile(gate, "");
-    await vi.waitFor(() => {
-      using workers = acquireCustody(
-        temp.home,
-        owner.runId,
-        "workers",
-        "exclusive",
-      );
-      expect(workers).toBeTruthy();
-    });
+    await waitForWorkerExit(temp.home, owner.runId, scope.within(1000));
     expect(Date.now()).toBeLessThan(inherited.until);
     // then: a replacement proves custody before expiry and adopts the same row once due
     const resumed = startLocalSupervisor({ ...config, keepOpen: true });
@@ -439,7 +462,7 @@ it("reconciles an inherited external delivery after it expires under continuous 
       await waitForEvidence(
         "inherited lease expiry",
         resumed.finished,
-        AbortSignal.timeout(6000),
+        scope.within(6000),
         () => store.outbox.facts(event)?.row?.status !== "leased",
       );
       expect(store.outbox.facts(event)?.row).toEqual({

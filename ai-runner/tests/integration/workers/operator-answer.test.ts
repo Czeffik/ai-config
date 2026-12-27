@@ -14,8 +14,10 @@ import {
   type Storage,
 } from "../../../src/infrastructure/sqlite/storage.js";
 import { startLocalSupervisor } from "../../../src/infrastructure/processes/local-supervisor.js";
-import { cliChildren, joinCleanup } from "../../fixtures/cli/children.js";
+import { cliChildren } from "../../fixtures/cli/children.js";
 import { cliWorkspace } from "../../fixtures/cli/workspace.js";
+import { markerExists, waitForEvidence } from "../../fixtures/readiness.js";
+import { workerCase } from "../../fixtures/workers/child.js";
 import { approve } from "../../fixtures/delivery/approved.js";
 
 function operatorCommands(
@@ -49,9 +51,14 @@ function seedQuestions(ledger: Storage, ref: string, ...ids: string[]) {
   ).toBe("recorded");
 }
 
-function startAnswerSupervisor(ledger: Storage, ref: string) {
+function startAnswerSupervisor(
+  ledger: Storage,
+  ref: string,
+  signal: AbortSignal,
+) {
   const supervisor = startLocalSupervisor({
     home: ledger.home,
+    signal,
     runId: "task",
     planRef: ref,
     groups: {},
@@ -81,14 +88,14 @@ it(
   "submits a CLI decision only to the active supervisor and records its exact receipt",
   { timeout: 10_000 },
   async (context) => {
-    using _cleanup = joinCleanup(context);
+    using scope = workerCase(context);
     // given: an approved task with two durable questions and an active foreground
     const fixture = cliWorkspace();
     try {
       const ref = approve(fixture, "task", fixture.draft());
       using ledger = openStorage(fixture.store);
       seedQuestions(ledger, ref, "question", "another");
-      const supervisor = startAnswerSupervisor(ledger, ref);
+      const supervisor = startAnswerSupervisor(ledger, ref, scope.signal);
 
       const command = (
         questionId: string,
@@ -109,7 +116,7 @@ it(
         "--authorize",
       ];
       try {
-        await using children = operatorCommands(fixture, context.signal);
+        await using children = operatorCommands(fixture, scope.signal);
         const cli = (args: string[]) =>
           children.run([
             fileURLToPath(
@@ -123,20 +130,36 @@ it(
             "--json",
             ...args,
           ]);
+        const waitForPending = (
+          producer: Promise<unknown>,
+          questionId: string,
+        ) =>
+          waitForEvidence(
+            "pending decision",
+            producer,
+            scope.within(2_000),
+            () => {
+              const pending = ledger.read((tx) =>
+                tx.get("operator-answer-pending", ["task"]),
+              );
+              if (pending === null) return false;
+              expect(pending).toMatchObject({
+                epoch: supervisor.epoch,
+                decision: { questionId, generation: 1 },
+              });
+              return true;
+            },
+          );
+
         // when: the owner submits a wrong generation, a wrong plan and then the exact first question
-        expect((await cli(command("question", 2))).code).toBe(1);
+        const denied = cli(command("question", 2));
+        await expect(waitForPending(denied, "question")).rejects.toThrow(
+          "Producer finished before pending decision",
+        );
+        expect((await denied).code).toBe(1);
         expect((await cli(command("question", 1, "other-ref"))).code).toBe(1);
         const submitted = cli(command("question", 1));
-        await expect
-          .poll(
-            () =>
-              ledger.read((tx) => tx.get("operator-answer-pending", ["task"])),
-            { timeout: 2_000 },
-          )
-          .toMatchObject({
-            epoch: supervisor.epoch,
-            decision: { questionId: "question", generation: 1 },
-          });
+        await waitForPending(submitted, "question");
 
         // then: only the current supervisor can record its answer and immutable receipt
         await supervisor.answerPending();
@@ -156,13 +179,7 @@ it(
 
         // when: the supervisor stops with an admitted second decision still queued
         const interrupted = cli(command("another", 1));
-        await expect
-          .poll(
-            () =>
-              ledger.read((tx) => tx.get("operator-answer-pending", ["task"])),
-            { timeout: 2_000 },
-          )
-          .toMatchObject({ decision: { questionId: "another" } });
+        await waitForPending(interrupted, "another");
         await supervisor.stop(supervisor.epoch);
 
         // then: the queued command gets an explicit failure, and a stopped decision is independently authorized
@@ -194,16 +211,16 @@ it(
   "preserves the original decision past two minutes until the foreground reaches a safe point",
   { timeout: 10_000 },
   async (context) => {
-    using _cleanup = joinCleanup(context);
+    using scope = workerCase(context);
     // given: an approved question and a foreground that has not reached its safe point
     const fixture = cliWorkspace();
     try {
       const ref = approve(fixture, "task", fixture.draft());
       using ledger = openStorage(fixture.store);
       seedQuestions(ledger, ref, "question");
-      const supervisor = startAnswerSupervisor(ledger, ref);
+      const supervisor = startAnswerSupervisor(ledger, ref, scope.signal);
       try {
-        await using children = operatorCommands(fixture, context.signal);
+        await using children = operatorCommands(fixture, scope.signal);
         const decision = clarification(ref, fixture.operator);
         const pending = () =>
           ledger.read((tx) =>
@@ -220,11 +237,14 @@ it(
           JSON.stringify(decision),
           marker,
         ]);
-        const originalRequest = () => JSON.parse(readFileSync(marker, "utf8"));
-        await expect
-          .poll(originalRequest, { timeout: 2_000 })
-          .toMatchObject({ epoch: supervisor.epoch, decision });
-        const original = originalRequest();
+        await waitForEvidence(
+          "elapsed answer marker",
+          submitted,
+          scope.within(2_000),
+          () => markerExists(marker),
+        );
+        const original = JSON.parse(readFileSync(marker, "utf8"));
+        expect(original).toMatchObject({ epoch: supervisor.epoch, decision });
 
         // then: the original request remains pending and a second decision cannot replace it
         expect(pending()).toEqual(original);
@@ -274,7 +294,7 @@ it(
   "rejects an admitted decision after kernel custody is lost and never forwards it to a new epoch",
   { timeout: 10_000 },
   async (context) => {
-    using _cleanup = joinCleanup(context);
+    using scope = workerCase(context);
     const fixture = cliWorkspace();
     try {
       const ref = approve(fixture, "task", fixture.draft());
@@ -310,7 +330,7 @@ it(
       } finally {
         await submitted;
       }
-      const successor = startAnswerSupervisor(ledger, ref);
+      const successor = startAnswerSupervisor(ledger, ref, scope.signal);
       let retried: ReturnType<typeof submitOperatorAnswer> | undefined;
       try {
         expect(successor.epoch).not.toEqual(previous);

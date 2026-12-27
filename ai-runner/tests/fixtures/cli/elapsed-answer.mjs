@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { renameSync, writeFileSync } from "node:fs";
 import { openStorage } from "../../../dist/infrastructure/sqlite/storage.js";
 import { submitOperatorAnswer } from "../../../dist/infrastructure/processes/operator-answers.js";
 
@@ -18,7 +18,9 @@ const read = ledger.read;
 ledger.read = (operation) => {
   const result = read(operation);
   ledger.read = read;
-  writeFileSync(marker, JSON.stringify(original));
+  // A visible marker must always contain the whole request.
+  writeFileSync(marker + ".tmp", JSON.stringify(original));
+  renameSync(marker + ".tmp", marker);
   return result;
 };
 console.log(JSON.stringify(await submitted));

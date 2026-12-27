@@ -1,18 +1,44 @@
 import { fork, type Serializable } from "node:child_process";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { TestContext } from "vitest";
+import { joinCleanup } from "../cli/children.js";
+
+// Start before setup. Reserve three seconds for child escalation, both custody
+// checks and workspace disposal, even if readiness already succeeded.
+export function workerCase(context: TestContext) {
+  const signal = AbortSignal.any([
+    context.signal,
+    AbortSignal.timeout(context.task.timeout - 3_000),
+  ]);
+  return {
+    ...joinCleanup(context),
+    signal,
+    within(ms: number) {
+      return AbortSignal.any([signal, AbortSignal.timeout(ms)]);
+    },
+  };
+}
 
 /** One deadline covers startup, all IPC barriers and exit. Dispose before the home. */
 export function forkFixture<Message, Command extends Serializable = never>(
   entry: URL,
   args: string[],
-  options: { env: NodeJS.ProcessEnv; execArgv: string[]; timeout: number },
+  options: {
+    env: NodeJS.ProcessEnv;
+    execArgv: string[];
+    timeout: number;
+    signal?: AbortSignal;
+  },
 ) {
-  const { env, execArgv, timeout } = options;
+  const { env, execArgv, timeout, signal } = options;
+  signal?.throwIfAborted();
   const path = fileURLToPath(entry);
   const child = fork(path, args, {
     env,
     execArgv,
+    signal,
+    killSignal: "SIGKILL",
     stdio: ["ignore", "ignore", "inherit", "ipc"],
   });
   const name = basename(path);
@@ -30,9 +56,9 @@ export function forkFixture<Message, Command extends Serializable = never>(
   }, timeout);
   const closed = new Promise<[number | null, NodeJS.Signals | null]>(
     (resolve) =>
-      child.once("close", (code, signal) => {
+      child.once("close", (code, killedBy) => {
         clearTimeout(timer);
-        resolve([code, signal]);
+        resolve([code, killedBy]);
       }),
   );
   // Report timer and spawn errors once, even when disposal follows a failed wait.
