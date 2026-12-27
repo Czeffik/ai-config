@@ -2,6 +2,8 @@
 
 The optional runner coordinates approved delivery tasks in local Git repositories. It keeps one foreground supervisor per run, persists work and evidence in private SQLite and launches model sessions for bounded roles only. Standalone [skills and rules](installation.md) work independently of the application.
 
+After installing or updating the skills, you can [try a draft](#try-a-disposable-draft) with the built CLI. For live delivery, [check the two external prerequisites](#prepare-for-live-delivery) before planning a real run. Neither comes with the skills update or the application build.
+
 ## Build and preview models
 
 Use Node **26.15.1**, pinned in [`ai-runner/.nvmrc`](../ai-runner/.nvmrc). With nvm, run the following from the ai-config checkout root. Install that Node patch separately if your version manager has yet to provide it.
@@ -101,9 +103,26 @@ A fresh installation can save and inspect a draft. It stops before approval beca
 
 To move past draft, a trusted external integration must independently verify a passing review of the exact saved plan by a reviewer distinct from its author. The integration records the verified receipt through the existing [programmatic plan-review adapter](../ai-runner/src/infrastructure/sqlite/ledger.ts). A review summary or human approval alone cannot supply this receipt. Leave the store under the runner's ownership and use test fixtures only for offline verification.
 
-`AI_RUNNER_RUNTIME` is loaded later for approved delivery operations. It configures the live role and checker boundary. Obtaining the trusted plan-review receipt is a separate prerequisite before the owner can approve and use either execution mode.
+### Prepare for live delivery
 
-For live work, follow the [runtime and checker requirements](../ai-runner/src/interfaces/application/README.md). Live v2 role execution is implemented for OpenAI with Codex. The Anthropic model preview supports settings resolution for standalone use. The repository provides synthetic providers for verification. A real provider run requires the operator's reviewed runtime, containment and credential configuration, local immutable checker image, authorized budget and an explicit live command. The examples below show syntax for an already reviewed and approved run with those prerequisites.
+1. Identify the trusted integration that will record the [independent plan review](#independent-plan-review-prerequisite) in the selected store. If you have no issuer, stop tracked work at draft. To develop the missing integration itself, use [standalone planning](../skills/deliver-task/SKILL.md) and, after approval, [standalone implementation](../skills/implement-change/SKILL.md).
+2. Obtain a reviewed module whose default export implements [Runtime](../ai-runner/src/infrastructure/config/execution.ts) and meets the [Codex and Docker requirements](../ai-runner/src/interfaces/application/README.md). Install the checker image locally. Before saving the real plan, match its OpenAI/Codex roles, runtime version, checker manifest digest, probes and immutable image ID to this installation. Set the approved budget and consumer counts. The disposable example uses a Claude reviewer, placeholder digests, paused consumers and a zero budget.
+3. Keep the module outside repositories, worktrees, projections and the store. Use its absolute, canonical path without symlinks. The [runtime loader](../ai-runner/src/infrastructure/config/composition.ts) checks file ownership and permissions on the file and parent directories. The operator must own the file and only the owner may have write permission. Never use a test fixture as the runtime.
+
+From the ai-config root in the shell that will run delivery, replace the example path with the installed module. These commands select the module for this shell and check that the file is readable. They do not load or validate it.
+
+```sh
+export AI_RUNNER_RUNTIME='/absolute/path/to/reviewed/runtime.mjs'
+test -f "$AI_RUNNER_RUNTIME" && test -r "$AI_RUNNER_RUNTIME" && printf '%s\n' 'Runtime file is readable'
+```
+
+If the message is missing, check the path and permissions. Use the [command matrix](#manual-command-matrix) to save the plan. Have the issuer record the passing review for the returned run ID and plan reference, then attach it with `plan-review`. Only the owner can approve that revision. Changing the profile requires a new review and approval.
+
+`execute ID --preview` shows the checkpoint without loading the runtime. The runner checks the module, profile and local image during authorized execution. A successful live start can immediately launch paid sessions. Never use it as a configuration test.
+
+### Start an approved run
+
+Live v2 execution supports OpenAI with Codex. The Anthropic model preview supports settings resolution for standalone use. Both modes below require the same approved plan and configured runtime.
 
 - **Manual mode.** Preview the eligible assignment with `assign ID CARD --ref REF --preview`. Request each trusted operation from the same CLI when its checkpoint admits it. This supports stepping through delivery with the automatic supervisor stopped. The same run ID, profile, authority, ownership and receipts apply.
 - **Automated mode.** Preview with `execute ID --preview`. The owner starts a foreground delivery with `execute ID --ref REF --live --authorize`. It advances through eligible assignments, required checks, independent reviews and local commits, then reports its checkpoint. Use `--resume --live --authorize` for an explicit restart after reviewing the checkpoint. No model session is needed to coordinate, poll or wait. There is one live writer per run, and separate runs can use the same host and repository with their own owned resources.
