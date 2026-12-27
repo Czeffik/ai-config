@@ -22,7 +22,11 @@ From `ai-runner`, run `./node_modules/.bin/vitest run tests/unit/delivery/jvm-se
 
 [Chain validation](links.ts) reads the intent, reviewed subject, exact settled check attempt and receipt for every recipe through `IntegrationLookup.jvmCardProof`. Supply them from trusted custody along with an independent Git observation. For example, a historical card checked tree B using parent A. Its commit C must have tree B and A as its only parent. Use the retained metadata for A from sealing. The current task tip can advance without changing that history.
 
-For commit preparation, verify the live reviewed candidate and task tip at A. For recovery, use `recover` mode and verify that the task tip is the observed child C. Missing or divergent provenance holds the pending link. An effect writer must recheck the same observations under its commit or recovery guard. Run [the chain cases](../../../tests/unit/delivery/jvm-links.test.ts) from `ai-runner` with `./node_modules/.bin/vitest run tests/unit/delivery/jvm-links.test.ts`.
+For [commit preparation](evidence.ts), verify the live reviewed candidate and task tip at A. Compare the current reviewed subject to the build seal from that same independent candidate proof and store `jvmProof.git.build` with the pending proof. For [recovery](recovery.ts), read `{ proof, jvmBuild }` from that durable JVM record and use `recover` mode to verify that the task tip is the clean observed child C. The original intent, reviewed subject, attempts and receipts must agree with the exact prepared seal, including its source and generation. A missing or divergent seal or observation holds the pending link. Recovery records the observed child and leaves Git untouched.
+
+Both commands require the [trusted approval reader](approval.ts) for JVM plans. It must verify the same complete plan state and expected run version as the effect snapshot. For example, an approval at a later run version requires fresh effect facts even if the plan is identical. The writer compares the verified approval, run version and state and rechecks the supplied Git proof in the guarded write. If the run advances after the read, the write conflicts.
+
+From `ai-runner`, run `./node_modules/.bin/vitest run tests/unit/delivery/jvm-links.test.ts tests/unit/delivery/jvm-commit.test.ts` to check the chain and the guarded command decisions.
 
 ## Single-request relay authority
 

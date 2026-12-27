@@ -15,7 +15,11 @@ import { freeze, type DeepReadonly } from "../contracts.js";
 import { checkAttemptsByRecipe, machineReceipt } from "../evidence.js";
 import { commitIntent, reviewEvidence } from "../operations.js";
 import type { PlanState } from "../plans/lifecycle.js";
-import { isApprovedPlan, planSnapshot } from "./approval.js";
+import {
+  approvedPlanSnapshot,
+  planSnapshot,
+  type PlanApprovalLookup,
+} from "./approval.js";
 import {
   correction,
   earlierCorrections,
@@ -26,7 +30,7 @@ import {
   type Contributor,
   type ContributorLookup,
 } from "./contributors.js";
-import { commitProof, type CommitProof } from "./links.js";
+import { commitProof, type CommitProof, type JvmCardProof } from "./links.js";
 import { type CodeReviewLookup } from "./review-binding.js";
 import {
   deliveryLink,
@@ -61,6 +65,7 @@ export type CardCommitIntent = DeepReadonly<
     state: PlanState;
     subject: Subject;
     proof: CommitProof;
+    jvmProof?: JvmCardProof;
     schedule: Schedule;
     planReviewId: string;
     approvalProofId: string;
@@ -71,7 +76,9 @@ export type CardCommitIntent = DeepReadonly<
  * correction, compare complete attempt history, reject missing correction metadata,
  * and verify the recorded F7a recheck for review findings, or the failed check for
  * a check-triggered correction, against the exact corrected tree. Both require fresh
- * checks and independent review; then record this durable intent and event before any commit effect. */
+ * checks and independent review. Recheck the JVM approval and verified candidate proof
+ * with the same version, then record the durable intent and event before any commit effect.
+ * Retain jvmProof.git.build with the pending proof for the recovery guard. */
 export interface CardCommitPort
   extends
     ScheduleLookup,
@@ -79,7 +86,8 @@ export interface CardCommitPort
     ContributorLookup,
     CodeReviewLookup,
     IntegrationLookup,
-    CorrectionLookup {
+    CorrectionLookup,
+    PlanApprovalLookup {
   correctionRecheck?(id: string): unknown;
   apply(
     intent: CardCommitIntent,
@@ -89,7 +97,7 @@ export function decideCardCommit(
   raw: unknown,
   port: Omit<CardCommitPort, "apply">,
 ) {
-  const input = validateCardCommitInput(raw);
+  const input = validateCardCommitInput(raw, port);
   if (input.kind === "rejected") return input;
   const { c, state, active } = input;
   const intent = c.intent;
@@ -127,19 +135,27 @@ export function decideCardCommit(
     !subject ||
     // A passing recheck can retire the trigger while its exact correction
     // remains bound to the reviewed subject and commit proof.
-    (schedule.corrections.includes(intent.cardId) && c.correction === null) ||
+    (schedule.corrections.includes(intent.cardId) && c.correction === null)
+  )
+    return freeze({
+      kind: "rejected" as const,
+      reason: "invalid-state" as const,
+    });
+  const chain = validateDeliveryChain(
+    active,
+    state.runId,
+    c.planRef,
+    c.links,
+    port,
+    proof.data,
+    "prepare",
+  );
+  if (
+    !chain ||
     !sameReviewedSubject(
       subject,
-      proof.data.codeReview,
+      { ...proof.data.codeReview, jvmBuild: chain.pendingJvmProof?.git.build },
       c.correction?.correctionAttemptId ?? null,
-    ) ||
-    !validateDeliveryChain(
-      active,
-      state.runId,
-      c.planRef,
-      c.links,
-      port,
-      proof.data,
     )
   )
     return freeze({
@@ -150,6 +166,7 @@ export function decideCardCommit(
   const authorized: CardCommitIntent = freeze({
     ...rest,
     proof: proof.data,
+    ...(chain.pendingJvmProof && { jvmProof: chain.pendingJvmProof }),
     subject,
     schedule,
     state: structuredClone(state),
@@ -177,7 +194,7 @@ export async function prepareCardCommit(raw: unknown, port: CardCommitPort) {
     : freeze({ kind: "rejected" as const, reason: "state-conflict" as const });
 }
 
-function validateCardCommitInput(raw: unknown) {
+function validateCardCommitInput(raw: unknown, lookup: PlanApprovalLookup) {
   const parsed = command.safeParse(raw);
   if (!parsed.success)
     return freeze({
@@ -185,8 +202,8 @@ function validateCardCommitInput(raw: unknown) {
       reason: "invalid-command" as const,
     });
   const c = parsed.data;
-  const plan = planSnapshot(c.state);
-  if (!isApprovedPlan(plan, c))
+  const plan = approvedPlanSnapshot(planSnapshot(c.state), c, lookup);
+  if (!plan)
     return freeze({
       kind: "rejected" as const,
       reason: "invalid-state" as const,

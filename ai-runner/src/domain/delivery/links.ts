@@ -155,7 +155,7 @@ function validJvmGit(
   );
 }
 
-function verifiedJvmCardBuild(
+function verifiedJvmCardProof(
   profile: Extract<Active["profile"], { version: 2 }>,
   proof: CommitProof,
   port: IntegrationLookup,
@@ -209,7 +209,7 @@ function verifiedJvmCardBuild(
     )
       return null;
   }
-  return jvmBuild;
+  return found.data;
 }
 
 /** Before requesting a commit and when reading its receipt, apply identical rules. */
@@ -238,6 +238,7 @@ export function validateDeliveryChain(
   const entries = pending
     ? [...normalized.data, pending.link]
     : normalized.data;
+  let pendingJvmProof: JvmCardProof | undefined;
   for (const entry of entries) {
     const stored =
       entry === pending?.link
@@ -304,9 +305,9 @@ export function validateDeliveryChain(
       })
     )
       return null;
-    const jvmBuild =
+    const jvmProof =
       active.profile.version === 2
-        ? verifiedJvmCardBuild(
+        ? verifiedJvmCardProof(
             active.profile,
             proof,
             facts,
@@ -314,16 +315,23 @@ export function validateDeliveryChain(
           )
         : undefined;
     if (
-      jvmBuild === null ||
+      jvmProof === null ||
       !checksEvidenceComplete(
         active.profile,
         { scope: "card", cardId },
         checkBindings,
         checkReceipts,
-        { runId, planRef, candidate, attempts: entry.attempts, jvmBuild },
+        {
+          runId,
+          planRef,
+          candidate,
+          attempts: entry.attempts,
+          jvmBuild: jvmProof?.git.build,
+        },
       )
     )
       return null;
+    if (!stored && jvmProof) pendingJvmProof = jvmProof;
     const correction = proof.correction;
     const receiptIds = [
       ...(correction?.previousCheckIds ?? []),
@@ -360,6 +368,7 @@ export function validateDeliveryChain(
     authors,
     receipts: [...receipts],
     attempts: [...attempts],
+    ...(pendingJvmProof && { pendingJvmProof }),
   });
 }
 

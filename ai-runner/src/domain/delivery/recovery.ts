@@ -3,9 +3,11 @@ import {
   directChild,
   observation,
   type CommitProof,
+  type JvmCardProof,
 } from "./links.js";
 import { z } from "zod";
 import { freeze } from "../contracts.js";
+import { jvmBuildContext, sameJvmBuildContext } from "../evidence.js";
 const id = z.string().refine((value) => value.trim().length > 0);
 const command = z.strictObject({
   intent: z.strictObject({
@@ -47,7 +49,11 @@ export function reconcileCommit(raw: unknown) {
 import { type DeepReadonly } from "../contracts.js";
 import { commitIntent } from "../operations.js";
 import type { PlanState } from "../plans/lifecycle.js";
-import { isApprovedPlan, planSnapshot } from "./approval.js";
+import {
+  approvedPlanSnapshot,
+  planSnapshot,
+  type PlanApprovalLookup,
+} from "./approval.js";
 import {
   deliveryLink,
   type IntegrationLookup,
@@ -66,20 +72,36 @@ const recover = z.strictObject({
   observed: observation,
   eventId: id,
 });
+const parseLegacyPending = commitProof.transform((proof) => ({
+  proof,
+  jvmBuild: undefined,
+})).safeParse;
+const parseJvmPending = z.strictObject({
+  proof: commitProof,
+  jvmBuild: jvmBuildContext,
+}).safeParse;
+const reconciliationRequired = freeze({
+  kind: "paused" as const,
+  reason: "reconciliation-required" as const,
+});
 type RecoveryInput = z.infer<typeof recover>;
 export type RecoveryIntent = DeepReadonly<
   Omit<RecoveryInput, "state" | "digest"> & {
     state: PlanState;
     proof: CommitProof;
+    jvmProof?: JvmCardProof;
     planReviewId: string;
     approvalProofId: string;
   }
 >;
 /** CAS stored state, durable commit intent, ownership, Git observation, review/check
- * receipts and absence of an existing integration receipt. An ambiguous observation
- * must retain the work and pause; this operation never repeats a Git effect. */
-export interface RecoveryPort extends IntegrationLookup {
-  /** Returns only the still pending, durably prepared proof for this subject. */
+ * receipts and absence of an existing integration receipt. Recheck the exact JVM
+ * approval, durable build seal and proof of the current committed tip under the same
+ * guard. An ambiguous observation retains the work and pauses. The only write records
+ * the verified commit. */
+export interface RecoveryPort extends IntegrationLookup, PlanApprovalLookup {
+  /** Returns the still pending CommitProof for v1. For JVM, read { proof, jvmBuild }
+   * from the same durable record, with jvmBuild retained from the prepared Git proof. */
   pendingCommit?(runId: string, planRef: string, cardId: string): unknown;
   apply(
     intent: RecoveryIntent,
@@ -89,26 +111,19 @@ export async function recoverInterruptedCommit(
   raw: unknown,
   port: RecoveryPort,
 ) {
-  const input = validateRecoveryInput(raw);
+  const input = validateRecoveryInput(raw, port);
   if (input.kind === "rejected") return input;
   const { c, state, active } = input;
-  if (c.intent.planRef !== c.planRef)
-    return freeze({
-      kind: "paused" as const,
-      reason: "reconciliation-required" as const,
-    });
+  if (c.intent.planRef !== c.planRef) return reconciliationRequired;
   const proof = validatePendingCommit(input, port);
   if (proof.kind === "paused") return proof;
-  if (!directChild(c.intent, c.observed))
-    return freeze({
-      kind: "paused" as const,
-      reason: "reconciliation-required" as const,
-    });
+  if (!directChild(c.intent, c.observed)) return reconciliationRequired;
   const { digest: _digest, ...rest } = c;
   const result = await port.apply(
     freeze({
       ...rest,
       proof: proof.data,
+      ...(proof.jvmProof && { jvmProof: proof.jvmProof }),
       state: structuredClone(state),
       planReviewId: active.review.receiptId,
       approvalProofId: active.approval.proofId,
@@ -124,7 +139,7 @@ export async function recoverInterruptedCommit(
     : freeze({ kind: "paused" as const, reason: "state-conflict" as const });
 }
 
-function validateRecoveryInput(raw: unknown) {
+function validateRecoveryInput(raw: unknown, lookup: PlanApprovalLookup) {
   const parsed = recover.safeParse(raw);
   if (!parsed.success)
     return freeze({
@@ -132,8 +147,8 @@ function validateRecoveryInput(raw: unknown) {
       reason: "invalid-command" as const,
     });
   const c = parsed.data;
-  const plan = planSnapshot(c.state);
-  if (!isApprovedPlan(plan, c) || c.intent.runId !== plan.state.runId)
+  const plan = approvedPlanSnapshot(planSnapshot(c.state), c, lookup);
+  if (!plan || c.intent.runId !== plan.state.runId)
     return freeze({
       kind: "rejected" as const,
       reason: "invalid-state" as const,
@@ -150,24 +165,34 @@ function validatePendingCommit(
   { c, state, active }: ValidatedRecovery,
   port: RecoveryPort,
 ) {
-  const proof = commitProof.safeParse(
-    port.pendingCommit?.(state.runId, c.planRef, c.intent.cardId),
+  const stored = port.pendingCommit?.(state.runId, c.planRef, c.intent.cardId);
+  const pending =
+    active.profile.version === 2
+      ? parseJvmPending(stored)
+      : parseLegacyPending(stored);
+  if (
+    !pending.success ||
+    JSON.stringify(pending.data.proof.intent) !== JSON.stringify(c.intent)
+  )
+    return reconciliationRequired;
+  const { proof, jvmBuild } = pending.data;
+  const chain = validateDeliveryChain(
+    active,
+    state.runId,
+    c.planRef,
+    c.links,
+    port,
+    proof,
+    "recover",
   );
   if (
-    !proof.success ||
-    JSON.stringify(proof.data.intent) !== JSON.stringify(c.intent) ||
-    !validateDeliveryChain(
-      active,
-      state.runId,
-      c.planRef,
-      c.links,
-      port,
-      proof.data,
-    )
+    !chain ||
+    !sameJvmBuildContext(jvmBuild, chain.pendingJvmProof?.git.build)
   )
-    return freeze({
-      kind: "paused" as const,
-      reason: "reconciliation-required" as const,
-    });
-  return { kind: "valid" as const, data: proof.data };
+    return reconciliationRequired;
+  return {
+    kind: "valid" as const,
+    data: proof,
+    jvmProof: chain.pendingJvmProof,
+  };
 }
