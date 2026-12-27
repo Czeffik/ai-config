@@ -1,11 +1,12 @@
-import { mkdir } from "node:fs/promises";
-import { expect, it } from "vitest";
+import { mkdir, writeFile } from "node:fs/promises";
+import { expect, it, vi } from "vitest";
 import {
   recordDelivery,
   type DeliveryIntent,
 } from "../../../src/domain/coordination/delivery.js";
 import { createLocalTelemetry } from "../../../src/infrastructure/observability/local.js";
 import { observeDeliveryPort } from "../../../src/infrastructure/observability/ports.js";
+import { readRecords } from "../../fixtures/observability/records.js";
 import { captureSinks } from "../../fixtures/observability/sinks.js";
 
 const key = Buffer.alloc(32, 23);
@@ -167,14 +168,20 @@ it("preserves delivery and original failures when the local sinks cannot open th
       throw failure;
     }),
   ).rejects.toBe(failure);
-  await capture.until(() => capture.spans.length === 2);
+  // Only the span destination is readable in this scenario.
+  const spans = await vi.waitFor(
+    async () => {
+      const records = await readRecords(capture.sinks.span.file);
+      expect(records).toHaveLength(2);
+      return records;
+    },
+    { timeout: 2_000 },
+  );
 
   // then: span errors are fixed outcomes, and no diagnostic alters the acknowledgement
   expect(writes).toHaveLength(1);
-  expect(capture.spans[1]?.attributes.result).toBe("error");
-  expect(JSON.stringify(capture.spans)).not.toContain(
-    "PRIVATE_PROCESS_FAILURE",
-  );
+  expect(spans[1]?.attributes.result).toBe("error");
+  expect(JSON.stringify(spans)).not.toContain("PRIVATE_PROCESS_FAILURE");
 
   // and: turning off tracing leaves logging and metrics available
   const disabled = captureSinks();
@@ -237,4 +244,32 @@ it("records nested boundaries under the current local trace and leaves separate 
   expect(tool?.context.traceId).toBe(command?.context.traceId);
   expect(unrelated?.context.traceId).not.toBe(command?.context.traceId);
   expect(command?.attributes.card).toBe(model?.attributes.card);
+});
+
+it("distinguishes an absent span file from a final record without a newline", async () => {
+  // given: an isolated destination with no worker
+  const path = captureSinks().sinks.span.file;
+  expect(await readRecords(path)).toEqual([]);
+  await writeFile(path, "");
+  expect(await readRecords(path)).toEqual([]);
+
+  // when: a complete span appears without a trailing line break
+  await writeFile(path, '{"name":"runner.process"}');
+
+  // then: a negative assertion must still see that span
+  expect(await readRecords(path)).toEqual([{ name: "runner.process" }]);
+});
+
+it("rejects malformed or unreadable diagnostics instead of reporting an empty sink", async () => {
+  // given: one good record followed by a malformed row and a directory in place of another file
+  const { log, span } = captureSinks().sinks;
+  await writeFile(log, '{"result":"recorded"}\ninvalid\n');
+  await mkdir(span.file);
+
+  // when: a test reads each destination
+  // then: both errors remain visible
+  await expect(readRecords(log)).rejects.toThrow(SyntaxError);
+  await expect(readRecords(span.file)).rejects.toMatchObject({
+    code: "EISDIR",
+  });
 });

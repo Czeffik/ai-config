@@ -3,18 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createLocalTelemetry } from "../../../src/infrastructure/observability/local.js";
-
-async function records(path: string) {
-  try {
-    return (await readFile(path, "utf8"))
-      .trim()
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
-  } catch {
-    return [];
-  }
-}
+import { readRecords } from "../../fixtures/observability/records.js";
 
 it("invokes OpenTelemetry provider instruments in an isolated worker even when provider code stalls synchronously", async () => {
   // given: an independently observable provider and separate diagnostics sinks
@@ -37,37 +26,37 @@ it("invokes OpenTelemetry provider instruments in an isolated worker even when p
     // when: the metrics provider observes and stalls during the first process event
     await telemetry.observe("process", run, () => "recorded");
     await expect
-      .poll(() => records(metric + ".calls"))
+      .poll(() => readRecords(metric + ".calls"))
       .toContainEqual({ method: "add-start" });
     expect(await telemetry.observe("queue", run, () => "recorded")).toBe(
       "recorded",
     );
     await expect
-      .poll(() => records(log))
+      .poll(() => readRecords(log))
       .toContainEqual(expect.objectContaining({ boundary: "queue" }));
-    expect(await records(metric + ".calls")).not.toContainEqual({
+    expect(await readRecords(metric + ".calls")).not.toContainEqual({
       method: "add-end",
     });
 
     // then: independent tracing calls finish while the provider eventually records its metrics
     await expect
-      .poll(() => records(span + ".calls"))
+      .poll(() => readRecords(span + ".calls"))
       .toContainEqual(
         expect.objectContaining({ method: "end", name: "runner.queue" }),
       );
     await writeFile(metric + ".release", "");
     await expect
-      .poll(() => records(metric + ".calls"), { timeout: 5000 })
+      .poll(() => readRecords(metric + ".calls"), { timeout: 5000 })
       .toContainEqual(
         expect.objectContaining({
           method: "record",
           instrument: "runner.boundary.duration",
         }),
       );
-    expect(await records(metric + ".calls")).toContainEqual({
+    expect(await readRecords(metric + ".calls")).toContainEqual({
       method: "getMeter",
     });
-    expect(await records(span + ".calls")).toEqual(
+    expect(await readRecords(span + ".calls")).toEqual(
       expect.arrayContaining([
         { method: "getTracer" },
         expect.objectContaining({
@@ -194,12 +183,12 @@ it("refuses out-of-contract provider output while preserving valid metrics and s
       () => "recorded",
     );
     await expect
-      .poll(() => records(metric))
+      .poll(() => readRecords(metric))
       .toContainEqual(
         expect.objectContaining({ instrument: "runner.boundary.duration" }),
       );
     await expect
-      .poll(() => records(span))
+      .poll(() => readRecords(span))
       .toContainEqual(
         expect.objectContaining({
           name: "runner.process",
@@ -210,11 +199,11 @@ it("refuses out-of-contract provider output while preserving valid metrics and s
       );
 
     // then: only the channel's valid records reach disk
-    expect((await records(metric)).map((row) => row.instrument)).toEqual([
+    expect((await readRecords(metric)).map((row) => row.instrument)).toEqual([
       "runner.boundary.calls",
       "runner.boundary.duration",
     ]);
-    expect(await records(span)).toHaveLength(1);
+    expect(await readRecords(span)).toHaveLength(1);
     expect(
       (await readFile(metric, "utf8")) + (await readFile(span, "utf8")),
     ).not.toContain("SYNTHETIC_PROVIDER_PRIVATE_PAYLOAD");
@@ -248,14 +237,14 @@ it("persists only provider callbacks associated with offered samples or spans", 
       ),
       telemetry.observe("queue", { runId: "authorized-run" }, () => "recorded"),
     ]);
-    await expect.poll(async () => (await records(metric)).length).toBe(4);
-    await expect.poll(async () => (await records(span)).length).toBe(2);
+    await expect.poll(async () => (await readRecords(metric)).length).toBe(4);
+    await expect.poll(async () => (await readRecords(span)).length).toBe(2);
 
     // then: unsolicited rows, forged correlation, and callback replays cannot enter either file
     expect(
-      (await records(metric)).map((r) => r.attributes.boundary).sort(),
+      (await readRecords(metric)).map((r) => r.attributes.boundary).sort(),
     ).toEqual(["process", "process", "queue", "queue"]);
-    expect((await records(span)).map((r) => r.name).sort()).toEqual([
+    expect((await readRecords(span)).map((r) => r.name).sort()).toEqual([
       "runner.process",
       "runner.queue",
     ]);
@@ -296,19 +285,19 @@ it("keeps private runner expectations immutable when a provider mutates offered 
       .poll(async () => (await readFile(span + ".attempted", "utf8")).length)
       .toBe(1);
     await expect
-      .poll(() => records(metric))
+      .poll(() => readRecords(metric))
       .toContainEqual(
         expect.objectContaining({ instrument: "runner.boundary.duration" }),
       );
 
     // then: forged records are dropped and a separately valid measurement retains runner facts
-    expect(await records(metric)).toEqual([
+    expect(await readRecords(metric)).toEqual([
       expect.objectContaining({
         instrument: "runner.boundary.duration",
         attributes: { boundary: "process", result: "recorded" },
       }),
     ]);
-    expect(await records(span)).toEqual([]);
+    expect(await readFile(span, "utf8")).toBe("");
   } finally {
     await telemetry.close?.();
     await rm(root, { recursive: true, force: true });

@@ -1,8 +1,9 @@
 import { mkdtempSync } from "node:fs";
-import { readFile, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect } from "vitest";
+import { readRecords } from "./records.js";
 import type {
   BoundaryTelemetry,
   LocalMetric,
@@ -13,17 +14,6 @@ const fixtures: (() => Promise<void>)[] = [];
 afterEach(async () => {
   await Promise.all(fixtures.splice(0).map((dispose) => dispose()));
 });
-
-async function read(path: string) {
-  try {
-    return (await readFile(path, "utf8"))
-      .split("\n")
-      .slice(0, -1)
-      .map((line) => JSON.parse(line));
-  } catch {
-    return [];
-  }
-}
 
 export function captureSinks() {
   const root = mkdtempSync(join(tmpdir(), "runner-telemetry-"));
@@ -53,9 +43,9 @@ export function captureSinks() {
       await expect
         .poll(async () => {
           const [log, metric, span] = await Promise.all([
-            read(sinks.log),
-            read(sinks.metric.file),
-            read(sinks.span.file),
+            readRecords(sinks.log),
+            readRecords(sinks.metric.file),
+            readRecords(sinks.span.file),
           ]);
           logs.splice(0, logs.length, ...log);
           metrics.splice(0, metrics.length, ...metric);
