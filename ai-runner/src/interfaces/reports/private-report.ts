@@ -108,6 +108,10 @@ export interface ReportSnapshot {
     identity: Identity;
     trace: Parameters<typeof estimateHistorical>[0];
   }>[];
+  readonly comparisonCoverage?: Readonly<{
+    sharedRuns: readonly string[];
+    quarantinedSegments: number;
+  }>;
   readonly comparison?: Readonly<{
     command: Parameters<typeof reportComparison>[0];
     evidence: ComparisonEvidence;
@@ -300,7 +304,8 @@ function incompleteGroups(
 function comparison(selection: Selection, snapshot: ReportSnapshot) {
   if (selection.kind !== "inventory") return null;
   const proof = snapshot.comparison;
-  if (!proof) return { status: "inconclusive" as const };
+  if (!proof || snapshot.comparisonCoverage?.quarantinedSegments)
+    return { status: "inconclusive" as const };
   const expected = new Set(proof.command.expectedRunIds);
   if (
     expected.size !== selection.runIds.length ||
@@ -745,9 +750,12 @@ export async function privateReport(
     }));
   const requested =
     command.kind === "inventory" ? command.runIds : [command.runId];
-  const present = new Set(
-    [...roster.values()].map(({ identity }) => identity.runId),
-  );
+  const inventoryCoverage =
+    command.kind === "inventory" ? snapshot.comparisonCoverage : undefined;
+  const present = new Set([
+    ...[...roster.values()].map(({ identity }) => identity.runId),
+    ...(inventoryCoverage?.sharedRuns ?? []),
+  ]);
   const missingRuns = requested.filter((id) => !present.has(id)).length;
   const incompleteTeam = new Set(
     snapshot.team !== undefined
@@ -760,6 +768,18 @@ export async function privateReport(
     totals.comparison && incompleteTeam.size
       ? { ...totals.comparison, chargeUsd: null }
       : totals.comparison;
+  const runTotals = new Map(
+    totals.runs.map((run) => [
+      run.key,
+      incompleteTeam.has(run.key) ? { ...run, chargeUsd: null } : run,
+    ]),
+  );
+  // A run with only shared unpriced evidence still has an unknown subtotal.
+  for (const runId of inventoryCoverage?.sharedRuns ?? []) {
+    const key = alias("run", runId);
+    if (incompleteTeam.has(key) && !runTotals.has(key))
+      runTotals.set(key, unmeasured(key));
+  }
   const outcomeComplete =
     missingRuns === 0 && attempts.every((attempt) => attempt.result !== null);
   const retryComplete =
@@ -773,6 +793,9 @@ export async function privateReport(
       observedSegments: byKey.size,
       missingRuns,
       attemptsWithoutSegments: withoutSegments,
+      ...(inventoryCoverage?.quarantinedSegments
+        ? { quarantinedSegments: inventoryCoverage.quarantinedSegments }
+        : {}),
     },
     totals:
       missingRuns || unmetered.length
@@ -790,9 +813,7 @@ export async function privateReport(
     roles: incompleteGroups(totals.roles, unmetered.map(roleKey)),
     scopes: incompleteGroups(totals.scopes, unmetered.map(scopeKey)),
     runs: incompleteGroups(
-      totals.runs.map((run) =>
-        incompleteTeam.has(run.key) ? { ...run, chargeUsd: null } : run,
-      ),
+      [...runTotals.values()],
       unmetered.map(({ runId }) => runId),
     ),
     outcomes: {

@@ -8,6 +8,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 
 export async function run(root) {
   const chunks = [];
@@ -25,6 +26,10 @@ export async function run(root) {
   const branch = task.target?.branch;
   const role = conflict ? "conflict-resolution" : task.assignment.role;
   const card = task.card?.id ?? null;
+  const waitForTimeout =
+    role === "implementer" &&
+    Boolean(control.timeoutBranch) &&
+    branch === control.timeoutBranch;
 
   if (control.moveMainDuringReview && task.purpose === "pre-sync") {
     const released = join(root, "review-release");
@@ -51,37 +56,46 @@ export async function run(root) {
         type: "thread.started",
         thread_id: "fixture-" + task.assignment.sessionId,
       },
+      ...(control.repeatThreadId
+        ? [{ type: "thread.started", thread_id: control.repeatThreadId }]
+        : []),
       { type: "turn.started" },
-      ...(result
-        ? [
-            {
-              type: "item.completed",
-              item: {
-                type: "agent_message",
-                id: "fixture-result",
-                phase: "final_answer",
-                text: JSON.stringify({ result }),
-              },
-            },
-            {
-              type: "turn.completed",
-              usage: { input_tokens: 18, output_tokens: 8 },
-            },
-          ]
-        : [
-            {
-              type: "turn.failed",
-              error: { message: "Synthetic provider failure" },
-            },
-          ]),
     ])
+      console.log(JSON.stringify(event));
+    if (waitForTimeout) {
+      await setTimeout(30_000);
+      return;
+    }
+    for (const event of result
+      ? [
+          {
+            type: "item.completed",
+            item: {
+              type: "agent_message",
+              id: "fixture-result",
+              phase: "final_answer",
+              text: JSON.stringify({ result }),
+            },
+          },
+          {
+            type: "turn.completed",
+            usage: { input_tokens: 18, output_tokens: 8 },
+          },
+        ]
+      : [
+          {
+            type: "turn.failed",
+            error: { message: "Synthetic provider failure" },
+          },
+        ])
       console.log(JSON.stringify(event));
   };
 
   if (
-    role === "implementer" &&
-    control.failBranch &&
-    branch === control.failBranch
+    waitForTimeout ||
+    (role === "implementer" &&
+      control.failBranch &&
+      branch === control.failBranch)
   ) {
     await turn(null);
     return;

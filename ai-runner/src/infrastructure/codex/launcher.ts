@@ -21,7 +21,11 @@ const limits = JSON.parse(
   outputBytes: number;
 };
 const decoder = new StringDecoder("utf8");
+const utf8Validator = new TextDecoder("utf-8", { fatal: true });
 let pendingLine = "";
+let stdoutFrames = 0;
+let stdoutEnded = false;
+let stdoutLost = false;
 let usage: unknown;
 const stopPaths = {
   cancelled: join(directory, "stop-cancelled"),
@@ -39,7 +43,12 @@ const beforeLaunch = pendingStop();
 if (beforeLaunch) {
   writeFileSync(
     join(directory, "exit.json"),
-    JSON.stringify({ cause: beforeLaunch, exit: "stopped", code: null }),
+    JSON.stringify({
+      cause: beforeLaunch,
+      exit: "stopped",
+      code: null,
+      stdoutFrames: null,
+    }),
     { flag: "wx" },
   );
   process.exit(1);
@@ -90,7 +99,10 @@ const countdown = setInterval(() => {
   if (reason) stop(reason);
 }, 20);
 process.on("SIGTERM", () => stop("transport"));
-process.stdout.on("error", () => stop("transport"));
+process.stdout.on("error", () => {
+  stdoutLost = true;
+  stop("transport");
+});
 process.stderr.on("error", () => stop("transport"));
 const invalidEvent = '{"type":"runner.invalid-event"}';
 function rewriteLine(line: string, replacement: string) {
@@ -128,6 +140,16 @@ function sdkLine(line: string) {
   return line;
 }
 
+function validateStdoutEncoding(chunk?: Buffer) {
+  if (stdoutLost) return;
+  try {
+    utf8Validator.decode(chunk, { stream: chunk !== undefined });
+  } catch {
+    // Keep forwarding tolerant decoding for diagnostics, without identity authority.
+    stdoutLost = true;
+  }
+}
+
 function forwardStdout(part: string, end = false) {
   const lines = (pendingLine + part).split("\n");
   pendingLine = lines.pop() ?? "";
@@ -135,9 +157,12 @@ function forwardStdout(part: string, end = false) {
     .map(sdkLine)
     .map((line) => line + "\n")
     .join("");
-  const payload = complete + (end && pendingLine ? sdkLine(pendingLine) : "");
+  const finalLine = end && pendingLine !== "";
+  const payload = complete + (finalLine ? sdkLine(pendingLine) : "");
   if (bytes > limits.outputBytes) stop("output-limit");
-  if (!cause && payload && !process.stdout.write(payload) && !end) {
+  if (cause || !payload) return;
+  stdoutFrames += lines.length + Number(finalLine);
+  if (!process.stdout.write(payload) && !end) {
     child.stdout.pause();
     process.stdout.once("drain", () => child.stdout.resume());
   }
@@ -145,10 +170,18 @@ function forwardStdout(part: string, end = false) {
 child.stdout.on("data", (chunk: Buffer) => {
   bytes += chunk.length;
   if (bytes > limits.outputBytes) stop("output-limit");
-  if (!cause) forwardStdout(decoder.write(chunk));
+  if (cause) stdoutLost = true;
+  else {
+    validateStdoutEncoding(chunk);
+    forwardStdout(decoder.write(chunk));
+  }
 });
 child.stdout.once("end", () => {
-  if (!cause) forwardStdout(decoder.end(), true);
+  stdoutEnded = true;
+  validateStdoutEncoding();
+  const tail = decoder.end();
+  if (!cause) forwardStdout(tail, true);
+  else if (pendingLine || tail) stdoutLost = true;
 });
 child.stderr.on("data", (chunk: Buffer) => {
   bytes += chunk.length;
@@ -168,12 +201,19 @@ child.once("close", (code) => {
         await delay(20);
     }
     const exit = signalGroup(0) ? "unknown" : "stopped";
+    const stdoutComplete =
+      stdoutEnded &&
+      !stdoutLost &&
+      bytes <= limits.outputBytes &&
+      cause !== "transport" &&
+      cause !== "output-limit";
     writeFileSync(
       join(directory, "exit.json"),
       JSON.stringify({
         exit,
         cause,
         code,
+        stdoutFrames: stdoutComplete ? stdoutFrames : null,
         usage: !cause && code === 0 ? usage : undefined,
       }),
       { flag: "wx" },

@@ -2,6 +2,7 @@ import { recordReadyTime } from "./composition-report-time.js";
 import { observeRoleCompletionPort } from "../observability/ports.js";
 import { holds } from "../sqlite/effects.js";
 import {
+  readCurrentSyncReview,
   syncCheckNeedsReconciliation,
   syncWriterExit,
 } from "../sqlite/sync.js";
@@ -148,51 +149,46 @@ function syncState(c: Context) {
   const branches = repo.target.branches(task);
   if (branches.taskHead !== f.head || branches.mainTip !== f.git.mainTip)
     blocked("sync-refs-changed");
-  const targetPin = c.store.read((tx) =>
-    tx.get<NonNullable<SyncFacts["targetPin"]>>("target-pin", f.scope),
-  );
-  const synced =
-    f.synced?.parents[1] === branches.mainTip &&
-    f.synced.targetPinId === (targetPin?.id ?? null)
-      ? f.synced
-      : null;
-  const loaded = c.store.read((tx) => ({
-    targetPin,
-    preview: tx.get<Pick<SyncFacts, "preview" | "ancestors">>(
-      "sync-preview-observation",
-      f.scope,
-    ),
-    binding: tx.get<SyncBinding>("sync-binding", f.scope),
-    candidate: tx.get<SyncCandidate>("sync-candidate", f.scope),
-    resolution: tx.get<ResolutionFacts["observation"]>(
-      "sync-resolution-observation",
-      f.scope,
-    ),
-    count: tx.get<number>("conflict-count", [f.owner.runId]) ?? 0,
-    conflictSlot: tx.get<NonNullable<SyncFacts["conflictSlot"]>>(
-      "conflict-slot",
-      [
-        ...f.scope,
-        tx.get<SyncBinding>("sync-binding", f.scope)?.previewId ?? "",
-      ],
-    ),
-    observedSync: synced
-      ? tx.get<NonNullable<SyncState["observedSync"]>>("sync-observed", [
+  const loaded = c.store.read((tx) => {
+    const review = readCurrentSyncReview(tx, f.owner, f.synced, branches);
+    return {
+      ...review,
+      preview: tx.get<Pick<SyncFacts, "preview" | "ancestors">>(
+        "sync-preview-observation",
+        f.scope,
+      ),
+      candidate: tx.get<SyncCandidate>("sync-candidate", f.scope),
+      resolution: tx.get<ResolutionFacts["observation"]>(
+        "sync-resolution-observation",
+        f.scope,
+      ),
+      count: tx.get<number>("conflict-count", [f.owner.runId]) ?? 0,
+      conflictSlot: tx.get<NonNullable<SyncFacts["conflictSlot"]>>(
+        "conflict-slot",
+        [...f.scope, review.binding?.previewId ?? ""],
+      ),
+    };
+  });
+  const { refreshedPin, synced, purpose, reviewSlot } = loaded;
+  const observedSync = synced
+    ? c.store.read((tx) =>
+        tx.get<NonNullable<SyncState["observedSync"]>>("sync-observed", [
           synced.reservationId,
-        ])
-      : null,
-  }));
+        ]),
+      )
+    : null;
   const request: SyncRequest = {
     plan: { state: f.run.state, operator: c.operator, planRef: c.ref, digest },
     branch: {
       ...branches,
-      taskHead: synced?.parents[0] ?? branches.taskHead,
+      taskHead: refreshedPin
+        ? branches.taskHead
+        : (synced?.parents[0] ?? branches.taskHead),
     },
     links: f.chain,
     planTaskIntent: f.active.plan.goal,
     ...(loaded.targetPin ? { targetPinId: loaded.targetPin.id } : {}),
   };
-  const purpose = synced ? ("post-sync" as const) : ("pre-sync" as const);
   const syncHead = synced ? c.ports.sync.stored(synced.reservationId) : null;
   const candidate =
     loaded.candidate && synced
@@ -237,26 +233,13 @@ function syncState(c: Context) {
         : null,
     } satisfies ResolutionFacts;
   }
-  const reviewSlot = loaded.binding
-    ? c.store.read((tx) =>
-        tx.get<Extract<RoleApproval, { kind: "sync-review" }>>(
-          "sync-review-slot",
-          [...f.scope, purpose, synced?.id ?? loaded.binding!.previewId],
-        ),
-      )
-    : null;
   const review = c.store.read((tx) => {
     const id = reviewSlot?.assignment.reviewId;
     if (!reviewSlot || !id || !gate) return null;
     const receipt = tx.get<SyncReviewRecord>("sync-review", [id]);
     const { assignment, stageReview } = reviewSlot;
     return receipt?.id === id &&
-      reviewSlot.purpose === purpose &&
-      reviewSlot.subjectId === (synced?.id ?? loaded.binding?.previewId) &&
-      sameOwner(assignment, f.owner) &&
-      same(reviewSlot.binding, loaded.binding) &&
       same(receipt.approval, reviewSlot) &&
-      same(tx.get("role-approval", [assignment.attemptId]), reviewSlot) &&
       same(
         tx.get("role-result", [f.owner.runId, assignment.attemptId]),
         receipt.completion,
@@ -290,7 +273,7 @@ function syncState(c: Context) {
     checks,
     ...(resolution ? { resolution } : {}),
     ...(syncHead ? { syncHead } : {}),
-    ...(loaded.observedSync ? { observedSync: loaded.observedSync } : {}),
+    ...(observedSync ? { observedSync } : {}),
   };
   return {
     f,
@@ -299,6 +282,7 @@ function syncState(c: Context) {
     loaded,
     purpose,
     synced,
+    refreshedPin,
     request,
     state,
     branches,
@@ -394,6 +378,17 @@ export async function ensureTarget(
     (result.observed?.ancestors.base === branches.mainTip &&
       result.observed.preview.kind === "clean")
   ) {
+    if (
+      s.f.synced &&
+      result.decision.kind === "up-to-date" &&
+      !result.observed
+    ) {
+      recorded(
+        c.ports.sync.observePreview(s.request, null, s.f.run.version),
+        "pinned verification of the recorded task merge",
+      );
+      return advanced;
+    }
     const target = {
       owner: f.owner,
       observedVersion: s.f.run.version,
@@ -892,7 +887,7 @@ async function settleSyncRole(
   };
   const evidence = c.ports.roles.completionFacts(command);
   if (!evidence) blocked("sync-role-completion-unverified");
-  const usage = await inventory(c, a, sdk);
+  const usage = await inventory(c, reservation, sdk);
   const complete = await recordRoleCompletion(
     command,
     evidence,
@@ -1375,7 +1370,18 @@ export async function reviewSync(c: Context, signal: AbortSignal) {
         acceptance: f.active.plan.acceptance,
         decisions,
         purpose,
-        parents: [request.branch.taskHead, request.branch.mainTip],
+        parents: s.synced?.parents ?? [
+          request.branch.taskHead,
+          request.branch.mainTip,
+        ],
+        ...(s.refreshedPin
+          ? {
+              currentTarget: {
+                taskHead: s.branches.taskHead,
+                mainTip: s.branches.mainTip,
+              },
+            }
+          : {}),
         checkReceipts: approval.checkRecords.map(
           ({ execution }) => execution.receipt,
         ),

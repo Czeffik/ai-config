@@ -488,6 +488,7 @@ it("retains real execution charges when a later runner receipt collides with for
     // then: only verified execution is billed and uncertainty stays visible
     expect(projected.external).toEqual([]);
     expect(projected.declaredExternal).toEqual([]);
+    expect(projected.quarantinedExternal).toEqual([planner]);
     expect(projected.summary).toMatchObject({
       kind: "reported",
       allInUsd: null,
@@ -608,6 +609,17 @@ it("excludes a verified unstarted segment from billing while reserving its runne
     });
     expect(result.external).toEqual([]);
     expect(result.declaredExternal).toEqual([]);
+    expect(result.quarantinedExternal).toEqual([planner]);
+
+    // and: a disputed declaration must still have a valid interval
+    const invalid = { ...planner, end: planner.start };
+    const rejected = projectTeamUsageWithRows(
+      { ...binding, inventory: [invalid, execution, absent] },
+      [...f.records.values()].map((entry) => ({ ...entry, end: invalid.end })),
+      verified,
+    );
+    expect(rejected.summary.kind).toBe("rejected");
+    expect(rejected.quarantinedExternal).toEqual([]);
   } finally {
     await rm(f.directory, { recursive: true, force: true });
   }

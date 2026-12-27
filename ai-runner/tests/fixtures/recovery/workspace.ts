@@ -33,9 +33,9 @@ export type Interruption =
   | "checkpoint"
   | "ready-checkpoint";
 
-export function recoveryWorkspace(scenario?: string) {
+export function recoveryWorkspace(scenario?: string, imageId = image!) {
   const base = refundWorkspace({
-    image: image!,
+    image: imageId,
     docker:
       process.env.AI_RUNNER_CHECKS_DOCKER_EXECUTABLE ?? "/usr/local/bin/docker",
     socket:

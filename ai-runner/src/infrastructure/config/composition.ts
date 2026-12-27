@@ -434,9 +434,31 @@ function nextStep(c: Context): DeliveryStep {
     const pinnedMain = target.pin?.mainTip ?? f.active.profile.target.mainTip;
     const ready = f.run.phase === "ready" || f.run.phase === "verified";
     const catchingUp = target.binding || f.synced;
+    const ordinary = c.ports.ordinary.port.ordinaryRun(f.owner);
+    const staleCheckedStage =
+      f.run.phase === "checked" &&
+      ordinary?.subject.phase === "ordinary-stage" &&
+      ordinary.target &&
+      (ordinary.target.branches.mainTip !== f.git.mainTip ||
+        ordinary.target.pin?.id !== target.pin?.id) &&
+      readSubject(
+        c.ports.ordinary.port,
+        f.owner.runId,
+        f.owner.planRef,
+        "checked",
+      )?.reviewAttemptId === null;
+    // Recover a checkpoint left by an older pin update that cleared readiness
+    // before retiring the ordinary verification subject.
+    const staleOrdinary =
+      ready &&
+      target.pin &&
+      !catchingUp &&
+      ordinary?.target?.pin?.id !== target.pin.id;
     if (
       ((ready || catchingUp) && f.git.mainTip !== pinnedMain) ||
-      (ready && !f.synced && target.binding)
+      (ready && !f.synced && target.binding) ||
+      staleOrdinary ||
+      staleCheckedStage
     )
       return { kind: "check" };
   }
@@ -447,7 +469,7 @@ function nextStep(c: Context): DeliveryStep {
     c.store.read((tx) => tx.get("sync-candidate", f.scope))
   )
     return {
-      kind: f.synced?.parents[1] === f.git.mainTip ? "verify" : "record",
+      kind: f.syncedMain === f.git.mainTip ? "verify" : "record",
     };
   if (f.run.phase === "reviewed")
     return readSubject(

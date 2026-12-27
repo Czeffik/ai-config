@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -95,7 +96,33 @@ if (resource === "image" && operation === "inspect") {
       if (args.includes("--user")) {
         process.stdout.write("Refund behavior observed.\n");
       } else if (args.includes("--workdir=/candidate")) {
-        const payload = Buffer.from('{"refundCents":10000}\n');
+        const advance = join(directory, "advance-main");
+        if (existsSync(advance)) {
+          const { repository, commit } = JSON.parse(
+            readFileSync(advance, "utf8"),
+          );
+          unlinkSync(advance);
+          execFileSync(
+            "/usr/bin/git",
+            ["-c", "core.hooksPath=/dev/null", "merge", "--ff-only", commit],
+            {
+              cwd: repository,
+              env: {
+                HOME: directory,
+                PATH: "/usr/bin:/bin",
+                GIT_CONFIG_GLOBAL: "/dev/null",
+                GIT_CONFIG_NOSYSTEM: "1",
+              },
+              timeout: 5000,
+              stdio: ["ignore", "pipe", "pipe"],
+            },
+          );
+        }
+        const payload = Buffer.from(
+          existsSync(join(directory, "fail-probe"))
+            ? '{"refundCents":0}\n'
+            : '{"refundCents":10000}\n',
+        );
         const header = Buffer.alloc(6);
         header.writeUInt32BE(payload.length, 2);
         process.stdout.write(Buffer.concat([header, payload]));

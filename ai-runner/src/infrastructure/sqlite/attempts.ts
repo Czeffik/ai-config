@@ -7,7 +7,10 @@ import {
 import type { ReviewReservationIntent } from "../../domain/delivery/review-reservation.js";
 import type { AuthorizedCorrectionIntent } from "../../domain/delivery/correction.js";
 import type { Schedule } from "../../domain/delivery/schedule.js";
-import type { StepSnapshot } from "../../domain/delivery/steps.js";
+import type {
+  PriorAttempt,
+  StepSnapshot,
+} from "../../domain/delivery/steps.js";
 import type { DeepReadonly } from "../../domain/contracts.js";
 import {
   same,
@@ -52,13 +55,11 @@ type StepKey = [
   StepSnapshot["scope"],
   string | null,
 ];
-const stepKey = (step: DeepReadonly<StepSnapshot>): StepKey => [
-  step.runId,
-  step.planRef,
-  step.role,
-  step.scope,
-  step.cardId,
-];
+const stepKey = (
+  step: Readonly<
+    Pick<StepSnapshot, "runId" | "planRef" | "role" | "scope" | "cardId">
+  >,
+): StepKey => [step.runId, step.planRef, step.role, step.scope, step.cardId];
 
 export function schedule(tx: Reader, run: Run): DeepReadonly<Schedule> | null {
   const owner = runOwner(run);
@@ -260,15 +261,20 @@ export function reopenStoppedStep(
   tx: Transaction,
   owner: Owner,
   attemptId: string,
+  scope: StepSnapshot["scope"] = "card",
 ) {
   const key = tx.get<StepKey>("role-step", [attemptId]);
   requireCurrent(
-    key?.[0] === owner.runId && key[1] === owner.planRef && key[3] === "card",
+    key?.[0] === owner.runId &&
+      key[1] === owner.planRef &&
+      key[3] === scope &&
+      (scope === "card" || (key[2] === "reviewer" && key[4] === null)),
   );
   const current = step(tx, key);
-  const original = tx.get<{ generation: number }>("prior-attempt", [attemptId]);
+  const original = tx.get<PriorAttempt>("prior-attempt", [attemptId]);
   requireCurrent(
-    original &&
+    original?.attemptId === attemptId &&
+      same(stepKey(original), key) &&
       current.generation === original.generation &&
       current.status === "completed" &&
       Number.isSafeInteger(current.generation + 1),

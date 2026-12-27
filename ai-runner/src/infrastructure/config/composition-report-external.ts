@@ -3,6 +3,7 @@ import type {
   Observation,
   UsageRecord,
 } from "../../domain/usage/accounting.js";
+import type { ExternalClaim } from "../../domain/usage/external-comparison.js";
 import type {
   projectTeamUsageWithRows,
   ImportedUsage,
@@ -22,7 +23,7 @@ type ExternalOwner = Readonly<{
   sourceDigest: string;
 }>;
 
-export function externalReportRows(
+export function projectExternalReport(
   team: ReturnType<typeof projectTeamUsageWithRows>,
   owners: ReadonlyMap<string, ExternalOwner>,
   runDuration: number | null,
@@ -30,9 +31,55 @@ export function externalReportRows(
   const observations = new Map(
     team.external.map((row) => [row.segmentId, row]),
   );
-  return team.declaredExternal.flatMap((row) => {
+  const quarantined = new Set(
+    team.quarantinedExternal.map(({ segmentId }) => segmentId),
+  );
+  const claims: ExternalClaim[] = [];
+  const rows: {
+    expected: { identity: Identity; sessionId: string };
+    observation: Observation | null;
+    record: UsageRecord;
+  }[] = [];
+  for (const row of [...team.declaredExternal, ...team.quarantinedExternal]) {
     const owner = owners.get(row.segmentId);
-    if (!owner || !row.approvedRef || row.category === "execution") return [];
+    if (!owner || !row.approvedRef || row.category === "execution") continue;
+    const locallyQuarantined = quarantined.has(row.segmentId);
+    const seen = locallyQuarantined
+      ? undefined
+      : observations.get(row.segmentId);
+    const admitted =
+      seen &&
+      seen.assignmentId === owner.assignmentId &&
+      seen.sourceKind === owner.sourceKind &&
+      seen.sourceDigest === owner.sourceDigest
+        ? seen
+        : null;
+    const chargeUsd =
+      admitted && admitted.verifiedPricingSource !== null
+        ? admitted.chargeUsd
+        : null;
+    claims.push({
+      runId: row.runId,
+      source: row.source,
+      sourceKind: owner.sourceKind,
+      category: row.category,
+      sessionId: row.sessionId,
+      segmentId: row.segmentId,
+      attemptId: row.attemptId,
+      assignmentId: owner.assignmentId,
+      start: row.start,
+      end: row.end,
+      observation: admitted
+        ? {
+            at: Date.parse(admitted.observedAt),
+            pricingSource: admitted.verifiedPricingSource,
+            chargeUsd,
+          }
+        : null,
+      ...(locallyQuarantined ? { locallyQuarantined: true } : {}),
+    });
+    // A colliding declaration must never enter the runner's report inventory.
+    if (locallyQuarantined) continue;
     const identity: Identity = {
       runId: row.runId,
       approvedRef: row.approvedRef,
@@ -43,27 +90,21 @@ export function externalReportRows(
       attemptId: row.attemptId,
       segmentId: row.segmentId,
     };
-    const seen = observations.get(row.segmentId);
-    const observation: Observation | null =
-      seen &&
-      seen.assignmentId === owner.assignmentId &&
-      seen.sourceKind === owner.sourceKind &&
-      seen.sourceDigest === owner.sourceDigest
-        ? {
-            identity,
-            receiptId: JSON.stringify(["external", row.runId, row.segmentId]),
-            mode: "cumulative",
-            epoch: "external",
-            sequence: 0,
-            input: null,
-            cachedInput: null,
-            output: null,
-            reasoning: null,
-            context: null,
-            chargeUsd:
-              seen.verifiedPricingSource === null ? null : seen.chargeUsd,
-          }
-        : null;
+    const observation: Observation | null = admitted
+      ? {
+          identity,
+          receiptId: JSON.stringify(["external", row.runId, row.segmentId]),
+          mode: "cumulative",
+          epoch: "external",
+          sequence: 0,
+          input: null,
+          cachedInput: null,
+          output: null,
+          reasoning: null,
+          context: null,
+          chargeUsd,
+        }
+      : null;
     const record: UsageRecord = {
       identity,
       requested: { model: null, effort: null },
@@ -80,12 +121,11 @@ export function externalReportRows(
       tools: { read: null, write: null, execute: null, other: null },
       contextHighWater: null,
     };
-    return [
-      {
-        expected: { identity, sessionId: row.sessionId },
-        observation,
-        record,
-      },
-    ];
-  });
+    rows.push({
+      expected: { identity, sessionId: row.sessionId },
+      observation,
+      record,
+    });
+  }
+  return { rows, claims };
 }

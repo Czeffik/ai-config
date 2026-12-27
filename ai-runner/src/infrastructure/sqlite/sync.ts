@@ -28,6 +28,8 @@ import {
   decideSyncPreview,
   decideSyncReview,
   decideTargetPin,
+  matchesSyncedHeadPin,
+  refreshedSyncStageCandidate,
   reserveConflictRole,
 } from "../../domain/conflicts/sync.js";
 import { budgetStatus } from "../../domain/delivery/limits.js";
@@ -49,6 +51,7 @@ import {
   type EffectReservation,
   type EffectSlot,
 } from "../../domain/coordination/effects.js";
+import type { SyncReviewApproval } from "../../domain/coordination/roles.js";
 import type { SyncWriterMainAdvance } from "../../interfaces/target-sync/commit.js";
 import type { OfflineCheckResult } from "../checks/index.js";
 import { reserveAttempt } from "./attempts.js";
@@ -73,6 +76,7 @@ import {
 import {
   comparePosition,
   recordVerification,
+  retireOrdinaryHandoff,
   retireVerification,
   verificationPosition,
 } from "./ordinary.js";
@@ -229,18 +233,35 @@ function checkSubjectMatches(tx: Reader, attempt: SyncCheckAttempt) {
         (candidate.resolution?.recordedVersion ?? candidate.previewVersion)
     );
   const merged = tx.get<Head["receipt"]>("sync-head-current", scope(owner));
+  if (
+    phase !== "post-sync" ||
+    !merged ||
+    merged.head !== binding.taskHead ||
+    merged.taskRef !== binding.taskRef ||
+    merged.candidate !== tree ||
+    !sameOwner(merged.owner, owner) ||
+    !same(merged, tx.get("sync-head-by-effect", [merged.reservationId]))
+  )
+    return false;
+  if (merged.parents[1] === binding.mainTip)
+    return (
+      merged.id === sourceId &&
+      merged.recordedVersion === generation &&
+      merged.parents[0] === candidate.taskHead &&
+      merged.targetPinId === binding.targetPinId
+    );
+  const pin = tx.get<TargetPin>("target-pin", scope(owner));
   return (
-    phase === "post-sync" &&
-    merged?.id === sourceId &&
-    merged.recordedVersion === generation &&
-    merged.head === binding.taskHead &&
-    merged.taskRef === binding.taskRef &&
-    merged.parents[0] === candidate.taskHead &&
-    merged.parents[1] === binding.mainTip &&
-    merged.candidate === tree &&
-    merged.targetPinId === binding.targetPinId &&
-    sameOwner(merged.owner, owner) &&
-    same(merged, tx.get("sync-head-by-effect", [merged.reservationId]))
+    sourceId === pin?.id &&
+    generation === candidate.previewVersion &&
+    same(
+      candidate,
+      refreshedSyncStageCandidate(
+        storedSync(tx, merged.reservationId),
+        pin,
+        generation,
+      ),
+    )
   );
 }
 
@@ -509,6 +530,82 @@ function storedSync(tx: Reader, id: string): Head["expected"] | null {
   return { intent, status, receipt };
 }
 
+/** Choose the exact stage review subject using live refs for execution and
+ * the persisted binding for a read-only checkpoint. */
+export function readCurrentSyncReview(
+  tx: Reader,
+  owner: Owner,
+  recordedSync: Head["receipt"] | null,
+  branches?: TargetBranches,
+) {
+  const key = scope(owner);
+  const binding = tx.get<SyncBinding>("sync-binding", key);
+  const targetPin = tx.get<TargetPin>("target-pin", key);
+  const target = branches ?? binding;
+  const currentSync =
+    recordedSync &&
+    target &&
+    sameOwner(recordedSync.owner, owner) &&
+    recordedSync.head === target.taskHead &&
+    recordedSync.taskRef === target.taskRef
+      ? recordedSync
+      : null;
+  const refreshedPin =
+    currentSync &&
+    binding &&
+    target &&
+    matchesSyncedHeadPin(currentSync, targetPin) &&
+    sameTargetBranches(targetPin, target) &&
+    sameTargetBranches(binding, target) &&
+    binding.targetPinId === targetPin.id &&
+    binding.previewId === targetPin.id
+      ? targetPin
+      : null;
+  const synced =
+    currentSync &&
+    (refreshedPin ||
+      (currentSync.parents[1] === target?.mainTip &&
+        currentSync.targetPinId === (targetPin?.id ?? null)))
+      ? currentSync
+      : null;
+  const purpose = synced ? ("post-sync" as const) : ("pre-sync" as const);
+  const subjectId = refreshedPin?.id ?? synced?.id ?? binding?.previewId;
+  const slot =
+    binding &&
+    target &&
+    subjectId &&
+    binding.repository === owner.repository &&
+    sameTargetBranches(binding, target) &&
+    binding.targetPinId === (targetPin?.id ?? null) &&
+    (!targetPin ||
+      (sameOwner(targetPin.owner, owner) &&
+        sameTargetBranches(binding, {
+          ...targetPin,
+          taskHead: binding.taskHead,
+        }))) &&
+    (!recordedSync ||
+      same(
+        tx.get("sync-head-by-effect", [recordedSync.reservationId]),
+        recordedSync,
+      ))
+      ? tx.get<SyncReviewApproval>("sync-review-slot", [
+          ...key,
+          purpose,
+          subjectId,
+        ])
+      : null;
+  const reviewSlot =
+    slot?.kind === "sync-review" &&
+    slot.purpose === purpose &&
+    slot.subjectId === subjectId &&
+    same(slot.binding, binding) &&
+    sameOwner(slot.assignment, owner) &&
+    same(tx.get("role-approval", [slot.assignment.attemptId]), slot)
+      ? slot
+      : null;
+  return { binding, targetPin, refreshedPin, synced, purpose, reviewSlot };
+}
+
 /** The current pointer predates the history index. Authenticate each receipt
  * through its immutable effect and observation, including the first sync of an old run. */
 export function syncHistory(
@@ -602,6 +699,8 @@ function compareStage(tx: Reader, owner: Owner, evidence: StageEvidence) {
         evidence.review.approval.checkRecords.map(checkBinding),
       ),
   );
+  if (evidence.targetPin)
+    tx.expect("target-pin", scope(owner), evidence.targetPin);
   tx.expect("sync-review", [evidence.review.id], evidence.review);
   tx.expect(
     "sync-binding",
@@ -609,6 +708,25 @@ function compareStage(tx: Reader, owner: Owner, evidence: StageEvidence) {
     evidence.stageCheckGate.subject.binding,
   );
   compareReview(tx, owner, evidence.review, evidence.stageCheckGate);
+}
+
+function retireSyncedHandoff(tx: Transaction, pin: TargetPin) {
+  const owner = pin.owner;
+  const position = verificationPosition(tx, owner.runId, owner.planRef);
+  if (!position?.currentId) return false;
+  const previous = tx.get<SyncedVerificationRecord>("synced-verification", [
+    position.currentId,
+  ]);
+  if (!previous) return false;
+  const { subject } = previous.evidence.stageCheckGate;
+  requireCurrent(
+    sameOwner(subject.owner, owner) &&
+      subject.binding.taskHead === pin.taskHead &&
+      previous.verification.head === pin.taskHead,
+  );
+  if (subject.binding.mainTip === pin.mainTip) return false;
+  retireVerification(tx, owner, pin.taskHead, pin.id);
+  return true;
 }
 
 function clearReadiness(tx: Transaction, owner: Owner) {
@@ -1288,7 +1406,7 @@ export function sync(store: Storage, supervisor: Supervisor) {
     },
     observePreview(
       request: PreviewRequest,
-      observed: Pick<PreviewFacts, "preview" | "ancestors">,
+      observed: Pick<PreviewFacts, "preview" | "ancestors"> | null,
       version: number,
     ) {
       return write((tx) => {
@@ -1309,7 +1427,8 @@ export function sync(store: Storage, supervisor: Supervisor) {
         );
         const facts: PreviewFacts = {
           ...request.branch,
-          ...observed,
+          preview: observed?.preview ?? null,
+          ancestors: observed?.ancestors ?? null,
           priorSyncs: readPriorSyncs(tx, owner, run, request.links),
           stateVersion: version,
           sessionsStarted: run.sessionsStarted,
@@ -1330,8 +1449,40 @@ export function sync(store: Storage, supervisor: Supervisor) {
           facts,
           { integration: (id) => tx.get("integration", [id]) },
         );
+        if (decision.kind === "up-to-date" && !observed) {
+          const merged = facts.priorSyncs?.at(-1);
+          const candidate =
+            merged &&
+            refreshedSyncStageCandidate(
+              storedSync(tx, merged.reservationId),
+              facts.targetPin,
+              version + 1,
+            );
+          requireCurrent(
+            run.phase === "checking" &&
+              candidate &&
+              sameTargetBranches(candidate, request.branch) &&
+              active.role === "none" &&
+              active.checker === null &&
+              active.ref?.state !== "reserved" &&
+              active.ref?.state !== "executing" &&
+              !syncCheckNeedsReconciliation(tx, owner),
+          );
+          tx.expect("sync-binding", key, null);
+          tx.expect("sync-candidate", key, null);
+          tx.put("sync-binding", key, {
+            ...request.branch,
+            previewId: candidate.previewId,
+            targetPinId: candidate.targetPinId,
+          } satisfies SyncBinding);
+          tx.put("sync-candidate", key, candidate);
+          clearReadiness(tx, owner);
+          bump(tx, run, { phase: "checking" });
+          return;
+        }
         requireCurrent(
-          decision.kind === "prepare-checks" || decision.kind === "resolve",
+          observed &&
+            (decision.kind === "prepare-checks" || decision.kind === "resolve"),
         );
         const { candidate } = decision;
         const binding: SyncBinding = {
@@ -1428,9 +1579,12 @@ export function sync(store: Storage, supervisor: Supervisor) {
         });
         uniqueEvidence(tx, "target-pin-history", pin.id, pin);
         tx.put("target-pin", scope(owner), pin);
-        clearReadiness(tx, owner);
+        const ordinaryRetired = retireOrdinaryHandoff(tx, run, pin);
+        if (!ordinaryRetired && !retireSyncedHandoff(tx, pin))
+          clearReadiness(tx, owner);
         const binding = tx.get<SyncBinding>("sync-binding", scope(owner));
-        if (binding && binding.mainTip !== pin.mainTip) {
+        const syncRetired = binding && binding.mainTip !== pin.mainTip;
+        if (syncRetired) {
           // The stable stage gates retain pending and failed evidence. Their next
           // reservation adopts the new subject and invalidates earlier passes.
           for (const kind of [
@@ -1443,8 +1597,12 @@ export function sync(store: Storage, supervisor: Supervisor) {
             "conflict-chain",
           ])
             tx.delete(kind, scope(owner));
-          bump(tx, run, { phase: "checking" });
-        } else bump(tx, run);
+        }
+        bump(
+          tx,
+          run,
+          ordinaryRetired || syncRetired ? { phase: "checking" } : {},
+        );
       });
     },
     observeCommit(id: string, observation: Head["observation"]) {

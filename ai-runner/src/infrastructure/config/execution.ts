@@ -35,6 +35,8 @@ import {
   type SyncHeadReceipt,
 } from "../../domain/conflicts/chain.js";
 import { syncHistory, syncWriterExit } from "../sqlite/sync.js";
+import { matchesSyncedHeadPin } from "../../domain/conflicts/sync.js";
+import type { TargetPin } from "../../domain/conflicts/target.js";
 import {
   deliveryLink,
   validateDeliveryChain,
@@ -164,6 +166,15 @@ export function executionInputs(
   )
     unverifiedExecutionBaseline();
 
+  const syncedMain = synced
+    ? store.read((tx) => {
+        const pin = tx.get<TargetPin>("target-pin", key);
+        return matchesSyncedHeadPin(synced, pin)
+          ? pin.mainTip
+          : synced.parents[1];
+      })
+    : null;
+
   if (synced) {
     const pending =
       allowSync === "refresh" &&
@@ -190,7 +201,7 @@ export function executionInputs(
       !syncCheckout ||
       expected !== synced.head ||
       git.taskHead !== observed.commit ||
-      (allowSync !== "refresh" && git.mainTip !== synced.parents[1]) ||
+      (allowSync !== "refresh" && git.mainTip !== syncedMain) ||
       !same(observeLinkedCommit(syncCheckout), { ...observed, clean: true })
     )
       unverifiedExecutionBaseline();
@@ -206,6 +217,7 @@ export function executionInputs(
     pendingCommit,
     baseline,
     synced,
+    syncedMain,
     syncs,
   };
 }
@@ -397,6 +409,9 @@ export function prepareExecution(
   };
 }
 
+export type PricingObservation = CodexObservation &
+  Readonly<{ exit: "stopped"; threadId: string; startedAt: string }>;
+
 export type Runtime = Readonly<{
   version: "1";
   dockerExecutable: string;
@@ -406,8 +421,9 @@ export type Runtime = Readonly<{
   verifyBoundary: CodexLivePorts["verifyBoundary"];
   readScopedCredential: CodexLivePorts["readScopedCredential"];
   observeArtifactExit: CodexLivePorts["observeArtifactExit"];
+  /** Independent billing evidence, including turns with no SDK counters. */
   pricing?: (
-    observation: CodexObservation,
+    observation: PricingObservation,
     signal: AbortSignal,
   ) => Promise<Readonly<{
     source: string;

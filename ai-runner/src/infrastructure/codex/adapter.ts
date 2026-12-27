@@ -82,6 +82,7 @@ type Metrics = Readonly<{
   startedAt: string | null;
   endedAt: string;
   threadId: string | null;
+  threadIdentityVerified: boolean;
   progressEvents: number;
   roleDurationMs?: number;
   queueDurationMs?: number;
@@ -108,7 +109,9 @@ type Outcome =
     };
 export type CodexObservation = DeepReadonly<Metrics & Outcome>;
 type Stream = {
+  frames: number;
   threadId: string | null;
+  threadAmbiguous: boolean;
   bound: Promise<boolean> | null;
   turnStarted: number | null;
   turnEnded: number | null;
@@ -136,6 +139,7 @@ const finished = z.strictObject({
     .nullable(),
   exit: z.enum(["stopped", "unknown"]),
   code: z.number().int().nullable(),
+  stdoutFrames: z.number().int().nonnegative().nullable().optional(),
   usage: z.unknown().optional(),
 });
 
@@ -196,6 +200,7 @@ function noStart(
     startedAt: null,
     endedAt: new Date().toISOString(),
     threadId: null,
+    threadIdentityVerified: false,
     progressEvents: 0,
     exit: "not-started",
     observed: { model: null, effort: null },
@@ -293,6 +298,7 @@ async function consume(
   bind: (threadId: string) => Promise<boolean>,
 ) {
   for await (const raw of events) {
+    stream.frames++;
     if (
       raw &&
       typeof raw === "object" &&
@@ -333,16 +339,23 @@ async function consume(
           ]),
         })
         .safeParse(raw);
+      if (tag.success && tag.data.type === "thread.started")
+        stream.threadAmbiguous = true;
       stream.issue ??= `invalid-event:${tag.success ? tag.data.type : "unknown"}:${field || "shape"}`;
       continue;
     }
+    const e = event.data;
+    // Keep thread authority separate from the first stream error or process cause.
+    const repeatedThread =
+      e.type === "thread.started" &&
+      (stream.threadId !== null || stream.started);
+    if (repeatedThread) stream.threadAmbiguous = true;
     if (stream.terminal !== null) {
       stream.issue ??= "trailing-event";
       continue;
     }
-    const e = event.data;
     if (e.type === "thread.started") {
-      if (stream.threadId || stream.started) stream.issue ??= "thread-binding";
+      if (repeatedThread) stream.issue ??= "thread-binding";
       else {
         stream.threadId = e.thread_id;
         stream.bound = Promise.resolve()
@@ -672,7 +685,9 @@ function createRoleAdapter(transport: Transport) {
     const { directory } = artifacts;
     const { executable, env } = prepared;
     const stream: Stream = {
+      frames: 0,
       threadId: null,
+      threadAmbiguous: false,
       bound: null,
       started: false,
       turnStarted: null,
@@ -747,13 +762,18 @@ function createRoleAdapter(transport: Transport) {
         )
         .then(
           () => "ended" as const,
-          (error: unknown) =>
-            error instanceof Error &&
-            error.message.startsWith("Failed to parse item:")
-              ? ("malformed" as const)
-              : ("disconnected" as const),
+          (error: unknown) => {
+            const message = error instanceof Error ? error.message : "";
+            if (message.startsWith("Failed to parse item:"))
+              return "malformed" as const;
+            // The locked SDK reports the launcher's nonzero exit after reading EOF.
+            if (message.startsWith("Codex Exec exited with code 1:"))
+              return "nonzero" as const;
+            return "disconnected" as const;
+          },
         );
-      const sdk = await Promise.race([invocation, deadline]);
+      const streamResult = await Promise.race([invocation, deadline]);
+      const sdk = streamResult === "nonzero" ? "disconnected" : streamResult;
       if (sdk === "deadline") requestStop("timeout");
       const confirmation = await readExit(directory);
       const bound = stream.bound
@@ -763,15 +783,19 @@ function createRoleAdapter(transport: Transport) {
         confirmation?.exit === "stopped" &&
         (!transport.confirmExit ||
           (await verifyRuntimeExit(transport.confirmExit)));
+      const matchesBoundThread =
+        bound === true && thread.id === stream.threadId;
+      const consumedStdout =
+        (streamResult === "ended" || streamResult === "nonzero") &&
+        confirmation?.stdoutFrames === stream.frames;
+      const threadIdentityVerified =
+        matchesBoundThread &&
+        consumedStdout &&
+        !stream.threadAmbiguous &&
+        stream.issue === null;
       const { outcome, usage } =
         !transport.confirmExit || stopped
-          ? classify(
-              request,
-              stream,
-              bound === true && thread.id === stream.threadId,
-              sdk,
-              confirmation,
-            )
+          ? classify(request, stream, matchesBoundThread, sdk, confirmation)
           : {
               outcome: {
                 kind: "unknown",
@@ -787,9 +811,7 @@ function createRoleAdapter(transport: Transport) {
       const measured =
         stopped &&
         sdk === "ended" &&
-        bound === true &&
-        thread.id === stream.threadId &&
-        stream.issue === null &&
+        threadIdentityVerified &&
         stream.turnStarted !== null &&
         stream.turnEnded !== null;
       const toolCounts = { read: 0, write: 0, execute: 0, other: 0 };
@@ -809,6 +831,7 @@ function createRoleAdapter(transport: Transport) {
         startedAt,
         endedAt: new Date().toISOString(),
         threadId: stream.threadId,
+        threadIdentityVerified,
         progressEvents: stream.progressEvents,
         usage,
         artifacts,
@@ -823,6 +846,7 @@ function createRoleAdapter(transport: Transport) {
         startedAt,
         endedAt: new Date().toISOString(),
         threadId: stream.threadId,
+        threadIdentityVerified: false,
         progressEvents: stream.progressEvents,
         usage: null,
         artifacts,

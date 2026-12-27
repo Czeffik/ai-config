@@ -21,6 +21,14 @@ Database.prototype.prepare = function (sql) {
       fixture === "candidate-captured" && args[0] === "delivery-candidate";
     const syncWriterExited =
       fixture === "sync-writer-exited" && args[0] === "sync-ref-writer-exited";
+    const targetPin =
+      fixture === "target-pin" && args[0] === "target-pin-history";
+    const ordinaryCheckStart =
+      fixture === "ordinary-check-start" && args[0] === "effect-start";
+    const ordinaryCheckPassed =
+      fixture === "ordinary-check-passed" &&
+      args[0] === "run" &&
+      JSON.parse(args[2]).phase === "checked";
     const cardReceipt = fixture === "card-receipt" && args[0] === "integration";
     if (fixture === "card-ref-observed" && args[0] === "effect") {
       const effect = JSON.parse(args[2]);
@@ -38,6 +46,9 @@ Database.prototype.prepare = function (sql) {
       conflictStop ||
       candidateCaptured ||
       syncWriterExited ||
+      targetPin ||
+      ordinaryCheckStart ||
+      ordinaryCheckPassed ||
       cardReceipt ||
       syncReview
     )

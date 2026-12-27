@@ -65,7 +65,8 @@ const cwd = process.argv[process.argv.indexOf("--cd") + 1];
 let result;
 if (role === "reviewer") {
   const syncAdvisory = SCENARIO === "sync-resolve" && task.purpose === "post-sync";
-  const applies = syncAdvisory || (SCENARIO === "stage" && !card) ||
+  const refreshedBlocker = SCENARIO === "sync-refreshed-blocker" && task.purpose === "post-sync" && task.currentTarget;
+  const applies = syncAdvisory || refreshedBlocker || (SCENARIO === "stage" && !card) ||
     ((SCENARIO === "should-fix" || SCENARIO === "must-fix" || SCENARIO === "nice-to-have" || mixed) &&
     card && !previous.some((item) => item.role === role && item.card === card));
   const finding = {
@@ -302,6 +303,9 @@ export default {
     | "pre-sync-review"
     | "post-sync-review"
     | "sync-writer-exited"
+    | "target-pin"
+    | "ordinary-check-start"
+    | "ordinary-check-passed"
     | "telemetry";
   const command = (args: string[], fixture?: Interruption) => [
     "--import",

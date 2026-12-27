@@ -31,6 +31,12 @@ export function refundCheckProtocol(
     image: "sha256:" + "b".repeat(64),
     docker,
     socket: join(directory, "unused.sock"),
+    failProbe: () => writeFileSync(join(directory, "fail-probe"), ""),
+    advanceMainDuringProbe: (repository: string, commit: string) =>
+      writeFileSync(
+        join(directory, "advance-main"),
+        JSON.stringify({ repository, commit }),
+      ),
     calls: () =>
       readFileSync(history, "utf8")
         .split("\n")

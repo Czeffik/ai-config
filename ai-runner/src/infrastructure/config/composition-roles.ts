@@ -15,6 +15,8 @@ import type { MachineReceipt } from "../../domain/evidence.js";
 import type { OrdinaryCheckRecord } from "../../domain/coordination/ordinary-checks.js";
 import { recordedOutput } from "../sqlite/role-output.js";
 import { readSubject } from "../../domain/delivery/subject.js";
+import { sameTargetBranches } from "../../domain/conflicts/target.js";
+import { integrationCheckout } from "./store.js";
 import {
   ordinaryCheckKey,
   ordinaryCheckProof,
@@ -70,7 +72,7 @@ import {
   readCardRoleContext,
   readStageReviewContext,
 } from "./composition-stage-context.js";
-import type { Context } from "./execution.js";
+import type { Context, PricingObservation } from "./execution.js";
 import {
   advanced,
   recorded,
@@ -222,8 +224,9 @@ export function codex(
 ) {
   const reservation = prepared.reservation;
   const a = prepared.request.assignment;
+  const { sync, ordinaryChecks } = reservation.target;
+  const ordinaryStage = ordinaryChecks?.target;
   function currentTarget() {
-    const sync = reservation.target.sync;
     const current = facts(c, !!sync || c.refreshTarget);
     if (
       current.head !== a.worktree.head ||
@@ -235,7 +238,17 @@ export function codex(
       refuseMovedTarget?.();
       return false;
     }
-    return true;
+    if (!ordinaryStage) return true;
+    const task = c.store.read((tx) =>
+      integrationCheckout(tx, reservation.owner, ordinaryStage.taskRef),
+    );
+    return (
+      !!task &&
+      sameTargetBranches(
+        ordinaryStage,
+        git(c, reservation.owner).target.branches(task),
+      )
+    );
   }
   return createLiveCodexAdapter({
     conflictOutputSchema: conflictRoleOutputSchema,
@@ -246,7 +259,8 @@ export function codex(
       if (!same(request, prepared.request) || !currentTarget()) return false;
       if (!started) {
         await startEffect(c, reservation);
-        if (refuseMovedTarget && !currentTarget()) return false;
+        if ((refuseMovedTarget || ordinaryStage) && !currentTarget())
+          return false;
       }
       return (
         write(c, (tx) => {
@@ -338,11 +352,46 @@ export async function recordRuntimeStop(
 
 async function observedPrice(
   c: Context,
-  a: ModelAssignment,
+  reservation: RoleAdmission["reservation"],
   sdk: CodexObservation,
 ) {
   const price = c.runtime.pricing;
-  if (!sdk.usage || !price) return null;
+  const { threadId, startedAt } = sdk;
+  if (
+    !price ||
+    sdk.exit !== "stopped" ||
+    !threadId ||
+    !startedAt ||
+    sdk.threadIdentityVerified !== true
+  )
+    return null;
+
+  const a = reservation.target.assignment;
+  const bound = c.store.read((tx) => {
+    const binding = tx.get<ThreadBinding>("codex-thread", [
+      a.runId,
+      reservation.id,
+    ]);
+    return (
+      binding?.threadId === threadId &&
+      binding.reservationId === reservation.id &&
+      binding.runId === a.runId &&
+      binding.planRef === a.planRef &&
+      binding.assignmentId === a.id &&
+      binding.attemptId === a.attemptId &&
+      binding.sessionId === a.sessionId &&
+      binding.role === a.role &&
+      tx.get<string>("codex-thread-id", [threadId]) === reservation.id
+    );
+  });
+  if (!bound) return null;
+
+  const observation: PricingObservation = {
+    ...sdk,
+    exit: sdk.exit,
+    threadId,
+    startedAt,
+  };
   const signal = AbortSignal.any([c.signal, AbortSignal.timeout(1_000)]);
   return c.telemetry
     .observe(
@@ -363,7 +412,7 @@ async function observedPrice(
         try {
           result = await Promise.race([
             stopped,
-            Promise.resolve().then(() => price(sdk, signal)),
+            Promise.resolve().then(() => price(observation, signal)),
           ]);
         } finally {
           cancellation?.[Symbol.dispose]();
@@ -383,13 +432,16 @@ async function observedPrice(
 
 export async function inventory(
   c: Context,
-  a: ModelAssignment,
+  reservation: RoleAdmission["reservation"],
   sdk: CodexObservation,
 ): Promise<UsageInventory | null> {
   if (sdk.exit !== "stopped") return null;
+  const a = reservation.target.assignment;
   const receiptId = randomUUID();
   const segmentId = `segment:${a.sessionId}`;
-  const pricing = await observedPrice(c, a, sdk);
+  const { usage } = sdk;
+  const pricing = await observedPrice(c, reservation, sdk);
+  const observed = usage !== null || pricing !== null;
   return {
     id: `usage:${a.attemptId}`,
     assignment: a,
@@ -399,10 +451,10 @@ export async function inventory(
         id: segmentId,
         sessionId: a.sessionId,
         evidenceId: receiptId,
-        state: sdk.usage ? "observed" : "unavailable",
+        state: observed ? "observed" : "unavailable",
       },
     ],
-    observations: sdk.usage
+    observations: observed
       ? [
           {
             identity: {
@@ -424,10 +476,10 @@ export async function inventory(
             mode: "cumulative",
             epoch: a.sessionId,
             sequence: 0,
-            input: sdk.usage.inputTokens,
-            cachedInput: sdk.usage.cachedInputTokens,
-            output: sdk.usage.outputTokens,
-            reasoning: sdk.usage.reasoningOutputTokens,
+            input: usage?.inputTokens ?? null,
+            cachedInput: usage?.cachedInputTokens ?? null,
+            output: usage?.outputTokens ?? null,
+            reasoning: usage?.reasoningOutputTokens ?? null,
             context: null,
             chargeUsd: pricing?.chargeUsd ?? null,
           },
@@ -568,7 +620,7 @@ async function settleRole(
         }
       : {}),
   });
-  const usage = await inventory(c, assignment, sdk);
+  const usage = await inventory(c, reservation, sdk);
   const observation =
     mapped.kind === "eligible"
       ? mapped.intent.evidence.observation
@@ -922,6 +974,12 @@ export async function reviewCandidate(c: Context, signal: AbortSignal) {
     const task = await integration(c, f, repository);
     if (repository.adapter.observeTask(task).tree !== subject.candidate)
       blocked("review-stage-unverified");
+    const target = c.ports.ordinary.port.ordinaryRun(f.owner)?.target;
+    if (
+      target &&
+      !sameTargetBranches(target.branches, repository.target.branches(task))
+    )
+      return { kind: "wait", reason: "sync-target-moved-again" };
   }
   const step = c.ports.ordinary.port.step?.(
     f.owner.runId,
@@ -1330,7 +1388,7 @@ export async function restoreStoppedOrdinaryRole(c: Context) {
   };
   const existing = c.ports.roles.completionFacts(command);
   if (!existing || existing.previous) return;
-  const usage = await inventory(c, a, stop.observation);
+  const usage = await inventory(c, stop.reservation, stop.observation);
   const result = await recordRoleCompletion(
     command,
     existing,

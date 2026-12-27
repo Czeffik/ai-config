@@ -10,7 +10,11 @@ if (argv.includes("--help")) {
 const input = [];
 for await (const chunk of process.stdin) input.push(chunk);
 const prompt = Buffer.concat(input).toString("utf8");
-const { task } = JSON.parse(prompt);
+const { task: scenario } = JSON.parse(prompt);
+const conflictingThread = scenario.startsWith("conflicting-");
+const task = conflictingThread
+  ? scenario.slice("conflicting-".length)
+  : scenario;
 const cwd = argv[argv.indexOf("--cd") + 1];
 const schema = argv[argv.indexOf("--output-schema") + 1];
 await writeFile(
@@ -40,10 +44,46 @@ if (task !== "missing-thread")
   event("thread.started", {
     thread_id: corrective ? `fixture-thread-${task}` : "fixture-thread",
   });
+if (
+  [
+    "bare-cr",
+    "buffered-limit",
+    "split-limit",
+    "partial-timeout",
+    "partial-eof",
+  ].includes(task)
+) {
+  const secondThread =
+    JSON.stringify({ type: "thread.started", thread_id: "different-thread" }) +
+    "\n";
+  if (task === "bare-cr") {
+    process.stdout.write('{"type":\r"turn.started"}\n' + secondThread);
+  } else if (task === "buffered-limit" || task === "split-limit") {
+    event("turn.started");
+    if (task === "split-limit") process.stdout.write(secondThread);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const largeRecord = JSON.stringify({
+      type: "item.completed",
+      item: { id: "large", type: "agent_message", text: "x".repeat(9000) },
+    });
+    process.stdout.write(
+      (task === "buffered-limit" ? secondThread : "") + largeRecord + "\n",
+    );
+  } else {
+    event("turn.started");
+    process.stdout.write('{"type":"thread.started","thread_id":"different-');
+    if (task === "partial-timeout")
+      await new Promise((resolve) => setTimeout(resolve, 30_000));
+  }
+  await new Promise((resolve) => process.stdout.write("", resolve));
+  process.exit(0);
+}
 if (task === "duplicate-thread")
   event("thread.started", { thread_id: "fixture-thread" });
-if (task === "changed-thread")
+if (task === "changed-thread" || conflictingThread)
   event("thread.started", { thread_id: "different-thread" });
+if (conflictingThread && task === "oversized")
+  event("thread.started", { thread_id: "fixture-thread" });
 if (task === "startup-diagnostic")
   event("item.completed", {
     item: {
@@ -54,9 +94,53 @@ if (task === "startup-diagnostic")
   });
 event("turn.started");
 message(
-  { kind: "completed" },
+  task === "literal-replacement-completed"
+    ? { kind: "completed", note: "synthetic \uFFFD" }
+    : { kind: "completed" },
   task === "commentary-phase" ? "commentary" : "partial_answer",
 );
+
+if (
+  [
+    "literal-replacement-failed",
+    "escaped-replacement-failed",
+    "split-replacement-failed",
+    "split-invalid-utf8",
+    "partial-utf8-eof",
+    "failed-no-lf",
+  ].includes(task)
+) {
+  const beginning = '{"type":"turn.failed","error":{"message":"synthetic ';
+  const end = '"}}';
+  if (task === "partial-utf8-eof") {
+    process.stdout.write(beginning);
+    process.stdout.write(Buffer.from([0xef, 0xbf]));
+  } else if (
+    task === "split-replacement-failed" ||
+    task === "split-invalid-utf8"
+  ) {
+    process.stdout.write(beginning);
+    process.stdout.write(Buffer.from([0xef]));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    process.stdout.write(
+      Buffer.from(
+        task === "split-replacement-failed" ? [0xbf, 0xbd] : [0x28, 0xbd],
+      ),
+    );
+    process.stdout.write(end + "\n");
+  } else {
+    const values = {
+      "escaped-replacement-failed": "\\uFFFD",
+      "literal-replacement-failed": "\uFFFD",
+      "failed-no-lf": "failure",
+    };
+    process.stdout.write(
+      beginning + values[task] + end + (task === "failed-no-lf" ? "" : "\n"),
+    );
+  }
+  await new Promise((resolve) => process.stdout.write("", resolve));
+  process.exit(0);
+}
 
 if (task === "native-command-item") {
   event("item.completed", {
@@ -175,7 +259,9 @@ const scalarUsage = {
   "boolean-usage": false,
   "string-usage": "bad",
 };
-if (task === "omitted-usage") event("turn.completed");
+if (task === "completed-no-lf")
+  process.stdout.write(JSON.stringify({ type: "turn.completed", usage }));
+else if (task === "omitted-usage") event("turn.completed");
 else
   event("turn.completed", {
     usage: Object.hasOwn(scalarUsage, task)

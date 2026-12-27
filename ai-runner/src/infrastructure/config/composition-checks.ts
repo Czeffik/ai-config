@@ -23,6 +23,7 @@ import {
   recordAcceptanceTime,
 } from "./store.js";
 import { randomUUID } from "node:crypto";
+import { sameTargetBranches } from "../../domain/conflicts/target.js";
 import { same, sameOwner } from "../../domain/coordination/identity.js";
 import type { Owner } from "../../domain/coordination/identity.js";
 import { filesAt } from "../git/objects.js";
@@ -65,7 +66,8 @@ function observeCheckSubject(
   target: OrdinaryTargetObservation | null,
 ): OrdinaryCheckSubject {
   const candidate = candidatePending(c, f);
-  const known = c.ports.ordinary.port.ordinaryRun(f.owner)?.subject;
+  const knownRun = c.ports.ordinary.port.ordinaryRun(f.owner);
+  const known = knownRun?.subject;
   if (candidate) {
     const observation = repository.adapter.observeCandidate(candidate);
     const a = readAssignment(c, candidate.worktree.attemptId);
@@ -111,7 +113,9 @@ function observeCheckSubject(
   if (
     known?.phase === "ordinary-stage" &&
     known.head === observed.head &&
-    known.tree === observed.tree
+    known.tree === observed.tree &&
+    same(knownRun?.target?.branches, target?.branches) &&
+    same(knownRun?.target?.pin, target?.pin)
   )
     return known;
   const subject: OrdinaryCheckSubject = {
@@ -465,16 +469,21 @@ export async function finish(
   const task = await integration(c, f, repository);
   const observed = repository.adapter.observeTask(task);
   const position = c.ports.ordinary.port.verificationPosition(f.owner);
-  const verification =
+  const record =
     position?.currentId &&
-    c.ports.ordinary.port.ordinaryVerification(position.currentId)
-      ?.verification;
+    c.ports.ordinary.port.ordinaryVerification(position.currentId);
   if (
-    !verification ||
-    verification.head !== observed.head ||
-    verification.candidate !== observed.tree
+    !record ||
+    record.verification.head !== observed.head ||
+    record.verification.candidate !== observed.tree ||
+    (record.proof.target &&
+      !sameTargetBranches(
+        record.proof.target,
+        repository.target.branches(task),
+      ))
   )
     blocked("handoff-evidence-stale");
+  const { verification } = record;
   let proof = f.authority;
   let acceptance = null;
   if (action === "accept") {

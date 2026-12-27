@@ -5,6 +5,10 @@ import { serializePrivateReport } from "../../interfaces/reports/private-report.
 import { reportRoleValue } from "../../interfaces/roles/report.js";
 import type { ReportSnapshot } from "../../interfaces/reports/private-report.js";
 import {
+  reconcileExternalClaims,
+  type ExternalDisposition,
+} from "../../domain/usage/external-comparison.js";
+import {
   importLocalUsage,
   projectTeamUsageWithRows,
 } from "../usage-import/local.js";
@@ -12,7 +16,7 @@ import {
   reportAttemptEvidence,
   reportCompletion,
 } from "./composition-report-attempts.js";
-import { externalReportRows } from "./composition-report-external.js";
+import { projectExternalReport } from "./composition-report-external.js";
 import { reportedRunDuration } from "./composition-report-time.js";
 import type {
   ImportedUsage,
@@ -35,12 +39,10 @@ import type {
   SyncReviewRecord,
   SyncedVerificationRecord,
 } from "../../domain/conflicts/sync.js";
-import type { SyncBinding } from "../../domain/coordination/identity.js";
 import type {
   EffectIntent,
   EffectSlot,
 } from "../../domain/coordination/effects.js";
-import type { SyncReviewApproval } from "../../domain/coordination/roles.js";
 import type { CommitProof } from "../../domain/delivery/links.js";
 import type { Subject } from "../../domain/delivery/subject.js";
 import type { ReviewEvidence } from "../../domain/operations.js";
@@ -57,6 +59,7 @@ import {
 import type { Approval, Reader } from "../sqlite/ledger.js";
 import { Conflict, requireCurrent } from "../sqlite/storage.js";
 import type { UsageInventory } from "../sqlite/outbox.js";
+import { readCurrentSyncReview } from "../sqlite/sync.js";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { CliError, confirmation, required } from "../../interfaces/cli/cli.js";
 import type { Request } from "../../interfaces/cli/cli.js";
@@ -228,24 +231,17 @@ export function currentReviewFindings(tx: Reader, run: Run, head: string) {
       subject.head === head
     )
       relevant.set(subject.reviewId, subject.candidate);
-    const binding = tx.get<SyncBinding>("sync-binding", scope);
     const synced = tx.get<SyncHeadReceipt>("sync-head-current", scope);
-    const slot =
-      binding &&
-      tx.get<SyncReviewApproval>("sync-review-slot", [
-        ...scope,
-        synced ? "post-sync" : "pre-sync",
-        synced?.id ?? binding.previewId,
-      ]);
-    if (
-      slot?.assignment.reviewId &&
-      same(slot.binding, binding) &&
-      slot.binding.taskHead === head &&
-      stoppedReview(tx, run, slot.assignment.reviewId)?.role.state ===
-        "paused" &&
-      same(slot, tx.get("role-approval", [slot.assignment.attemptId]))
-    )
-      relevant.set(slot.assignment.reviewId, slot.assignment.input);
+    const { reviewSlot } = readCurrentSyncReview(tx, owner, synced);
+    const id = reviewSlot?.assignment.reviewId;
+    if (id && reviewSlot.binding.taskHead === head) {
+      const verified = stoppedReview(tx, run, id);
+      if (
+        verified?.role.state === "paused" &&
+        same(verified.assignment, reviewSlot.assignment)
+      )
+        relevant.set(id, verified.assignment.input);
+    }
   }
   return [...relevant].flatMap(([id, candidate]) => {
     const record = stoppedReview(tx, run, id);
@@ -928,7 +924,10 @@ export function captureDeliveryReport(tx: Reader, run: Run) {
 
 type ReportFacts = ReturnType<typeof captureDeliveryReport>;
 
-function reportSnapshot({ run, usage, duration, attempts }: ReportFacts) {
+function reportSnapshot(
+  { run, usage, duration, attempts }: ReportFacts,
+  comparison?: ReadonlyMap<string, ExternalDisposition>,
+) {
   const {
     binding,
     items,
@@ -938,7 +937,7 @@ function reportSnapshot({ run, usage, duration, attempts }: ReportFacts) {
     externalOwners,
   } = usage;
   const projection = binding.verifiedPlans.length
-    ? projectTeamUsageWithRows(binding, imports, evidence)
+    ? projectTeamUsageWithRows(binding, imports, evidence, comparison)
     : null;
   const team = projection?.summary;
   const summary =
@@ -950,9 +949,9 @@ function reportSnapshot({ run, usage, duration, attempts }: ReportFacts) {
             : null,
         }
       : null;
-  const external = projection
-    ? externalReportRows(projection, externalOwners, duration)
-    : [];
+  const { rows: external, claims } = projection
+    ? projectExternalReport(projection, externalOwners, duration)
+    : { rows: [], claims: [] };
   const expectedExecution = items.filter(
     ({ verifiedUnstarted }) => !verifiedUnstarted,
   );
@@ -977,7 +976,7 @@ function reportSnapshot({ run, usage, duration, attempts }: ReportFacts) {
     historical: [],
     team: summary ? [{ runId: run.state.runId, summary }] : [],
   };
-  return { snapshot, summary, hasExecution: items.length > 0 };
+  return { snapshot, summary, claims, hasExecution: items.length > 0 };
 }
 
 function reportKey(home: string, run: Run) {
@@ -1097,7 +1096,32 @@ export async function compareDeliveryReports(
   home: string,
   facts: readonly ReportFacts[],
 ) {
-  const sources = facts.map((report) => reportSnapshot(report).snapshot);
+  const reports = facts.map((facts) => ({
+    facts,
+    ...reportSnapshot(facts),
+  }));
+  const dispositions = reconcileExternalClaims(
+    reports.flatMap(({ claims }) => claims),
+    facts.flatMap(({ usage }) =>
+      usage.items.map(({ declaration, assignment }) => ({
+        ...declaration,
+        assignmentId: assignment.id,
+      })),
+    ),
+  );
+  const sharedRuns = new Set<string>();
+  let quarantinedSegments = 0;
+  const sources = reports.map(({ facts, snapshot, claims }) => {
+    const selected = new Map<string, ExternalDisposition>();
+    for (const claim of claims) {
+      const disposition = dispositions.get(claim);
+      if (!disposition) continue;
+      selected.set(claim.segmentId, disposition);
+      if (disposition === "duplicate") sharedRuns.add(claim.runId);
+      else quarantinedSegments++;
+    }
+    return selected.size ? reportSnapshot(facts, selected).snapshot : snapshot;
+  });
   const scope = facts.map(({ run }) => run.state.runId);
   const secret = facts
     .map(({ run }) => reportKey(home, run).toString("hex"))
@@ -1118,6 +1142,10 @@ export async function compareDeliveryReports(
           ),
           team: sources.flatMap(({ team }) => team ?? []),
           historical: sources.flatMap(({ historical }) => historical),
+          comparisonCoverage: {
+            sharedRuns: [...sharedRuns],
+            quarantinedSegments,
+          },
         };
       },
     },

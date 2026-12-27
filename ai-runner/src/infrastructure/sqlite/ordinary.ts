@@ -49,6 +49,7 @@ import {
   checkBinding,
   executionMatches,
 } from "../../domain/conflicts/checks.js";
+import type { TargetPin } from "../../domain/conflicts/target.js";
 import { type Contributor } from "../../domain/delivery/contributors.js";
 import {
   requestAuthorizedCorrection,
@@ -219,7 +220,7 @@ export function comparePosition(
   }
 }
 
-/** A verified HEAD change supersedes the active position without rewriting receipts. */
+/** A verified HEAD or target change supersedes the active position while retaining receipts. */
 export function retireVerification(
   tx: Transaction,
   owner: Owner,
@@ -238,6 +239,66 @@ export function retireVerification(
     currentId: null,
     readyId: null,
   });
+}
+
+export function retireOrdinaryHandoff(
+  tx: Transaction,
+  run: Run,
+  pin: TargetPin,
+) {
+  const owner = pin.owner;
+  const key = scope(owner);
+  if (run.phase === "checked") {
+    const current = ordinaryRun(tx, owner);
+    const review = tx.get<OrdinaryReviewReservation["intent"]["subject"]>(
+      "review-subject",
+      key,
+    );
+    if (
+      current?.subject.phase !== "ordinary-stage" ||
+      !current.target ||
+      current.target.pin?.id === pin.id ||
+      review?.cardId !== null ||
+      review.reviewAttemptId !== null
+    )
+      return false;
+    requireCurrent(
+      current.subject.head === pin.taskHead &&
+        current.checkerEffect === null &&
+        current.liveRole === "none" &&
+        (current.refEffect === null ||
+          current.refEffect.state === "observed" ||
+          current.refEffect.state === "verified-absent"),
+    );
+    // No reviewer started for this check subject. Keep its attempts in the gate.
+    tx.delete("ordinary-subject", key);
+    tx.delete("review-subject", key);
+    return true;
+  }
+  if (run.phase !== "verified" && run.phase !== "ready") return false;
+  const position = verificationPosition(tx, owner.runId, owner.planRef);
+  if (!position?.currentId) return false;
+  const previous = tx.get<OrdinaryVerificationRecord>("ordinary-verification", [
+    position.currentId,
+  ]);
+  if (!previous?.proof.target || previous.proof.target.mainTip === pin.mainTip)
+    return false;
+  const active = holds(tx, owner);
+  requireCurrent(
+    previous.verification.head === pin.taskHead &&
+      active.checker === null &&
+      active.role === "none" &&
+      (active.ref === null ||
+        active.ref.state === "observed" ||
+        active.ref.state === "verified-absent"),
+  );
+  tx.expect("review-subject", key, previous.subject);
+  reopenStoppedStep(tx, owner, previous.review.review.attemptId, "stage");
+  // The stable check gate keeps its attempt history, pending checks and failures.
+  tx.delete("ordinary-subject", key);
+  tx.delete("review-subject", key);
+  retireVerification(tx, owner, pin.taskHead, pin.id);
+  return true;
 }
 
 export function recordVerification(
@@ -822,8 +883,10 @@ export function ordinary(store: Storage, supervisor: Supervisor) {
             reviewId: null,
             reviewAttemptId: null,
           });
+          const checkedSchedule = schedule(tx, { ...run, phase: "checked" });
+          requireCurrent(checkedSchedule);
           tx.put("schedule", scope(owner), {
-            ...schedule(tx, run),
+            ...checkedSchedule,
             checkedCardId: origin?.cardId ?? null,
           });
         }
@@ -1491,8 +1554,13 @@ export function ordinary(store: Storage, supervisor: Supervisor) {
           requireCurrent(
             !exit && view.links.at(-1)?.commit === view.subject.head,
           );
+        if (view.target) tx.expect("target-pin", scope(owner), view.target.pin);
+        const retired =
+          view.subject.phase === "ordinary-stage" &&
+          view.target?.pin &&
+          retireOrdinaryHandoff(tx, run, view.target.pin);
         tx.put("ordinary-subject", scope(owner), view);
-        bump(tx, run);
+        bump(tx, run, retired ? { phase: "checking" } : {});
       });
     },
     reserveCardCommit(decision: CardCommit) {

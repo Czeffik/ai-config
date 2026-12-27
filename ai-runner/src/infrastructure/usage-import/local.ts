@@ -5,6 +5,7 @@ import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { freeze } from "../../domain/contracts.js";
 import { reportExternalInventory } from "../../domain/usage/accounting.js";
+import type { ExternalDisposition } from "../../domain/usage/external-comparison.js";
 import { externalCommand } from "../../domain/usage/validation.js";
 
 type ExternalReport = Parameters<typeof reportExternalInventory>[0];
@@ -500,13 +501,15 @@ export function projectTeamUsageWithRows(
   binding: TeamBinding,
   imports: readonly ImportedUsage[],
   execution: ExecutionEvidence,
+  comparison?: ReadonlyMap<string, ExternalDisposition>,
 ) {
+  const noRows = {
+    external: [],
+    declaredExternal: [],
+    quarantinedExternal: [],
+  } as const;
   if (!scopedTeam(binding))
-    return {
-      summary: rejected("invalid-evidence"),
-      external: [],
-      declaredExternal: [],
-    };
+    return { summary: rejected("invalid-evidence"), ...noRows };
   const runner = binding.inventory.filter(
     ({ category }) => category === "execution",
   );
@@ -531,11 +534,7 @@ export function projectTeamUsageWithRows(
     !Array.isArray(execution.entries) ||
     !z.array(label).safeParse(execution.assignmentIds ?? []).success
   )
-    return {
-      summary: rejected("invalid-evidence"),
-      external: [],
-      declaredExternal: [],
-    };
+    return { summary: rejected("invalid-evidence"), ...noRows };
 
   const verifiedUnstarted = new Set(execution.verifiedUnstartedSegments);
   const expectedRunner = runner.filter(
@@ -572,49 +571,76 @@ export function projectTeamUsageWithRows(
       !matchesDeclaration(entry, declaration) ||
       !label.safeParse(imports[index]!.assignmentId).success
     )
-      return {
-        summary: rejected("invalid-evidence"),
-        external: [],
-        declaredExternal: [],
-      };
+      return { summary: rejected("invalid-evidence"), ...noRows };
     if (
       execution.assignmentIds === undefined ||
       runnerAssignments.has(imports[index]!.assignmentId)
     )
       quarantined.add(entry.segmentId);
   }
+  const quarantinedExternal = external.filter(({ segmentId }) =>
+    quarantined.has(segmentId),
+  );
+  // Validate claims omitted from billing against the independent external inventory.
+  if (quarantinedExternal.length) {
+    const validation = reportExternalInventory(
+      { ...reportWindow(binding, external), entries },
+      { execution: () => false },
+    );
+    if (validation.kind === "rejected")
+      return { summary: validation, ...noRows };
+  }
+  const independentlyDeclared = external.filter(
+    ({ segmentId }) => !quarantined.has(segmentId),
+  );
+  const billed = (segmentId: string) =>
+    !quarantined.has(segmentId) && !comparison?.has(segmentId);
   const eligible = [
     ...expectedRunner,
-    ...external.filter(({ segmentId }) => !quarantined.has(segmentId)),
+    ...independentlyDeclared.filter(({ segmentId }) => billed(segmentId)),
   ];
   const result = reportExternalInventory(
     {
       ...reportWindow(binding, eligible),
       entries: [
-        ...entries.filter(({ segmentId }) => !quarantined.has(segmentId)),
+        ...entries.filter(({ segmentId }) => billed(segmentId)),
         ...receipts.entries,
       ],
     },
     { execution: receipts.confirms },
   );
-  if (result.kind === "rejected")
-    return { summary: result, external: [], declaredExternal: [] };
-  const missing = actorCoverage(binding, eligible)!;
-  for (const entry of external)
-    if (quarantined.has(entry.segmentId) && entry.category !== "execution")
-      missing.add(entry.category);
+  if (result.kind === "rejected") return { summary: result, ...noRows };
+  const missing = actorCoverage(binding, independentlyDeclared)!;
+  const unpriced = new Set(
+    entries
+      .filter(({ chargeUsd }) => chargeUsd === null)
+      .map(({ segmentId }) => segmentId),
+  );
+  for (const { category, segmentId } of external) {
+    if (category === "execution") continue;
+    const disposition = comparison?.get(segmentId);
+    if (
+      quarantined.has(segmentId) ||
+      disposition === "quarantined" ||
+      (disposition === "duplicate" && unpriced.has(segmentId))
+    )
+      missing.add(category);
+  }
   const knownExecutionUsd = observedExecutionSubtotal(binding, receipts);
-  const externalRows = imports.filter(
-    ({ segmentId }) => !quarantined.has(segmentId),
+  const externalRows = imports.filter(({ segmentId }) => billed(segmentId));
+  // Disputed claims still require coverage, so expose them without measurement.
+  const declaredExternal = independentlyDeclared.filter(
+    ({ segmentId }) => comparison?.get(segmentId) !== "duplicate",
   );
-  const declaredExternal = external.filter(
-    ({ segmentId }) => !quarantined.has(segmentId),
-  );
+  const rows = {
+    external: externalRows,
+    declaredExternal,
+    quarantinedExternal,
+  };
   if (!missing.size && !receipts.incomplete && !receipts.inventoryMismatch)
     return {
       summary: Object.freeze({ ...result, knownExecutionUsd }),
-      external: externalRows,
-      declaredExternal,
+      ...rows,
     };
   const summary = Object.freeze({
     ...result,
@@ -636,7 +662,7 @@ export function projectTeamUsageWithRows(
     setupUsd: missing.has("setup") ? null : result.setupUsd,
     manualUsd: missing.has("manual") ? null : result.manualUsd,
   });
-  return { summary, external: externalRows, declaredExternal };
+  return { summary, ...rows };
 }
 
 export function projectTeamUsage(

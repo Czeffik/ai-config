@@ -168,6 +168,7 @@ test("binds the reserved attempt and reported usage independently of model text"
     output: { kind: "completed" },
     exit: "stopped",
     threadId: "fixture-thread",
+    threadIdentityVerified: true,
     progressEvents: 1,
     observed: { model: null, effort: null },
     usage: {
@@ -418,6 +419,7 @@ test("times out without releasing the interrupted write or its private recovery 
     kind: "timeout",
     reason: "timeout",
     exit: "stopped",
+    threadIdentityVerified: true,
   });
   expect(
     await readFile(join(request.projection.directory, "scope.txt"), "utf8"),
@@ -469,6 +471,118 @@ test("cancels a running turn and retains uncertainty after termination", async (
     false,
   );
 });
+
+test.each([
+  ["timeout", "timeout"],
+  ["cancel", "cancelled"],
+  ["oversized", "output-limit"],
+] as const)(
+  "preserves the %s cause and rejects an ambiguous thread",
+  async (scenario, reason) => {
+    // given: conflicting SDK thread announcements before the synthetic turn stops
+    const { request, adapter, bindThread } = await setup(
+      `conflicting-${scenario}`,
+    );
+    const controller = new AbortController();
+    const running = adapter.start(request, controller.signal);
+
+    // when: the launcher stops the turn, or the caller cancels a running turn
+    if (scenario === "cancel") {
+      await vi.waitFor(async () => {
+        expect(
+          await readFile(
+            join(request.projection.directory, "scope.txt"),
+            "utf8",
+          ),
+        ).toBe("interrupted synthetic edit");
+      });
+      controller.abort();
+    }
+    const observation = await running;
+
+    // then: the process cause and loss of thread authority are both observable
+    expect(bindThread).toHaveBeenCalledTimes(1);
+    expect(observation).toMatchObject({
+      kind: reason,
+      reason,
+      exit: "stopped",
+      threadId: "fixture-thread",
+      threadIdentityVerified: false,
+      usage: null,
+    });
+  },
+);
+
+test.each([
+  ["buffered-limit", "output-limit"],
+  ["split-limit", "output-limit"],
+  ["bare-cr", "malformed"],
+  ["partial-timeout", "timeout"],
+  ["partial-eof", "invalid-event"],
+  ["malformed-line", "invalid-event"],
+  ["oversized-stderr", "output-limit"],
+] as const)(
+  "withholds thread verification for incomplete %s evidence",
+  async (scenario, reason) => {
+    // given: a first thread binds before the launcher or SDK loses output
+    const { request, adapter, bindThread } = await setup(scenario);
+
+    // when: the locked SDK consumes the real launcher stream
+    const observation = await adapter.start(request);
+
+    // then: a stopped process keeps its diagnostic and carries no price authority
+    expect(bindThread).toHaveBeenCalledTimes(1);
+    expect(observation).toMatchObject({
+      reason,
+      exit: "stopped",
+      threadId: "fixture-thread",
+      threadIdentityVerified: false,
+      usage: null,
+    });
+  },
+);
+
+test.each([
+  ["literal-replacement-failed", "failed", true],
+  ["escaped-replacement-failed", "failed", true],
+  ["split-replacement-failed", "failed", true],
+  ["literal-replacement-completed", "completed", true],
+  ["failed-no-lf", "failed", true],
+  ["completed-no-lf", "completed", true],
+  ["split-invalid-utf8", "failed", false],
+  ["partial-utf8-eof", "unknown", false],
+] as const)(
+  "verifies complete UTF-8 and JSONL for %s",
+  async (scenario, kind, verified) => {
+    // given: a synthetic turn with controlled native stdout bytes and frame boundaries
+    const { request, adapter, bindThread } = await setup(scenario);
+
+    // when: the launcher forwards stdout to the SDK through EOF
+    const observation = await adapter.start(request);
+
+    // then: diagnostics and measurements remain independent of encoding validity
+    expect(bindThread).toHaveBeenCalledOnce();
+    expect(observation).toMatchObject({
+      kind,
+      exit: "stopped",
+      threadId: "fixture-thread",
+      threadIdentityVerified: verified,
+      usage:
+        kind === "completed" ? { inputTokens: 248, outputTokens: 60 } : null,
+    });
+    if (kind === "completed")
+      expect(observation.modelDurationMs).toEqual(expect.any(Number));
+    if (scenario === "partial-utf8-eof")
+      expect(observation).toMatchObject({ reason: "invalid-event" });
+    if (scenario === "split-invalid-utf8" || scenario === "partial-utf8-eof") {
+      const launcherExit = await readFile(
+        join(observation.artifacts!.directory, "exit.json"),
+        "utf8",
+      );
+      expect(JSON.parse(launcherExit)).toMatchObject({ stdoutFrames: null });
+    }
+  },
+);
 
 test("blocks unsupported live starts before reading credentials or allocating a session", async () => {
   // given: a structurally valid project and no released production boundary

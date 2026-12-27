@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
+import type { TargetPin } from "../../../src/domain/conflicts/target.js";
+import type { OrdinaryVerificationRecord } from "../../../src/domain/coordination/ordinary-delivery.js";
 import type { RoleCompletionIntent } from "../../../src/domain/coordination/roles.js";
 import { approve } from "../../fixtures/delivery/approved.js";
 import {
@@ -283,7 +285,7 @@ const heldTargets = {
   },
   exhausted: {
     reason: "conflict-limit",
-    phase: "ready",
+    phase: "checking",
     sessions: 3,
     spent: "1.125",
   },
@@ -305,6 +307,7 @@ function expectHeldTarget(
   },
   target: string,
   result: ReturnType<Workspace["invoke"]>,
+  priorVerification: OrdinaryVerificationRecord | null,
 ) {
   const { owner, status, inspect } = recoveryReads(fixture, "task", ref);
   const expected = heldTargets[kind];
@@ -315,7 +318,7 @@ function expectHeldTarget(
     phase: expected.phase,
     head: initial.head,
     readyReceipt: null,
-    verificationReceipt: initial.verificationReceipt,
+    verificationReceipt: null,
     sessionsStarted: expected.sessions,
     spentUsd: expected.spent,
     executionLimits: {
@@ -351,7 +354,8 @@ function expectHeldTarget(
   const scope = [owner.runId, ref];
   using db = openStorage(fixture.store, "read-only");
   const evidence = db.read((tx) => ({
-    pin: tx.get("target-pin", scope),
+    pin: tx.get<TargetPin>("target-pin", scope),
+    position: tx.get("verification-position", scope),
     merged: tx.get("sync-head-current", scope),
     hold: tx.get("conflict-owner-hold", scope),
     count: tx.get("conflict-count", [owner.runId]),
@@ -365,8 +369,23 @@ function expectHeldTarget(
     ...binding,
     taskRef: "refs/heads/codex/cli-fixture",
   });
+  expect(evidence.position).toEqual({ currentId: null, readyId: null });
   expect(evidence.merged).toBeNull();
   expect(evidence.reviews).toEqual([]);
+  if (initial.verificationReceipt) {
+    const id = initial.verificationReceipt;
+    expect(priorVerification).toMatchObject({
+      verification: { ...owner, id, head: initial.head },
+    });
+    db.read((tx) => {
+      expect(tx.get("ordinary-verification", [id])).toEqual(priorVerification);
+      expect(tx.get("verification-retirement", [...scope, id])).toEqual({
+        head: initial.head,
+        evidenceId: evidence.pin?.id,
+        position: { currentId: id, readyId: initial.readyReceipt },
+      });
+    });
+  }
 
   const priorEffectIds = new Set(initial.effects.map(({ id }) => id));
   expect(
@@ -482,9 +501,7 @@ function expectHeldTarget(
     expect(stale).toMatchObject({
       code: 1,
       stderr:
-        kind === "exhausted"
-          ? "ai-runner [untrusted-evidence] Supply the current ready verification receipt.\n"
-          : "ai-runner [conflict] This run is not awaiting human acceptance.\n",
+        "ai-runner [conflict] This run is not awaiting human acceptance.\n",
     });
   }
 }
@@ -528,6 +545,16 @@ it.skipIf(!hasRecoveryImage).each(variants)(
         expect(initial.phase).toBe("verified");
       else if (outcome !== "ambiguous") expect(initial.phase).toBe("ready");
       const priorReceipt = initial.readyReceipt ?? initial.verificationReceipt;
+      const priorVerification = priorReceipt
+        ? recoveryReads(
+            fixture,
+            "task",
+            ref,
+          ).stored<OrdinaryVerificationRecord>(
+            "ordinary-verification",
+            priorReceipt,
+          )
+        : null;
       const path = scenario === "sync-clean" ? "target.txt" : "refund.cjs";
       const file =
         scenario === "sync-clean"
@@ -611,7 +638,15 @@ it.skipIf(!hasRecoveryImage).each(variants)(
         outcome === "ambiguous" ||
         outcome === "exhausted"
       ) {
-        expectHeldTarget(fixture, outcome, ref, initial, target, result);
+        expectHeldTarget(
+          fixture,
+          outcome,
+          ref,
+          initial,
+          target,
+          result,
+          priorVerification,
+        );
       }
       if (outcome === "moved") {
         expect(tip).not.toBe(target);

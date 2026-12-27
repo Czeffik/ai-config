@@ -1897,6 +1897,49 @@ export async function recordSyncHead(
     : rejected("sync-state-conflict");
 }
 
+export function matchesSyncedHeadPin(
+  receipt: SyncHeadReceipt,
+  pin: TargetPin | null | undefined,
+): pin is TargetPin {
+  return (
+    !!pin &&
+    sameOwner(pin.owner, receipt.owner) &&
+    pin.repository === receipt.owner.repository &&
+    pin.taskRef === receipt.taskRef &&
+    pin.taskHead === receipt.head &&
+    pin.mainTip === receipt.head &&
+    pin.id !== receipt.targetPinId
+  );
+}
+
+/** A new pin at the recorded merge's exact HEAD supersedes the stage subject.
+ * The original sync continues to prove the tree, parents and any resolver contribution. */
+export function refreshedSyncStageCandidate(
+  sync: StoredSync | null | undefined,
+  pin: TargetPin | null | undefined,
+  version: number,
+): SyncCandidate | null {
+  const receipt = sync?.receipt;
+  if (
+    !sync ||
+    sync.status !== "recorded" ||
+    !receipt ||
+    !matchesSyncedHeadPin(receipt, pin) ||
+    !validVersion(version) ||
+    version <= receipt.recordedVersion
+  )
+    return null;
+  return snapshot({
+    ...sync.intent.expected.candidate,
+    taskHead: receipt.head,
+    mainTip: pin.mainTip,
+    base: pin.mainTip,
+    previewId: pin.id,
+    previewVersion: version,
+    targetPinId: pin.id,
+  });
+}
+
 function postSyncSubject(
   c: SyncRequest,
   f: SyncReviewFacts,
@@ -1905,6 +1948,9 @@ function postSyncSubject(
   const sync = f.syncHead;
   const stored = sync?.receipt;
   const observed = f.observedSync;
+  const refresh =
+    f.candidate &&
+    refreshedSyncStageCandidate(sync, f.targetPin, f.candidate.previewVersion);
   if (
     !sync ||
     !stored ||
@@ -1912,20 +1958,27 @@ function postSyncSubject(
     !observed ||
     f.uncertain ||
     f.workerEffects.length ||
-    !onBranches(f, observed)
+    !onBranches(refresh ? { ...f, mainTip: stored.parents[1] } : f, observed)
   )
     return paused("sync-head-unverified");
-  // Card receipts still end at the last card. The prior sync receipts extend that
-  // chain to this merge's first parent without rewriting the card history.
-  const pinned = pin(c, { ...f, taskHead: stored.parents[0] }, port);
+  // The original check binds the merge's parents. A renewed pin binds the
+  // recorded merge tip through the complete card and sync receipt chain.
+  const priorSyncs = f.priorSyncs ?? [];
+  const chain = [...priorSyncs, stored];
+  const pinned = refresh
+    ? pin(c, { ...f, priorSyncs: chain }, port)
+    : pin(c, { ...f, taskHead: stored.parents[0] }, port);
   if (pinned.kind !== "pinned") return pinned;
   if (
     pinned.chain.cards.length !== pinned.active.plan.cards.length ||
     !sameOwner(stored.owner, pinned.owner) ||
     stored.head !== f.taskHead ||
     stored.taskRef !== f.taskRef ||
-    stored.targetPinId !== pinned.targetPinId ||
-    stored.parents[1] !== f.mainTip
+    (refresh
+      ? refresh.targetPinId !== pinned.targetPinId ||
+        refresh.previewVersion > f.stateVersion
+      : stored.targetPinId !== pinned.targetPinId ||
+        stored.parents[1] !== f.mainTip)
   )
     return paused("sync-stage-not-ready");
   const recovered = decideSyncHead(
@@ -1938,21 +1991,21 @@ function postSyncSubject(
   );
   if (recovered.kind !== "duplicate" || !same(recovered.receipt, stored))
     return paused("sync-head-unverified");
-  const candidate = {
+  const candidate = refresh ?? {
     ...sync.intent.expected.candidate,
     taskHead: stored.head,
   };
   if (!same(candidate, f.candidate))
     return rejected("sync-stage-checks-unverified");
   const basis: ReviewSubject = {
-    pinned,
+    pinned: { ...pinned, priorSyncs },
     candidate,
-    generation: stored.recordedVersion,
+    generation: refresh?.previewVersion ?? stored.recordedVersion,
     purpose: "post-sync",
-    subjectId: stored.id,
+    subjectId: refresh?.previewId ?? stored.id,
     previousReceipts: [
       ...pinned.chain.receipts,
-      ...[...pinned.priorSyncs, stored].flatMap((receipt) => [
+      ...chain.flatMap((receipt) => [
         receipt.id,
         receipt.reviewId,
         ...receipt.checkReceiptIds,
@@ -1960,7 +2013,7 @@ function postSyncSubject(
     ],
     previousAttempts: [
       ...pinned.chain.attempts,
-      ...[...pinned.priorSyncs, stored].flatMap((receipt) => [
+      ...chain.flatMap((receipt) => [
         receipt.reviewAttemptId,
         ...receipt.checkAttemptIds,
       ]),
@@ -2273,6 +2326,9 @@ export function decideSyncedStageVerification(
     expected: {
       syncHead: f.syncHead,
       observed: f.observedSync,
+      ...(f.targetPin && basis.subjectId === f.targetPin.id
+        ? { targetPin: f.targetPin }
+        : {}),
       checks,
       review,
       contributors: basis.pinned.chain.authors,

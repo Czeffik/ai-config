@@ -12,6 +12,7 @@ import {
   recordSyncHead,
   recordSyncReview,
   recordSyncedStageVerification,
+  type SyncHeadReceipt,
 } from "../../../src/domain/conflicts/sync.js";
 
 import { expect, it } from "vitest";
@@ -27,6 +28,7 @@ import {
   reserveOrdinaryCheck,
 } from "../../../src/domain/coordination/ordinary-checks.js";
 import { holds } from "../../../src/infrastructure/sqlite/effects.js";
+import { readCurrentSyncReview } from "../../../src/infrastructure/sqlite/sync.js";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
 import { openSqliteRunner } from "../../../src/infrastructure/sqlite/index.js";
 import { fixture } from "../../unit/coordination/ordinary-check-fixtures.js";
@@ -403,6 +405,9 @@ it.each(["accepted", "retired"] as const)(
       planReviewId: active.review!.receiptId,
       approvalProofId: active.approval!.proofId,
     };
+    expect(seed.write((tx) => tx.insert("target-pin", key, pin))).toBe(
+      "recorded",
+    );
     expect(s.sync.observeBinding(f.owner, now(), null, post)).toBe("recorded");
     const current = s.sync.stored(reservation.id)!;
     const candidate = { ...current.intent.expected.candidate, taskHead: head };
@@ -681,6 +686,20 @@ it.each(["accepted", "retired"] as const)(
     if (approvedReview.kind !== "eligible")
       throw Error("No post-sync reviewer reservation");
     expect(s.sync.reserveReview(approvedReview)).toBe("recorded");
+    // The effect index predates the task history index and also supports the first merge of an older run.
+    expect(
+      seed.write((tx) => tx.delete("sync-head-by-task", [...key, head])),
+    ).toBe("recorded");
+    for (const observed of [undefined, post])
+      expect(
+        seed.read((tx) =>
+          readCurrentSyncReview(tx, f.owner, current.receipt, observed),
+        ),
+      ).toMatchObject({
+        purpose: "post-sync",
+        synced: current.receipt,
+        reviewSlot: approvedReview.approval,
+      });
     expect(
       seed.write((tx) => {
         tx.insert("worktree", [worktree.id], worktree);
@@ -950,3 +969,71 @@ it.each(["accepted", "retired"] as const)(
     );
   },
 );
+
+it("selects a new pre-sync review while an earlier merge remains recorded", () => {
+  using temp = temporaryHome();
+  using db = openStorage(temp.home);
+  const { owner, subject } = fixture("stage", false, true);
+  const key = [owner.runId, owner.planRef];
+  const previous = {
+    id: "earlier-merge",
+    reservationId: "earlier-effect",
+    recordedVersion: 12,
+    owner,
+    taskRef: `refs/heads/${subject.ref}`,
+    head: "1".repeat(40),
+    candidate: subject.tree,
+    parents: [subject.head, "2".repeat(40)],
+    previewId: "earlier-preview",
+    targetPinId: "earlier-pin",
+    checkReceiptIds: ["earlier-check"],
+    reviewId: "earlier-review",
+    reviewAttemptId: "earlier-attempt",
+    checkAttemptIds: ["earlier-check-attempt"],
+  } satisfies SyncHeadReceipt;
+  const binding = {
+    repository: owner.repository,
+    taskRef: previous.taskRef,
+    taskHead: previous.head,
+    mainRef: "refs/heads/main",
+    mainTip: "3".repeat(40),
+    previewId: "new-preview",
+    targetPinId: "new-pin",
+  };
+  const slot = {
+    kind: "sync-review",
+    purpose: "pre-sync",
+    subjectId: binding.previewId,
+    binding,
+    assignment: { ...owner, attemptId: "new-attempt", reviewId: "new-review" },
+  };
+  // given: the current preview follows a new main pin on the earlier merge
+  expect(
+    db.write((tx) => {
+      tx.insert("sync-head-current", key, previous);
+      tx.insert("sync-head-by-effect", [previous.reservationId], previous);
+      tx.insert("sync-binding", key, binding);
+      tx.insert("target-pin", key, {
+        ...binding,
+        owner,
+        id: binding.targetPinId,
+      });
+      tx.insert(
+        "sync-review-slot",
+        [...key, slot.purpose, slot.subjectId],
+        slot,
+      );
+      tx.insert("role-approval", [slot.assignment.attemptId], slot);
+    }),
+  ).toBe("recorded");
+  // when: reading the current review from durable state or live refs
+  // then: both the durable checkpoint and the live refs identify the new preview
+  for (const observed of [undefined, binding])
+    expect(
+      db.read((tx) => readCurrentSyncReview(tx, owner, previous, observed)),
+    ).toMatchObject({
+      purpose: "pre-sync",
+      synced: null,
+      reviewSlot: slot,
+    });
+});
