@@ -135,8 +135,7 @@ type ResolutionFacts = Parameters<typeof decideResolution>[1];
 
 type SyncState = Parameters<typeof decideSyncReview>[1];
 
-function syncState(c: Context) {
-  const f = facts(c);
+function syncState(c: Context, f = facts(c)) {
   const repo = git(c, f.owner);
   const task = c.store.read((tx) =>
     integrationCheckout(
@@ -292,12 +291,13 @@ function syncState(c: Context) {
 
 export async function ensureTarget(
   c: Context,
+  inputs: ReturnType<typeof facts>,
   signal: AbortSignal,
   checkOrdinary: (
     target: OrdinaryTargetObservation,
   ) => Promise<{ kind: string; reason?: string }>,
 ) {
-  let s = syncState(c);
+  let s = syncState(c, inputs);
   const { f, branches, repo, task } = s;
   if (s.synced) {
     advanceSyncBinding(c, f.owner, s.synced.head, s.synced.parents[0]);
@@ -1276,8 +1276,12 @@ async function deliverStoppedConflict(
   return { kind: "wait", reason: outcome.kind };
 }
 
-export async function reviewSync(c: Context, signal: AbortSignal) {
-  const s = syncState(c);
+export async function reviewSync(
+  c: Context,
+  inputs: ReturnType<typeof facts>,
+  signal: AbortSignal,
+) {
+  const s = syncState(c, inputs);
   const { f, repo, request, purpose, state } = s;
   const candidate = state.candidate;
   if (!candidate) blocked("sync-review-candidate-unverified");
@@ -1475,8 +1479,11 @@ export async function reviewSync(c: Context, signal: AbortSignal) {
   return advanced;
 }
 
-export async function incorporateSync(c: Context) {
-  const s = syncState(c);
+export async function incorporateSync(
+  c: Context,
+  inputs: ReturnType<typeof facts>,
+) {
+  const s = syncState(c, inputs);
   const { f, request, state, task, repo, review } = s;
   if (!state.candidate || !state.checks || !review || s.synced)
     blocked("sync-incorporation-evidence-unverified");
@@ -1641,8 +1648,8 @@ function advanceSyncBinding(
   );
 }
 
-export async function verifySync(c: Context) {
-  const s = syncState(c);
+export async function verifySync(c: Context, inputs: ReturnType<typeof facts>) {
+  const s = syncState(c, inputs);
   const result = await recordSyncedStageVerification(
     {
       request: s.request,
@@ -1663,10 +1670,11 @@ export async function verifySync(c: Context) {
 
 export async function finishSync(
   c: Context,
+  inputs: ReturnType<typeof facts>,
   action: "accept" | "ready",
   request: Request,
 ) {
-  const s = syncState(c);
+  const s = syncState(c, inputs);
   const { f, task, repo } = s;
   const position = c.ports.sync.finish.verificationPosition?.(
     f.owner.runId,

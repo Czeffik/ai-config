@@ -1,3 +1,4 @@
+import { systemGit } from "./system-git.js";
 import { createHash } from "node:crypto";
 import {
   lstatSync,
@@ -11,7 +12,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Worktree } from "../../domain/coordination/identity.js";
 import { CliError } from "../../interfaces/cli/cli.js";
 import { requireFiles } from "../git/files.js";
-import { exactIndex, filesAt, inspectCommit } from "../git/objects.js";
+import { filesAt, inspectCommit } from "../git/objects.js";
 import { GitSession } from "../git/repository.js";
 
 export const hash = (value: string) =>
@@ -48,7 +49,7 @@ function observe<T>(repository: string, inspect: (git: GitSession) => T) {
     mkdirSync(privateRoot, { mode: 0o700 });
     mkdirSync(worktreeRoot, { mode: 0o700 });
     const git = new GitSession({
-      executable: realpathSync("/usr/bin/git"),
+      executable: systemGit(),
       repository,
       gitCommonDirectory: join(repository, ".git"),
       privateRoot,
@@ -103,8 +104,7 @@ export function observeLinkedCommit(worktree: Worktree) {
   return observe(worktree.repository, (git) => {
     const link = git.linked(worktree.path, worktree.ref);
     const { parents, tree } = inspectCommit(git, link.head);
-    exactIndex(git, link, tree);
-    requireFiles(worktree.path, filesAt(git, tree), true);
+    requireFiles(worktree.path, filesAt(git, tree, link), true);
     return { commit: link.head, tree, parents, clean: true };
   });
 }

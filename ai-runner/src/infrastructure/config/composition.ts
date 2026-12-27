@@ -519,10 +519,10 @@ function application(
         case "check":
           return checkCandidate(c, signal);
         case "review": {
-          const { scope } = facts(c);
-          return c.store.read((tx) => tx.get("sync-candidate", scope))
-            ? reviewSync(c, signal)
-            : reviewCandidate(c, signal);
+          const f = facts(c);
+          return c.store.read((tx) => tx.get("sync-candidate", f.scope))
+            ? reviewSync(c, f, signal)
+            : reviewCandidate(c, f, signal);
         }
         case "record":
           return recordCandidate(c);

@@ -1,3 +1,4 @@
+import { systemGit } from "./system-git.js";
 import { LocalTargetSync } from "../target-sync/git.js";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -297,7 +298,7 @@ export function git(c: Context, owner: Owner) {
   const options = {
     repository: owner.repository,
     gitCommonDirectory: common,
-    executable: "/usr/bin/git",
+    executable: systemGit(),
     worktreeRoot,
     privateRoot,
     authority,

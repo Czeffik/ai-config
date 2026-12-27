@@ -185,7 +185,7 @@ export async function checkCandidate(
     !candidateEffect &&
     f.active.profile.sync.policy === "merge-pinned-main"
   )
-    return ensureTarget(c, signal, (observed) =>
+    return ensureTarget(c, f, signal, (observed) =>
       checkCandidate(c, signal, observed),
     );
   if (candidateEffect) {
@@ -196,7 +196,12 @@ export async function checkCandidate(
     if (!completion || !(await subscribed(c, "candidate", completion, signal)))
       return { kind: "wait", reason: "candidate-subscriber-pending" };
   }
-  const subject = observeCheckSubject(c, facts(c), repository, target);
+  const subject = observeCheckSubject(
+    c,
+    candidateEffect ? facts(c) : f,
+    repository,
+    target,
+  );
   const records = c.ports.ordinary.port.ordinaryCheckGate(
     ordinaryCheckKey(subject),
   );
@@ -333,7 +338,7 @@ function reviewed(c: Context, f: ReturnType<typeof facts>) {
 export async function recordCandidate(c: Context) {
   const f = facts(c);
   if (c.store.read((tx) => tx.get("sync-candidate", f.scope)))
-    return incorporateSync(c);
+    return incorporateSync(c, f);
   const repository = git(c, f.owner);
   const { subject, checkBindings, ...evidence } = reviewed(c, f);
   const candidate = candidatePending(c, f);
@@ -434,7 +439,7 @@ export async function recordCandidate(c: Context) {
 
 export async function verify(c: Context) {
   const f = facts(c);
-  if (f.synced) return verifySync(c);
+  if (f.synced) return verifySync(c, f);
   const { subject, ...evidence } = reviewed(c, f);
   const repository = git(c, f.owner);
   const task = await integration(c, f, repository);
@@ -464,7 +469,7 @@ export async function finish(
   request: Request,
 ) {
   const f = facts(c);
-  if (f.synced) return finishSync(c, action, request);
+  if (f.synced) return finishSync(c, f, action, request);
   const repository = git(c, f.owner);
   const task = await integration(c, f, repository);
   const observed = repository.adapter.observeTask(task);

@@ -680,8 +680,11 @@ export function checked(c: Context, f: ReturnType<typeof facts>) {
   };
 }
 
-export async function reviewCandidate(c: Context, signal: AbortSignal) {
-  const f = facts(c);
+export async function reviewCandidate(
+  c: Context,
+  f: ReturnType<typeof facts>,
+  signal: AbortSignal,
+) {
   const repository = git(c, f.owner);
   const { subject, ...evidence } = checked(c, f);
   if (subject.reviewAttemptId) {
