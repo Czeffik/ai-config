@@ -8,6 +8,7 @@ import {
   askQuestion,
   answerQuestion,
   evaluatePlanAuthorization,
+  type CurrentDraftPlanApprovalReader,
   type PlanState,
 } from "./lifecycle.js";
 
@@ -137,10 +138,11 @@ export type PlanAuthorizationIntent = DeepReadonly<{
   reviewReceiptId: string;
   approvalProofId: string;
 }>;
-/** Verify the exact current stored state, authenticated actor, independent review receipt,
- * and human approval attestation and their run/revision/ref bindings. The caller must
- * reserve or revalidate this result atomically before any external launch. */
+/** Verify the exact current stored state and version, authenticated actor, independent
+ * review and human approval bindings. The caller must reserve or revalidate this result
+ * and live Git facts atomically before any external launch. */
 export interface PlanAuthorizationPort {
+  readCurrentApproval?: CurrentDraftPlanApprovalReader;
   verify(
     intent: PlanAuthorizationIntent,
   ): Promise<Readonly<{ kind: "verified" | "conflict" }>>;
@@ -152,30 +154,31 @@ export async function authorizeRecordedPlan(
   const parsed = validateAuthorizationInput(raw);
   if (!parsed.success)
     return freeze({ kind: "rejected" as const, reason: "invalid-command" });
-  const eligible = evaluatePlanAuthorization(parsed.data.command);
+  const { command, expectedStateVersion, authority } = parsed.data;
+  const readCurrentApproval = port.readCurrentApproval?.bind(port);
+  const eligible = evaluatePlanAuthorization(
+    command,
+    readCurrentApproval
+      ? { expectedStateVersion, readCurrentApproval }
+      : undefined,
+  );
   if (eligible.kind !== "eligible")
     return freeze({ kind: "rejected" as const, reason: "invalid-plan" });
-  const command = parsed.data.command as {
-    state: PlanState;
-    operator: string;
-    repository: string;
-    head: string;
-  };
-  const active = command.state.history.at(-1);
-  if (
-    !active?.review ||
-    !active.approval ||
-    parsed.data.authority.actor !== command.operator
-  )
+  const { verifiedApproval } = eligible;
+  const state =
+    verifiedApproval?.state ?? (command as { state: PlanState }).state;
+  const active = state.history.at(-1);
+  if (!active?.review || !active.approval || authority.actor !== state.owner)
     return freeze({ kind: "rejected" as const, reason: "invalid-authority" });
   const checked = await port.verify(
     freeze({
-      state: structuredClone(command.state),
-      expectedStateVersion: parsed.data.expectedStateVersion,
+      state: structuredClone(state),
+      expectedStateVersion:
+        verifiedApproval?.stateVersion ?? expectedStateVersion,
       planRef: eligible.planRef,
-      repository: command.repository,
-      head: command.head,
-      authority: parsed.data.authority,
+      repository: state.repository,
+      head: state.head,
+      authority,
       reviewReceiptId: active.review.receiptId,
       approvalProofId: active.approval.proofId,
     }),

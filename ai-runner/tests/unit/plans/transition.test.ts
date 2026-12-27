@@ -117,6 +117,9 @@ it.each([
     const result = await authorizeRecordedPlan(
       { command, expectedStateVersion: 3, authority },
       {
+        readCurrentApproval() {
+          throw Error("version 1 reached JVM approval lookup");
+        },
         async verify(intent) {
           reads.push(intent);
           return { kind };

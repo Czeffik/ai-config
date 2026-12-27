@@ -381,6 +381,40 @@ export type DraftPlanReviewFacts = DeepReadonly<
 export type DraftPlanApprovalFacts = DeepReadonly<
   z.infer<typeof draftPlanApprovalFacts>
 >;
+const currentDraftPlanApproval = z.strictObject({
+  state,
+  facts: draftPlanApprovalFacts,
+});
+
+export type CurrentDraftPlanApproval = DeepReadonly<
+  z.infer<typeof currentDraftPlanApproval>
+>;
+
+/** Read the sole current approval with independent review and human proof verification
+ * from the same private snapshot. Return null if that evidence cannot be verified. */
+export type CurrentDraftPlanApprovalReader = (
+  runId: string,
+) => CurrentDraftPlanApproval | null;
+
+/** Supplied separately from the command. The effect supplies its own observed version. */
+export type PlanAuthorizationContext = Readonly<{
+  expectedStateVersion: number;
+  readCurrentApproval: CurrentDraftPlanApprovalReader;
+}>;
+
+type VerifiedDraftPlanApproval = Readonly<{
+  state: PlanState;
+  stateVersion: number;
+}>;
+
+type PlanAuthorizationDecision =
+  | ReturnType<typeof rejected>
+  | Readonly<{
+      kind: "eligible";
+      planRef: string;
+      verifiedApproval?: VerifiedDraftPlanApproval;
+    }>;
+
 const replacementInput = selected.extend({ reason: id });
 const questionInput = z.strictObject({
   ...base,
@@ -665,7 +699,46 @@ export function approvePlan(raw: unknown) {
   return recordApproval(s, v, { operator, at, proofId: approvalProofId });
 }
 
-export function evaluatePlanAuthorization(raw: unknown) {
+function verifyCurrentDraftApproval(
+  input: z.infer<typeof auth>,
+  approval: NonNullable<PlanVersion["approval"]>,
+  context: PlanAuthorizationContext | undefined,
+): VerifiedDraftPlanApproval | null {
+  if (!context) return null;
+  const { expectedStateVersion } = context;
+  if (!Number.isSafeInteger(expectedStateVersion) || expectedStateVersion < 0)
+    return null;
+  const observation = parseBounded(
+    currentDraftPlanApproval,
+    context.readCurrentApproval(input.state.runId),
+  );
+  if (
+    !observation ||
+    observation.facts.review.stateVersion !== expectedStateVersion ||
+    canonical(observation.state) !== canonical(input.state)
+  )
+    return null;
+  const replay = approveDraftPlan(
+    {
+      state: observation.state,
+      digest: input.digest,
+      operator: approval.operator,
+      planRef: input.planRef,
+      at: approval.at,
+      approvalProofId: approval.proofId,
+      expectedStateVersion,
+    },
+    observation.facts,
+  );
+  return replay.kind === "replayed"
+    ? { state: replay.state, stateVersion: expectedStateVersion }
+    : null;
+}
+
+export function evaluatePlanAuthorization(
+  raw: unknown,
+  context?: PlanAuthorizationContext,
+): PlanAuthorizationDecision {
   const input = validatePlanInput(auth, raw);
   if (!input) return rejected();
   const { state: s, operator, planRef, repository, head: observedHead } = input;
@@ -673,7 +746,6 @@ export function evaluatePlanAuthorization(raw: unknown) {
   if (
     s.questions.some((q) => !q.answer) ||
     !v ||
-    v.profile.version !== 1 ||
     v.status !== "approved" ||
     !v.review ||
     !v.approval ||
@@ -684,7 +756,16 @@ export function evaluatePlanAuthorization(raw: unknown) {
     !ordered(v.savedAt, v.review.at, v.approval.at)
   )
     return rejected();
-  return freeze({ kind: "eligible" as const, planRef });
+  if (v.profile.version === 1)
+    return freeze({ kind: "eligible" as const, planRef });
+  const verifiedApproval = verifyCurrentDraftApproval(
+    input,
+    v.approval,
+    context,
+  );
+  return verifiedApproval
+    ? freeze({ kind: "eligible" as const, planRef, verifiedApproval })
+    : rejected();
 }
 
 export function replan(raw: unknown) {

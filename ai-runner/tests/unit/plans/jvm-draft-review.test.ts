@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import {
   approveDraftPlan,
@@ -6,176 +5,17 @@ import {
   answerQuestion,
   askQuestion,
   attachDraftReview,
-  draftReviewDigests,
-  draftReviewQuestionsDigest,
   replan,
   reviewPlan,
-  savePlan,
-  type PlanState,
 } from "../../../src/domain/plans/lifecycle.js";
 import { authorizeRecordedPlan } from "../../../src/domain/plans/transition.js";
-import { draftReviewVector } from "../../fixtures/draft-review.js";
-import { jvmProfile } from "../../fixtures/jvm-profile.js";
-
-const digest = (value: string) =>
-  createHash("sha256").update(value).digest("hex");
-const time = (seconds: number) =>
-  `2026-12-27T12:00:${String(seconds).padStart(2, "0")}Z`;
-
-function draft(previous?: PlanState) {
-  const profile = jvmProfile();
-  const operator = profile.identity.operator;
-  const repository = profile.target.repository;
-  const head = profile.target.mainTip;
-  const saved = savePlan({
-    operator,
-    digest,
-    at: time(previous ? 10 : 0),
-    profile,
-    state: previous ?? {
-      runId: "run-1",
-      repository,
-      head,
-      owner: operator,
-      revision: 0,
-      history: [],
-      questions: [],
-    },
-    plan: {
-      author: "planner-1",
-      goal: "Upgrade the application",
-      constraints: [],
-      acceptance: ["The container serves the health endpoint"],
-      cards: profile.cards.map((card) => ({
-        ...card,
-        outcome: "Upgrade the application",
-        dependsOn: [],
-      })),
-    },
-  });
-  if (saved.kind !== "saved") throw Error("No saved JVM plan");
-  return saved.state;
-}
-
-function reviewScenario(state = draft(), previouslyUsedThread?: string) {
-  const vector = draftReviewVector();
-  const plan = state.history.at(-1)!;
-  if (plan.profile.version !== 2) throw Error("Expected a JVM profile");
-  const { runtime, policyVersion } = plan.profile;
-  const { revision } = plan;
-  const start = revision === 1 ? 0 : 10;
-  const expectedStateVersion = revision === 1 ? 5 : 10;
-  const request = {
-    ...vector.request,
-    accountId: runtime.billingPolicy.pricingSource.accountId,
-    repository: state.repository,
-    baseline: state.head,
-    revision,
-    expectedVersion: expectedStateVersion - 2,
-    ownerId: state.owner,
-    assignmentId: `assignment-${revision}`,
-    attemptId: `attempt-${revision}`,
-    reservationId: `reservation-${revision}`,
-    policyVersion,
-    issuerId: runtime.issuerId,
-    packageDigest: runtime.packageDigest,
-    reservedAt: time(start + 1),
-    scope: {
-      ...vector.request.scope,
-      planRef: plan.ref,
-      profileDigest: draftReviewDigests(plan.profile, digest).profileDigest,
-      questionsDigest: draftReviewQuestionsDigest(state.questions, digest),
-    },
-    budgetPolicyDigest: draftReviewDigests(plan.profile, digest)
-      .budgetPolicyDigest,
-  };
-  const observedAttempt = {
-    threadId: previouslyUsedThread ?? `review-thread-${revision}`,
-    invocationId: `invocation-${revision}`,
-    attemptId: request.attemptId,
-  };
-  const provenance = {
-    ...vector.provenance,
-    threadId: observedAttempt.threadId,
-    invocationId: observedAttempt.invocationId,
-    request,
-    ledgerEntryId: `review-ledger-${revision}`,
-    launchedAt: time(start + 2),
-    recordedAt: time(start + 5),
-    stop: {
-      ...vector.provenance.stop,
-      ...observedAttempt,
-      observedAt: time(start + 3),
-    },
-    charge: {
-      ...vector.provenance.charge,
-      ...observedAttempt,
-      accountId: request.accountId,
-      reservationId: request.reservationId,
-      observedAt: time(start + 4),
-    },
-  };
-  const result = {
-    ...vector.result,
-    scope: request.scope,
-    findings: [vector.finding, { ...vector.finding, id: "finding-2" }],
-  };
-  const receipt = {
-    ...vector.receipt,
-    id: `receipt-${revision}`,
-    provenance,
-    result,
-  };
-  const command = {
-    state,
-    operator: state.owner,
-    digest,
-    planRef: plan.ref,
-    at: time(start + 6),
-    expectedStateVersion,
-    receipt,
-  };
-  const facts = {
-    stateVersion: expectedStateVersion,
-    repository: state.repository,
-    baseline: state.head,
-    settlement: {
-      currentRequest: request,
-      receiptId: receipt.id,
-      verifiedProvenance: provenance,
-      verifiedResult: result,
-    },
-    freshThread: observedAttempt,
-  };
-  return { command, facts, receipt };
-}
-
-function approvalScenario(state?: PlanState) {
-  const { command, facts, receipt } = reviewScenario(state);
-  const reviewed = attachDraftReview(command, facts);
-  if (reviewed.kind !== "reviewed") throw Error("No attached draft review");
-  const { receipt: _receipt, ...planCommand } = command;
-  const approvalProofId = "human-approval";
-  return {
-    command: {
-      ...planCommand,
-      state: structuredClone(reviewed.state),
-      at: time(7),
-      expectedStateVersion: 6,
-      approvalProofId,
-    },
-    facts: {
-      review: { ...facts, stateVersion: 6 },
-      authority: {
-        operator: command.operator,
-        proofId: approvalProofId,
-        planRef: command.planRef,
-        reviewReceiptId: receipt.id,
-      },
-    },
-    receipt,
-  };
-}
+import {
+  jvmPlanDigest as digest,
+  jvmPlanTime as time,
+  savedJvmDraft as draft,
+  jvmDraftReviewScenario as reviewScenario,
+  jvmDraftApprovalScenario as approvalScenario,
+} from "../../fixtures/jvm-approval.js";
 
 it("attaches a verified independent pass with every unchanged advisory finding", () => {
   // given: a saved draft, a stopped receipt and independent settlement and custody
