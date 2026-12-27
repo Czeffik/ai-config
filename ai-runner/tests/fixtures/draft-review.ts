@@ -2,6 +2,7 @@ export function draftReviewVector() {
   const scope = {
     planRef: `sha256:${"1".repeat(64)}`,
     profileDigest: `sha256:${"2".repeat(64)}`,
+    questionsDigest: `sha256:${"c".repeat(64)}`,
     guidanceDigest: `sha256:${"3".repeat(64)}`,
     projectionDigest: `sha256:${"4".repeat(64)}`,
   };

@@ -5,7 +5,17 @@ import {
   relativePattern,
   type DeepReadonly,
 } from "../contracts.js";
+import { decimalScale, scaledInteger } from "../usage/decimal.js";
 import { validateGraph } from "./decisions.js";
+import {
+  draftReviewProvenance,
+  draftReviewReceipt,
+  draftReviewReceiptMatches,
+  draftReviewRequest,
+  draftReviewResult,
+  type DraftReviewReceipt,
+  type DraftReviewRequest,
+} from "./draft-review.js";
 
 const id = z
   .string()
@@ -40,7 +50,14 @@ const version = z.strictObject({
   plan,
   savedAt: time,
   status: z.enum(["draft", "reviewed", "approved", "invalidated"]),
-  review: z.strictObject({ reviewer: id, at: time, receiptId: id }).nullable(),
+  review: z
+    .strictObject({
+      reviewer: id,
+      at: time,
+      receiptId: id,
+      draftReceipt: draftReviewReceipt.optional(),
+    })
+    .nullable(),
   approval: z.strictObject({ operator: id, at: time, proofId: id }).nullable(),
   invalidation: z.strictObject({ reason: id, at: time }).nullable(),
 });
@@ -68,6 +85,8 @@ const state = z.strictObject({
   questions: z.array(question),
 });
 type State = z.infer<typeof state>;
+type PlanVersion = State["history"][number];
+type JvmProfile = Extract<PlanVersion["profile"], { version: 2 }>;
 export type PlanState = DeepReadonly<State>;
 
 // Reject deeply nested, cyclic, or explicitly undefined input before recursive parsers.
@@ -121,6 +140,27 @@ function canonical(value: unknown): string {
       .join(",")}}`;
   return JSON.stringify(value);
 }
+function canonicalDigest(digest: Digest, value: unknown): string {
+  const hash = digest(canonical(value));
+  return /^[a-f0-9]{64}$/.test(hash) ? `sha256:${hash}` : "invalid";
+}
+
+/** Use the saved v2 profile encoding when reserving and consuming a draft review. */
+export function draftReviewDigests(profile: JvmProfile, digest: Digest) {
+  return freeze({
+    profileDigest: canonicalDigest(digest, profile),
+    budgetPolicyDigest: canonicalDigest(digest, profile.runtime.billingPolicy),
+  });
+}
+
+/** Hash the complete ordered question history from the same state used to reserve. */
+export function draftReviewQuestionsDigest(
+  questions: PlanState["questions"],
+  digest: Digest,
+): string {
+  return canonicalDigest(digest, questions);
+}
+
 function reference(
   digest: Digest,
   runId: string,
@@ -130,19 +170,82 @@ function reference(
   profile: unknown,
   contents: unknown,
 ): string {
-  const hash = digest(
-    canonical({
-      version: 2,
-      runId,
-      revision,
-      repository,
-      head: gitHead,
-      profile,
-      plan: contents,
-    }),
-  );
-  return /^[a-f0-9]{64}$/.test(hash) ? `sha256:${hash}` : "invalid";
+  return canonicalDigest(digest, {
+    version: 2,
+    runId,
+    revision,
+    repository,
+    head: gitHead,
+    profile,
+    plan: contents,
+  });
 }
+
+function requestMatchesPlan(
+  request: DraftReviewRequest,
+  s: State,
+  v: PlanVersion,
+  digest: Digest,
+): boolean {
+  if (v.profile.version !== 2) return false;
+  const { runtime, policyVersion } = v.profile;
+  const { profileDigest, budgetPolicyDigest } = draftReviewDigests(
+    v.profile,
+    digest,
+  );
+  return (
+    request.runId === s.runId &&
+    request.repository === v.repository &&
+    request.baseline === v.head &&
+    request.revision === v.revision &&
+    request.ownerId === s.owner &&
+    request.authorId === v.plan.author &&
+    request.scope.planRef === v.ref &&
+    request.scope.profileDigest === profileDigest &&
+    request.budgetPolicyDigest === budgetPolicyDigest &&
+    request.policyVersion === policyVersion &&
+    request.accountId === runtime.billingPolicy.pricingSource.accountId &&
+    request.packageDigest === runtime.packageDigest &&
+    request.issuerId === runtime.issuerId &&
+    ordered(v.savedAt, request.reservedAt)
+  );
+}
+
+function reusedReviewIdentity(s: State, receipt: DraftReviewReceipt): boolean {
+  const { provenance: candidate } = receipt;
+  return s.history.slice(0, candidate.request.revision - 1).some((v) => {
+    const previous = v.review?.draftReceipt;
+    if (!previous) return false;
+    const { provenance } = previous;
+    return (
+      previous.id === receipt.id ||
+      provenance.threadId === candidate.threadId ||
+      provenance.request.authorThreadId === candidate.threadId ||
+      provenance.invocationId === candidate.invocationId ||
+      provenance.ledgerEntryId === candidate.ledgerEntryId ||
+      provenance.request.attemptId === candidate.request.attemptId ||
+      provenance.request.reservationId === candidate.request.reservationId
+    );
+  });
+}
+
+function validReview(s: State, v: PlanVersion, digest: Digest): boolean {
+  const { review } = v;
+  if (!review) return true;
+  if (review.reviewer === v.plan.author || !ordered(v.savedAt, review.at))
+    return false;
+  const receipt = review.draftReceipt;
+  if (v.profile.version === 1) return receipt === undefined;
+  return (
+    receipt !== undefined &&
+    receipt.id === review.receiptId &&
+    receipt.provenance.request.reviewerId === review.reviewer &&
+    ordered(receipt.provenance.recordedAt, review.at) &&
+    requestMatchesPlan(receipt.provenance.request, s, v, digest) &&
+    !reusedReviewIdentity(s, receipt)
+  );
+}
+
 function validState(s: State, digest: Digest): boolean {
   if (
     s.questions.some(
@@ -169,10 +272,7 @@ function validState(s: State, digest: Digest): boolean {
           s.history[index - 1]!.profile.version <= v.profile.version) &&
         v.repository === s.repository &&
         v.profile.identity.operator === s.owner &&
-        (!v.review ||
-          (v.profile.version === 1 &&
-            v.review.reviewer !== v.plan.author &&
-            ordered(v.savedAt, v.review.at))) &&
+        validReview(s, v, digest) &&
         (!v.approval ||
           (!!v.review &&
             v.approval.operator === s.owner &&
@@ -240,6 +340,47 @@ const reviewInput = selected.extend({
   findings: z.array(z.enum(["must-fix", "should-fix", "nice-to-have"])),
 });
 const approvalInput = selected.extend({ approvalProofId: id });
+const versionedSelection = selected.extend({
+  expectedStateVersion: z.number().int().nonnegative().safe(),
+});
+const draftAttachmentInput = versionedSelection.extend({
+  receipt: draftReviewReceipt,
+});
+const draftApprovalInput = versionedSelection.extend({ approvalProofId: id });
+const draftPlanReviewFacts = z.strictObject({
+  stateVersion: z.number().int().nonnegative().safe(),
+  repository: z.string().startsWith("/"),
+  baseline: head,
+  settlement: z.strictObject({
+    currentRequest: draftReviewRequest,
+    receiptId: id,
+    verifiedProvenance: draftReviewProvenance,
+    verifiedResult: draftReviewResult,
+  }),
+  freshThread: z.strictObject({
+    threadId: id,
+    invocationId: id,
+    attemptId: id,
+  }),
+});
+const draftPlanApprovalFacts = z.strictObject({
+  review: draftPlanReviewFacts,
+  authority: z.strictObject({
+    operator: id,
+    proofId: id,
+    planRef: id,
+    reviewReceiptId: id,
+  }),
+});
+
+/** Observations supplied by the trusted verifier and fresh-thread registry. */
+export type DraftPlanReviewFacts = DeepReadonly<
+  z.infer<typeof draftPlanReviewFacts>
+>;
+/** Approval additionally needs authenticated human authority for this exact review. */
+export type DraftPlanApprovalFacts = DeepReadonly<
+  z.infer<typeof draftPlanApprovalFacts>
+>;
 const replacementInput = selected.extend({ reason: id });
 const questionInput = z.strictObject({
   ...base,
@@ -262,17 +403,22 @@ type PlanInput = {
   at?: string;
 };
 
+function parseBounded<T>(schema: z.ZodType<T>, raw: unknown): T | null {
+  if (!bounded(raw)) return null;
+  const parsed = schema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
 function validatePlanInput<T extends PlanInput>(
   schema: z.ZodType<T>,
   raw: unknown,
 ): T | null {
-  if (!bounded(raw)) return null;
-  const parsed = schema.safeParse(raw);
-  if (!parsed.success) return null;
-  const { state, digest, at, operator } = parsed.data;
+  const input = parseBounded(schema, raw);
+  if (!input) return null;
+  const { state, digest, at, operator } = input;
   if (!validState(state, digest)) return null;
   if (at !== undefined && !chronological(state, at)) return null;
-  return state.owner === operator ? parsed.data : null;
+  return state.owner === operator ? input : null;
 }
 
 function validPlanGraph({ cards }: z.infer<typeof plan>) {
@@ -388,6 +534,119 @@ export function reviewPlan(raw: unknown) {
   });
 }
 
+function verifiedDraftPass(
+  input: z.infer<typeof versionedSelection>,
+  v: PlanVersion,
+  receipt: DraftReviewReceipt,
+  facts: DraftPlanReviewFacts,
+): boolean {
+  const { state: s, digest, at, expectedStateVersion } = input;
+  const { stateVersion, repository, baseline, settlement, freshThread } = facts;
+  const { provenance } = receipt;
+  const { request, charge } = provenance;
+  if (v.profile.version !== 2 || charge.status !== "settled") return false;
+  const { draftCapUsd } = v.profile.runtime.billingPolicy;
+  const scale = Math.max(
+    decimalScale(charge.amountUsd),
+    decimalScale(draftCapUsd),
+  );
+  return (
+    expectedStateVersion === stateVersion &&
+    request.expectedVersion <= stateVersion &&
+    repository === s.repository &&
+    baseline === s.head &&
+    v.head === baseline &&
+    s.questions.every(
+      (q) => q.answer && ordered(q.answer.at, request.reservedAt),
+    ) &&
+    request.scope.questionsDigest ===
+      draftReviewQuestionsDigest(s.questions, digest) &&
+    scaledInteger(charge.amountUsd, scale) <=
+      scaledInteger(draftCapUsd, scale) &&
+    ordered(provenance.recordedAt, at) &&
+    requestMatchesPlan(request, s, v, digest) &&
+    freshThread.threadId === provenance.threadId &&
+    freshThread.invocationId === provenance.invocationId &&
+    freshThread.attemptId === request.attemptId &&
+    !reusedReviewIdentity(s, receipt) &&
+    draftReviewReceiptMatches(receipt, settlement)
+  );
+}
+
+/** An attachment or replay needs current, independently supplied facts. */
+export function attachDraftReview(raw: unknown, rawFacts: unknown) {
+  const input = validatePlanInput(draftAttachmentInput, raw);
+  if (!input) return rejected();
+  const facts = parseBounded(draftPlanReviewFacts, rawFacts);
+  if (!facts) return rejected();
+  const { state: s, at, planRef, receipt } = input;
+  const v = current(s, planRef);
+  if (
+    !v ||
+    v.status === "invalidated" ||
+    !verifiedDraftPass(input, v, receipt, facts)
+  )
+    return rejected();
+  if (v.status !== "draft") {
+    return canonical(v.review?.draftReceipt) === canonical(receipt)
+      ? freeze({ kind: "replayed" as const, state: s })
+      : rejected();
+  }
+  return freeze({
+    kind: "reviewed" as const,
+    state: replace(s, {
+      ...v,
+      status: "reviewed",
+      review: {
+        reviewer: receipt.provenance.request.reviewerId,
+        at,
+        receiptId: receipt.id,
+        draftReceipt: receipt,
+      },
+    }),
+  });
+}
+
+/** This decision records human approval of the verified draft; execution has a separate gate. */
+export function approveDraftPlan(raw: unknown, rawFacts: unknown) {
+  const input = validatePlanInput(draftApprovalInput, raw);
+  if (!input) return rejected();
+  const facts = parseBounded(draftPlanApprovalFacts, rawFacts);
+  if (!facts) return rejected();
+  const { state: s, operator, at, planRef, approvalProofId } = input;
+  const { authority, review } = facts;
+  const v = current(s, planRef);
+  const receipt = v?.review?.draftReceipt;
+  if (
+    !v ||
+    !receipt ||
+    v.status === "invalidated" ||
+    authority.operator !== operator ||
+    authority.proofId !== approvalProofId ||
+    authority.planRef !== planRef ||
+    authority.reviewReceiptId !== receipt.id ||
+    !verifiedDraftPass(input, v, receipt, review)
+  )
+    return rejected();
+  if (v.status === "approved") {
+    return v.approval?.proofId === approvalProofId
+      ? freeze({ kind: "replayed" as const, state: s })
+      : rejected();
+  }
+  return recordApproval(s, v, { operator, at, proofId: approvalProofId });
+}
+
+function recordApproval(
+  s: State,
+  v: PlanVersion,
+  approval: NonNullable<PlanVersion["approval"]>,
+) {
+  return freeze({
+    kind: "approved" as const,
+    state: replace(s, { ...v, status: "approved", approval }),
+  });
+}
+
 export function approvePlan(raw: unknown) {
   const input = validatePlanInput(approvalInput, raw);
   if (!input) return rejected();
@@ -397,19 +656,13 @@ export function approvePlan(raw: unknown) {
     s.questions.some((q) => !q.answer) ||
     !v ||
     v.head !== s.head ||
+    v.profile.version !== 1 ||
     v.status !== "reviewed" ||
     !v.review ||
     !ordered(v.savedAt, v.review.at, at)
   )
     return rejected();
-  return freeze({
-    kind: "approved" as const,
-    state: replace(s, {
-      ...v,
-      status: "approved",
-      approval: { operator, at, proofId: approvalProofId },
-    }),
-  });
+  return recordApproval(s, v, { operator, at, proofId: approvalProofId });
 }
 
 export function evaluatePlanAuthorization(raw: unknown) {
@@ -420,6 +673,7 @@ export function evaluatePlanAuthorization(raw: unknown) {
   if (
     s.questions.some((q) => !q.answer) ||
     !v ||
+    v.profile.version !== 1 ||
     v.status !== "approved" ||
     !v.review ||
     !v.approval ||

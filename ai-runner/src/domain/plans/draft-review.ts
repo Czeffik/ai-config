@@ -15,6 +15,7 @@ const instant = z.iso.datetime().refine((value) => !/\.\d{4,}Z$/.test(value));
 const scope = z.strictObject({
   planRef: digest,
   profileDigest: digest,
+  questionsDigest: digest,
   guidanceDigest: digest,
   projectionDigest: digest,
 });

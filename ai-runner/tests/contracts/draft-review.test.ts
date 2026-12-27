@@ -107,25 +107,39 @@ describe("preapproval plan review evidence", () => {
     ).toBe(false);
   });
 
-  it.each(["planRef", "profileDigest", "guidanceDigest", "projectionDigest"])(
-    "rejects a changed %s in the review scope",
-    (field) => {
-      const { request, result, receipt, facts } = draftReviewVector();
-      const scope = { ...request.scope, [field]: `sha256:${"e".repeat(64)}` };
-      expect(
-        draftReviewReceipt.safeParse({
-          ...receipt,
-          result: { ...result, scope },
-        }).success,
-      ).toBe(false);
-      expect(
-        draftReviewReceiptMatches(receipt, {
-          ...facts,
-          currentRequest: { ...request, scope },
-        }),
-      ).toBe(false);
-    },
-  );
+  it.each([
+    "planRef",
+    "profileDigest",
+    "questionsDigest",
+    "guidanceDigest",
+    "projectionDigest",
+  ])("rejects a changed %s in the review scope", (field) => {
+    const { request, result, receipt, facts } = draftReviewVector();
+    const scope = { ...request.scope, [field]: `sha256:${"e".repeat(64)}` };
+    expect(
+      draftReviewReceipt.safeParse({
+        ...receipt,
+        result: { ...result, scope },
+      }).success,
+    ).toBe(false);
+    expect(
+      draftReviewReceiptMatches(receipt, {
+        ...facts,
+        currentRequest: { ...request, scope },
+      }),
+    ).toBe(false);
+  });
+
+  it("rejects a request or result without the planning question digest", () => {
+    const { request, result } = draftReviewVector();
+    const { questionsDigest: _digest, ...scope } = request.scope;
+    expect(draftReviewRequest.safeParse({ ...request, scope }).success).toBe(
+      false,
+    );
+    expect(draftReviewResult.safeParse({ ...result, scope }).success).toBe(
+      false,
+    );
+  });
 
   it.each([
     ["version", 1],
