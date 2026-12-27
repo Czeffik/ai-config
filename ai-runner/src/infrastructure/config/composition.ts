@@ -396,16 +396,13 @@ const wait = (reason: string): DeliveryStep => ({ kind: "wait", reason });
 
 async function drainPending(c: Context, signal: AbortSignal) {
   const limit = performance.now() + 10_000;
+  const scope = { runId: c.epoch.runId, planRef: c.ref };
   const pending = () => {
     const profile = c.run().state.history.at(-1)?.profile;
     return consumer.options.some(
       (group) =>
         profile?.consumers[group] &&
-        c.ports.outbox
-          .pending(group)
-          .some(
-            (event) => event.runId === c.epoch.runId && event.planRef === c.ref,
-          ),
+        c.ports.outbox.pending(group, scope).length > 0,
     );
   };
   while (pending() && !signal.aborted && performance.now() < limit)

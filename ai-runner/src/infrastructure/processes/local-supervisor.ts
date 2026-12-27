@@ -378,11 +378,7 @@ function superviseOwnedRun(
     recoverExpired: custody.recoverExpired,
     canDispatch: () => current() && approved(),
     pending: (group) =>
-      box
-        .pending(group)
-        .filter(
-          (event) => event.runId === o.runId && event.planRef === o.planRef,
-        ),
+      box.pending(group, { runId: o.runId, planRef: o.planRef }),
     facts: (command) => box.facts(command),
     port: (command, work) => {
       const delivery = box.port(command, {

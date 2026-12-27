@@ -390,7 +390,10 @@ export function outbox(
   return {
     port,
     facts: (c: Command) => store.read((tx) => getFacts(tx, c)),
-    pending(consumer: Consumer) {
+    pending(
+      consumer: Consumer,
+      scope?: Pick<Facts["event"], "runId" | "planRef">,
+    ) {
       return store.read((tx) =>
         tx
           .all<{ event: RoleCompletionIntent["event"]; order: number }>(
@@ -399,8 +402,11 @@ export function outbox(
           )
           .filter(
             ({ event }) =>
+              (scope === undefined ||
+                (event.runId === scope.runId &&
+                  event.planRef === scope.planRef)) &&
               tx.get<Row>("delivery-row", [event.id, consumer])?.status !==
-              "acknowledged",
+                "acknowledged",
           )
           .sort((a, b) => a.order - b.order)
           .map(({ event }) => event),
