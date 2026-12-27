@@ -1,3 +1,4 @@
+import { addAmounts, decimal } from "./decimal.js";
 import {
   aggregateCommand,
   comparisonCommand,
@@ -53,24 +54,10 @@ type Segment = Readonly<{
 }>;
 const rejected = Object.freeze({ kind: "rejected" as const });
 const amountPattern = /^(0|[1-9][0-9]*)(\.[0-9]+)?$/;
-function addAmounts(values: readonly string[]): string {
-  const scale = Math.max(0, ...values.map((v) => v.split(".")[1]?.length ?? 0));
-  const total = values.reduce((sum, value) => {
-    const [whole = "0", fraction = ""] = value.split(".");
-    return sum + BigInt(whole + fraction.padEnd(scale, "0"));
-  }, 0n);
-  return decimal(total, scale);
-}
-function decimal(value: bigint, scale: number): string {
-  if (!scale) return value.toString();
-  const digits = value.toString().padStart(scale + 1, "0");
-  const fraction = digits.slice(-scale).replace(/0+$/, "");
-  return digits.slice(0, -scale) + (fraction ? `.${fraction}` : "");
-}
 function validCount(value: Count): boolean {
   return value === null || (Number.isSafeInteger(value) && value >= 0);
 }
-function identityKey(identity: Identity): string {
+export function identityKey(identity: Identity): string {
   return JSON.stringify([
     identity.runId,
     identity.approvedRef,

@@ -149,3 +149,9 @@ export const historicalTrace = z.strictObject({
   output: count,
   cacheWriteInput: count,
 });
+
+export {
+  amount as usageAmount,
+  count as usageCount,
+  identity as usageIdentity,
+};

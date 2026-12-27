@@ -5,3 +5,7 @@ Extend these calculations for segment reconciliation, historical estimates and t
 Count an identical receipt once. For cumulative observations use the last total in each epoch. Preserve unknown charges separately from the known subtotal. Never infer a zero charge from missing evidence or count an estimate as an observed charge. Imported usage grants no authority to run work.
 
 In the [accounting tests](../../../tests/unit/usage), replay a receipt, change its amount, cross an epoch and omit a declared segment. Assert exact decimal totals and which totals remain unknown.
+
+For [dated API equivalents](api-equivalent.ts), use reconciled counters and an immutable Standard short-context USD rate for the verified attempt's UTC start day and model. Keep the date, acquisition time and evidence fingerprint in the rate record. Use the requested model only when the observed model is unknown and label the fallback. Preserve unavailable segments in partial totals. Rate acquisition, evidence verification and binding are adapter responsibilities. Keep the historical estimator for its original evidence.
+
+For example, 100 input tokens including 20 cached and 10 output tokens yield `0.000262` USD at rates of `2`, `0.1` and `10` USD per million. Output includes reasoning tokens. The Standard short-context baseline omits write surcharges, long-context uplifts and tool prices. Run `(cd ai-runner && npm exec --offline -- vitest run tests/unit/usage/api-equivalent.test.ts)` from the repository root to verify the formula, rate conflicts and mixed-day totals.
