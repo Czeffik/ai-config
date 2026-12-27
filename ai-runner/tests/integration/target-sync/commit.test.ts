@@ -1,10 +1,5 @@
-import {
-  cpSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { execFileSync } from "node:child_process";
+import { cpSync, existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { LocalTargetSync } from "../../../src/infrastructure/target-sync/git.js";
@@ -16,6 +11,8 @@ import {
   refEffectHold,
   type EffectIntent,
 } from "../../../src/domain/coordination/effects.js";
+import { refWriter } from "../../fixtures/target-sync/ref-writer.js";
+import { createWorkspace } from "../../fixtures/workspace.js";
 import { reviewedCleanSync } from "../../fixtures/target-sync/stage.js";
 import {
   decideSyncCommit,
@@ -243,6 +240,46 @@ it("records the original stopped update after local main advances", async () => 
   expect(fixture.gitSource("rev-parse", integration.ref)).toBe(update.commit);
 }, 30_000);
 
+it("passes transaction words in ordinary arguments to Git unchanged", () => {
+  // given: a private writer with shell metacharacters in its path and arguments
+  const fixture = createWorkspace("writer ' $& (test) ", () => ({}));
+  try {
+    const checkpoint = join(fixture.root, "ref-writer-checkpoint");
+    const writer = refWriter(fixture.root, "/usr/bin/git", {
+      interruption: "after-prepare",
+      checkpoint,
+    });
+    const args = [
+      "rev-parse",
+      "--sq-quote",
+      "update-ref",
+      "--stdin",
+      "a ' $HOME *",
+      "",
+      "two\nlines",
+    ];
+    const options = {
+      cwd: fixture.root,
+      env: {
+        HOME: fixture.root,
+        TMPDIR: fixture.root,
+        PATH: "/usr/bin:/bin",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+      },
+      timeout: 5000,
+      stdio: "pipe" as const,
+    };
+    // when: these words are data for a read-only command
+    const output = execFileSync(writer, args, options);
+    // then: Git sees the original argument boundaries and the writer does not run
+    expect(output).toEqual(execFileSync("/usr/bin/git", args, options));
+    expect(existsSync(checkpoint)).toBe(false);
+  } finally {
+    fixture.dispose();
+  }
+});
+
 it.each(["before-writer", "after-prepare", "after-cas"] as const)(
   "recovers only the original writer's ref update after interruption at %s",
   async (interruption) => {
@@ -258,26 +295,10 @@ it.each(["before-writer", "after-prepare", "after-cas"] as const)(
         throw Error("Interrupted after durable admission");
       });
     } else {
-      const executable = join(fixture.root, "interrupted-ref-writer");
-      const source = readFileSync(
-        new URL(
-          "../../fixtures/target-sync/interrupted-ref-writer.mjs",
-          import.meta.url,
-        ),
-        "utf8",
-      );
-      writeFileSync(
-        executable,
-        `#!${process.execPath}\n${source.replace(
-          "FIXTURE",
-          JSON.stringify({
-            executable: options.executable,
-            interruption,
-            checkpoint: join(fixture.root, "ref-writer-checkpoint"),
-          }),
-        )}`,
-        { mode: 0o700 },
-      );
+      const executable = refWriter(fixture.root, options.executable, {
+        interruption,
+        checkpoint: join(fixture.root, "ref-writer-checkpoint"),
+      });
       git = new LocalTargetSync({ ...options, executable });
     }
 
@@ -445,28 +466,15 @@ it.each([
           "Change main after the exact Git compare rejection",
         )
       : null;
-    const executable = join(fixture.root, "git-race");
-    const source = readFileSync(
-      new URL("../../fixtures/target-sync/move-main.mjs", import.meta.url),
-      "utf8",
-    );
-    writeFileSync(
-      executable,
-      `#!${process.execPath}\n${source.replace(
-        "FIXTURE",
-        JSON.stringify({
-          executable: options.executable,
-          common: options.gitCommonDirectory,
-          before: binding.mainTip,
-          after: later,
-          taskPath: integration.path,
-          changeTask,
-          genericFailure: scenario === "other Git failure",
-          afterRejection,
-        }),
-      )}`,
-      { mode: 0o700 },
-    );
+    const executable = refWriter(fixture.root, options.executable, {
+      common: options.gitCommonDirectory,
+      before: binding.mainTip,
+      after: later,
+      taskPath: integration.path,
+      changeTask,
+      genericFailure: scenario === "other Git failure",
+      afterRejection,
+    });
     const git = new LocalTargetSync({ ...options, executable });
 
     // when: preview evidence expires after the exact candidate has been staged
