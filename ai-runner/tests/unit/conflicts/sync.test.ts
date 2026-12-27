@@ -237,8 +237,8 @@ it("delegates true conflicts with bounded scope and history, and pauses material
   if (outcome.kind !== "resolve") throw Error("conflict");
 });
 
-it("requires a fresh exact check and independent review before issuing a two-parent task-only intent", () => {
-  // given: a clean candidate with no connected check or review receipts
+it("pauses a clean sync before evidence verification while cards are pending", () => {
+  // given: a clean candidate with an incomplete card chain
   const preview = decideSyncPreview(request, facts, {});
   if (preview.kind !== "prepare-checks") throw Error("preview");
   const command = {
@@ -250,7 +250,8 @@ it("requires a fresh exact check and independent review before issuing a two-par
     checkBindings: [],
     reviewId: "review",
   };
-  // when: requesting a sync without fresh evidence
+  // when: requesting a sync before completing the cards
+  // then: the incomplete chain blocks the commit first
   expect(
     decideSyncCommit(
       command,
@@ -264,7 +265,10 @@ it("requires a fresh exact check and independent review before issuing a two-par
       {},
     ),
   ).toMatchObject({ kind: "paused", reason: "sync-cards-pending" });
-  // then: observing only one parent, reversed parents or a different ref cannot recover an intent
+});
+
+it("recovers only the two ordered parents on the approved task ref", () => {
+  // given: the observed task commit matches both parents of the planned merge
   const exact = {
     ...branch,
     taskHead: commit,
@@ -274,7 +278,12 @@ it("requires a fresh exact check and independent review before issuing a two-par
     clean: true,
   };
   const expected = { ...branch, commit, tree: candidate };
+  // when: the trusted observation is compared with the intent
   expect(verifySyncCommit(expected, exact)).toMatchObject({ kind: "verified" });
+  // then: a single parent, reversed parents or a different ref cannot recover it
+  expect(verifySyncCommit(expected, { ...exact, parents: [h0] })).toMatchObject(
+    { kind: "paused" },
+  );
   expect(
     verifySyncCommit(expected, { ...exact, parents: [observedMain, h0] }),
   ).toMatchObject({ kind: "paused" });

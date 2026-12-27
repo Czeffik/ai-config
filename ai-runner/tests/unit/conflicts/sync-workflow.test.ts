@@ -1918,19 +1918,43 @@ async function syncWorkflow(
     false,
   );
   const preReview = await review("pre-sync", before, preFacts);
-  const intent = decideSyncCommit(
-    {
-      ...request,
-      expectedVersion: 42,
-      reservationId: "sync",
-      candidate: prepared.candidate,
-      commit,
-      checkBindings: before.bindings,
-      reviewId: preReview.id,
-    },
-    { ...preFacts, stateVersion: 42, review: preReview, effectSlot: null },
+  // given: the complete card chain, current checks and independent sync review
+  const syncCommand = {
+    ...request,
+    expectedVersion: 42,
+    reservationId: "sync",
+    candidate: prepared.candidate,
+    commit,
+    checkBindings: before.bindings,
+    reviewId: preReview.id,
+  };
+  const syncFacts = {
+    ...preFacts,
+    stateVersion: 42,
+    review: preReview,
+    effectSlot: null,
+  };
+  // when: either piece of current evidence is unavailable
+  const missingChecks = decideSyncCommit(
+    syncCommand,
+    { ...syncFacts, checks: null },
     integrations,
   );
+  const missingReview = decideSyncCommit(
+    syncCommand,
+    { ...syncFacts, review: null },
+    integrations,
+  );
+  // then: each denial identifies the missing proof and only the complete set permits a commit
+  expect(missingChecks).toMatchObject({
+    kind: "rejected",
+    reason: "sync-checks-unverified",
+  });
+  expect(missingReview).toMatchObject({
+    kind: "rejected",
+    reason: "sync-evidence-unverified",
+  });
+  const intent = decideSyncCommit(syncCommand, syncFacts, integrations);
   if (intent.kind !== "eligible") throw Error("sync commit");
   const syncAuthority = {
     owner,
