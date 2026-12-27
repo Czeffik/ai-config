@@ -123,11 +123,7 @@ export const questionAnswer = z
   })
   .transform(freeze);
 
-/** No answer may release work for another question generation. */
-export function classifyAnswer(
-  rawQuestion: unknown,
-  rawAnswer: unknown,
-): Readonly<{ version: 1; kind: "clarified" | "replan" | "rejected" }> {
+function validateAnswerInput(rawQuestion: unknown, rawAnswer: unknown) {
   const q = question.safeParse(rawQuestion);
   const a = questionAnswer.safeParse(rawAnswer);
   if (
@@ -136,10 +132,20 @@ export function classifyAnswer(
     q.data.id !== a.data.questionId ||
     q.data.generation !== a.data.generation
   )
-    return Object.freeze({ version: 1, kind: "rejected" });
+    return null;
+  return a.data;
+}
+
+/** No answer may release work for another question generation. */
+export function classifyAnswer(
+  rawQuestion: unknown,
+  rawAnswer: unknown,
+): Readonly<{ version: 1; kind: "clarified" | "replan" | "rejected" }> {
+  const answer = validateAnswerInput(rawQuestion, rawAnswer);
+  if (!answer) return Object.freeze({ version: 1, kind: "rejected" });
   return Object.freeze({
     version: 1,
-    kind: a.data.kind === "requirement-change" ? "replan" : "clarified",
+    kind: answer.kind === "requirement-change" ? "replan" : "clarified",
   });
 }
 

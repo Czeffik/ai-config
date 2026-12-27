@@ -97,14 +97,15 @@ function fingerprint(value: Observation): string {
   ]);
 }
 const fields = ["input", "cachedInput", "output", "reasoning"] as const;
-export function reconcileSegments(
+
+type SegmentObservations = [Observation, ...Observation[]];
+
+function validateReconciliationInput(
   command: Readonly<{ observations: readonly Observation[] }>,
-): Readonly<
-  { kind: "rejected" } | { kind: "reconciled"; segments: readonly Segment[] }
-> {
+) {
   if (!reconcileCommand.safeParse(command).success) return rejected;
   const receipts = new Map<string, string>();
-  const groups = new Map<string, Observation[]>();
+  const groups = new Map<string, SegmentObservations>();
   for (const o of command.observations) {
     if (
       !o.receiptId ||
@@ -127,116 +128,143 @@ export function reconcileSegments(
     }
     receipts.set(o.receiptId, signature);
     const key = identityKey(o.identity);
-    groups.set(key, [...(groups.get(key) ?? []), o]);
+    const group = groups.get(key);
+    if (group) group.push(o);
+    else groups.set(key, [o]);
   }
-  const segments: Segment[] = [];
-  for (const observations of groups.values()) {
-    observations.sort((a, b) => a.sequence - b.sequence);
-    const epochs = new Map<string, Observation[]>();
-    const seenSequences = new Set<number>();
-    let lastEpoch = "";
-    const closedEpochs = new Set<string>();
-    for (const o of observations) {
-      if (seenSequences.has(o.sequence)) return rejected;
-      seenSequences.add(o.sequence);
-      if (lastEpoch && o.epoch !== lastEpoch) closedEpochs.add(lastEpoch);
-      if (closedEpochs.has(o.epoch)) return rejected;
-      lastEpoch = o.epoch;
-      const group = epochs.get(o.epoch) ?? [];
-      if (group.length && group[0]?.mode !== o.mode) return rejected;
-      if (
-        o.mode === "cumulative" &&
-        (violatesComponentBounds([...group, o]) ||
-          group.some(
-            (prior) =>
-              fields.some(
-                (field) =>
-                  prior[field] !== null &&
-                  o[field] !== null &&
-                  o[field]! < prior[field]!,
-              ) ||
-              (
-                [
-                  ["input", "cachedInput"],
-                  ["output", "reasoning"],
-                ] as const
-              ).some(
-                ([whole, component]) =>
-                  prior[whole] !== null &&
-                  o[whole] !== null &&
-                  prior[component] !== null &&
-                  o[component] !== null &&
-                  o[component]! - prior[component]! > o[whole]! - prior[whole]!,
-              ) ||
-              (
-                [
-                  ["input", "cachedInput"],
-                  ["output", "reasoning"],
-                ] as const
-              ).some(
-                ([whole, component]) =>
-                  prior[component] !== null &&
-                  o[whole] !== null &&
-                  prior[component]! > o[whole]!,
-              ) ||
-              (prior.chargeUsd !== null &&
-                o.chargeUsd !== null &&
-                compareAmounts(o.chargeUsd, prior.chargeUsd) < 0),
-          ))
-      )
-        return rejected;
-      group.push(o);
-      epochs.set(o.epoch, group);
-    }
-    function total(field: (typeof fields)[number]): Count {
-      let sum = 0;
-      for (const group of epochs.values()) {
-        if (group[0]?.mode === "cumulative") {
-          const final = group.at(-1)![field];
-          if (final === null) return null;
-          sum += final;
-        } else {
-          if (group.some((o) => o[field] === null)) return null;
-          sum += group.reduce((n, o) => n + o[field]!, 0);
+  return { kind: "validated" as const, groups };
+}
+
+const components = [
+  ["input", "cachedInput"],
+  ["output", "reasoning"],
+] as const;
+
+function cumulativeTotalsRegressed(prior: Observation, current: Observation) {
+  return (
+    fields.some((field) => {
+      const before = prior[field];
+      const after = current[field];
+      return before !== null && after !== null && after < before;
+    }) ||
+    components.some(([whole, component]) => {
+      const before = prior[whole];
+      const after = current[whole];
+      const partBefore = prior[component];
+      const partAfter = current[component];
+      return (
+        before !== null &&
+        after !== null &&
+        partBefore !== null &&
+        partAfter !== null &&
+        partAfter - partBefore > after - before
+      );
+    }) ||
+    components.some(([whole, component]) => {
+      const part = prior[component];
+      const total = current[whole];
+      return part !== null && total !== null && part > total;
+    }) ||
+    (prior.chargeUsd !== null &&
+      current.chargeUsd !== null &&
+      compareAmounts(current.chargeUsd, prior.chargeUsd) < 0)
+  );
+}
+
+function validateSegmentEpochs(observations: readonly Observation[]) {
+  const epochs = new Map<string, Observation[]>();
+  const seenSequences = new Set<number>();
+  let lastEpoch = "";
+  const closedEpochs = new Set<string>();
+  for (const o of observations) {
+    if (seenSequences.has(o.sequence)) return rejected;
+    seenSequences.add(o.sequence);
+    if (lastEpoch && o.epoch !== lastEpoch) closedEpochs.add(lastEpoch);
+    if (closedEpochs.has(o.epoch)) return rejected;
+    lastEpoch = o.epoch;
+    const group = epochs.get(o.epoch) ?? [];
+    if (group.length && group[0]?.mode !== o.mode) return rejected;
+    if (
+      o.mode === "cumulative" &&
+      (violatesComponentBounds([...group, o]) ||
+        group.some((prior) => cumulativeTotalsRegressed(prior, o)))
+    )
+      return rejected;
+    group.push(o);
+    epochs.set(o.epoch, group);
+  }
+  return { kind: "validated" as const, epochs };
+}
+
+function segmentTotals(
+  observations: Readonly<SegmentObservations>,
+  epochs: ReadonlyMap<string, readonly Observation[]>,
+): Segment {
+  function total(field: (typeof fields)[number]): Count {
+    let sum = 0;
+    for (const group of epochs.values()) {
+      if (group[0]?.mode === "cumulative") {
+        const final = group.at(-1)?.[field] ?? null;
+        if (final === null) return null;
+        sum += final;
+      } else {
+        for (const observation of group) {
+          const value = observation[field];
+          if (value === null) return null;
+          sum += value;
         }
       }
-      return Number.isSafeInteger(sum) ? sum : null;
     }
-    const charges: string[] = [];
-    let unknownCharge = false;
-    for (const group of epochs.values()) {
-      if (
-        group[0]?.mode === "cumulative"
-          ? group.at(-1)!.chargeUsd === null
-          : group.some((o) => o.chargeUsd === null)
-      )
-        unknownCharge = true;
-      const known = group
-        .map((o) => o.chargeUsd)
-        .filter((value): value is string => value !== null);
-      if (group[0]?.mode === "cumulative") {
-        const latest = known.at(-1);
-        if (latest !== undefined) charges.push(latest);
-      } else charges.push(...known);
-    }
-    const contexts = observations.map((o) => o.context);
-    segments.push(
-      Object.freeze({
-        identity: Object.freeze({ ...observations[0]!.identity }),
-        input: total("input"),
-        cachedInput: total("cachedInput"),
-        output: total("output"),
-        reasoning: total("reasoning"),
-        contextHighWater: contexts.some((n) => n === null)
-          ? null
-          : Math.max(...(contexts as number[])),
-        observedContextHighWater: contexts.some((n) => n !== null)
-          ? Math.max(...contexts.filter((n): n is number => n !== null))
-          : null,
-        chargeUsd: unknownCharge ? null : addAmounts(charges),
-        knownChargeUsd: charges.length ? addAmounts(charges) : null,
-      }),
-    );
+    return Number.isSafeInteger(sum) ? sum : null;
+  }
+  const charges: string[] = [];
+  let unknownCharge = false;
+  for (const group of epochs.values()) {
+    if (
+      group[0]?.mode === "cumulative"
+        ? group.at(-1)?.chargeUsd === null
+        : group.some((o) => o.chargeUsd === null)
+    )
+      unknownCharge = true;
+    const known = group
+      .map((o) => o.chargeUsd)
+      .filter((value): value is string => value !== null);
+    if (group[0]?.mode === "cumulative") {
+      const latest = known.at(-1);
+      if (latest !== undefined) charges.push(latest);
+    } else charges.push(...known);
+  }
+  const contexts = observations.map((o) => o.context);
+  return Object.freeze({
+    identity: Object.freeze({ ...observations[0].identity }),
+    input: total("input"),
+    cachedInput: total("cachedInput"),
+    output: total("output"),
+    reasoning: total("reasoning"),
+    contextHighWater: !contexts.every((n) => n !== null)
+      ? null
+      : Math.max(...contexts),
+    observedContextHighWater: contexts.some((n) => n !== null)
+      ? Math.max(...contexts.filter((n): n is number => n !== null))
+      : null,
+    chargeUsd: unknownCharge ? null : addAmounts(charges),
+    knownChargeUsd: charges.length ? addAmounts(charges) : null,
+  });
+}
+
+export function reconcileSegments(
+  command: Readonly<{ observations: readonly Observation[] }>,
+): Readonly<
+  { kind: "rejected" } | { kind: "reconciled"; segments: readonly Segment[] }
+> {
+  const input = validateReconciliationInput(command);
+  if (input.kind === "rejected") return input;
+  const segments: Segment[] = [];
+  for (const observations of input.groups.values()) {
+    observations.sort((a, b) => a.sequence - b.sequence);
+    const result = validateSegmentEpochs(observations);
+    if (result.kind === "rejected") return result;
+    segments.push(segmentTotals(observations, result.epochs));
   }
   return Object.freeze({
     kind: "reconciled",
@@ -262,12 +290,7 @@ function normalized<T extends { chargeUsd: string | null }>(value: T): T {
 function violatesComponentBounds(
   observations: readonly Observation[],
 ): boolean {
-  return (
-    [
-      ["input", "cachedInput"],
-      ["output", "reasoning"],
-    ] as const
-  ).some(([whole, component]) => {
+  return components.some(([whole, component]) => {
     let highestWhole = 0;
     let componentMinimum = 0;
     let complementMinimum = 0;
@@ -307,22 +330,18 @@ const rates: Readonly<Record<string, readonly [number, number, number]>> = {
   "gpt-6.1-terra": [100, 5, 500],
   "gpt-6-luna": [10, 1, 50],
 };
-export function estimateHistorical(
-  trace: Readonly<{
-    model: string;
-    turns: number;
-    delegated: boolean;
-    input: Count;
-    cachedInput: Count;
-    output: Count;
-    cacheWriteInput: Count;
-  }>,
-): Readonly<
-  | { kind: "unavailable" }
-  | { kind: "estimated"; amountUsd: string; asOf: string; basis: string }
-> {
-  if (!historicalTrace.safeParse(trace).success)
-    return Object.freeze({ kind: "unavailable" });
+type HistoricalTrace = Readonly<{
+  model: string;
+  turns: number;
+  delegated: boolean;
+  input: Count;
+  cachedInput: Count;
+  output: Count;
+  cacheWriteInput: Count;
+}>;
+
+function validateHistoricalInput(trace: HistoricalTrace) {
+  if (!historicalTrace.safeParse(trace).success) return null;
   const rate = Object.hasOwn(rates, trace.model)
     ? rates[trace.model]
     : undefined;
@@ -339,7 +358,19 @@ export function estimateHistorical(
     cachedInput > input ||
     input > 100000
   )
-    return Object.freeze({ kind: "unavailable" });
+    return null;
+  return { input, cachedInput, output, rate };
+}
+
+export function estimateHistorical(
+  trace: HistoricalTrace,
+): Readonly<
+  | { kind: "unavailable" }
+  | { kind: "estimated"; amountUsd: string; asOf: string; basis: string }
+> {
+  const validated = validateHistoricalInput(trace);
+  if (!validated) return Object.freeze({ kind: "unavailable" });
+  const { input, cachedInput, output, rate } = validated;
   const units =
     BigInt(input - cachedInput) * BigInt(rate[0]) +
     BigInt(cachedInput) * BigInt(rate[1]) +
@@ -366,29 +397,16 @@ export type ComparisonEvidence = Readonly<{
   comparableGates: (runIds: readonly string[]) => boolean;
   charge: (runId: string, receiptId: string, amountUsd: string) => boolean;
 }>;
-export function reportComparison(
-  command: Readonly<{
-    expectedRunIds: readonly string[];
-    runs: readonly Run[];
-    equalGates: boolean;
-  }>,
+type ComparisonCommand = Readonly<{
+  expectedRunIds: readonly string[];
+  runs: readonly Run[];
+  equalGates: boolean;
+}>;
+
+function validateComparisonInput(
+  command: ComparisonCommand,
   evidence: ComparisonEvidence,
-): Readonly<
-  | { kind: "rejected" }
-  | {
-      kind: "reported";
-      totalUsd: string | null;
-      accepted: number;
-      costPerAcceptanceUsd: string | null;
-      costPerAcceptance: Readonly<{
-        totalUsd: string;
-        accepted: number;
-      }> | null;
-      savingsEligible: boolean;
-      failures: number | null;
-      abandoned: number | null;
-    }
-> {
+) {
   if (
     !comparisonCommand.safeParse(command).success ||
     !evidence ||
@@ -435,6 +453,31 @@ export function reportComparison(
     receipts.set(run.receiptId, signature);
     runs.set(run.id, run);
   }
+  return { kind: "validated" as const, runs, expected };
+}
+
+export function reportComparison(
+  command: ComparisonCommand,
+  evidence: ComparisonEvidence,
+): Readonly<
+  | { kind: "rejected" }
+  | {
+      kind: "reported";
+      totalUsd: string | null;
+      accepted: number;
+      costPerAcceptanceUsd: string | null;
+      costPerAcceptance: Readonly<{
+        totalUsd: string;
+        accepted: number;
+      }> | null;
+      savingsEligible: boolean;
+      failures: number | null;
+      abandoned: number | null;
+    }
+> {
+  const input = validateComparisonInput(command, evidence);
+  if (input.kind === "rejected") return input;
+  const { runs, expected } = input;
   const complete =
     runs.size === expected.size &&
     [...runs.values()].every(
@@ -526,33 +569,26 @@ type ExternalEntry = Readonly<{
 }>;
 type ExternalIdentity = Omit<ExternalEntry, "chargeUsd" | "runnerReceiptId">;
 type Window = Readonly<{ start: number; end: number }>;
-export function reportExternalInventory(
-  command: Readonly<{
-    inventory: readonly ExternalIdentity[];
-    verifiedPlans: readonly Readonly<{
-      runId: string;
-      planningRevision: string;
-      approvedRef: string;
-    }>[];
-    entries: readonly ExternalEntry[];
-    coordinator: "absent" | "present" | "unknown";
-    allIn: Window;
-    approvalToAcceptance: Window;
-  }>,
-  evidence: Readonly<{ execution: (entry: ExternalEntry) => boolean }>,
-): Readonly<
-  | { kind: "rejected" }
-  | {
-      kind: "reported";
-      allInUsd: string | null;
-      planningUsd: string | null;
-      executionUsd: string | null;
-      coordinationUsd: string | null;
-      setupUsd: string | null;
-      manualUsd: string | null;
-      approvalToAcceptanceUsd: string | null;
-    }
-> {
+type ExternalInventoryCommand = Readonly<{
+  inventory: readonly ExternalIdentity[];
+  verifiedPlans: readonly Readonly<{
+    runId: string;
+    planningRevision: string;
+    approvedRef: string;
+  }>[];
+  entries: readonly ExternalEntry[];
+  coordinator: "absent" | "present" | "unknown";
+  allIn: Window;
+  approvalToAcceptance: Window;
+}>;
+type ExternalEvidence = Readonly<{
+  execution: (entry: ExternalEntry) => boolean;
+}>;
+
+function validateExternalInventoryInput(
+  command: ExternalInventoryCommand,
+  evidence: ExternalEvidence,
+) {
   if (
     !externalCommand.safeParse(command).success ||
     !evidence ||
@@ -595,19 +631,6 @@ export function reportExternalInventory(
     approvalToAcceptance.end > allIn.end
   )
     return rejected;
-  const identitySignature = (e: ExternalIdentity) =>
-    JSON.stringify([
-      e.sessionId,
-      e.segmentId,
-      e.runId,
-      e.planningRevision,
-      e.approvedRef,
-      e.attemptId,
-      e.source,
-      e.start,
-      e.end,
-      e.category,
-    ]);
   const plans = new Map<string, string>();
   for (const plan of command.verifiedPlans) {
     const key = JSON.stringify([plan.runId, plan.planningRevision]);
@@ -650,6 +673,33 @@ export function reportExternalInventory(
       if (a.sessionId === b.sessionId && a.start < b.end && b.start < a.end)
         return rejected;
     }
+  return {
+    kind: "validated" as const,
+    declared,
+    expected,
+    approvalToAcceptance,
+  };
+}
+
+function validateExternalEntries(
+  command: ExternalInventoryCommand,
+  evidence: ExternalEvidence,
+  expected: ReadonlyMap<string, ExternalIdentity>,
+  declared: readonly ExternalIdentity[],
+) {
+  const identitySignature = (e: ExternalIdentity) =>
+    JSON.stringify([
+      e.sessionId,
+      e.segmentId,
+      e.runId,
+      e.planningRevision,
+      e.approvedRef,
+      e.attemptId,
+      e.source,
+      e.start,
+      e.end,
+      e.category,
+    ]);
   const entries = new Map<string, ExternalEntry>();
   const runnerReceipts = new Map<string, string>();
   for (const entry of command.entries) {
@@ -689,6 +739,36 @@ export function reportExternalInventory(
     !declared.some((e) => e.category === "coordination")
   )
     return rejected;
+  return { kind: "validated" as const, entries, observations };
+}
+
+export function reportExternalInventory(
+  command: ExternalInventoryCommand,
+  evidence: ExternalEvidence,
+): Readonly<
+  | { kind: "rejected" }
+  | {
+      kind: "reported";
+      allInUsd: string | null;
+      planningUsd: string | null;
+      executionUsd: string | null;
+      coordinationUsd: string | null;
+      setupUsd: string | null;
+      manualUsd: string | null;
+      approvalToAcceptanceUsd: string | null;
+    }
+> {
+  const input = validateExternalInventoryInput(command, evidence);
+  if (input.kind === "rejected") return input;
+  const { declared, expected, approvalToAcceptance } = input;
+  const verified = validateExternalEntries(
+    command,
+    evidence,
+    expected,
+    declared,
+  );
+  if (verified.kind === "rejected") return verified;
+  const { entries, observations } = verified;
   const complete = entries.size === expected.size;
   function subtotal(selected: ExternalEntry[], known: boolean): string | null {
     return known && selected.every((e) => e.chargeUsd !== null)
@@ -778,10 +858,8 @@ export type UsageRecord = Readonly<{
   tools: Tools;
   contextHighWater: Count;
 }>;
-export function recordUsage(
-  command: Readonly<{ record: UsageRecord }>,
-): Readonly<{ kind: "rejected" } | { kind: "recorded"; record: UsageRecord }> {
-  if (!recordCommand.safeParse(command).success) return rejected;
+function validateUsageRecordInput(command: Readonly<{ record: UsageRecord }>) {
+  if (!recordCommand.safeParse(command).success) return null;
   const { record } = command;
   if (
     Object.keys(record.tools).sort().join(",") !== "execute,other,read,write" ||
@@ -796,7 +874,15 @@ export function recordUsage(
       ...Object.values(record.observed),
     ].some((value) => value === "")
   )
-    return rejected;
+    return null;
+  return record;
+}
+
+export function recordUsage(
+  command: Readonly<{ record: UsageRecord }>,
+): Readonly<{ kind: "rejected" } | { kind: "recorded"; record: UsageRecord }> {
+  const record = validateUsageRecordInput(command);
+  if (!record) return rejected;
   return Object.freeze({
     kind: "recorded",
     record: Object.freeze({
@@ -855,23 +941,12 @@ type Rollup = Readonly<{
   execute: Count;
   other: Count;
 }>;
-/** Durations other than runDuration are summed segment work, not wall-clock elapsed time. */
-export function aggregateUsage(
-  command: Readonly<{
-    expected: readonly Identity[];
-    entries: readonly RollupEntry[];
-  }>,
-): Readonly<
-  | { kind: "rejected" }
-  | {
-      kind: "aggregated";
-      segments: readonly Rollup[];
-      roles: readonly Rollup[];
-      scopes: readonly Rollup[];
-      runs: readonly Rollup[];
-      comparison: Rollup | null;
-    }
-> {
+type AggregateCommand = Readonly<{
+  expected: readonly Identity[];
+  entries: readonly RollupEntry[];
+}>;
+
+function validateAggregateInput(command: AggregateCommand) {
   if (!aggregateCommand.safeParse(command).success) return rejected;
   const expected = new Map<string, Identity>();
   for (const id of command.expected) {
@@ -928,6 +1003,124 @@ export function aggregateUsage(
     if (prior && signature(prior) !== signature(e)) return rejected;
     entries.set(key, e);
   }
+  return { kind: "validated" as const, expected, entries };
+}
+
+function historicalTotals(known: readonly RollupEntry[]) {
+  const estimateGroups = new Map<
+    string,
+    { basis: string; asOf: string; amounts: string[] }
+  >();
+  for (const e of known)
+    if (e.estimate) {
+      const key = JSON.stringify([e.estimate.basis, e.estimate.asOf]);
+      const group = estimateGroups.get(key) ?? {
+        basis: e.estimate.basis,
+        asOf: e.estimate.asOf,
+        amounts: [],
+      };
+      group.amounts.push(e.estimate.amountUsd);
+      estimateGroups.set(key, group);
+    }
+  return Object.freeze(
+    [...estimateGroups.values()].map((group) =>
+      Object.freeze({
+        basis: group.basis,
+        asOf: group.asOf,
+        knownUsd: addAmounts(group.amounts),
+        observations: group.amounts.length,
+      }),
+    ),
+  );
+}
+
+function totalRunDuration(known: readonly RollupEntry[], complete: boolean) {
+  if (!complete) return null;
+  const uniqueRuns = new Map<string, number>();
+  for (const entry of known) {
+    const id = entry.record.identity.runId;
+    const value = entry.record.durations.run;
+    if (value === null || (uniqueRuns.has(id) && uniqueRuns.get(id) !== value))
+      return null;
+    uniqueRuns.set(id, value);
+  }
+  const total = [...uniqueRuns.values()].reduce((sum, value) => sum + value, 0);
+  return Number.isSafeInteger(total) ? total : null;
+}
+
+function summarizeRollup(
+  key: string,
+  ids: readonly Identity[],
+  entries: ReadonlyMap<string, RollupEntry>,
+): Rollup {
+  const values = ids.map((id) => entries.get(identityKey(id)));
+  const complete = values.every((v) => v !== undefined);
+  const known = values.filter((v): v is RollupEntry => v !== undefined);
+  const sum = (getter: (e: RollupEntry) => Count): Count => {
+    const numbers = known.map(getter);
+    if (!complete || !numbers.every((n) => n !== null)) return null;
+    const result = numbers.reduce((a, b) => a + b, 0);
+    return Number.isSafeInteger(result) ? result : null;
+  };
+  const contexts = known.map((e) => e.record.contextHighWater);
+  const observedContexts = known
+    .map((e) => e.observedContextHighWater)
+    .filter((n): n is number => n !== null);
+  const knownCharges = known
+    .map((e) => e.knownChargeUsd)
+    .filter((n): n is string => n !== null);
+  const historicalEstimates = historicalTotals(known);
+  const runDuration = totalRunDuration(known, complete);
+  const charges = known.map((entry) => entry.chargeUsd);
+  return Object.freeze({
+    key,
+    input: sum((e) => e.input),
+    cachedInput: sum((e) => e.cachedInput),
+    reasoning: sum((e) => e.reasoning),
+    output: sum((e) => e.output),
+    chargeUsd:
+      !complete || !charges.every((amount) => amount !== null)
+        ? null
+        : addAmounts(charges),
+    knownChargeUsd: knownCharges.length ? addAmounts(knownCharges) : null,
+    observedContextHighWater: observedContexts.length
+      ? Math.max(...observedContexts)
+      : null,
+    estimateComplete: complete && known.every((e) => e.estimate !== null),
+    historicalEstimates,
+    contextHighWater:
+      !complete || !contexts.every((n) => n !== null)
+        ? null
+        : Math.max(...contexts),
+    runDuration,
+    role: sum((e) => e.record.durations.role),
+    queue: sum((e) => e.record.durations.queue),
+    model: sum((e) => e.record.durations.model),
+    check: sum((e) => e.record.durations.check),
+    humanWait: sum((e) => e.record.durations.humanWait),
+    operatorEffort: sum((e) => e.record.durations.operatorEffort),
+    read: sum((e) => e.record.tools.read),
+    write: sum((e) => e.record.tools.write),
+    execute: sum((e) => e.record.tools.execute),
+    other: sum((e) => e.record.tools.other),
+  });
+}
+
+/** Durations other than runDuration are summed segment work, not wall-clock elapsed time. */
+export function aggregateUsage(command: AggregateCommand): Readonly<
+  | { kind: "rejected" }
+  | {
+      kind: "aggregated";
+      segments: readonly Rollup[];
+      roles: readonly Rollup[];
+      scopes: readonly Rollup[];
+      runs: readonly Rollup[];
+      comparison: Rollup | null;
+    }
+> {
+  const input = validateAggregateInput(command);
+  if (input.kind === "rejected") return input;
+  const { entries, expected } = input;
   const roll = (keyOf: (id: Identity) => string): readonly Rollup[] => {
     const groups = new Map<string, Identity[]>();
     for (const id of expected.values()) {
@@ -935,99 +1128,7 @@ export function aggregateUsage(
       groups.set(key, [...(groups.get(key) ?? []), id]);
     }
     return Object.freeze(
-      [...groups].map(([key, ids]) => {
-        const values = ids.map((id) => entries.get(identityKey(id)));
-        const complete = values.every((v) => v !== undefined);
-        const known = values.filter((v): v is RollupEntry => v !== undefined);
-        const sum = (getter: (e: RollupEntry) => Count): Count => {
-          const numbers = known.map(getter);
-          if (!complete || numbers.some((n) => n === null)) return null;
-          const result = (numbers as number[]).reduce((a, b) => a + b, 0);
-          return Number.isSafeInteger(result) ? result : null;
-        };
-        const contexts = known.map((e) => e.record.contextHighWater);
-        const observedContexts = known
-          .map((e) => e.observedContextHighWater)
-          .filter((n): n is number => n !== null);
-        const knownCharges = known
-          .map((e) => e.knownChargeUsd)
-          .filter((n): n is string => n !== null);
-        const estimateGroups = new Map<
-          string,
-          { basis: string; asOf: string; amounts: string[] }
-        >();
-        for (const e of known)
-          if (e.estimate) {
-            const key = JSON.stringify([e.estimate.basis, e.estimate.asOf]);
-            const group = estimateGroups.get(key) ?? {
-              basis: e.estimate.basis,
-              asOf: e.estimate.asOf,
-              amounts: [],
-            };
-            group.amounts.push(e.estimate.amountUsd);
-            estimateGroups.set(key, group);
-          }
-        const historicalEstimates = Object.freeze(
-          [...estimateGroups.values()].map((group) =>
-            Object.freeze({
-              basis: group.basis,
-              asOf: group.asOf,
-              knownUsd: addAmounts(group.amounts),
-              observations: group.amounts.length,
-            }),
-          ),
-        );
-        const durations = known.map((e) => e.record.durations.run);
-        const uniqueRuns = new Map<string, Count>();
-        let inconsistent = false;
-        for (const e of known) {
-          const id = e.record.identity.runId;
-          const value = e.record.durations.run;
-          if (uniqueRuns.has(id) && uniqueRuns.get(id) !== value)
-            inconsistent = true;
-          uniqueRuns.set(id, value);
-        }
-        const runDuration =
-          !complete || inconsistent || durations.some((n) => n === null)
-            ? null
-            : [...uniqueRuns.values()].reduce<number>((n, v) => n + v!, 0);
-        const safeRunDuration =
-          runDuration !== null && Number.isSafeInteger(runDuration)
-            ? runDuration
-            : null;
-        return Object.freeze({
-          key,
-          input: sum((e) => e.input),
-          cachedInput: sum((e) => e.cachedInput),
-          reasoning: sum((e) => e.reasoning),
-          output: sum((e) => e.output),
-          chargeUsd:
-            !complete || known.some((e) => e.chargeUsd === null)
-              ? null
-              : addAmounts(known.map((e) => e.chargeUsd!)),
-          knownChargeUsd: knownCharges.length ? addAmounts(knownCharges) : null,
-          observedContextHighWater: observedContexts.length
-            ? Math.max(...observedContexts)
-            : null,
-          estimateComplete: complete && known.every((e) => e.estimate !== null),
-          historicalEstimates,
-          contextHighWater:
-            !complete || contexts.some((n) => n === null)
-              ? null
-              : Math.max(...(contexts as number[])),
-          runDuration: safeRunDuration,
-          role: sum((e) => e.record.durations.role),
-          queue: sum((e) => e.record.durations.queue),
-          model: sum((e) => e.record.durations.model),
-          check: sum((e) => e.record.durations.check),
-          humanWait: sum((e) => e.record.durations.humanWait),
-          operatorEffort: sum((e) => e.record.durations.operatorEffort),
-          read: sum((e) => e.record.tools.read),
-          write: sum((e) => e.record.tools.write),
-          execute: sum((e) => e.record.tools.execute),
-          other: sum((e) => e.record.tools.other),
-        });
-      }),
+      [...groups].map(([key, ids]) => summarizeRollup(key, ids, entries)),
     );
   };
   return Object.freeze({

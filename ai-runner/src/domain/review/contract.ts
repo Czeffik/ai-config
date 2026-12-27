@@ -75,8 +75,7 @@ function invalidFindings(
   return Object.freeze({ kind: "invalid" as const, failure, outcome });
 }
 
-/** Authenticate the submission before classifying its findings for the stopped role ledger. */
-export function assessReview(command: unknown, facts: ReviewFacts) {
+function validateReviewInput(command: unknown, facts: ReviewFacts) {
   const parsed = envelope.safeParse(command);
   if (!parsed.success) return Object.freeze({ kind: "unverified" as const });
   const input = parsed.data;
@@ -91,9 +90,16 @@ export function assessReview(command: unknown, facts: ReviewFacts) {
     input.tree !== assignment.tree
   )
     return Object.freeze({ kind: "unverified" as const });
-  if (!Array.isArray(input.findings))
+  return { kind: "validated" as const, input, assignment };
+}
+
+function validateFindings(
+  findings: unknown,
+  assignment: NonNullable<ReturnType<ReviewFacts["reviewAssignment"]>>,
+) {
+  if (!Array.isArray(findings))
     return invalidFindings("malformed-findings", "rejected");
-  const entries = z.array(findingSchema).safeParse(input.findings);
+  const entries = z.array(findingSchema).safeParse(findings);
   if (!entries.success) return invalidFindings("malformed-findings");
   const ids = new Set<string>();
   const merged = new Map<string, MergedFinding>();
@@ -124,7 +130,22 @@ export function assessReview(command: unknown, facts: ReviewFacts) {
       }),
     );
   }
-  const findings = Object.freeze([...merged.values()]);
+  return {
+    kind: "validated" as const,
+    findings: Object.freeze([...merged.values()]),
+  };
+}
+
+/** Authenticate the submission before classifying its findings for the stopped role ledger. */
+export function assessReview(command: unknown, facts: ReviewFacts) {
+  const verified = validateReviewInput(command, facts);
+  if (verified.kind !== "validated") return verified;
+  const grouped = validateFindings(
+    verified.input.findings,
+    verified.assignment,
+  );
+  if (grouped.kind !== "validated") return grouped;
+  const { findings } = grouped;
   return Object.freeze({
     version: 1 as const,
     kind: findings.some((finding) => finding.priority !== "nice-to-have")
@@ -177,13 +198,10 @@ type CorrectionOutcome = Readonly<{
   kind: "rejected" | "paused" | "blocked" | "passed" | "replan";
 }>;
 
-/** The trusted assignment supplies the complete required set and recheck identity. */
-export function evaluateCorrection(
-  command: unknown,
-  facts: ReviewFacts,
-): CorrectionOutcome {
+function validateCorrectionInput(command: unknown, facts: ReviewFacts) {
   const parsed = correctionSchema.safeParse(command);
-  if (!parsed.success) return Object.freeze({ version: 1, kind: "paused" });
+  if (!parsed.success)
+    return Object.freeze({ version: 1 as const, kind: "paused" as const });
   const input = parsed.data;
   const assignment = facts.correctionAssignment(input.correctionId);
   if (
@@ -193,7 +211,7 @@ export function evaluateCorrection(
     input.worker !== assignment.worker ||
     assignment.worker === assignment.reviewer
   )
-    return Object.freeze({ version: 1, kind: "rejected" });
+    return Object.freeze({ version: 1 as const, kind: "rejected" as const });
   const required = new Set(assignment.requiredIds);
   const responses = new Map(
     input.responses.map((response) => [response.id, response]),
@@ -203,15 +221,17 @@ export function evaluateCorrection(
     responses.size !== input.responses.length ||
     [...responses.keys()].some((id) => !required.has(id))
   )
-    return Object.freeze({ version: 1, kind: "rejected" });
-  if (facts.requirementChanged(input.correctionId))
-    return Object.freeze({ version: 1, kind: "replan" });
-  if (
-    [...responses.values()].some((response) => response.decision === "disputed")
-  )
-    return Object.freeze({ version: 1, kind: "paused" });
-  if ([...required].some((id) => !responses.has(id)))
-    return Object.freeze({ version: 1, kind: "paused" });
+    return Object.freeze({ version: 1 as const, kind: "rejected" as const });
+  return { kind: "validated" as const, input, assignment, required, responses };
+}
+
+function evaluateRecheck(
+  correction: Extract<
+    ReturnType<typeof validateCorrectionInput>,
+    { kind: "validated" }
+  >,
+): CorrectionOutcome {
+  const { input, assignment, required, responses } = correction;
   if (
     assignment.originalTree === assignment.newTree ||
     input.tree !== assignment.newTree
@@ -241,6 +261,25 @@ export function evaluateCorrection(
       ? "blocked"
       : "passed",
   });
+}
+
+/** The trusted assignment supplies the complete required set and recheck identity. */
+export function evaluateCorrection(
+  command: unknown,
+  facts: ReviewFacts,
+): CorrectionOutcome {
+  const correction = validateCorrectionInput(command, facts);
+  if (correction.kind !== "validated") return correction;
+  const { input, required, responses } = correction;
+  if (facts.requirementChanged(input.correctionId))
+    return Object.freeze({ version: 1, kind: "replan" });
+  if (
+    [...responses.values()].some((response) => response.decision === "disputed")
+  )
+    return Object.freeze({ version: 1, kind: "paused" });
+  if ([...required].some((id) => !responses.has(id)))
+    return Object.freeze({ version: 1, kind: "paused" });
+  return evaluateRecheck(correction);
 }
 
 const summarySchema = z.strictObject({
@@ -293,9 +332,9 @@ const summarySchema = z.strictObject({
 export interface ReviewObservations {
   observations(id: string): unknown;
 }
-/** Reporting facts come from trusted observations; this function cannot mint evidence. */
-export function summarizeReview(id: string, facts: ReviewObservations) {
-  const parsed = summarySchema.safeParse(facts.observations(id));
+
+function validateReviewSummaryInput(id: string, observations: unknown) {
+  const parsed = summarySchema.safeParse(observations);
   if (!id.trim() || !parsed.success)
     return Object.freeze({ version: 1 as const, kind: "rejected" as const });
   const input = parsed.data;
@@ -328,22 +367,6 @@ export function summarizeReview(id: string, facts: ReviewObservations) {
       return Object.freeze({ version: 1 as const, kind: "rejected" as const });
     dispositions.set(id, { ...disposition, id });
   }
-  const classifications = new Map<string, "risk" | "defect">();
-  for (const item of input.prevention) {
-    if (
-      !item.findingId ||
-      !confirmed.includes(key(item.findingId)) ||
-      !item.scenario.trim() ||
-      !item.before.trim() ||
-      !item.after.trim()
-    )
-      continue;
-    const group = key(item.findingId);
-    const prior = classifications.get(group);
-    if (prior && prior !== item.kind)
-      return Object.freeze({ version: 1 as const, kind: "rejected" as const });
-    classifications.set(group, item.kind);
-  }
   const preventionGroups = new Map<
     string,
     {
@@ -362,7 +385,10 @@ export function summarizeReview(id: string, facts: ReviewObservations) {
     )
       continue;
     const findingId = key(item.findingId);
-    const group = preventionGroups.get(findingId) ?? {
+    const previous = preventionGroups.get(findingId);
+    if (previous && previous.kind !== item.kind)
+      return Object.freeze({ version: 1 as const, kind: "rejected" as const });
+    const group = previous ?? {
       findingId,
       kind: item.kind,
       sources: [],
@@ -370,6 +396,23 @@ export function summarizeReview(id: string, facts: ReviewObservations) {
     group.sources.push(Object.freeze({ ...item }));
     preventionGroups.set(findingId, group);
   }
+  return {
+    kind: "validated" as const,
+    input,
+    confirmed,
+    rejected,
+    dispositions,
+    key,
+    preventionGroups,
+  };
+}
+
+/** Reporting facts come from trusted observations; this function cannot mint evidence. */
+export function summarizeReview(id: string, facts: ReviewObservations) {
+  const validated = validateReviewSummaryInput(id, facts.observations(id));
+  if (validated.kind !== "validated") return validated;
+  const { input, confirmed, rejected, dispositions, key, preventionGroups } =
+    validated;
   return Object.freeze({
     version: 1 as const,
     kind: "recorded" as const,

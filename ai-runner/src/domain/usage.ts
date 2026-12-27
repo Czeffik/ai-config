@@ -39,10 +39,9 @@ function sumUsd(amounts: readonly string[]): string {
   return digits.slice(0, -scale) + (fraction ? `.${fraction}` : "");
 }
 
-/** Counts supplied observations only; caller establishes the expected inventory. */
-export function summarizeUsage(command: Readonly<UsageCommand>): UsageOutcome {
+function validateUsageInput(command: Readonly<UsageCommand>) {
   const parsed = input.safeParse(command);
-  if (!parsed.success) return Object.freeze({ version: 1, kind: "rejected" });
+  if (!parsed.success) return null;
   const sessions = new Map<
     string,
     { role: "planning" | "execution"; amountUsd: string | null }
@@ -55,7 +54,7 @@ export function summarizeUsage(command: Readonly<UsageCommand>): UsageOutcome {
       existing &&
       (existing.role !== observation.role || existing.amountUsd !== amountUsd)
     )
-      return Object.freeze({ version: 1, kind: "rejected" });
+      return null;
     sessions.set(observation.sessionId, { role: observation.role, amountUsd });
   }
   const { expectedPlanningSessions, expectedExecutionSessions } = parsed.data;
@@ -68,13 +67,21 @@ export function summarizeUsage(command: Readonly<UsageCommand>): UsageOutcome {
       expectedPlanningSessions.length + expectedExecutionSessions.length ||
     [...sessions.keys()].some((sessionId) => !expectedSessions.has(sessionId))
   )
-    return Object.freeze({ version: 1, kind: "rejected" });
+    return null;
   const planning = new Set(expectedPlanningSessions);
   for (const [sessionId, observation] of sessions) {
     const expectedRole = planning.has(sessionId) ? "planning" : "execution";
-    if (observation.role !== expectedRole)
-      return Object.freeze({ version: 1, kind: "rejected" });
+    if (observation.role !== expectedRole) return null;
   }
+  return { sessions, expectedPlanningSessions, expectedExecutionSessions };
+}
+
+/** Counts supplied observations only; caller establishes the expected inventory. */
+export function summarizeUsage(command: Readonly<UsageCommand>): UsageOutcome {
+  const validated = validateUsageInput(command);
+  if (!validated) return Object.freeze({ version: 1, kind: "rejected" });
+  const { sessions, expectedPlanningSessions, expectedExecutionSessions } =
+    validated;
   function subtotal(
     expected: string[],
     role: "planning" | "execution",

@@ -116,270 +116,342 @@ function field(entry: Entry, name: "tier" | "effort"): Setting | undefined {
     : undefined;
 }
 
+type TeamCommand = z.infer<typeof commandSchema>;
+const validateTeamInput = commandSchema.safeParse;
+
+function validateTeamConfiguration(command: TeamCommand) {
+  const cfg = command.config;
+  const providers = object(cfg.providers);
+  if (!Object.hasOwn(providers, command.provider))
+    throw new Error("Unknown provider");
+  const tiers = object(providers[command.provider]);
+  const skills = object(cfg.skills);
+  const requestedSkill = command.skill;
+  const skill = command.authoritySkill ?? requestedSkill;
+  if (
+    (requestedSkill && !Object.hasOwn(skills, requestedSkill)) ||
+    (skill && !Object.hasOwn(skills, skill))
+  )
+    throw new Error("Unknown skill");
+  const settings = object(skill ? skills[skill] : undefined);
+  const sharedRoles = object(settings.roles);
+  const defaults = object(cfg.defaults);
+  const provider = object(object(cfg.provider_overrides)[command.provider]);
+  const providerDefaults = object(provider.defaults);
+  const providerRoles = object(object(provider.roles)[skill ?? ""]);
+  const specialists = object(cfg.review_specialists);
+  const requestedRoles = object(
+    requestedSkill ? object(skills[requestedSkill]).roles : settings.roles,
+  );
+  const roleName = (role: string) =>
+    (requestedSkill ?? skill) === "research-topic" &&
+    role === "language_researcher"
+      ? "researcher"
+      : role;
+  const roles = [
+    ...new Set(
+      [
+        ...(command.roles?.length
+          ? command.roles
+          : Object.keys(requestedRoles).length
+            ? Object.keys(requestedRoles)
+            : groups),
+        ...(command.specialists ?? []),
+      ].map(roleName),
+    ),
+  ];
+  const overrides = new Map<
+    string,
+    NonNullable<typeof command.overrides>[number]
+  >();
+  for (const override of command.overrides ?? []) {
+    const role = roleName(override.role);
+    if (
+      (!roles.includes(role) && role !== "coordinator") ||
+      overrides.has(role) ||
+      (override.model && override.tier)
+    )
+      throw new Error("Invalid override");
+    overrides.set(role, override);
+  }
+  const mode = skill
+    ? defaults.selection === undefined
+      ? "configured"
+      : defaults.selection
+    : "configured";
+  if (mode !== "configured" && mode !== "recommended" && mode !== "ask")
+    throw new Error("Unknown selection mode");
+  const recommendation =
+    mode === "configured"
+      ? {}
+      : object(object(settings.recommendations)[command.provider]);
+  const scope =
+    recommendation.scope === undefined ? null : text(recommendation.scope);
+  return {
+    command,
+    tiers,
+    skill,
+    sharedRoles,
+    defaults,
+    providerDefaults,
+    providerRoles,
+    specialists,
+    roles,
+    overrides,
+    mode,
+    recommendation,
+    scope,
+  };
+}
+
+type TeamSelection = ReturnType<typeof validateTeamConfiguration>;
+
+function defaultEntries(selection: TeamSelection, group: string) {
+  const { command, providerDefaults, defaults } = selection;
+  return [
+    ...entry(
+      providerDefaults,
+      group,
+      `provider_overrides.${command.provider}.defaults`,
+    ),
+    ...entry(defaults, group, "defaults"),
+  ];
+}
+
+function firstSetting(
+  selection: TeamSelection,
+  entries: Entry[],
+  wanted: "tier" | "effort",
+  inDefaults = false,
+  aliases: string[] = [],
+): Setting | undefined {
+  const { tiers } = selection;
+  const effortAliases: Setting[] = [];
+  const alias = (tier: Setting): Setting | undefined => {
+    if (aliases.includes(tier.value)) throw new Error("Cyclic default alias");
+    const values = defaultEntries(selection, tier.value);
+    const found = firstSetting(selection, values, wanted, true, [
+      ...aliases,
+      tier.value,
+    ]);
+    return (
+      found ??
+      (wanted === "tier" && (!values.length || Object.hasOwn(tiers, tier.value))
+        ? tier
+        : undefined)
+    );
+  };
+  for (const item of entries) {
+    const tier = field(item, "tier");
+    const isAlias =
+      tier &&
+      groups.includes(tier.value) &&
+      !(inDefaults && Object.hasOwn(tiers, tier.value));
+    if (wanted === "tier") {
+      const found = isAlias ? alias(tier) : tier;
+      if (found) return found;
+    } else {
+      const found = field(item, "effort");
+      if (found) return found;
+      if (isAlias) effortAliases.push(tier);
+    }
+  }
+  for (const tier of effortAliases) {
+    const found = alias(tier);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+function roleEntries(
+  selection: TeamSelection,
+  role: string,
+  recommend: boolean,
+): Entry[] {
+  const {
+    command,
+    specialists,
+    skill,
+    recommendation,
+    providerRoles,
+    sharedRoles,
+  } = selection;
+  if (command.specialists?.includes(role))
+    return entry(specialists, role, "review_specialists");
+  const roleEntry = (mapping: Obj, path: string): Entry[] => {
+    const key =
+      skill === "research-topic" &&
+      role === "researcher" &&
+      !Object.hasOwn(mapping, role)
+        ? "language_researcher"
+        : role;
+    return entry(mapping, key, path);
+  };
+  const recommended = recommend
+    ? roleEntry(
+        recommendation,
+        `skills.${skill}.recommendations.${command.provider}`,
+      )
+    : [];
+  return recommended.length
+    ? recommended
+    : [
+        ...roleEntry(
+          providerRoles,
+          `provider_overrides.${command.provider}.roles.${skill}`,
+        ),
+        ...roleEntry(sharedRoles, `skills.${skill}.roles`),
+      ];
+}
+
+function roleModel(
+  selection: TeamSelection,
+  role: string,
+  modelOverride: string | undefined,
+  entries: Entry[],
+  defaultValues: Entry[],
+) {
+  const { command, tiers } = selection;
+  let tier: string | null = null,
+    model: string | null = null,
+    tierSource = `request.${role}.model`,
+    modelState = "model";
+  let legacy: Setting | undefined;
+  if (modelOverride !== undefined) model = text(modelOverride);
+  else {
+    const setting =
+      firstSetting(selection, entries, "tier") ??
+      firstSetting(selection, defaultValues, "tier", true) ??
+      (role === "coordinator" && command.sessionModel
+        ? { value: "session", source: "session" }
+        : undefined);
+    if (!setting) throw new Error("Missing tier");
+    tier = setting.value;
+    tierSource = setting.source;
+    if (tier === "session" || tier === "inherit") {
+      modelState = tier;
+      model =
+        tier === "session" || role === "coordinator"
+          ? (command.sessionModel ?? null)
+          : null;
+    } else {
+      if (!Object.hasOwn(tiers, tier)) throw new Error("Unknown tier");
+      const value = tiers[tier];
+      if (typeof value === "string") model = text(value);
+      else {
+        const item = object(value);
+        model = text(item.model);
+        if (item.effort !== undefined)
+          legacy = {
+            value: text(item.effort),
+            source: `providers.${command.provider}.${tier}.effort`,
+          };
+      }
+    }
+  }
+  return { tier, model, tierSource, modelState, legacy };
+}
+
+function mappedEffort(command: TeamCommand, effort: Setting | undefined) {
+  if (!effort || effort.value === "default") return null;
+  if (!["low", "medium", "high"].includes(effort.value))
+    throw new Error("Unknown effort");
+  if (command.config.efforts === undefined) return effort.value;
+  const client =
+    command.client ??
+    (command.provider === "openai"
+      ? "codex"
+      : command.provider === "anthropic"
+        ? "claude"
+        : "");
+  const provider = object(object(command.config.efforts)[command.provider]);
+  const mapped = text(object(provider[client])[effort.value]);
+  if (/\s/.test(mapped)) throw new Error("Invalid mapped effort");
+  return mapped;
+}
+
+function assignRole(
+  selection: TeamSelection,
+  role: string,
+  recommend: boolean,
+): Assignment {
+  const { command, overrides } = selection;
+  const override = overrides.get(role);
+  const explicit: Obj = {};
+  if (override?.tier !== undefined) explicit.tier = override.tier;
+  if (override?.effort !== undefined) explicit.effort = override.effort;
+  const entries = [
+    ...(Object.keys(explicit).length
+      ? [{ value: explicit, path: `request.${role}` }]
+      : []),
+    ...roleEntries(selection, role, recommend),
+  ];
+  const group =
+    command.specialists?.includes(role) || role === "source_reviewer"
+      ? "reviewer"
+      : role === "coordinator" || role === "reviewer"
+        ? role
+        : "worker";
+  const defaultValues = defaultEntries(selection, group);
+  const { tier, model, tierSource, modelState, legacy } = roleModel(
+    selection,
+    role,
+    override?.model,
+    entries,
+    defaultValues,
+  );
+  const effort =
+    firstSetting(selection, entries, "effort") ??
+    firstSetting(selection, defaultValues, "effort", true) ??
+    legacy;
+  return {
+    role,
+    tier,
+    model,
+    effort: mappedEffort(command, effort),
+    tierSource,
+    effortSource: effort?.source ?? "client default",
+    modelState,
+    portableEffort: effort?.value ?? null,
+  };
+}
+
+function teamAssignments(
+  selection: TeamSelection,
+  recommend: boolean,
+): Assignment[] {
+  const assignments = selection.roles.map((role) =>
+    assignRole(selection, role, recommend),
+  );
+  if (
+    !assignments.some(
+      (a) => a.modelState === "inherit" && a.role !== "coordinator",
+    )
+  )
+    return assignments;
+  const coordinator =
+    assignments.find((a) => a.role === "coordinator") ??
+    assignRole(selection, "coordinator", recommend);
+  return assignments.map((a) =>
+    a.modelState === "inherit" && a.role !== "coordinator"
+      ? { ...a, model: coordinator.model }
+      : a,
+  );
+}
+
 export function resolveTeam(raw: unknown) {
-  const parsed = commandSchema.safeParse(raw);
+  const parsed = validateTeamInput(raw);
   if (!parsed.success)
     return freeze({ kind: "rejected" as const, reason: "Invalid command" });
   try {
-    const c = parsed.data;
-    const cfg = c.config;
-    const providers = object(cfg.providers);
-    if (!Object.hasOwn(providers, c.provider))
-      throw new Error("Unknown provider");
-    const tiers = object(providers[c.provider]);
-    const skills = object(cfg.skills);
-    const requestedSkill = c.skill;
-    const skill = c.authoritySkill ?? requestedSkill;
-    if (
-      (requestedSkill && !Object.hasOwn(skills, requestedSkill)) ||
-      (skill && !Object.hasOwn(skills, skill))
-    )
-      throw new Error("Unknown skill");
-    const settings = object(skill ? skills[skill] : undefined);
-    const sharedRoles = object(settings.roles);
-    const defaults = object(cfg.defaults);
-    const provider = object(object(cfg.provider_overrides)[c.provider]);
-    const providerDefaults = object(provider.defaults);
-    const providerRoles = object(object(provider.roles)[skill ?? ""]);
-    const specialists = object(cfg.review_specialists);
-    const requestedRoles = object(
-      requestedSkill ? object(skills[requestedSkill]).roles : settings.roles,
-    );
-    const roleName = (role: string) =>
-      (requestedSkill ?? skill) === "research-topic" &&
-      role === "language_researcher"
-        ? "researcher"
-        : role;
-    const roles = [
-      ...new Set(
-        [
-          ...(c.roles?.length
-            ? c.roles
-            : Object.keys(requestedRoles).length
-              ? Object.keys(requestedRoles)
-              : groups),
-          ...(c.specialists ?? []),
-        ].map(roleName),
-      ),
-    ];
-    const overrides = new Map<
-      string,
-      NonNullable<typeof c.overrides>[number]
-    >();
-    for (const override of c.overrides ?? []) {
-      const role = roleName(override.role);
-      if (
-        (!roles.includes(role) && role !== "coordinator") ||
-        overrides.has(role) ||
-        (override.model && override.tier)
-      )
-        throw new Error("Invalid override");
-      overrides.set(role, override);
-    }
-    const mode = skill
-      ? defaults.selection === undefined
-        ? "configured"
-        : defaults.selection
-      : "configured";
-    if (mode !== "configured" && mode !== "recommended" && mode !== "ask")
-      throw new Error("Unknown selection mode");
-    const recommendation =
-      mode === "configured"
-        ? {}
-        : object(object(settings.recommendations)[c.provider]);
-    const scope =
-      recommendation.scope === undefined ? null : text(recommendation.scope);
-    const defaultEntries = (group: string) => [
-      ...entry(
-        providerDefaults,
-        group,
-        `provider_overrides.${c.provider}.defaults`,
-      ),
-      ...entry(defaults, group, "defaults"),
-    ];
-    const first = (
-      entries: Entry[],
-      wanted: "tier" | "effort",
-      inDefaults = false,
-      aliases: string[] = [],
-    ): Setting | undefined => {
-      const effortAliases: Setting[] = [];
-      const alias = (tier: Setting): Setting | undefined => {
-        if (aliases.includes(tier.value))
-          throw new Error("Cyclic default alias");
-        const values = defaultEntries(tier.value);
-        const found = first(values, wanted, true, [...aliases, tier.value]);
-        return (
-          found ??
-          (wanted === "tier" &&
-          (!values.length || Object.hasOwn(tiers, tier.value))
-            ? tier
-            : undefined)
-        );
-      };
-      for (const item of entries) {
-        const tier = field(item, "tier");
-        const isAlias =
-          tier &&
-          groups.includes(tier.value) &&
-          !(inDefaults && Object.hasOwn(tiers, tier.value));
-        if (wanted === "tier") {
-          const found = isAlias ? alias(tier) : tier;
-          if (found) return found;
-        } else {
-          const found = field(item, "effort");
-          if (found) return found;
-          if (isAlias) effortAliases.push(tier);
-        }
-      }
-      for (const tier of effortAliases) {
-        const found = alias(tier);
-        if (found) return found;
-      }
-      return undefined;
-    };
-    const roleEntries = (role: string, recommend: boolean): Entry[] => {
-      if (c.specialists?.includes(role))
-        return entry(specialists, role, "review_specialists");
-      const roleEntry = (mapping: Obj, path: string): Entry[] => {
-        const key =
-          skill === "research-topic" &&
-          role === "researcher" &&
-          !Object.hasOwn(mapping, role)
-            ? "language_researcher"
-            : role;
-        return entry(mapping, key, path);
-      };
-      const recommended = recommend
-        ? roleEntry(
-            recommendation,
-            `skills.${skill}.recommendations.${c.provider}`,
-          )
-        : [];
-      return recommended.length
-        ? recommended
-        : [
-            ...roleEntry(
-              providerRoles,
-              `provider_overrides.${c.provider}.roles.${skill}`,
-            ),
-            ...roleEntry(sharedRoles, `skills.${skill}.roles`),
-          ];
-    };
-    const assign = (role: string, recommend: boolean): Assignment => {
-      const override = overrides.get(role);
-      const explicit: Obj = {};
-      if (override?.tier !== undefined) explicit.tier = override.tier;
-      if (override?.effort !== undefined) explicit.effort = override.effort;
-      const entries = [
-        ...(Object.keys(explicit).length
-          ? [{ value: explicit, path: `request.${role}` }]
-          : []),
-        ...roleEntries(role, recommend),
-      ];
-      const group =
-        c.specialists?.includes(role) || role === "source_reviewer"
-          ? "reviewer"
-          : role === "coordinator" || role === "reviewer"
-            ? role
-            : "worker";
-      const defaultValues = defaultEntries(group);
-      let tier: string | null = null,
-        model: string | null = null,
-        tierSource = `request.${role}.model`,
-        modelState = "model";
-      let legacy: Setting | undefined;
-      if (override?.model !== undefined) model = text(override.model);
-      else {
-        const setting =
-          first(entries, "tier") ??
-          first(defaultValues, "tier", true) ??
-          (role === "coordinator" && c.sessionModel
-            ? { value: "session", source: "session" }
-            : undefined);
-        if (!setting) throw new Error("Missing tier");
-        tier = setting.value;
-        tierSource = setting.source;
-        if (tier === "session" || tier === "inherit") {
-          modelState = tier;
-          model =
-            tier === "session" || role === "coordinator"
-              ? (c.sessionModel ?? null)
-              : null;
-        } else {
-          if (!Object.hasOwn(tiers, tier)) throw new Error("Unknown tier");
-          const value = tiers[tier];
-          if (typeof value === "string") model = text(value);
-          else {
-            const item = object(value);
-            model = text(item.model);
-            if (item.effort !== undefined)
-              legacy = {
-                value: text(item.effort),
-                source: `providers.${c.provider}.${tier}.effort`,
-              };
-          }
-        }
-      }
-      const effort =
-        first(entries, "effort") ??
-        first(defaultValues, "effort", true) ??
-        legacy;
-      let mapped: string | null = null;
-      if (effort && effort.value !== "default") {
-        if (!["low", "medium", "high"].includes(effort.value))
-          throw new Error("Unknown effort");
-        if (cfg.efforts === undefined) mapped = effort.value;
-        else {
-          const client =
-            c.client ??
-            (c.provider === "openai"
-              ? "codex"
-              : c.provider === "anthropic"
-                ? "claude"
-                : "");
-          mapped = text(
-            object(object(object(cfg.efforts)[c.provider])[client])[
-              effort.value
-            ],
-          );
-          if (/\s/.test(mapped)) throw new Error("Invalid mapped effort");
-        }
-      }
-      return {
-        role,
-        tier,
-        model,
-        effort: mapped,
-        tierSource,
-        effortSource: effort?.source ?? "client default",
-        modelState,
-        portableEffort: effort?.value ?? null,
-      };
-    };
-    const team = (recommend: boolean): Assignment[] => {
-      const assignments = roles.map((role) => assign(role, recommend));
-      if (
-        !assignments.some(
-          (a) => a.modelState === "inherit" && a.role !== "coordinator",
-        )
-      )
-        return assignments;
-      const coordinator =
-        assignments.find((a) => a.role === "coordinator") ??
-        assign("coordinator", recommend);
-      return assignments.map((a) =>
-        a.modelState === "inherit" && a.role !== "coordinator"
-          ? { ...a, model: coordinator.model }
-          : a,
-      );
-    };
-    const configured = team(false);
+    const selection = validateTeamConfiguration(parsed.data);
+    const { mode, recommendation, scope } = selection;
+    const configured = teamAssignments(selection, false);
     const recommended =
       mode !== "configured" &&
-      c.scopeMatches &&
+      parsed.data.scopeMatches &&
       Object.keys(recommendation).some((k) => k !== "scope")
-        ? team(true)
+        ? teamAssignments(selection, true)
         : null;
     const status =
       mode === "recommended" && !recommended
