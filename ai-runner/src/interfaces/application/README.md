@@ -19,4 +19,16 @@ If writer status is active or unknown, let the foreground finish or follow the r
 
 `report ID` shows session observations, execution charges, findings, corrections and team coverage. Choose a new private file for `export ID --to FILE --authorize`. External usage import requires the exact source ID, its SHA-256 digest, the approved ref and a private operator binding supplied with `--binding`. The binding declares version 1, exact run and plan IDs, source, actor coverage and the expected external segments. You can import verified usage for the current or a previously approved revision, including after acceptance. Select the exact revision with `--ref`. An earlier approval can support a usage import while its replacement is pending. See the [usage walkthrough](../../../../documentation/ai-runner.md#external-planning-and-coordinator-usage) for source and file requirements. The approval-to-acceptance subtotal uses the time of the authenticated acceptance. The subtotal remains unknown when the acceptance has no verified time. Whole-team charges require planning coverage for each approved revision. Filing a report and importing observations grant no delivery authority.
 
-Run the local component scenarios with the pinned Node version and a reviewed, locally available Docker image. Set `AI_RUNNER_CHECKS_DOCKER=1` to enable the Docker integration checks and set `AI_RUNNER_CHECKS_IMAGE` to that immutable image ID and `AI_RUNNER_CHECKS_DOCKER_SOCKET` to the local socket when it differs from `/var/run/docker.sock`. The suite uses disposable Git repositories and SQLite homes, the real CLI and offline checker, and the locked SDK against a synthetic local executable.
+## Verify a local checkout
+
+Run `npm --prefix ai-runner run test:fast` from the checkout root with the pinned Node version and the locked dependencies. The command uses two workers for unit, contract and integration tests. Each case has a ten-second budget including private setup and cleanup. The budget applies to one case, so check individual timings when diagnosing a slow file.
+
+Run the mandatory end-to-end scenarios separately. Use the reviewed local checker image by its immutable `sha256` ID. Set `AI_RUNNER_CHECKS_DOCKER_SOCKET` if the socket differs from `/var/run/docker.sock` and `AI_RUNNER_CHECKS_DOCKER_EXECUTABLE` if the client differs from `/usr/local/bin/docker`. Use absolute paths. For offline distribution checks, follow the [npm cache instructions](../../../tests/component/distribution/AGENTS.md).
+
+```sh
+export AI_RUNNER_CHECKS_IMAGE="$reviewed_image_id"
+AI_RUNNER_CHECKS_DOCKER=1 npm --prefix ai-runner run test:docker
+npm --prefix ai-runner run test:e2e
+```
+
+The end-to-end command checks the local image before starting and reports case timings. The suite uses disposable Git repositories and SQLite homes, the real CLI and offline checker, and the locked SDK against a synthetic local executable. Run [native sandbox checks](../../../tests/integration/codex/AGENTS.md) separately with `F4_CODEX_HOST_TEST` set to the absolute path of the approved local executable. Account for all opted-in cases when reviewing results.
