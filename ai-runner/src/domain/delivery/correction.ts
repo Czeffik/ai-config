@@ -1,5 +1,6 @@
 import { independentExtension } from "./links.js";
 import {
+  completeObligations,
   earlierCorrections,
   requiredIds,
   type CorrectionLookup,
@@ -21,10 +22,23 @@ import {
   type StepSnapshot,
 } from "./steps.js";
 import { checkRecipeId, freeze, type DeepReadonly } from "../contracts.js";
-import { machineReceipt, receiptMatchesCheck } from "../evidence.js";
-import { reviewEvidence } from "../operations.js";
+import {
+  jvmBuildContext,
+  machineReceipt,
+  receiptMatchesCheck,
+  sameJvmBuildContext,
+  verifyJvmBuildContext,
+  type JvmBuildContext,
+  type JvmBuildFacts,
+  type MachineReceipt,
+} from "../evidence.js";
+import { reviewEvidence, type ReviewEvidence } from "../operations.js";
 import type { PlanState } from "../plans/lifecycle.js";
-import { isApprovedPlan, planSnapshot } from "./approval.js";
+import {
+  approvedPlanSnapshot,
+  planSnapshot,
+  type PlanApprovalLookup,
+} from "./approval.js";
 import {
   deliveryLink,
   type IntegrationLookup,
@@ -72,6 +86,26 @@ const command = z.strictObject({
   uncertain: z.boolean(),
 });
 type Input = z.infer<typeof command>;
+const jvmStatus = z.strictObject({
+  stateVersion: command.shape.expectedVersion,
+  completed: command.shape.completed,
+  started: command.shape.started,
+  spentUsd: command.shape.spentUsd,
+  ownerHold: z.enum(["disputed", "requirement-change"]).nullable(),
+});
+export type JvmCorrectionStatus = z.infer<typeof jvmStatus>;
+export type JvmCorrectionQuery = Readonly<{
+  owner: Readonly<{ runId: string; repository: string; planRef: string }>;
+  cardId: string;
+  authority: Input["authority"];
+  trigger: Readonly<{ kind: "review" | "check"; attemptId: string }>;
+}>;
+export type JvmCorrectionObservation = Readonly<{
+  status: JvmCorrectionStatus;
+  evidence: MachineReceipt | ReviewEvidence;
+  sealedBuild: JvmBuildContext;
+  git: JvmBuildFacts;
+}>;
 export type AuthorizedCorrectionIntent = DeepReadonly<
   Omit<Input, "state" | "digest"> & {
     state: PlanState;
@@ -86,21 +120,37 @@ export type AuthorizedCorrectionIntent = DeepReadonly<
     trigger: z.infer<typeof source>;
     earlierCorrections: CorrectionReservation[];
     correctionStarts: z.infer<typeof correctionStarts>;
+    jvmCorrection?: {
+      status: JvmCorrectionStatus;
+      build: JvmBuildContext;
+    };
   }
 >;
 /** CAS the full plan, chain, count, worker exit, assignment and reviewed submission;
  * verify the recorded F7a outcome or failing trusted check against the independently
  * owned attempt, identity, budget and bindings;
- * external usage imports cannot supply authorization. Then
+ * external usage imports cannot supply authorization. For JVM, compare the
+ * verified approval and expected version, the current independent evidence and
+ * status, and reobserve Git against the build seal under the guard. Then
  * persist a unique correction reservation and event before launch. */
 export interface AuthorizedCorrectionPort
-  extends IntegrationLookup, ScheduleLookup, StepLookup, CorrectionLookup {
+  extends
+    IntegrationLookup,
+    ScheduleLookup,
+    StepLookup,
+    CorrectionLookup,
+    PlanApprovalLookup {
   /** All reserved correction attempts, including failed and stopped workers. */
   correctionStarts?(runId: string, planRef: string, cardId: string): unknown;
   checkAttempt?(id: string): unknown;
   /** Sole outstanding failure for this card, independent of any proposed receipt.
    * CAS it with the current chain and schedule. Its old tree is context only. */
   currentCorrection?(runId: string, planRef: string, cardId: string): unknown;
+  /** Independently verify the current actor, source settlement and versioned
+   * limits for the current card subject. Git facts must come from live custody. */
+  currentJvmCorrection?(
+    query: JvmCorrectionQuery,
+  ): JvmCorrectionObservation | null;
   apply(
     intent: AuthorizedCorrectionIntent,
   ): Promise<Readonly<{ kind: "recorded" | "conflict" }>>;
@@ -109,7 +159,7 @@ export async function requestAuthorizedCorrection(
   raw: unknown,
   port: AuthorizedCorrectionPort,
 ) {
-  const input = validateCorrectionInput(raw);
+  const input = validateCorrectionInput(raw, port);
   if (input.kind === "rejected") return input;
   const { c, state, active } = input;
   const chain = validateDeliveryChain(
@@ -131,7 +181,15 @@ export async function requestAuthorizedCorrection(
   )
     return invalidState();
 
-  const trigger = validateCorrectionTrigger(input, port);
+  const jvm =
+    active.profile.version === 2 ? validateJvmCorrection(input, port) : null;
+  if (active.profile.version === 2 && !jvm) return invalidState();
+  if (jvm?.status.ownerHold)
+    return freeze({
+      kind: "paused" as const,
+      reason: "review-decision-required" as const,
+    });
+  const trigger = validateCorrectionTrigger(input, port, jvm?.build);
   if (!trigger) return invalidState();
   const schedule = readSchedule(
     port,
@@ -145,7 +203,13 @@ export async function requestAuthorizedCorrection(
     !selectedWork(schedule, active.plan.cards, chain.cards, c.cardId, true)
   )
     return invalidState();
-  const stored = validateCurrentCorrection(input, chain, trigger, port);
+  const stored = validateCurrentCorrection(
+    input,
+    chain,
+    trigger,
+    port,
+    jvm?.build,
+  );
   if (stored.kind === "rejected") return stored;
   const newFindings = (c.review?.findings ?? [])
     .filter((f) => f.severity !== "nice-to-have")
@@ -202,6 +266,7 @@ export async function requestAuthorizedCorrection(
       trigger: stored.source,
       earlierCorrections: history,
       correctionStarts: starts,
+      ...(jvm ? { jvmCorrection: jvm } : {}),
     }),
   );
   return result.kind === "recorded"
@@ -216,7 +281,7 @@ export async function requestAuthorizedCorrection(
 export { requestAuthorizedCorrection as requestCorrection };
 export type CorrectionPort = AuthorizedCorrectionPort;
 
-function validateCorrectionInput(raw: unknown) {
+function validateCorrectionInput(raw: unknown, port: PlanApprovalLookup) {
   const parsed = command.safeParse(raw);
   if (!parsed.success)
     return freeze({
@@ -224,8 +289,8 @@ function validateCorrectionInput(raw: unknown) {
       reason: "invalid-command" as const,
     });
   const c = parsed.data;
-  const plan = planSnapshot(c.state);
-  if (!isApprovedPlan(plan, c)) return invalidState();
+  const plan = approvedPlanSnapshot(planSnapshot(c.state), c, port);
+  if (!plan) return invalidState();
   return { kind: "valid" as const, c, ...plan };
 }
 
@@ -236,9 +301,63 @@ type CorrectionInput = Extract<
 type Chain = NonNullable<ReturnType<typeof validateDeliveryChain>>;
 type Trigger = z.infer<typeof source>["evidence"];
 
+const parseJvmStatus = jvmStatus.safeParse;
+const parseJvmBuild = jvmBuildContext.safeParse;
+const parseCorrectionEvidence = source.shape.evidence.safeParse;
+function validateJvmCorrection(
+  { c, state }: CorrectionInput,
+  port: AuthorizedCorrectionPort,
+) {
+  const proposed = c.review ?? c.failedCheck;
+  if (!proposed) return null;
+  const observation = port.currentJvmCorrection?.({
+    owner: {
+      runId: state.runId,
+      repository: state.repository,
+      planRef: c.planRef,
+    },
+    cardId: c.cardId,
+    authority: c.authority,
+    trigger: {
+      kind: c.review ? "review" : "check",
+      attemptId: proposed.attemptId,
+    },
+  });
+  if (!observation) return null;
+  const { git } = observation;
+  const status = parseJvmStatus(observation.status);
+  const seal = parseJvmBuild(observation.sealedBuild);
+  const evidence = parseCorrectionEvidence(observation.evidence);
+  if (!status.success || !seal.success || !evidence.success) return null;
+  const sealedBuild = seal.data;
+  const build = verifyJvmBuildContext(
+    {
+      runId: state.runId,
+      planRef: c.planRef,
+      phase: "ordinary-card",
+      head: c.observedHead,
+      tree: c.candidate,
+      sourceId: sealedBuild.sourceId,
+      generation: sealedBuild.generation,
+    },
+    git,
+  );
+  return status.data.stateVersion === c.expectedVersion &&
+    status.data.started === c.started &&
+    status.data.completed === c.completed &&
+    status.data.spentUsd === c.spentUsd &&
+    !!build &&
+    build.generation <= c.expectedVersion &&
+    sameJvmBuildContext(sealedBuild, build) &&
+    JSON.stringify(evidence.data) === JSON.stringify(proposed)
+    ? { build, status: status.data }
+    : null;
+}
+
 function validateCorrectionTrigger(
   { c, state, active }: CorrectionInput,
   port: AuthorizedCorrectionPort,
+  jvmBuild?: JvmBuildContext,
 ) {
   const { review, failedCheck, failedAttemptId } = c;
   if (review) {
@@ -291,6 +410,7 @@ function validateCorrectionTrigger(
       candidate: c.candidate,
       checkerDigest: active.profile.checker.digest,
       imageId: active.profile.checker.imageId,
+      jvmBuild,
     })
   )
     return null;
@@ -303,6 +423,7 @@ function validateCurrentCorrection(
   chain: Chain,
   trigger: Trigger,
   port: AuthorizedCorrectionPort,
+  jvmBuild?: JvmBuildContext,
 ) {
   const stored = source.safeParse(
     port.currentCorrection?.(state.runId, c.planRef, c.cardId),
@@ -311,6 +432,7 @@ function validateCurrentCorrection(
     !stored.success ||
     stored.data.runId !== state.runId ||
     stored.data.cardId !== c.cardId ||
+    (jvmBuild && stored.data.head !== jvmBuild.head) ||
     !independentExtension(active, c.cardId, c.links, stored.data.head) ||
     JSON.stringify(stored.data.evidence) !== JSON.stringify(trigger) ||
     trigger.attemptId === c.attemptId ||
@@ -373,7 +495,13 @@ function validateCorrectionHistory(
       reason: "correction-unavailable" as const,
     });
   const history = earlierCorrections(port, starts.data, starts.data.attempts);
-  if (!history)
+  if (
+    !history ||
+    (active.profile.version === 2 &&
+      history.some(
+        (item, index) => !completeObligations(history.slice(0, index), item),
+      ))
+  )
     return freeze({
       kind: "rejected" as const,
       reason: "missing-correction-history" as const,
@@ -387,7 +515,12 @@ function validateCorrectionHistory(
       kind: "paused" as const,
       reason: "ambiguous-finding" as const,
     });
-  if ((requiredFindings.length === 0) !== (c.recheckId === null))
+  if (
+    (requiredFindings.length === 0) !== (c.recheckId === null) ||
+    (active.profile.version === 2 &&
+      c.recheckId !== null &&
+      history.some((item) => item.recheckId === c.recheckId))
+  )
     return freeze({
       kind: "rejected" as const,
       reason: "invalid-recheck" as const,

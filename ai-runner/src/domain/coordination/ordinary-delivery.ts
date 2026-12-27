@@ -2,6 +2,9 @@ import {
   requestAuthorizedCorrection,
   type AuthorizedCorrectionIntent,
   type AuthorizedCorrectionPort,
+  type JvmCorrectionObservation,
+  type JvmCorrectionQuery,
+  type JvmCorrectionStatus,
 } from "../delivery/correction.js";
 import {
   finishStage,
@@ -60,7 +63,13 @@ import {
 } from "./ordinary-checks.js";
 import type { CardCommitIntent } from "../delivery/evidence.js";
 import { inspectGuardedCommit } from "./worktrees.js";
-import { same, snapshot, validVersion, type Owner } from "./identity.js";
+import {
+  same,
+  sameOwner,
+  snapshot,
+  validVersion,
+  type Owner,
+} from "./identity.js";
 
 type Digest = (payload: string) => string;
 type Evidence = NonNullable<ReturnType<typeof ordinaryCheckProof>>;
@@ -320,10 +329,31 @@ type FailedCardBasis = Readonly<{
   gate: OrdinaryCheckGate;
   record: OrdinaryCheckRecord;
 }>;
+type JvmCorrectionBasis = Readonly<{
+  run: OrdinaryRun;
+  gate: OrdinaryCheckGate;
+  observation: JvmCorrectionObservation;
+  record: OrdinaryCheckRecord;
+}>;
 export interface OrdinaryCorrectionPort
   extends
     OrdinaryCheckLookup,
-    Omit<AuthorizedCorrectionPort, "apply" | "checkAttempt"> {
+    Omit<
+      AuthorizedCorrectionPort,
+      "apply" | "checkAttempt" | "currentJvmCorrection"
+    > {
+  /** Load trusted run accounting and owner holds for this card at the run version. */
+  jvmCorrectionStatus?(
+    owner: Owner,
+    cardId: string,
+  ): JvmCorrectionStatus | null;
+  /** Under a single guard compare the intent, run, ledger, limits and current
+   * check settlement. Revalidate complete plan approval and live Git
+   * against its sealed build before persisting the reservation and event. */
+  reserveJvmCorrection?(
+    intent: AuthorizedCorrectionIntent,
+    expected: JvmCorrectionBasis,
+  ): ReturnType<AuthorizedCorrectionPort["apply"]>;
   reserveCorrection(
     intent: AuthorizedCorrectionIntent,
     expected: FailedCardBasis,
@@ -383,14 +413,184 @@ function validateFailedCard(
   return snapshot({ run, gate, record });
 }
 
-/** Project the trusted checker reservation to F3b. Its own correction limits,
- * scheduling, trigger and cohort checks still decide whether work may start. */
+function currentJvmCorrectionRun(
+  query: JvmCorrectionQuery,
+  port: OrdinaryCorrectionPort,
+) {
+  const run = port.ordinaryRun(query.owner);
+  const subject = run?.subject;
+  if (
+    !run ||
+    !subject ||
+    subject.phase !== "ordinary-card" ||
+    subject.origin.cardId !== query.cardId ||
+    subject.origin.attemptId === query.trigger.attemptId ||
+    !sameOwner(subject.owner, query.owner) ||
+    !validVersion(run.version) ||
+    run.phase !== "fixing" ||
+    run.liveRole !== "none" ||
+    run.checkerEffect !== null ||
+    !ordinaryRefAvailable(run) ||
+    run.refEffect?.state === "reserved" ||
+    !authenticOrdinaryAuthority(run, query.authority, port)
+  )
+    return null;
+  const exit = port.workerExit(subject.origin.attemptId);
+  if (
+    !exit ||
+    exit.status !== "stopped" ||
+    !sameOwner(exit.owner, subject.owner) ||
+    !same(exit.origin, subject.origin) ||
+    exit.sourceId !== subject.sourceId ||
+    exit.head !== subject.head ||
+    exit.tree !== subject.tree ||
+    exit.ref !== subject.ref ||
+    !validVersion(exit.observedVersion) ||
+    exit.observedVersion < subject.generation ||
+    exit.observedVersion > run.version
+  )
+    return null;
+  return run;
+}
+
+type JvmCorrectionRun = NonNullable<ReturnType<typeof currentJvmCorrectionRun>>;
+type JvmCorrectionRecord = Pick<
+  JvmCorrectionObservation,
+  "evidence" | "sealedBuild"
+>;
+
+function approvedJvmRecord(
+  record: OrdinaryCheckRecord,
+  run: JvmCorrectionRun,
+  git: JvmCorrectionObservation["git"],
+) {
+  const active = run.state.history.at(-1);
+  return (
+    active?.profile.version === 2 &&
+    record.execution.receipt.version === 2 &&
+    record.attempt.recipe.name !== "npm-test" &&
+    record.attempt.target === null &&
+    same(active.profile.checker, record.attempt.checker) &&
+    active.profile.checks.some((recipe) =>
+      same(recipe, record.attempt.recipe),
+    ) &&
+    matchingCheckRecord(
+      run.subject,
+      record.execution.receipt,
+      run.version,
+      record,
+      git,
+    )
+  );
+}
+
+function currentJvmFailure(
+  attemptId: string,
+  run: JvmCorrectionRun,
+  gate: OrdinaryCheckGate,
+  git: JvmCorrectionObservation["git"],
+  port: OrdinaryCorrectionPort,
+):
+  | (JvmCorrectionRecord & { kind: "check"; record: OrdinaryCheckRecord })
+  | null {
+  const [failure] = gate.failures;
+  const record = port.ordinaryCheckRecord(attemptId);
+  if (
+    gate.failures.length !== 1 ||
+    !record?.attempt.jvmBuild ||
+    !failure ||
+    failure.attemptId !== attemptId ||
+    record.attempt.id !== attemptId ||
+    !same(record.attempt, port.ordinaryCheckAttempt(attemptId)) ||
+    failure.recordedVersion !== record.recordedVersion ||
+    failure.receiptId !== record.execution.receipt.id ||
+    failure.recipeId !== record.execution.receipt.recipeId ||
+    record.execution.receipt.passed ||
+    !approvedJvmRecord(record, run, git)
+  )
+    return null;
+  return {
+    kind: "check",
+    record,
+    evidence: record.execution.receipt,
+    sealedBuild: record.attempt.jvmBuild,
+  };
+}
+
+function readJvmCorrectionBasis(
+  query: JvmCorrectionQuery,
+  port: OrdinaryCorrectionPort,
+): JvmCorrectionBasis | null {
+  if (query.trigger.kind !== "check") return null;
+  const run = currentJvmCorrectionRun(query, port);
+  if (!run) return null;
+  const gate = port.ordinaryCheckGate(ordinaryCheckKey(run.subject));
+  const git = port.ordinaryJvmBuildFacts?.(run.subject);
+  const status = port.jvmCorrectionStatus?.(query.owner, query.cardId);
+  if (
+    !gate ||
+    !same(gate.subject, run.subject) ||
+    gate.pending.length ||
+    gate.retry ||
+    !git ||
+    !status ||
+    status.stateVersion !== run.version
+  )
+    return null;
+  const trigger = currentJvmFailure(
+    query.trigger.attemptId,
+    run,
+    gate,
+    git,
+    port,
+  );
+  if (!trigger) return null;
+  const { evidence, sealedBuild, ...settlement } = trigger;
+  return snapshot({
+    ...settlement,
+    run,
+    gate,
+    observation: { status, sealedBuild, git, evidence },
+  });
+}
+
+function reserveJvmCorrection(
+  intent: AuthorizedCorrectionIntent,
+  basis: JvmCorrectionBasis | null,
+  port: OrdinaryCorrectionPort,
+) {
+  if (
+    !basis ||
+    !port.reserveJvmCorrection ||
+    basis.run.version !== intent.expectedVersion ||
+    basis.run.subject.origin?.attemptId === intent.attemptId ||
+    port.ordinaryCheckAttempt(intent.attemptId) !== null ||
+    !same(basis.run.state, intent.state) ||
+    !same(basis.run.links, intent.links) ||
+    !same(basis.run.workerEffects, intent.schedule.workerEffects) ||
+    !same(basis.run.blockedCards, intent.schedule.blockedCards) ||
+    !same(basis.run.corrections, intent.schedule.corrections)
+  )
+    return { kind: "conflict" } as const;
+  return port.reserveJvmCorrection(intent, basis);
+}
+
+/** Project the trusted checker settlement to the bounded correction decision. */
 export async function requestOrdinaryCorrection(
   raw: unknown,
   digest: Digest,
   port: OrdinaryCorrectionPort,
 ) {
+  let jvm: JvmCorrectionBasis | null = null;
   return requestAuthorizedCorrection(raw, {
+    ...(port.readCurrentApproval
+      ? { readCurrentApproval: port.readCurrentApproval.bind(port) }
+      : {}),
+    jvmCardProof: (query) => port.jvmCardProof?.(query),
+    currentJvmCorrection(query) {
+      jvm = readJvmCorrectionBasis(query, port);
+      return jvm?.observation ?? null;
+    },
     integration: (id) => port.integration?.(id),
     activeEffects: (runId) => port.activeEffects?.(runId),
     schedule: (runId, planRef) => port.schedule?.(runId, planRef),
@@ -415,6 +615,7 @@ export async function requestOrdinaryCorrection(
         : null;
     },
     async apply(intent) {
+      if (intent.jvmCorrection) return reserveJvmCorrection(intent, jvm, port);
       const failure = validateFailedCard(intent, digest, port);
       if (!failure) return { kind: "conflict" };
       return port.reserveCorrection(intent, failure);
