@@ -1,231 +1,172 @@
-import { unlinkSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import {
-  worktreeCustodyKeys,
-  type Worktree,
-  type WorktreeCustodian,
-} from "../../../src/domain/coordination/identity.js";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
-import { openSqliteRunner } from "../../../src/infrastructure/sqlite/index.js";
-import { cliWorkspace } from "../../fixtures/cli/workspace.js";
+import { initialCheckout } from "../../fixtures/cli/initial-checkout.js";
+import {
+  approvedPrerequisite,
+  approveTaskViaCli,
+  taskWorkspace,
+} from "../../fixtures/cli/task.js";
+
+const approvedAnswer = "Use the approved case";
 
 it(
-  "preview, assignment and generation-bound answers use the exact owned checkout before the first commit",
+  "previews the initial pin before and after the integration checkout is linked",
   { timeout: 10_000 },
   () => {
-    const fixture = cliWorkspace();
-    try {
-      const { cli, git, head, root, repository, store, operator } = fixture;
-      expect(
-        cli(["start", "task", "--repo", repository, "--authorize"]).code,
-      ).toBe(0);
-      const planRef = cli(["save-plan", "task", "--authorize"], fixture.draft())
-        .data.planRef as string;
-      {
-        using db = openSqliteRunner(store);
-        const supervisor = db.claimSupervisor("task", null)!;
-        expect(
-          db.run(supervisor).recordPlanReview({
-            id: "review",
-            runId: "task",
-            planRef,
-            author: operator,
-            reviewer: "independent",
-            passed: true,
-          }),
-        ).toBe("recorded");
-        using raw = openStorage(store);
-        expect(
-          raw.write((tx) => {
-            tx.expect("supervisor", ["task"], supervisor);
-            tx.delete("supervisor", ["task"]);
-          }),
-        ).toBe("recorded");
-      }
-      expect(
-        cli([
-          "plan-review",
-          "task",
-          "--ref",
-          planRef,
-          "--receipt",
-          "review",
-          "--authorize",
-        ]).code,
-      ).toBe(0);
-      expect(
-        cli(["approve", "task", "--ref", planRef, "--authorize"]).code,
-      ).toBe(0);
-      const scope = ["task", planRef];
-      const questionKey = [...scope, "question", 1];
-      using raw = openStorage(store);
-      expect(
-        raw.write((tx) => {
-          tx.insert("execution-question", questionKey, {
-            id: "question",
-            generation: 1,
-            affectedCards: ["card-1"],
-            text: "Which case applies?",
-            askedAt: new Date().toISOString(),
-            answer: null,
-          });
-          tx.insert("question-generation", [...scope, "question"], 1);
-          tx.insert("schedule", scope, {
-            phase: "implementing",
-            corrections: [],
-            blockedCards: ["card-1"],
-            workerEffects: [],
-            checkedCardId: null,
-          });
+    // given: an approved task with a blocked card and no linked checkout
+    using fixture = taskWorkspace();
+    const { cli, head } = fixture;
+    const planRef = approveTaskViaCli(fixture);
+    using raw = openStorage(fixture.store);
+    const checkout = initialCheckout(fixture, raw, planRef);
+
+    // when: previewing before a checkout is created
+    // then: execution waits on the original pin
+    expect(cli(checkout.preview).data).toMatchObject({
+      head,
+      cardId: null,
+      selection: { kind: "waiting" },
+    });
+
+    // when: the exact owned checkout is linked
+    checkout.createWorktree();
+    checkout.recordCustody();
+    const admitted = cli(checkout.preview);
+
+    // then: the approved pin is admitted and the pending question still blocks the card
+    expect(admitted.stderr).toBe("");
+    expect(admitted.data).toMatchObject({
+      kind: "preview",
+      planRef,
+      head,
+      cardId: null,
+      selection: { kind: "waiting" },
+    });
+    expect(cli(checkout.assign).stderr).toContain("[conflict]");
+  },
+);
+
+const custodyFaults = {
+  "the linked checkout has no custody record": null,
+  "another generation claims the checkout": (checkout) => {
+    const duplicate = {
+      ...checkout.worktree,
+      id: "competing-view",
+      generation: 2,
+    };
+    expect(
+      checkout.raw.write((tx) =>
+        tx.insert("worktree", [duplicate.id], duplicate),
+      ),
+    ).toBe("recorded");
+  },
+  "a custody key points to another generation": (checkout) => {
+    const { custody, keys, raw, worktree } = checkout;
+    expect(
+      raw.write((tx) =>
+        tx.put("worktree-custody", keys[0], {
+          ...custody,
+          worktree: { ...worktree, id: "competing-view", generation: 2 },
         }),
-      ).toBe("recorded");
-      const preview = ["execute", "task", "--preview", "--ref", planRef];
-      const assign = ["assign", "task", "--preview", "--ref", planRef];
-      const answer = [
-        "resolve-question",
-        "task",
-        "question",
-        "--ref",
-        planRef,
-        "--kind",
-        "clarification",
-        "--authorize",
-      ];
-      const decision = [
-        ...answer,
-        "--generation",
-        "1",
-        "--answer",
-        "Use the approved case",
-      ];
-      const worktree: Worktree = {
-        id: "integration",
-        runId: "task",
-        planRef,
-        repository,
-        head,
-        path: join(root, "integration"),
-        ref: "refs/heads/codex/cli-fixture",
-        claimId: "integration-claim",
-        attemptId: "integration-attempt",
-        generation: 1,
-        access: "write",
-      };
-      const common = join(repository, ".git");
-      const keys = worktreeCustodyKeys(worktree, common);
-      const custody: WorktreeCustodian = {
-        state: "linked",
-        worktree,
-        gitCommonDirectory: common,
-      };
-      const denyGit = () => {
-        for (const command of [preview, assign, decision])
-          expect(cli(command).stderr, command[0]).toContain("[git-state]");
-        expect(
-          raw.read((tx) => tx.get("execution-question", questionKey)),
-        ).toMatchObject({ answer: null });
-      };
-      expect(cli(preview).data).toMatchObject({
-        head,
-        cardId: null,
-        selection: { kind: "waiting" },
-      });
-      git("worktree", "add", "-b", "codex/cli-fixture", worktree.path, head);
-      denyGit();
-      expect(
-        raw.write((tx) => {
-          tx.insert("worktree", [worktree.id], worktree);
-          for (const key of keys) tx.insert("worktree-custody", key, custody);
-        }),
-      ).toBe("recorded");
-      const admitted = cli(preview);
-      expect(admitted.stderr).toBe("");
-      expect(admitted.data).toMatchObject({
-        kind: "preview",
-        planRef,
-        head,
-        cardId: null,
-        selection: { kind: "waiting" },
-      });
-      expect(cli(assign).stderr).toContain("[conflict]");
-      expect(
-        cli([
-          ...answer,
-          "--generation",
-          "2",
-          "--answer",
-          "Use the approved case",
-        ]).stderr,
-      ).toContain("[not-found]");
-      const duplicate = { ...worktree, id: "competing-view", generation: 2 };
-      expect(
-        raw.write((tx) => tx.insert("worktree", [duplicate.id], duplicate)),
-      ).toBe("recorded");
-      denyGit();
-      expect(raw.write((tx) => tx.delete("worktree", [duplicate.id]))).toBe(
-        "recorded",
-      );
-      expect(
-        raw.write((tx) =>
-          tx.put("worktree-custody", keys[0], {
-            ...custody,
-            worktree: duplicate,
-          }),
-        ),
-      ).toBe("recorded");
-      denyGit();
-      expect(
-        raw.write((tx) => tx.put("worktree-custody", keys[0], custody)),
-      ).toBe("recorded");
-      git(
-        "-C",
-        worktree.path,
-        "commit",
-        "--allow-empty",
-        "-m",
-        "Move task checkout",
-      );
-      denyGit();
-      git("-C", worktree.path, "reset", "--hard", head);
-      git("commit", "--allow-empty", "-m", "Move primary pin");
-      denyGit();
-      git("reset", "--hard", head);
-      const unrelated = join(worktree.path, "unrelated.txt");
-      writeFileSync(unrelated, "Unrelated task checkout edit\n");
-      denyGit();
-      unlinkSync(unrelated);
-      const refs = git("for-each-ref", "--format=%(refname) %(objectname)");
-      const index = git("-C", worktree.path, "ls-files", "--stage");
-      const accepted = cli(decision);
-      expect(accepted.stderr).toBe("");
-      expect(accepted.data).toMatchObject({ kind: "answered", generation: 1 });
-      expect(
-        cli([
-          ...answer,
-          "--generation",
-          "1",
-          "--answer",
-          "A contradictory answer",
-        ]).stderr,
-      ).toContain("[conflict]");
-      expect(cli(assign).data).toMatchObject({
-        kind: "preview",
-        planRef,
-        head,
-        cardId: "card-1",
-        sessionsStarted: 0,
-      });
-      expect(raw.read((tx) => tx.get("execution-head", scope))).toBeNull();
-      expect(
-        raw.read((tx) => tx.get("execution-question", questionKey)),
-      ).toMatchObject({ answer: { text: "Use the approved case" } });
-      expect(git("for-each-ref", "--format=%(refname) %(objectname)")).toBe(
-        refs,
-      );
-      expect(git("-C", worktree.path, "ls-files", "--stage")).toBe(index);
-    } finally {
-      fixture.dispose();
+      ),
+    ).toBe("recorded");
+  },
+  "the task checkout moves from its pin": (checkout) => {
+    checkout.git(
+      "-C",
+      checkout.worktree.path,
+      "commit",
+      "--allow-empty",
+      "-m",
+      "Move task checkout",
+    );
+  },
+  "the primary pin moves": (checkout) => {
+    checkout.git("commit", "--allow-empty", "-m", "Move primary pin");
+  },
+  "the task checkout contains an unrelated edit": (checkout) => {
+    writeFileSync(
+      join(checkout.worktree.path, "unrelated.txt"),
+      "Unrelated task checkout edit\n",
+    );
+  },
+} satisfies Record<
+  string,
+  ((checkout: ReturnType<typeof initialCheckout>) => void) | null
+>;
+
+it.each(Object.entries(custodyFaults))(
+  "refuses preview, assignment and an answer when %s",
+  { timeout: 10_000 },
+  async (_fault, arrangeFault) => {
+    // given: the initial task checkout with the named custody or Git fault
+    using fixture = taskWorkspace();
+    const planRef = await approvedPrerequisite(fixture);
+    using raw = openStorage(fixture.store);
+    const checkout = initialCheckout(fixture, raw, planRef);
+    checkout.createWorktree();
+    if (arrangeFault) {
+      checkout.recordCustody();
+      arrangeFault(checkout);
     }
+
+    // when: previewing execution or assignment, or answering the blocked card's question
+    // then: all three commands reject the same Git state and the question stays unanswered
+    for (const command of [
+      checkout.preview,
+      checkout.assign,
+      checkout.answer(1, approvedAnswer),
+    ]) {
+      expect(fixture.cli(command).stderr, command[0]).toContain("[git-state]");
+    }
+    expect(
+      raw.read((tx) => tx.get("execution-question", checkout.questionKey)),
+    ).toMatchObject({ answer: null });
+  },
+);
+
+it(
+  "accepts only the pending answer generation and previews assignment on the owned checkout",
+  { timeout: 10_000 },
+  async () => {
+    // given: the exact linked checkout with no execution head and one pending question
+    using fixture = taskWorkspace();
+    const { cli, git, head } = fixture;
+    const planRef = await approvedPrerequisite(fixture);
+    using raw = openStorage(fixture.store);
+    const checkout = initialCheckout(fixture, raw, planRef);
+    checkout.createWorktree();
+    checkout.recordCustody();
+    const { answer, assign, questionKey, scope, worktree } = checkout;
+    const refs = git("for-each-ref", "--format=%(refname) %(objectname)");
+    const index = git("-C", worktree.path, "ls-files", "--stage");
+
+    // when: answering a missing generation, the pending generation and then replaying it with changed text
+    // then: only the pending generation accepts its answer
+    expect(cli(answer(2, approvedAnswer)).stderr).toContain("[not-found]");
+    const accepted = cli(answer(1, approvedAnswer));
+    expect(accepted.stderr).toBe("");
+    expect(accepted.data).toMatchObject({ kind: "answered", generation: 1 });
+    expect(cli(answer(1, "A contradictory answer")).stderr).toContain(
+      "[conflict]",
+    );
+
+    // when: previewing assignment after the answer
+    // then: the card is eligible without sessions, commits, or changes to the refs or index
+    expect(cli(assign).data).toMatchObject({
+      kind: "preview",
+      planRef,
+      head,
+      cardId: "card-1",
+      sessionsStarted: 0,
+    });
+    expect(raw.read((tx) => tx.get("execution-head", scope))).toBeNull();
+    expect(
+      raw.read((tx) => tx.get("execution-question", questionKey)),
+    ).toMatchObject({ answer: { text: approvedAnswer } });
+    expect(git("for-each-ref", "--format=%(refname) %(objectname)")).toBe(refs);
+    expect(git("-C", worktree.path, "ls-files", "--stage")).toBe(index);
   },
 );

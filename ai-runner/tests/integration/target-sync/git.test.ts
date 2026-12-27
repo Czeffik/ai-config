@@ -30,14 +30,10 @@ it("previews a clean merge from exact local refs without changing either checkou
   expect(fixture.gitAt(integration.path, "status", "--porcelain")).toBe("");
 });
 
-it("observes exact ordered conflicted history and limits an isolated edit to the unmerged path", async () => {
-  // given: two edits to the same regular text file and a separate main addition
-  using owned = syncRoots();
-  const fixture = await syncRepository(owned.roots, "conflict");
+async function conflictedPreview(roots: string[]) {
+  const fixture = await syncRepository(roots, "conflict");
   const git = new LocalTargetSync(fixture.options);
   const { integration, binding } = fixture;
-
-  // when: previewing and applying a proposal that retains both behaviors
   const { preview } = git.preview(integration, binding, 3);
   if (preview.kind !== "conflict") throw Error("Expected conflicted preview");
   const packet = {
@@ -51,6 +47,31 @@ it("observes exact ordered conflicted history and limits an isolated edit to the
     hunks: preview.hunks,
     targetHistory: preview.targetHistory,
   };
+  return { fixture, git, integration, binding, preview, packet };
+}
+
+it("reports the exact ordered history for a pinned text conflict", async () => {
+  // given: two edits to the same regular text file and a separate main addition
+  using owned = syncRoots();
+  const { fixture, git, integration, binding, preview, packet } =
+    await conflictedPreview(owned.roots);
+
+  // when: reading history for the conflict packet
+  const history = git.history(integration, binding, packet);
+
+  // then: the nonambiguous preview and the resolver see the same ordered main commits
+  expect(preview.ambiguous).toBe(false);
+  expect(preview.targetHistory).toEqual([fixture.mainOnly, binding.mainTip]);
+  expect(history.map(({ commit }) => commit)).toEqual(preview.targetHistory);
+});
+
+it("resolves the conflicted path in isolation while preserving the main addition", async () => {
+  // given: an exact conflict packet from the pinned task and main heads
+  using owned = syncRoots();
+  const { fixture, git, integration, binding, packet } =
+    await conflictedPreview(owned.roots);
+
+  // when: applying a proposal that retains both behaviors
   const result = git.resolve(integration, binding, packet, [
     {
       operation: "replace",
@@ -59,12 +80,7 @@ it("observes exact ordered conflicted history and limits an isolated edit to the
     },
   ]);
 
-  // then: the new isolated Git tree preserves both sides and the separate addition
-  expect(preview.ambiguous).toBe(false);
-  expect(preview.targetHistory).toEqual([fixture.mainOnly, binding.mainTip]);
-  expect(
-    git.history(integration, binding, packet).map(({ commit }) => commit),
-  ).toEqual(preview.targetHistory);
+  // then: the isolated tree preserves both sides and the separate addition, and neither ref moves
   expect(result.changedPaths).toEqual(["src/file"]);
   expect(result.unresolvedPaths).toEqual([]);
   expect(fixture.git("show", `${result.tree}:src/file`)).toBe(
@@ -75,6 +91,17 @@ it("observes exact ordered conflicted history and limits an isolated edit to the
   );
   expect(fixture.git("rev-parse", integration.ref)).toBe(binding.taskHead);
   expect(fixture.git("rev-parse", "main")).toBe(binding.mainTip);
+});
+
+it("rejects an isolated proposal that edits the unrelated main addition", async () => {
+  // given: an exact conflict packet for the text path
+  using owned = syncRoots();
+  const { git, integration, binding, packet } = await conflictedPreview(
+    owned.roots,
+  );
+
+  // when: the proposal replaces an unrelated path
+  // then: Git resolution refuses the proposal
   expect(() =>
     git.resolve(integration, binding, packet, [
       {
@@ -83,7 +110,7 @@ it("observes exact ordered conflicted history and limits an isolated edit to the
         content: "lost main inventory",
       },
     ]),
-  ).toThrow();
+  ).toThrow("Proposal edits an unrelated or repeated path");
 });
 
 it.each(["forward", "forked"])(
