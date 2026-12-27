@@ -47,7 +47,11 @@ export function requireCurrent(condition: unknown): asserts condition {
   if (!condition) throw new Conflict("The durable facts changed");
 }
 
-function checkOwnership(path: string, directory: boolean, missing = false) {
+export function checkOwnership(
+  path: string,
+  directory: boolean,
+  missing = false,
+) {
   const entry = missing
     ? lstatSync(path, { throwIfNoEntry: false })
     : lstatSync(path);
@@ -101,7 +105,7 @@ export function localDarwinMount(path: string, listing: string) {
   );
 }
 
-function checkLocalFilesystem(path: string) {
+export function checkLocalFilesystem(path: string) {
   // SQLite WAL requires local locks and shared memory. Probe the actual path,
   // including preexisting mount points and bind-mounted database files.
   const local =
@@ -127,7 +131,7 @@ function createHome(home: string) {
   checkOwnership(home, true);
 }
 
-function guardSidecars(path: string) {
+export function guardSidecars(path: string) {
   for (const suffix of ["-journal", "-wal", "-shm"]) {
     checkOwnership(path + suffix, false, true);
   }
