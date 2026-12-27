@@ -50,6 +50,8 @@ export function isApprovedPlan(
       repository: state.repository,
       head: active.head,
     }).kind === "eligible" &&
+    Array.isArray(state.history) &&
+    state.history.at(-1) === active &&
     "review" in active &&
     !!active.review &&
     "approval" in active &&
