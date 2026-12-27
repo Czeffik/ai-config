@@ -1,3 +1,4 @@
+import { systemGit } from "../../../src/infrastructure/config/system-git.js";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createWorkspace } from "../workspace.js";
@@ -22,12 +23,14 @@ function initialize(root: string) {
     mkdirSync(dir, { mode: 0o700 });
   const env = {
     HOME: home,
+    TMPDIR: home,
     PATH: emptyPath,
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
   };
   const git = (...args: string[]) =>
-    execFileSync("/usr/bin/git", args, {
+    execFileSync(systemGit(), args, {
+      timeout: 2_000,
       cwd: repository,
       encoding: "utf8",
       env,

@@ -79,7 +79,7 @@ const clarification = (ref: string, operator: string) =>
 
 it(
   "submits a CLI decision only to the active supervisor and records its exact receipt",
-  { timeout: 15_000 },
+  { timeout: 10_000 },
   async (context) => {
     using _cleanup = joinCleanup(context);
     // given: an approved task with two durable questions and an active foreground
@@ -192,7 +192,7 @@ it(
 
 it(
   "preserves the original decision past two minutes until the foreground reaches a safe point",
-  { timeout: 15_000 },
+  { timeout: 10_000 },
   async (context) => {
     using _cleanup = joinCleanup(context);
     // given: an approved question and a foreground that has not reached its safe point
@@ -272,7 +272,7 @@ it(
 
 it(
   "rejects an admitted decision after kernel custody is lost and never forwards it to a new epoch",
-  { timeout: 15_000 },
+  { timeout: 10_000 },
   async (context) => {
     using _cleanup = joinCleanup(context);
     const fixture = cliWorkspace();

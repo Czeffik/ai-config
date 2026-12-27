@@ -3,7 +3,7 @@ import { cliWorkspace } from "../../fixtures/cli/workspace.js";
 
 it(
   "presents the same committed question and event counts during a concurrent CLI write",
-  { timeout: 20_000 },
+  { timeout: 10_000 },
   () => {
     // given: two locally owned runs without a plan or events
     const fixture = cliWorkspace();

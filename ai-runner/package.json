@@ -17,7 +17,9 @@
     "test:component": "vitest run tests/component --passWithNoTests",
     "test:contracts": "vitest run tests/contracts --passWithNoTests",
     "test:docker": "vitest run tests/docker tests/integration/checks --passWithNoTests",
-    "check": "npm run typecheck && npm run lint && npm run format && npm run architecture && npm run test:unit && npm run test:contracts"
+    "check": "npm run typecheck && npm run lint && npm run format && npm run architecture && npm run test:unit && npm run test:contracts",
+    "test:fast": "vitest run tests/unit tests/contracts tests/integration --maxWorkers=2",
+    "test:e2e": "node scripts/require-checker.mjs && vitest run tests/component --maxWorkers=2 --slowTestThreshold=0"
   },
   "dependencies": {
     "@openai/codex-sdk": "0.180.0",

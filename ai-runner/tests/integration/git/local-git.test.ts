@@ -26,7 +26,7 @@ import { forkFixture } from "../../fixtures/workers/child.js";
 import { signature } from "../../fixtures/git/repository.js";
 
 // Each scenario synchronously runs real Git commands with fsync in a disposable repository.
-vi.setConfig({ testTimeout: 15_000 });
+vi.setConfig({ testTimeout: 10_000 });
 
 function candidate(
   f: Fixture,
@@ -356,7 +356,7 @@ it("ignores foreign Git environment before initial repository observation", () =
     ],
     {
       encoding: "utf8",
-      timeout: 15_000,
+      timeout: 10_000,
       env: {
         HOME: f.home,
         TMPDIR: f.root,
@@ -984,7 +984,7 @@ it("advances two independent processes through overlapping durable intents in on
   expect(readFileSync(join(foreign, "foreign.ignored"), "utf8")).toBe(
     "keep foreign data",
   );
-}, 30_000);
+}, 10_000);
 
 it.each([
   "before snapshot",

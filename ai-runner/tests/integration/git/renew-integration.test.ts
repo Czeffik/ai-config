@@ -13,7 +13,7 @@ import { approve } from "../../fixtures/delivery/approved.js";
 
 it.each([false, true])(
   "observes renewal outside the writer and rechecks the run even when it changes during Git (%s)",
-  { timeout: 20_000 },
+  { timeout: 10_000 },
   async (changeRun) => {
     // Include both approvals and leave time to reap the probe before 20 s.
     const deadline = performance.now() + 19_000;

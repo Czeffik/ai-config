@@ -1,3 +1,4 @@
+import { systemGit } from "../../../src/infrastructure/config/system-git.js";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createWorkspace } from "../workspace.js";
@@ -28,11 +29,7 @@ function initialize(root: string) {
   const privateRoot = join(root, "private");
   for (const dir of [home, repository, worktreeRoot, privateRoot])
     mkdirSync(dir, { mode: 0o700 });
-  const executable = execFileSync("/bin/sh", ["-c", "command -v git"], {
-    encoding: "utf8",
-    env: { PATH: process.env.PATH },
-    stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
+  const executable = systemGit();
   const env = {
     HOME: home,
     PATH: "/usr/bin:/bin",
@@ -44,6 +41,7 @@ function initialize(root: string) {
       cwd,
       env,
       input,
+      timeout: 2_000,
       encoding: "utf8",
       stdio: ["pipe", "pipe", "pipe"],
     }).trim();

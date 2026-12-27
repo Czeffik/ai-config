@@ -1,5 +1,8 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  test: { globalSetup: "./tests/fixtures/cli/build.ts" },
+  test: {
+    setupFiles: ["./tests/fixtures/elapsed.ts"],
+    globalSetup: "./tests/fixtures/cli/build.ts",
+  },
 });

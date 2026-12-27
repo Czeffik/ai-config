@@ -203,7 +203,7 @@ it("starts exactly one checked ref effect and recovers the exact two-parent comm
     },
   });
   expect(fixture.gitSource("rev-parse", integration.ref)).toBe(update.commit);
-}, 30_000);
+}, 10_000);
 
 it("records the original stopped update after local main advances", async () => {
   // given: the authorized writer installed the two-parent commit
@@ -238,7 +238,7 @@ it("records the original stopped update after local main advances", async () => 
   expect(fixture.writes()).toBe(1);
   expect(fixture.gitSource("rev-parse", "main")).toBe(later);
   expect(fixture.gitSource("rev-parse", integration.ref)).toBe(update.commit);
-}, 30_000);
+}, 10_000);
 
 it("passes transaction words in ordinary arguments to Git unchanged", () => {
   // given: a private writer with shell metacharacters in its path and arguments
@@ -357,7 +357,7 @@ it.each(["before-writer", "after-prepare", "after-cas"] as const)(
     );
     expect(fixture.gitSource("for-each-ref", "--format=%(refname)")).toBe(refs);
   },
-  30_000,
+  10_000,
 );
 
 it("withholds the receipt when the original linked checkout is replaced at the same path", async () => {
@@ -387,7 +387,7 @@ it("withholds the receipt when the original linked checkout is replaced at the s
   // then: the CAS only proves the update in its original physical checkout
   expect(recovered.kind).toBe("paused");
   expect(fixture.writes()).toBe(0);
-}, 30_000);
+}, 10_000);
 
 it("does not touch the task ref when main moves during review or during durable effect admission", async () => {
   for (const timing of ["before-start", "during-start"]) {
@@ -422,7 +422,7 @@ it("does not touch the task ref when main moves during review or during durable 
       fixture.gitAt(fixture.integration.path, "status", "--porcelain"),
     ).toBe("");
   }
-}, 30_000);
+}, 10_000);
 
 it.each([
   "forward",
@@ -529,7 +529,7 @@ it.each([
       expect(fixture.gitAt(integration.path, "status", "--porcelain")).toBe("");
     }
   },
-  30_000,
+  10_000,
 );
 
 it("refuses a missing independent review or a substituted check receipt before any Git effect", async () => {
@@ -557,4 +557,4 @@ it("refuses a missing independent review or a substituted check receipt before a
     fixture.binding.taskHead,
   );
   expect(fixture.gitSource("rev-parse", "main")).toBe(fixture.binding.mainTip);
-}, 30_000);
+}, 10_000);

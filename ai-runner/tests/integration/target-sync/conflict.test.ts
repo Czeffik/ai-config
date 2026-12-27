@@ -24,7 +24,7 @@ import type { ConflictDecisionSubject } from "../../../src/interfaces/conflict-r
 import { conflictAuthority } from "../../fixtures/target-sync/authority.js";
 import { syncRoots } from "./fixtures.js";
 
-const caseTimeout = 30_000;
+const caseTimeout = 10_000;
 
 async function ready(roots: string[], scenario: string) {
   const harness = await conflictAuthority(roots);

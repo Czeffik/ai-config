@@ -45,3 +45,5 @@ npm --prefix ai-runner run test:docker
 ```
 
 Empty suites are not evidence of coverage. Use disposable fixtures, isolated homes and no live credentials or paid model traffic for checks. The package is optional: editing or testing it must not activate global configuration or install dependencies through the rules installer. Keep generated files out of Git.
+
+For [fast feedback and timed end-to-end coverage](tests/AGENTS.md#feedback-time), run `npm --prefix ai-runner run test:fast` and `npm --prefix ai-runner run test:e2e` separately. The complete end-to-end run requires a local checker image. Keep the existing individual commands for focused diagnosis and the explicit Docker and native integration runs.

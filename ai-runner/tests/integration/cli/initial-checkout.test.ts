@@ -12,7 +12,7 @@ import { cliWorkspace } from "../../fixtures/cli/workspace.js";
 
 it(
   "preview, assignment and generation-bound answers use the exact owned checkout before the first commit",
-  { timeout: 60_000 },
+  { timeout: 10_000 },
   () => {
     const fixture = cliWorkspace();
     try {

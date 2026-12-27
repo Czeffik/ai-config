@@ -351,5 +351,5 @@ test
       await rm(root, { force: true, recursive: true });
     }
   },
-  24_000,
+  10_000,
 );
