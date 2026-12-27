@@ -23,11 +23,15 @@ export function workerCase(context: TestContext) {
 
 // Only detached probes own their process group. A supervisor crash must
 // still leave its worker alive for the custody checks.
-function signalGroup(pid: number, signal: "SIGKILL" | 0) {
+function signalProcess(target: number, signal: "SIGKILL" | 0) {
   try {
-    return process.kill(-pid, signal);
+    return process.kill(target, signal);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ESRCH") return false;
+    // macOS can report EPERM while reaping a group. Keep waiting for
+    // ESRCH on existence checks and surface any failed termination.
+    if (signal === 0 && code === "EPERM") return true;
     throw error;
   }
 }
@@ -35,7 +39,7 @@ function signalGroup(pid: number, signal: "SIGKILL" | 0) {
 async function joinGroup(pid: number) {
   // Node's close event covers the wrapper, not Git inside spawnSync.
   const deadline = performance.now() + 400;
-  while (signalGroup(pid, 0)) {
+  while (signalProcess(-pid, 0)) {
     if (performance.now() >= deadline)
       throw Error(`Fixture process group ${pid} did not exit`);
     await delay(5);
@@ -72,16 +76,25 @@ export function forkFixture<Message, Command extends Serializable = never>(
   // A peer can fail after our deadline fires but before Node reports exit.
   let stopping = false;
   const kill = () => {
-    if (stopping || child.exitCode !== null || child.signalCode !== null)
-      return;
+    if (stopping) return;
     stopping = true;
+    const running = child.exitCode === null && child.signalCode === null;
     try {
-      if (group && signalGroup(group, "SIGKILL")) return;
+      if (group && !running) {
+        // The leader was reaped. Its group can outlive it, but a new
+        // process with the leader's PID cannot belong to this probe.
+        if (!signalProcess(-group, 0)) return;
+        if (signalProcess(group, 0))
+          throw Error(`Fixture process group ${group} was reused`);
+      }
+      if (group && signalProcess(-group, "SIGKILL")) return;
     } catch (error) {
       failure = error as Error;
     }
-    child.kill("SIGKILL");
+    if (running) child.kill("SIGKILL");
   };
+  // Stop survivors at exit. Never defer a group signal until disposal.
+  if (group) child.once("exit", kill);
   child.on("error", (error) => {
     failure ??= error;
   });

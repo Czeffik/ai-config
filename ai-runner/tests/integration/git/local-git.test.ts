@@ -923,7 +923,7 @@ it("reaps a stalled writer before the Git fixture needs cleanup", async () => {
   expect(await writer.closed).toEqual([null, "SIGKILL"]);
 });
 
-it.for(["timeout", "stop"])(
+it.for(["timeout", "stop", "crash", "exit"] as const)(
   "joins a blocked Git reader before releasing its workspace on %s",
   async (reason, context) => {
     using cleanup = joinCleanup(context);
@@ -932,7 +932,7 @@ it.for(["timeout", "stop"])(
     const fifo = join(f.root, "input");
     execFileSync("/usr/bin/mkfifo", [fifo], { timeout: 1_000 });
     await using _writer = await open(fifo, "r+");
-    await using probe = forkGitProbe<number>(
+    await using probe = forkGitProbe<number, "crash" | "exit">(
       new URL("../../fixtures/git/blocked-reader.mjs", import.meta.url),
       [f.executable, fifo],
       {
@@ -944,15 +944,21 @@ it.for(["timeout", "stop"])(
     const pid = await probe.receive();
     expect(process.kill(pid, 0)).toBe(true);
 
-    // when: the deadline expires or a failed peer requires early disposal
+    // when: the owner stops the probe or the wrapper exits on its own
     if (reason === "timeout")
       await expect(probe.receive()).rejects.toThrow(
         "blocked-reader.mjs exceeded",
       );
-    else await Promise.all([probe.stop(), probe.stop()]);
+    else if (reason === "stop") await Promise.all([probe.stop(), probe.stop()]);
+    else probe.send(reason);
 
     // then: closure includes Git while the workspace and writer are still owned
-    expect(await probe.closed).toEqual([null, "SIGKILL"]);
+    expect(await probe.closed).toEqual(
+      reason === "exit" ? [0, null] : [null, "SIGKILL"],
+    );
+    expect(() => process.kill(-probe.pid!, 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
+    );
     expect(() => process.kill(pid, 0)).toThrow(
       expect.objectContaining({ code: "ESRCH" }),
     );
