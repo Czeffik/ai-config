@@ -3,7 +3,10 @@ import { reviewed as reviewedSubject } from "./fixtures.js";
 import { readyStep, authors, scheduling } from "./fixtures.js";
 import { isDeepStrictEqual } from "node:util";
 import { expect, it, vi } from "vitest";
-import { requestAuthorizedCorrection } from "../../../src/domain/delivery/correction.js";
+import {
+  requestAuthorizedCorrection,
+  type AuthorizedCorrectionPort,
+} from "../../../src/domain/delivery/correction.js";
 import { recordRoleReview } from "../../../src/domain/delivery/review-result.js";
 import { prepareCardCommit } from "../../../src/domain/delivery/evidence.js";
 import { recoverInterruptedCommit } from "../../../src/domain/delivery/recovery.js";
@@ -165,78 +168,90 @@ it.each(["check", "review", "review then check"] as const)(
       });
       expect(rejectApply).not.toHaveBeenCalled();
     }
-    expect(
-      (
-        await requestAuthorizedCorrection(request, {
-          activeEffects: () => [],
-          schedule: () => scheduling("fixing", ["card-1"]),
-          step: readyStep(request.stepGeneration, request.previousAttemptId),
-          priorAttempt: () => ({
-            runId: "run",
-            planRef: plan.planRef,
-            role: "correction",
-            scope: "card",
-            cardId: "card-1",
-            generation: 1,
-            status: "completed",
-            attemptId: "first",
-          }),
-          correctionReservation: () => first,
-          correctionStarts: () => ({
-            runId: "run",
-            planRef: plan.planRef,
-            cardId: "card-1",
-            attempts: mixed ? ["first"] : [],
-          }),
-          currentCorrection: () => ({
-            runId: "run",
-            cardId: "card-1",
-            head: h0,
-            evidence: trigger === "check" ? baseReceipt : oldReview,
-          }),
-          checkAttempt: (id: string) =>
-            id === baseReceipt.attemptId
-              ? {
-                  id,
-                  kind: "check-attempt",
-                  runId: "run",
-                  planRef: plan.planRef,
-                  cardId: "card-1",
-                  candidate: oldTree,
-                  recipeId: recipe.recipeId,
-                }
-              : null,
-          apply: async (intent) => {
-            if (
-              intent.expectedVersion !== version ||
-              reserved ||
-              intent.attemptId !== "correction-attempt" ||
-              (trigger === "check"
-                ? intent.failedAttemptId !== baseReceipt.attemptId
-                : intent.review?.id !== oldReview.id)
-            )
-              return { kind: "conflict" };
-            expect(intent.requiredFindings).toEqual(
-              requiresRecheck ? ["f1"] : [],
-            );
-            reserved = true;
-            storedReservation = {
-              kind: "correction-reservation",
+    const correctionPort: AuthorizedCorrectionPort = {
+      activeEffects: () => [],
+      schedule: () => scheduling("fixing", ["card-1"]),
+      step: readyStep(request.stepGeneration, request.previousAttemptId),
+      priorAttempt: () => ({
+        runId: "run",
+        planRef: plan.planRef,
+        role: "correction",
+        scope: "card",
+        cardId: "card-1",
+        generation: 1,
+        status: "completed",
+        attemptId: "first",
+      }),
+      correctionReservation: () => first,
+      correctionStarts: () => ({
+        runId: "run",
+        planRef: plan.planRef,
+        cardId: "card-1",
+        attempts: mixed ? ["first"] : [],
+      }),
+      currentCorrection: () => ({
+        runId: "run",
+        cardId: "card-1",
+        head: h0,
+        evidence: trigger === "check" ? baseReceipt : oldReview,
+      }),
+      checkAttempt: (id: string) =>
+        id === baseReceipt.attemptId
+          ? {
+              id,
+              kind: "check-attempt",
               runId: "run",
               planRef: plan.planRef,
               cardId: "card-1",
-              attemptId: intent.attemptId,
-              originalTree: intent.candidate,
-              sourceReceiptId: intent.review?.id ?? intent.failedCheck!.id,
-              sourceFindingIds: intent.sourceFindingIds,
-              requiredFindingIds: intent.requiredFindings,
-              recheckId: intent.recheckId,
-            };
-            version++;
-            return { kind: "recorded" };
+              candidate: oldTree,
+              recipeId: recipe.recipeId,
+            }
+          : null,
+      apply: async (intent) => {
+        if (
+          intent.expectedVersion !== version ||
+          reserved ||
+          intent.attemptId !== "correction-attempt" ||
+          (trigger === "check"
+            ? intent.failedAttemptId !== baseReceipt.attemptId
+            : intent.review?.id !== oldReview.id)
+        )
+          return { kind: "conflict" };
+        expect(intent.requiredFindings).toEqual(requiresRecheck ? ["f1"] : []);
+        reserved = true;
+        storedReservation = {
+          kind: "correction-reservation",
+          runId: "run",
+          planRef: plan.planRef,
+          cardId: "card-1",
+          attemptId: intent.attemptId,
+          originalTree: intent.candidate,
+          sourceReceiptId: intent.review?.id ?? intent.failedCheck!.id,
+          sourceFindingIds: intent.sourceFindingIds,
+          requiredFindingIds: intent.requiredFindings,
+          recheckId: intent.recheckId,
+        };
+        version++;
+        return { kind: "recorded" };
+      },
+    };
+    if (mixed) {
+      // when: the latest check failure hides an unresolved finding from the first review
+      const missing = await requestAuthorizedCorrection(
+        { ...request, recheckId: null },
+        {
+          ...correctionPort,
+          async apply() {
+            throw Error("missing recheck reached correction storage");
           },
-        })
-      ).kind,
+        },
+      );
+      // then: a second start cannot omit that finding's independent recheck
+      expect(missing).toEqual({ kind: "rejected", reason: "invalid-recheck" });
+      expect(storedReservation).toBeNull();
+    }
+    expect(
+      (await requestAuthorizedCorrection(request, correctionPort)).kind,
     ).toBe("requested");
     const freshCheck = {
       ...baseReceipt,

@@ -3,9 +3,11 @@ import { expect, it, vi } from "vitest";
 import {
   requestCorrection,
   type CorrectionPort,
+  type AuthorizedCorrectionIntent,
 } from "../../../src/domain/delivery/correction.js";
 import { digest, h0, workflowFixture, integrationLookup } from "./fixtures.js";
 it("reserves a bounded correction only for the bound blocking review", async () => {
+  // given: A has a blocking review on the current chain tip
   const { approved, planRef, input, c, a, hc } = workflowFixture();
   const finding = {
     id: "f1",
@@ -45,27 +47,38 @@ it("reserves a bounded correction only for the bound blocking review", async () 
     eventId: "event",
     uncertain: false,
   };
-  const apply = vi.fn<CorrectionPort["apply"]>(async () => ({
-    kind: "recorded",
-  }));
-  // when: a verified stop used the single allowed correction start without completing
-  const retry = { ...command, stepGeneration: 2, previousAttemptId: "stopped" };
+  const writes: AuthorizedCorrectionIntent[] = [];
+  const source = {
+    runId: "run",
+    cardId: "A",
+    head: hc,
+    evidence: command.review,
+  };
   const port = {
-    apply,
     ...integrationLookup(c),
     activeEffects: () => [],
     schedule: () => scheduling("fixing", ["A"]),
-    step: readyStep(2, "stopped"),
-    currentCorrection: () => ({
-      runId: "run",
-      cardId: "A",
-      head: hc,
-      evidence: command.review,
-    }),
+    step: readyStep(),
+    currentCorrection: () => source,
     correctionStarts: () => ({
       runId: "run",
       planRef,
       cardId: "A",
+      attempts: [],
+    }),
+    async apply(intent) {
+      writes.push(intent);
+      return { kind: "recorded" };
+    },
+  } satisfies CorrectionPort;
+
+  // when: the single allowed start stopped before completing
+  const retry = { ...command, stepGeneration: 2, previousAttemptId: "stopped" };
+  const stopped = await requestCorrection(retry, {
+    ...port,
+    step: readyStep(2, "stopped"),
+    correctionStarts: () => ({
+      ...port.correctionStarts(),
       attempts: ["stopped"],
     }),
     priorAttempt: () => ({
@@ -78,98 +91,74 @@ it("reserves a bounded correction only for the bound blocking review", async () 
       attemptId: "stopped",
       status: "verified-stopped",
     }),
-  };
-  expect((await requestCorrection(retry, port)).kind).toBe("paused");
-  expect(apply).not.toHaveBeenCalled();
-  // when: the caller supplies a review belonging to a different card
-  expect(
-    (
-      await requestCorrection(command, {
-        apply,
-        ...integrationLookup(c),
-        activeEffects: () => [],
-        schedule: () => scheduling("fixing", ["A"]),
-        step: readyStep(),
-        correctionStarts: () => ({
-          runId: "run",
-          planRef,
-          cardId: "A",
-          attempts: [],
-        }),
-        currentCorrection: () => ({
-          runId: "run",
-          cardId: "C",
-          head: hc,
-          evidence: command.review,
-        }),
-      })
-    ).kind,
-  ).toBe("rejected");
-  expect(apply).not.toHaveBeenCalled();
-  for (const severity of ["must-fix", "should-fix"])
+  });
+  // then: a stopped start, an exhausted allowance and uncertainty all pause
+  expect(stopped).toEqual({ kind: "paused", reason: "correction-unavailable" });
+  for (const change of [{ completed: 1 }, { uncertain: true }]) {
     expect(
-      (
-        await requestCorrection(
-          {
-            ...command,
-            review: { ...command.review, findings: [{ ...finding, severity }] },
-          },
-          {
-            apply,
-            correctionStarts: () => ({
-              runId: "run",
-              planRef,
-              cardId: "A",
-              attempts: [],
-            }),
-            currentCorrection: () => ({
-              runId: "run",
-              cardId: "A",
-              head: hc,
-              evidence: {
-                ...command.review,
-                findings: [{ ...finding, severity }],
-              },
-            }),
-            ...integrationLookup(c),
-            activeEffects: () => [],
-            schedule: () => scheduling("fixing", ["A"]),
-            step: readyStep(),
-          },
-        )
-      ).kind,
-    ).toBe("requested");
+      await requestCorrection({ ...command, ...change }, port),
+      JSON.stringify(change),
+    ).toEqual({
+      kind: "paused",
+      reason: "correction-unavailable",
+    });
+  }
+
+  // when: current evidence is absent or belongs to a different card
+  for (const evidence of [null, { ...source, cardId: "C" }]) {
+    const result = await requestCorrection(command, {
+      ...port,
+      currentCorrection: () => evidence,
+    });
+    // then: missing provenance is rejected independently of the correction limit
+    expect(result).toEqual({ kind: "rejected", reason: "unverified-trigger" });
+  }
   for (const change of [
-    { completed: 1 },
-    { uncertain: true },
     { observedHead: h0 },
     { authority: { ...command.authority, actor: "other" } },
-    { review: { ...command.review, reviewer: command.review.worker } },
-  ])
+  ]) {
     expect(
-      (
-        await requestCorrection(
-          { ...command, ...change },
-          {
-            apply,
-            ...integrationLookup(c),
-            activeEffects: () => [],
-            schedule: () => scheduling("fixing", ["A"]),
-            step: readyStep(),
-          },
-        )
-      ).kind,
-    ).not.toBe("requested");
+      await requestCorrection({ ...command, ...change }, port),
+      JSON.stringify(change),
+    ).toEqual({
+      kind: "rejected",
+      reason: "invalid-state",
+    });
+  }
   expect(
-    (
-      await requestCorrection(command, {
-        apply,
-        ...integrationLookup(c),
-        activeEffects: () => [{ cardId: "A", status: "reserved" }],
-      })
-    ).kind,
-  ).toBe("rejected");
-  expect(apply).toHaveBeenCalledTimes(2);
+    await requestCorrection(
+      {
+        ...command,
+        review: { ...command.review, reviewer: command.review.worker },
+      },
+      port,
+    ),
+  ).toEqual({ kind: "rejected", reason: "invalid-command" });
+  expect(
+    await requestCorrection(command, {
+      ...port,
+      activeEffects: () => [{ cardId: "A", status: "reserved" }],
+    }),
+  ).toEqual({ kind: "rejected", reason: "invalid-state" });
+  expect(writes).toEqual([]);
+
+  // when: the stored review and the command agree on each blocking severity
+  for (const severity of ["must-fix", "should-fix"]) {
+    const review = { ...command.review, findings: [{ ...finding, severity }] };
+    const result = await requestCorrection(
+      { ...command, review },
+      {
+        ...port,
+        currentCorrection: () => ({ ...source, evidence: review }),
+      },
+    );
+    // then: the exact binding can reserve one correction
+    expect(result.kind).toBe("requested");
+  }
+  expect(writes.map((intent) => intent.review?.findings[0]?.severity)).toEqual([
+    "must-fix",
+    "should-fix",
+  ]);
 });
 
 it.each(["check", "review"])(
