@@ -6,11 +6,17 @@ import {
 import { z } from "zod";
 import { freeze, type DeepReadonly } from "../contracts.js";
 import type { PlanState } from "../plans/lifecycle.js";
-import { isApprovedPlan, planSnapshot } from "./approval.js";
+import {
+  approvedPlanSnapshot,
+  planSnapshot,
+  type PlanApprovalLookup,
+} from "./approval.js";
 import {
   deliveryLink,
-  type IntegrationLookup,
+  matchesJvmTaskHead,
   validateDeliveryChain,
+  type IntegrationLookup,
+  type JvmTaskHeadLookup,
 } from "./authorization.js";
 const id = z.string().refine((value) => value.trim().length > 0);
 const gitObject = z.string().regex(/^[a-f0-9]{40}$/);
@@ -44,16 +50,31 @@ export type ClaimIntent = DeepReadonly<
 >;
 /** CAS full plan and chain, authenticate owner, compare durable reserved attempt,
  * claim generation, phase, observed worktree identity, path and HEAD. Reject stale
- * registrations without effects and record the registration before worker launch. */
-export interface ClaimPort extends WorkerLookup, IntegrationLookup {
+ * registrations without effects and record the registration before worker launch.
+ * For JVM, revalidate the verified approval, clean task HEAD, historical Git proofs
+ * and current reservation and worker checkout in the same guarded write. */
+export interface ClaimPort
+  extends
+    WorkerLookup,
+    IntegrationLookup,
+    PlanApprovalLookup,
+    JvmTaskHeadLookup {
+  /** Read the sole current pending slot for the card with independent checkout
+   * custody at the reported version, including claim, generation, path and HEAD. */
+  currentJvmWorkerReservation?(
+    runId: string,
+    planRef: string,
+    cardId: string,
+  ): Readonly<{ version: number; reservation: unknown }> | null;
   apply(
     intent: ClaimIntent,
   ): Promise<Readonly<{ kind: "recorded" | "conflict" }>>;
 }
 export async function registerClaim(raw: unknown, port: ClaimPort) {
-  const input = validateClaimInput(raw);
+  const input = validateClaimInput(raw, port);
   if (input.kind === "rejected") return input;
   const { c, state, active } = input;
+  const jvm = active.profile.version === 2;
   const chain = validateDeliveryChain(
     active,
     state.runId,
@@ -69,13 +90,17 @@ export async function registerClaim(raw: unknown, port: ClaimPort) {
     !card ||
     chain.head !== c.observedHead ||
     chain.cards.includes(c.cardId) ||
+    (jvm &&
+      (chain.attempts.includes(c.attemptId) ||
+        !matchesJvmTaskHead(port, state.runId, c, active.profile.target))) ||
     card.dependsOn.some((dep: string) => !chain.cards.includes(dep))
   )
     return freeze({
       kind: "rejected" as const,
       reason: "invalid-state" as const,
     });
-  const reservation = readWorker(port, {
+  const workerLookup = jvm ? currentJvmWorker(port, state.runId, c) : port;
+  const reservation = readWorker(workerLookup, {
     runId: state.runId,
     planRef: c.planRef,
     cardId: c.cardId,
@@ -114,7 +139,23 @@ export async function registerClaim(raw: unknown, port: ClaimPort) {
     : freeze({ kind: "rejected" as const, reason: "state-conflict" as const });
 }
 
-function validateClaimInput(raw: unknown) {
+function currentJvmWorker(
+  port: ClaimPort,
+  runId: string,
+  c: Input,
+): WorkerLookup {
+  const current = port.currentJvmWorkerReservation?.(
+    runId,
+    c.planRef,
+    c.cardId,
+  );
+  return {
+    workerReservation: () =>
+      current?.version === c.expectedVersion ? current.reservation : null,
+  };
+}
+
+function validateClaimInput(raw: unknown, port: PlanApprovalLookup) {
   const parsed = command.safeParse(raw);
   if (!parsed.success)
     return freeze({
@@ -122,9 +163,9 @@ function validateClaimInput(raw: unknown) {
       reason: "invalid-command" as const,
     });
   const c = parsed.data;
-  const plan = planSnapshot(c.state);
+  const plan = approvedPlanSnapshot(planSnapshot(c.state), c, port);
   if (
-    !isApprovedPlan(plan, c) ||
+    !plan ||
     c.uncertain ||
     c.generation !== c.observedGeneration ||
     c.path !== c.observedPath

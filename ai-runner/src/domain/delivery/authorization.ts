@@ -9,7 +9,11 @@ import {
 } from "./links.js";
 export { deliveryLink, validateDeliveryChain, type IntegrationLookup };
 import type { PlanState } from "../plans/lifecycle.js";
-import { isApprovedPlan, planSnapshot } from "./approval.js";
+import {
+  approvedPlanSnapshot,
+  planSnapshot,
+  type PlanApprovalLookup,
+} from "./approval.js";
 import {
   workerEffect,
   selectedWork,
@@ -58,6 +62,45 @@ const command = z.strictObject({
   activeCards: z.array(id),
 });
 type Link = z.infer<typeof deliveryLink>;
+type DeliveryHeadRequest = Readonly<{
+  planRef: string;
+  expectedVersion: number;
+  observedHead: string;
+}>;
+
+type JvmTaskHead = Readonly<{
+  runId: string;
+  planRef: string;
+  version: number;
+  repository: string;
+  ref: string;
+  head: string;
+  clean: boolean;
+}>;
+
+export interface JvmTaskHeadLookup {
+  /** Independently observe the owned task checkout and the current run version. */
+  jvmTaskHead?(runId: string, planRef: string): JvmTaskHead | null;
+}
+
+export function matchesJvmTaskHead(
+  port: JvmTaskHeadLookup,
+  runId: string,
+  request: DeliveryHeadRequest,
+  target: Readonly<{ repository: string; branch: string }>,
+): boolean {
+  const task = port.jvmTaskHead?.(runId, request.planRef);
+  return (
+    !!task &&
+    task.runId === runId &&
+    task.planRef === request.planRef &&
+    task.version === request.expectedVersion &&
+    task.repository === target.repository &&
+    task.ref === target.branch &&
+    task.head === request.observedHead &&
+    task.clean === true
+  );
+}
 export type DeliveryReservationIntent = DeepReadonly<{
   state: PlanState;
   role: "implementer";
@@ -91,9 +134,16 @@ export type DeliveryReservationIntent = DeepReadonly<{
  * usage imports cannot supply authorization. Confirm the baseline has no prior effects or that its explicit
  * owner approval covers exactly the prior effects and current plan. Compare worker effects with durable reservations and independently
  * observed process exit; unknown or running effects cannot start another worker.
- * Revalidate the observed Git head before launch. */
+ * Revalidate the observed Git head before launch.
+ * For JVM, compare the verified approval at the expected version and revalidate the
+ * clean task HEAD and historical Git proofs in the guarded write. */
 export interface DeliveryReservationPort
-  extends IntegrationLookup, ScheduleLookup, StepLookup {
+  extends
+    IntegrationLookup,
+    ScheduleLookup,
+    StepLookup,
+    PlanApprovalLookup,
+    JvmTaskHeadLookup {
   apply(
     intent: DeliveryReservationIntent,
   ): Promise<Readonly<{ kind: "recorded" | "conflict" }>>;
@@ -102,7 +152,7 @@ export async function reserveAuthorized(
   raw: unknown,
   port: DeliveryReservationPort,
 ) {
-  const input = validateReservationInput(raw);
+  const input = validateReservationInput(raw, port);
   if (input.kind !== "valid") return input;
   const { c, state, active } = input;
   const step = inspectStep(port, {
@@ -163,7 +213,7 @@ export async function reserveAuthorized(
     : freeze({ kind: "rejected" as const, reason: "state-conflict" as const });
 }
 
-function validateReservationInput(raw: unknown) {
+function validateReservationInput(raw: unknown, port: PlanApprovalLookup) {
   const parsed = command.safeParse(raw);
   if (!parsed.success)
     return freeze({
@@ -171,9 +221,9 @@ function validateReservationInput(raw: unknown) {
       reason: "invalid-command" as const,
     });
   const c = parsed.data;
-  const plan = planSnapshot(c.state);
+  const plan = approvedPlanSnapshot(planSnapshot(c.state), c, port);
   if (
-    !isApprovedPlan(plan, c) ||
+    !plan ||
     c.uncertain ||
     c.workerEffects.some(
       (effect) => effect.status !== "blocked-and-verified-stopped",
@@ -209,7 +259,7 @@ type ReservationInput = Extract<
 
 function validateReservationSchedule(
   { c, state, active, baselineCards }: ReservationInput,
-  port: IntegrationLookup & ScheduleLookup,
+  port: IntegrationLookup & ScheduleLookup & JvmTaskHeadLookup,
 ) {
   const chain = validateDeliveryChain(
     active,
@@ -218,7 +268,11 @@ function validateReservationSchedule(
     c.links,
     port,
   );
-  if (!chain)
+  if (
+    !chain ||
+    (active.profile.version === 2 &&
+      !matchesJvmTaskHead(port, state.runId, c, active.profile.target))
+  )
     return freeze({
       kind: "rejected" as const,
       reason: "invalid-state" as const,
