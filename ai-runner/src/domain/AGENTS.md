@@ -10,6 +10,8 @@ Link the role result, attempt evidence and one outcome event in an atomic transi
 
 Write [decision tests](../../tests/unit) first with explicit inputs and in-memory ports. Assert outcomes and absence of prohibited calls. Preserve the executable [boundary checks](../../tests/unit/architecture.test.ts) and negative fixtures.
 
+Follow the [operation flow](../AGENTS.md). Keep a command's shape, required fields and related input constraints in one named validator. Decide policy only on validated data. When a port returns evidence later, check its identity and provenance separately, before using it. A validator must never reserve, write or launch.
+
 ## Runner design for scoped roles
 
 - Validate run, approved plan, expected state version, ownership and relevant evidence before requesting effects. Accepted outcomes identify the committed transition and its evidence. Keep technical faults separate from business rejections.

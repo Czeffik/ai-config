@@ -8,6 +8,8 @@ Use domain contracts and injected collaborators. Keep approval, ownership and ev
 
 Exercise the real entry point with isolated fixtures and doubles. Check command, outcome, denied calls and absence of prohibited effects.
 
+Follow the [operation flow](../AGENTS.md). Give each wire format a named decoder. Pass a decoded command to the domain and map its outcome. Avoid duplicating business validation in an HTTP, CLI or worker handler. Verify malformed transport input never reaches the operation.
+
 ## Runner design for scoped roles
 
 - Bind live execution to the exact approved plan and trusted runtime. Require authenticated human authority for approval, consequential answers, retry or reconciliation decisions and acceptance. Reject stale references, mismatched ownership, missing authority and uncertain effects before side effects.

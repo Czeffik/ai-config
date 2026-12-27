@@ -1,3 +1,4 @@
+import { validationInspector } from "./validation.mjs";
 import { readdir, readFile, realpath } from "node:fs/promises";
 import { resolve, relative } from "node:path";
 import { parseSync } from "oxc-parser";
@@ -57,8 +58,12 @@ for (const path of files) {
     )
       report(`${from}: adapter bypass ${specifier}`);
   }
-  function visit(node) {
+  const inspectValidation = validationInspector(parsed.program, (message) =>
+    report(`${from}: ${message}`),
+  );
+  function visit(node, parent, owner) {
     if (!node || typeof node !== "object") return;
+    const step = inspectValidation(node, parent, owner);
     if (
       from.startsWith("src/domain/") &&
       node.type === "Identifier" &&
@@ -110,8 +115,9 @@ for (const path of files) {
         `${from}: dynamic ${from.startsWith("src/domain/") ? "domain" : "boundary"} dependency`,
       );
     for (const value of Object.values(node))
-      if (Array.isArray(value)) value.forEach(visit);
-      else if (value && typeof value === "object") visit(value);
+      if (Array.isArray(value))
+        value.forEach((child) => visit(child, node, step));
+      else if (value && typeof value === "object") visit(value, node, step);
   }
   visit(parsed.program);
 }

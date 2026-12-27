@@ -8,6 +8,8 @@ Extend an adapter when the protocol and resource owner stay the same. Add a sepa
 
 Use disposable fixtures, isolated homes and no live credentials or paid model traffic. The transactional outbox commits state, attempt evidence and event together so subscribers recover independently without waiting model sessions. Test rollback, duplicates, competing workers and crash recovery through adapters and components.
 
+Follow the [operation flow](../AGENTS.md). Decode a provider payload or stored record in a named step. Check its link to the current reservation where the facts are read. Keep version comparisons in the write transaction even when the caller supplied validated input.
+
 ## Runner design for scoped roles
 
 - Treat delivery as at least once with durable event and consumer identities. Loss of a lease never authorizes repeating a launch, Git change or cleanup.

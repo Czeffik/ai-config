@@ -167,3 +167,98 @@ describe("architecture boundaries", () => {
     ).toBe(true);
   });
 });
+
+describe("named input validation", () => {
+  it.each([
+    [
+      "domain",
+      "function apply(input) { const { safeParse: read } = schema; return read(input); }",
+    ],
+    ["domain", "import { safeParse as check } from 'zod'; const send = check;"],
+    ["domain", "import { parse } from 'zod'; const send = { apply: parse };"],
+    [
+      "domain",
+      "import { safeParse } from 'zod'; const send = safeParse satisfies typeof safeParse;",
+    ],
+    ["domain", "const run = x => unrelated.posix.parse(x);"],
+    ["domain", "function submit(value) { return order.spa(value); }"],
+    [
+      "domain",
+      "import { safeParse } from 'zod'; const send = x => safeParse(item, x);",
+    ],
+    [
+      "domain",
+      "import { parseAsync as check } from 'zod'; const send = x => check(item, x);",
+    ],
+    ["domain", "const run = x => schema[`safeParse`](x);"],
+    ["interfaces", "const send = x => schema['parse' as const](x);"],
+    ["interfaces", "class Actions { run = schema.safeParse; }"],
+    ["interfaces", "class Actions { run = schema.safeParse(input); }"],
+    [
+      "interfaces",
+      "const send = () => { const { safeParse } = schema; return safeParse(input); }",
+    ],
+    ["domain", "function isolate(value) { return order.safeParse(value); }"],
+    ["interfaces", "class Decoder { submit = (body) => input.parse(body); }"],
+    ["domain", "function decide(command) { return shape.safeParse(command); }"],
+    ["interfaces", "const submit = (body) => input['safeParseAsync'](body);"],
+    [
+      "infrastructure",
+      "class Store { write(row) { return receipt.parse(row); } }",
+    ],
+    [
+      "domain",
+      "const use = { run(items) { return items.map(item => schema.parseAsync(item)); } };",
+    ],
+    ["domain", "const decide = (x) => schema?.safeParse(x);"],
+    [
+      "domain",
+      "const run = () => { const result = command.safeParse; return result; }",
+    ],
+  ])("separates schema validation from a %s operation in %s", (layer, code) => {
+    // given: an operation that embeds a schema check
+    // when: the boundary checker analyzes this function, method or callback
+    // then: it identifies the caller that needs a validation step
+    expect(
+      rejected({ [`src/${layer}/command.ts`]: code }, "schema validation"),
+    ).toBe(true);
+  });
+
+  it("allows named checks, schema composition and standard decoding", () => {
+    // given: input checks that can be read independently of the command
+    const code = [
+      "const validateOrder = input.safeParse;",
+      "const { safeParse: validateEntry } = entry;",
+      "function sameScope(a, b) { return id.safeParse(a).success && a === b; }",
+      "const approved = z.preprocess(value => item.safeParse(value).success ? value : null, item);",
+      "function validateItems(items) { return items.every(x => schema.safeParse(x).success); }",
+      "class Boundary { decodeWire(bytes) { return packet.parse(JSON.parse(bytes)); } }",
+      "const reader = { verifyReceipt(text) { return receipt.parse(text); } };",
+      "function run(order) { return validateOrder(order).success && Date.parse(order.at) > 0; }",
+    ].join("\n");
+    // when: inspecting the same constructs at their declared boundary
+    // then: the operation can use validated input without triggering the rule
+    expect(rejected({ "src/domain/command.ts": code })).toBe(false);
+  });
+
+  it("allows named validation fields, properties and typed functions", () => {
+    const code = [
+      "class Commands { validateName = order.safeParse; #validateEntry = entry.parse; }",
+      "const boundary = { validatePacket: packet.safeParse };",
+      "const validateWire = ((x: unknown) => order.safeParse(x)) satisfies (input: unknown) => unknown;",
+      "import { safeParse as read } from 'zod'; function validateName(raw) { return read(item, raw); }",
+    ].join("\n");
+    expect(rejected({ "src/domain/command.ts": code })).toBe(false);
+  });
+
+  it("distinguishes built-in parsers from schema methods", () => {
+    const code = [
+      "import path from 'node:path'; import * as files from 'node:path/posix';",
+      "function locate(file) { return [path.parse(file).name, files.parse(file).ext, path.posix.parse(file).dir, path.win32.parse(file).root]; }",
+      "function host(raw) { return URL.parse(raw)?.host; }",
+      "function read(text) { const { parse: readJSON } = JSON; return readJSON(text); }",
+      "function load(text) { return globalThis.JSON.parse(text); }",
+    ].join("\n");
+    expect(rejected({ "src/infrastructure/input.ts": code })).toBe(false);
+  });
+});
