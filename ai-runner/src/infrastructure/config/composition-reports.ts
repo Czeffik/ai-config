@@ -123,6 +123,21 @@ function stoppedReview(tx: Reader, run: Run, id: string) {
   return { assignment, role, findings };
 }
 
+function matchesSyncReview(
+  sync: SyncReviewRecord,
+  id: string,
+  role: RoleCompletionIntent,
+  assignment: ModelAssignment,
+) {
+  return (
+    sync.id === id &&
+    same(sync.completion, role) &&
+    same(sync.approval.assignment, assignment) &&
+    same(sync.effect.reservation, role.expected.reservation) &&
+    sync.effect.state === "observed"
+  );
+}
+
 function validateOrdinaryReview(
   tx: Reader,
   id: string,
@@ -146,13 +161,7 @@ export function localReviewEvidence(tx: Reader, run: Run, id: string) {
   if (!verified) return null;
   const { assignment, role, findings } = verified;
   const sync = tx.get<SyncReviewRecord>("sync-review", [id]);
-  if (
-    sync?.id === id &&
-    same(sync.completion, role) &&
-    same(sync.approval.assignment, assignment) &&
-    same(sync.effect.reservation, role.expected.reservation) &&
-    sync.effect.state === "observed"
-  )
+  if (sync && matchesSyncReview(sync, id, role, assignment))
     return { kind: "sync-review", receipt: sync, findings };
   const ordinary = validateOrdinaryReview(tx, id, assignment);
   if (ordinary) return { kind: "code-review", receipt: ordinary, findings };
