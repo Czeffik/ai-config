@@ -5,8 +5,23 @@ import {
   type Blocker,
   type BlockerLookup,
 } from "../delivery/blocker.js";
-import type { DeliveryReservationIntent } from "../delivery/authorization.js";
-import type { AuthorizedCorrectionIntent } from "../delivery/correction.js";
+import {
+  deliveryLink,
+  matchesJvmTaskHead,
+  validateDeliveryChain,
+  type DeliveryReservationIntent,
+  type JvmTaskHeadLookup,
+} from "../delivery/authorization.js";
+import { approvedPlanSnapshot, planSnapshot } from "../delivery/approval.js";
+import type {
+  AuthorizedCorrectionIntent,
+  AuthorizedCorrectionPort,
+} from "../delivery/correction.js";
+import {
+  sameJvmBuildContext,
+  verifyJvmBuildContext,
+} from "../jvm-build-context.js";
+import type { PlanState } from "../plans/lifecycle.js";
 import {
   outboxEvent,
   roleTransition,
@@ -25,6 +40,7 @@ import {
   syncBindingMatches,
   type SyncBinding,
   type ModelAssignment,
+  type Owner,
   type Worktree,
 } from "./identity.js";
 import {
@@ -56,8 +72,11 @@ import {
 
 import {
   ordinaryCheckCurrent,
+  ordinaryCheckProof,
   sameOrdinaryCheckReceipts,
+  type OrdinaryCheckLookup,
   type OrdinaryCheckObservation,
+  type OrdinaryRun,
 } from "./ordinary-checks.js";
 import type { OrdinaryReviewReservation } from "./ordinary-delivery.js";
 
@@ -112,6 +131,34 @@ type LaunchFacts = Readonly<{
   approvalProofId: string;
   planReviewId: string;
 }>;
+const parseDeliveryLinks = z.array(deliveryLink).safeParse;
+
+type CurrentJvmRole = Readonly<{
+  owner: Owner;
+  state: PlanState;
+  version: number;
+  phase: OrdinaryRun["phase"];
+  approval: DeliveryApproval;
+  status: "reserved" | "running" | "completed" | "uncertain";
+  links: DeliveryApproval["intent"]["links"];
+  liveRole: OrdinaryRun["liveRole"];
+  checkerEffect: OrdinaryRun["checkerEffect"];
+  refEffect: OrdinaryRun["refEffect"];
+  ownerHold: string | null;
+}>;
+
+/** Read the sole durable reservation and current holds from trusted custody.
+ * The version belongs to the independently observed run. When reserving the
+ * model effect, compare this snapshot and reobserve Git under the write guard. */
+export interface OrdinaryJvmRoleLookup
+  extends
+    OrdinaryCheckLookup,
+    JvmTaskHeadLookup,
+    Pick<AuthorizedCorrectionPort, "currentJvmCorrection"> {
+  digest(value: string): string;
+  ordinaryJvmRole(owner: Owner, attemptId: string): CurrentJvmRole | null;
+}
+
 type RoleLaunch = Readonly<{
   assignment: ModelAssignment;
   expectedVersion: number;
@@ -132,11 +179,201 @@ type ModelReservation = EffectReservation<
   Extract<EffectTarget, { kind: "model" }>
 >;
 
+function jvmRoleApproval(approval: LaunchFacts["approval"]) {
+  return approval.kind !== "conflict" &&
+    approval.kind !== "sync-review" &&
+    approval.intent.state.history.at(-1)?.profile.version === 2
+    ? approval
+    : null;
+}
+
+function currentJvmRole(
+  c: RoleLaunch,
+  approval: DeliveryApproval,
+  source: OrdinaryJvmRoleLookup,
+) {
+  const { runId, repository, planRef, attemptId, role, scope } = c.assignment;
+  const owner = { runId, repository, planRef };
+  const current = source.ordinaryJvmRole(owner, attemptId);
+  const { intent } = approval;
+  const { step } = intent;
+  if (
+    !current ||
+    !sameOwner(current.owner, owner) ||
+    current.version !== c.expectedVersion ||
+    current.phase !== intent.phase ||
+    current.status !== "reserved" ||
+    current.liveRole !== "none" ||
+    current.checkerEffect !== null ||
+    (current.refEffect !== null &&
+      current.refEffect?.state !== "observed" &&
+      current.refEffect?.state !== "verified-absent") ||
+    current.ownerHold !== null ||
+    !same(current.approval, approval) ||
+    !same(current.state, intent.state) ||
+    !same(current.links, intent.links) ||
+    !validVersion(intent.expectedVersion) ||
+    intent.expectedVersion >= current.version ||
+    step.runId !== runId ||
+    step.planRef !== planRef ||
+    step.role !== role ||
+    step.scope !== scope.kind ||
+    step.cardId !== (scope.kind === "card" ? scope.cardId : null) ||
+    !same(intent.authority, source.authority(owner, intent.authority.proofId))
+  )
+    return null;
+  const plan = approvedPlanSnapshot(
+    planSnapshot(current.state),
+    {
+      digest: source.digest.bind(source),
+      authority: intent.authority,
+      operator: current.state.owner,
+      planRef,
+      expectedVersion: current.version,
+    },
+    source,
+  );
+  if (
+    !plan ||
+    plan.active.profile.version !== 2 ||
+    !matchesJvmTaskHead(
+      source,
+      runId,
+      {
+        planRef,
+        expectedVersion: current.version,
+        observedHead: c.observedHead,
+      },
+      plan.active.profile.target,
+    )
+  )
+    return null;
+  return { current, plan };
+}
+
+function currentJvmCorrection(
+  owner: Owner,
+  version: number,
+  intent: AuthorizedCorrectionIntent,
+  source: OrdinaryJvmRoleLookup,
+) {
+  const { jvmCorrection: sealed, trigger } = intent;
+  if (!sealed) return false;
+  const { evidence } = trigger;
+  const { source: _source, ...subject } = sealed.build;
+  const current = source.currentJvmCorrection?.({
+    owner,
+    cardId: intent.cardId,
+    authority: intent.authority,
+    trigger: {
+      kind: intent.review ? "review" : "check",
+      attemptId: evidence.attemptId,
+    },
+  });
+  return (
+    !!current &&
+    current.status.stateVersion === version &&
+    current.status.ownerHold === null &&
+    same(current.evidence, evidence) &&
+    same(current.currentCheckReceiptIds, sealed.currentCheckReceiptIds) &&
+    sameJvmBuildContext(sealed.build, current.sealedBuild) &&
+    sameJvmBuildContext(
+      sealed.build,
+      verifyJvmBuildContext(subject, current.git),
+    )
+  );
+}
+
+function verifiedJvmRole(
+  c: RoleLaunch,
+  approval: DeliveryApproval,
+  source: OrdinaryJvmRoleLookup | undefined,
+) {
+  if (!source) return null;
+  const basis = currentJvmRole(c, approval, source);
+  if (!basis) return null;
+  const { current, plan } = basis;
+  if (approval.kind === "ordinary-review") {
+    const { intent, expected } = approval;
+    const checked = ordinaryCheckProof(
+      current.owner,
+      current.version,
+      source.digest.bind(source),
+      source,
+    );
+    if (
+      !checked?.proof.jvmBuild ||
+      checked.run.phase !== "checked" ||
+      checked.run.liveRole !== "none" ||
+      !same(checked.run.state, plan.state) ||
+      !same(checked.run.links, current.links) ||
+      checked.run.subject.head !== c.observedHead ||
+      checked.run.subject.tree !== intent.candidate ||
+      checked.run.subject.ref !== intent.candidateRef ||
+      expected.run.version !== intent.expectedVersion ||
+      !same(expected.run.state, plan.state) ||
+      !same(checked.proof, expected.proof) ||
+      !sameJvmBuildContext(checked.proof.jvmBuild, intent.subject.jvmBuild) ||
+      !sameOrdinaryCheckReceipts(checked.proof, intent.checkReceipts)
+    )
+      return null;
+  } else {
+    const { runId, planRef } = current.owner;
+    const { intent } = approval;
+    const links = parseDeliveryLinks(current.links);
+    if (!links.success) return null;
+    const chain = validateDeliveryChain(
+      plan.active,
+      runId,
+      planRef,
+      links.data,
+      source,
+    );
+    if (
+      !chain ||
+      chain.head !== c.observedHead ||
+      chain.attempts.includes(intent.attemptId) ||
+      chain.cards.includes(approval.intent.cardId) ||
+      (approval.kind === "correction" &&
+        !currentJvmCorrection(
+          current.owner,
+          current.version,
+          approval.intent,
+          source,
+        ))
+    )
+      return null;
+  }
+  return current;
+}
+
+function legacyReviewChecksMatch(
+  approval: OrdinaryReviewReservation,
+  version: number,
+) {
+  const { proof } = approval.expected;
+  return (
+    same(proof.records.map(checkBinding), proof.gate.current) &&
+    proof.records.every(
+      (record) =>
+        record.execution.receipt.passed &&
+        matchingCheckRecord(
+          proof.gate.subject,
+          record.execution.receipt,
+          version,
+          record,
+        ),
+    ) &&
+    sameOrdinaryCheckReceipts(proof, approval.intent.checkReceipts)
+  );
+}
+
 function authorized(
   a: ModelAssignment,
   f: LaunchFacts,
   observedHead: string,
-  source?: ConflictChainLookup,
+  source: ConflictChainLookup | undefined,
+  jvm: boolean,
 ) {
   const b = f.approval;
   if (b.kind === "sync-review") {
@@ -229,21 +466,7 @@ function authorized(
         f.ordinaryCheck,
         f.stateVersion,
       ) ||
-      !same(
-        b.expected.proof.records.map(checkBinding),
-        b.expected.proof.gate.current,
-      ) ||
-      !b.expected.proof.records.every(
-        (record) =>
-          record.execution.receipt.passed &&
-          matchingCheckRecord(
-            b.expected.proof.gate.subject,
-            record.execution.receipt,
-            f.stateVersion,
-            record,
-          ),
-      ) ||
-      !sameOrdinaryCheckReceipts(b.expected.proof, b.intent.checkReceipts)
+      (!jvm && !legacyReviewChecksMatch(b, f.stateVersion))
     )
       return false;
     const review = b.intent;
@@ -384,20 +607,25 @@ function modelTarget(
 }
 
 /** F3b supplies a durable scheduled role reservation. The independently verified adapter
- * binding supplies its actor, worktree, session and effective environment. */
+ * binding supplies its actor, worktree, session and effective environment. The JVM
+ * lookup verifies eligibility to reserve the effect. Dispatch needs its own authority. */
 export function decideRoleLaunch(
   c: RoleLaunch,
   f: LaunchFacts | null,
   source?: ConflictChainLookup,
+  jvmSource?: OrdinaryJvmRoleLookup,
 ) {
   const input = validateRoleLaunchInput(c, f);
   if (input.kind === "rejected") return input;
   const { facts } = input;
   const { assignment: a, environment: e } = c;
-  if (
-    !authorized(a, facts, c.observedHead, source) ||
-    !matchesLaunchEnvironment(a, e)
-  )
+  const jvm = jvmRoleApproval(facts.approval);
+  const assignmentAuthorized =
+    authorized(a, facts, c.observedHead, source, !!jvm) &&
+    matchesLaunchEnvironment(a, e);
+  const verifiedJvm =
+    jvm && assignmentAuthorized ? verifiedJvmRole(c, jvm, jvmSource) : null;
+  if (!assignmentAuthorized || (jvm && !verifiedJvm))
     return snapshot({
       kind: "rejected" as const,
       reason: "launch-unverified" as const,
@@ -412,6 +640,7 @@ export function decideRoleLaunch(
     kind: "eligible" as const,
     reservation,
     expected: facts,
+    ...(verifiedJvm ? { verifiedJvm } : {}),
     environment: e,
     effectKey: effectKey(reservation),
   });
