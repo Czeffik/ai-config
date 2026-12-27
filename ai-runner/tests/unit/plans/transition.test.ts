@@ -1,240 +1,183 @@
-import { describe, expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import {
   transitionPlan,
   authorizeRecordedPlan,
+  type PlanAuthorizationIntent,
   type PlanTransitionIntent,
 } from "../../../src/domain/plans/transition.js";
+import { fixture as approvedPlan } from "../delivery/fixtures.js";
+import { planningQuestion } from "./fixtures.js";
 
-describe("atomic plan transitions", () => {
-  it("rejects malformed or unauthorized decisions before calling the store", async () => {
-    // given: an atomic store double and an invalid command
-    const apply = vi.fn();
-    // when: a malformed approval is requested
-    const result = await transitionPlan(
-      {
-        action: "approve",
-        command: {},
-        expectedStateVersion: 1,
-        eventId: "event",
-      },
-      { apply },
-    );
-    // then: it returns one rejection and requests no effect
-    expect(result.kind).toBe("rejected");
-    expect(apply).not.toHaveBeenCalled();
-  });
-});
-
-it("requests one state and event in a compare-and-set transition", async () => {
-  // given: an initial run and a store accepting an atomic transition
-  const apply = vi.fn(async (_intent: PlanTransitionIntent) => ({
-    kind: "recorded" as const,
-  }));
-  const state = {
-    runId: "run",
-    repository: "/repo",
-    head: "a".repeat(40),
-    owner: "owner",
-    revision: 0,
-    history: [],
-    questions: [],
+it("rejects malformed approval before calling the store", async () => {
+  // given: an approval without authority
+  const request = {
+    action: "approve",
+    command: {},
+    expectedStateVersion: 1,
+    eventId: "event",
   };
-  // when: the owner opens a planning question
-  const result = await transitionPlan(
-    {
-      action: "ask",
-      command: {
-        state,
-        operator: "owner",
-        at: "2026-01-01T00:00:00Z",
-        digest: () => "a".repeat(64),
-        questionId: "q",
-        consequence: "scope",
-        recommendation: "A",
-      },
-      expectedStateVersion: 4,
-      eventId: "event",
-      authority: { actor: "owner", proofId: "session" },
+  // when: the caller submits that approval
+  const result = await transitionPlan(request, {
+    async apply() {
+      throw Error("malformed approval reached storage");
     },
-    { apply },
-  );
-  // then: state, expected version and event are submitted together once
-  expect(result.kind).toBe("recorded");
-  expect(apply).toHaveBeenCalledOnce();
-  expect(apply.mock.calls[0]![0]).toMatchObject({
-    runId: "run",
-    expectedStateVersion: 4,
-    event: {
-      id: "event",
-      kind: "asked",
-      actor: "owner",
-      planRef: null,
-      reviewReceiptId: null,
-    },
-    authority: { actor: "owner", proofId: "session" },
-    state: { questions: [{ id: "q" }] },
   });
+  // then: validation fails before any write
+  expect(result).toEqual({ kind: "rejected", reason: "invalid-command" });
 });
 
 it("does not write when the supplied identity differs from the command operator", async () => {
   // given: a caller claiming another operator
-  const apply = vi.fn(async (_intent: PlanTransitionIntent) => ({
-    kind: "recorded" as const,
-  }));
-  const state = {
-    runId: "run",
-    repository: "/repo",
-    head: "a".repeat(40),
-    owner: "owner",
-    revision: 0,
-    history: [],
-    questions: [],
+  const request = {
+    ...planningQuestion(),
+    authority: { actor: "other", proofId: "session" },
   };
-  // when: the caller attempts a planning question
-  const result = await transitionPlan(
-    {
-      action: "ask",
-      command: {
-        state,
-        operator: "owner",
-        at: "2026-01-01T00:00:00Z",
-        digest: () => "a".repeat(64),
-        questionId: "q",
-        consequence: "scope",
-        recommendation: "A",
-      },
-      expectedStateVersion: 0,
-      eventId: "event",
-      authority: { actor: "other", proofId: "session" },
+  // when: the caller tries to open a planning question
+  const result = await transitionPlan(request, {
+    async apply() {
+      throw Error("unauthorized decision reached storage");
     },
-    { apply },
-  );
-  // then: it is rejected before the trusted port is called
-  expect(result.kind).toBe("rejected");
-  expect(apply).not.toHaveBeenCalled();
-});
-it("submits the exact prior state for atomic comparison", async () => {
-  const state = {
-    runId: "run",
-    repository: "/repo",
-    head: "a".repeat(40),
-    owner: "owner",
-    revision: 0,
-    history: [],
-    questions: [],
-  };
-  const apply = vi.fn(async (intent: PlanTransitionIntent) => ({
-    kind:
-      JSON.stringify(intent.previousState) === JSON.stringify(state)
-        ? ("recorded" as const)
-        : ("conflict" as const),
-  }));
-  const result = await transitionPlan(
-    {
-      action: "ask",
-      command: {
-        state,
-        operator: "owner",
-        at: "2026-01-01T00:00:00Z",
-        digest: () => "a".repeat(64),
-        questionId: "q",
-        consequence: "scope",
-        recommendation: "A",
-      },
-      expectedStateVersion: 0,
-      eventId: "event",
-      authority: { actor: "owner", proofId: "session" },
-    },
-    { apply },
-  );
-  expect(result.kind).toBe("recorded");
-  expect(apply.mock.calls[0]![0].previousState).toEqual(state);
-});
-it("refuses authorization when the trusted store rejects the claimed state", async () => {
-  // given: forged caller-supplied state and a trusted store that detects it
-  const verify = vi.fn(async () => ({ kind: "conflict" as const }));
-  // when: authorization is requested
-  const result = await authorizeRecordedPlan(
-    {
-      command: {},
-      expectedStateVersion: 1,
-      authority: { actor: "owner", proofId: "human" },
-    },
-    { verify },
-  );
-  // then: it returns a rejection without authorizing any launch
-  expect(result.kind).toBe("rejected");
-});
-it("reports a safe reason for malformed and conflicted transitions", async () => {
-  expect(await transitionPlan({}, { apply: vi.fn() })).toMatchObject({
-    kind: "rejected",
-    reason: "invalid-command",
   });
-  const state = {
-    runId: "run",
-    repository: "/repo",
-    head: "a".repeat(40),
-    owner: "owner",
-    revision: 0,
-    history: [],
-    questions: [],
-  };
-  const result = await transitionPlan(
-    {
-      action: "ask",
-      command: {
-        state,
-        operator: "owner",
-        at: "2026-01-01T00:00:00Z",
-        digest: () => "a".repeat(64),
-        questionId: "q",
-        consequence: "scope",
-        recommendation: "A",
-      },
-      expectedStateVersion: 0,
-      eventId: "event",
-      authority: { actor: "owner", proofId: "session" },
-    },
-    { apply: async () => ({ kind: "conflict" }) },
-  );
-  expect(result).toMatchObject({ kind: "rejected", reason: "state-conflict" });
+  // then: a valid command fails the independent authority check
+  expect(result).toEqual({ kind: "rejected", reason: "invalid-decision" });
 });
-it("rejects whitespace event and authority identifiers before calling the store", async () => {
-  const apply = vi.fn();
-  const state = {
-    runId: "run",
-    repository: "/repo",
-    head: "a".repeat(40),
-    owner: "owner",
-    revision: 0,
-    history: [],
-    questions: [],
-  };
-  const base = {
-    action: "ask",
-    command: {
-      state,
-      operator: "owner",
-      at: "2026-01-01T00:00:00Z",
-      digest: () => "a".repeat(64),
-      questionId: "q",
-      consequence: "scope",
-      recommendation: "A",
+
+it("requests one state and event in a compare-and-set transition", async () => {
+  // given: an initial run and a store accepting an atomic transition
+  const request = { ...planningQuestion(), expectedStateVersion: 4 };
+  const previous = structuredClone(request.command.state);
+  const writes: PlanTransitionIntent[] = [];
+  // when: the owner opens a planning question
+  const result = await transitionPlan(request, {
+    async apply(intent) {
+      writes.push(intent);
+      return {
+        kind:
+          JSON.stringify(intent.previousState) === JSON.stringify(previous)
+            ? "recorded"
+            : "conflict",
+      };
     },
-    expectedStateVersion: 0,
-    eventId: "event",
-    authority: { actor: "owner", proofId: "proof" },
+  });
+  // then: prior state, new state, version and event are submitted together once
+  expect(result).toEqual({ kind: "recorded", eventId: "event" });
+  expect(writes).toMatchObject([
+    {
+      runId: "run",
+      expectedStateVersion: 4,
+      event: {
+        id: "event",
+        kind: "asked",
+        actor: "owner",
+        planRef: null,
+        reviewReceiptId: null,
+      },
+      authority: { actor: "owner", proofId: "session" },
+      state: { questions: [{ id: "q" }] },
+    },
+  ]);
+  expect(writes[0]!.previousState).toEqual(previous);
+});
+
+it("rejects an invalid plan before consulting the trusted store", async () => {
+  // given: a caller without an approved plan
+  const request = {
+    command: {},
+    expectedStateVersion: 1,
+    authority: { actor: "owner", proofId: "human" },
   };
-  expect(
-    (await transitionPlan({ ...base, eventId: "  " }, { apply })).kind,
-  ).toBe("rejected");
-  expect(
-    (
-      await transitionPlan(
-        { ...base, authority: { actor: "owner", proofId: "  " } },
-        { apply },
-      )
-    ).kind,
-  ).toBe("rejected");
-  expect(apply).not.toHaveBeenCalled();
+  // when: the caller requests authorization
+  const result = await authorizeRecordedPlan(request, {
+    async verify() {
+      throw Error("invalid plan reached verification");
+    },
+  });
+  // then: the rejection identifies the invalid plan
+  expect(result).toEqual({ kind: "rejected", reason: "invalid-plan" });
+});
+
+it.each([
+  ["verified", { kind: "authorized" }],
+  ["conflict", { kind: "rejected", reason: "state-conflict" }],
+] as const)(
+  "checks the approved revision once when the store returns %s",
+  async (kind, expected) => {
+    // given: an eligible plan with independent review and human approval
+    const { state, digest, planRef, operator, authority } = approvedPlan();
+    const command = {
+      state,
+      digest,
+      planRef,
+      operator,
+      repository: state.repository,
+      head: state.head,
+    };
+    const reads: PlanAuthorizationIntent[] = [];
+    // when: the store compares that exact revision and its evidence
+    const result = await authorizeRecordedPlan(
+      { command, expectedStateVersion: 3, authority },
+      {
+        async verify(intent) {
+          reads.push(intent);
+          return { kind };
+        },
+      },
+    );
+    // then: only verified evidence authorizes a launch
+    expect(reads).toEqual([
+      {
+        state,
+        planRef,
+        repository: state.repository,
+        head: state.head,
+        authority,
+        expectedStateVersion: 3,
+        reviewReceiptId: "plan-review",
+        approvalProofId: "approval",
+      },
+    ]);
+    expect(result).toEqual(
+      kind === "verified" ? { ...expected, planRef } : expected,
+    );
+  },
+);
+
+it("reports a safe reason for malformed and conflicted transitions", async () => {
+  // given: a concurrent writer has changed the stored plan
+  const writes: PlanTransitionIntent[] = [];
+  const port = {
+    async apply(intent: PlanTransitionIntent) {
+      writes.push(intent);
+      return { kind: "conflict" as const };
+    },
+  };
+  // when: the caller submits an empty command, then a valid planning question
+  const malformed = await transitionPlan({}, port);
+  expect(writes).toEqual([]);
+  const request = planningQuestion();
+  const result = await transitionPlan(request, port);
+  // then: only the valid command reached the conflicting store
+  expect(malformed).toEqual({ kind: "rejected", reason: "invalid-command" });
+  expect(result).toEqual({ kind: "rejected", reason: "state-conflict" });
+  expect(writes).toHaveLength(1);
+  expect(writes[0]!.previousState).toEqual(request.command.state);
+});
+
+it("rejects whitespace event and authority identifiers before calling the store", async () => {
+  // given: an otherwise valid question and a store that must stay untouched
+  const base = planningQuestion();
+  const port = {
+    async apply() {
+      throw Error("malformed question reached storage");
+    },
+  };
+  // when: one identifier contains only whitespace
+  const missingEvent = await transitionPlan({ ...base, eventId: "  " }, port);
+  const missingProof = await transitionPlan(
+    { ...base, authority: { actor: "owner", proofId: "  " } },
+    port,
+  );
+  // then: neither command requests storage
+  expect(missingEvent).toEqual({ kind: "rejected", reason: "invalid-command" });
+  expect(missingProof).toEqual({ kind: "rejected", reason: "invalid-command" });
 });
