@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import type { RuntimeStop } from "../../../src/infrastructure/config/composition-roles.js";
+import type { RuntimeStop } from "../../../src/infrastructure/config/composition-role-runtime.js";
 import type { ThreadBinding } from "../../../src/infrastructure/codex/adapter.js";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
 import { approve } from "../../fixtures/delivery/approved.js";

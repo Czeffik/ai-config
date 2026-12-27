@@ -1,11 +1,6 @@
 import { CliError } from "../../interfaces/cli/cli.js";
 import { observeRoleCompletionPort } from "../observability/ports.js";
-import type {
-  CodexRoleRequest,
-  ThreadBinding,
-  CodexObservation,
-} from "../codex/adapter.js";
-import { conflictRoleOutputSchema } from "../../interfaces/conflict-role/index.js";
+import type { CodexObservation } from "../codex/adapter.js";
 import {
   correctionReservation,
   earlierCorrections,
@@ -16,7 +11,6 @@ import type { OrdinaryCheckRecord } from "../../domain/coordination/ordinary-che
 import { recordedOutput } from "../sqlite/role-output.js";
 import { readSubject } from "../../domain/delivery/subject.js";
 import { sameTargetBranches } from "../../domain/conflicts/target.js";
-import { integrationCheckout } from "./store.js";
 import {
   ordinaryCheckKey,
   ordinaryCheckProof,
@@ -27,9 +21,6 @@ import {
 } from "../../domain/coordination/ordinary-delivery.js";
 import type { ReviewEvidence } from "../../domain/operations.js";
 import { randomUUID } from "node:crypto";
-import { addAbortListener } from "node:events";
-import { usdAmount } from "../../domain/usage.js";
-import type { EffectSlot } from "../../domain/coordination/effects.js";
 import { same, sameOwner } from "../../domain/coordination/identity.js";
 import type {
   ModelAssignment,
@@ -46,11 +37,8 @@ import { recoverBlockedClaim } from "../../domain/delivery/blocker-recovery.js";
 import {
   mapRoleResult,
   prepareRoleRequest,
-  roleThreadAvailable,
-} from "../../interfaces/roles/index.js";
-import type {
-  RoleAdmission,
-  RoleThread,
+  type PreparedRole,
+  type RoleAdmission,
 } from "../../interfaces/roles/index.js";
 import {
   applyFiles,
@@ -60,19 +48,16 @@ import {
   scan,
 } from "../git/files.js";
 import { filesAt, treeOf } from "../git/objects.js";
-import type { Candidate } from "../git/index.js";
+import type { Candidate, Projection } from "../git/index.js";
 import type { PrivateView } from "../git/private-view.js";
-import { createLiveCodexAdapter } from "../codex/adapter.js";
 import { digest, requireRun } from "../sqlite/ledger.js";
-import { requireCurrent } from "../sqlite/storage.js";
-import type { UsageInventory } from "../sqlite/outbox.js";
 import type { RoleApproval } from "../sqlite/attempts.js";
 import { assembleRoleGuidance } from "./composition-role-context.js";
 import {
   readCardRoleContext,
   readStageReviewContext,
 } from "./composition-stage-context.js";
-import type { Context, PricingObservation } from "./execution.js";
+import type { Context } from "./execution.js";
 import {
   advanced,
   recorded,
@@ -83,57 +68,25 @@ import {
   pendingEffects,
   write,
 } from "./execution.js";
-import {
-  git,
-  worktree,
-  startEffect,
-  integration,
-  worker,
-} from "./composition-git.js";
-
+import { git, worktree, integration, worker } from "./composition-git.js";
 import {
   allocateRoleView,
   refuseRoleView,
   retireRoleArtifacts,
-  sealRoleHome,
   sealRoleView,
 } from "./composition-artifacts.js";
+import {
+  currentThreads,
+  inventory,
+  recordRuntimeStop,
+  startOrdinaryRole,
+  type RuntimeStop,
+} from "./composition-role-runtime.js";
 
 type OrdinaryRoleApproval = Extract<
   RoleApproval,
   { kind: "delivery" | "correction" | "ordinary-review" }
 >;
-
-export type RuntimeStop = Readonly<{
-  reservation: RoleAdmission["reservation"];
-  observation: CodexObservation;
-}>;
-
-function ordinaryThread(binding: ThreadBinding): RoleThread | null {
-  const { outputMode, ...identity } = binding;
-  if (!outputMode) return identity;
-  if (
-    outputMode.kind === "correction" ||
-    outputMode.kind === "review-and-recheck"
-  )
-    return {
-      ...identity,
-      outputMode: {
-        kind: outputMode.kind,
-        correctionId: outputMode.correctionId,
-      },
-    };
-  return null;
-}
-
-function currentThreads(c: Context) {
-  return c.store
-    .read((tx) => tx.all<ThreadBinding>("codex-thread", [c.epoch.runId]))
-    .flatMap((binding) => {
-      const current = ordinaryThread(binding);
-      return current ? [current] : [];
-    });
-}
 
 export function readAssignment(c: Context, attemptId: string) {
   return c.store.read((tx) =>
@@ -163,6 +116,66 @@ function workerProjection(
       "The approved scope has no materializable paths.",
     );
   return repository.adapter.project(a.worktree, [...scope].sort(), view);
+}
+
+function scopedFiles(
+  repository: ReturnType<typeof git>,
+  projection: Projection,
+  tree: string,
+) {
+  return new Map(
+    [...filesAt(repository.session(), tree)].filter(([path]) =>
+      inScope(path, projection.scope),
+    ),
+  );
+}
+
+function materializeRoleView(
+  c: Context,
+  repository: ReturnType<typeof git>,
+  assignment: ModelAssignment,
+  approval: OrdinaryRoleApproval,
+  reservation: RoleAdmission["reservation"],
+) {
+  const view = allocateRoleView(
+    c,
+    reservation,
+    assignment.role === "reviewer" ? "candidate" : "projection",
+  );
+  const worker =
+    assignment.role !== "reviewer"
+      ? workerProjection(repository, assignment, view)
+      : null;
+  const directory = worker
+    ? worker.path
+    : repository.adapter.materialize(assignment.input, view);
+  if (worker && approval.kind === "correction") {
+    const prior =
+      c.store.read((tx) =>
+        tx.get<string>("correction-base-tree", [assignment.attemptId]),
+      ) ?? approval.intent.candidate;
+    const files = scopedFiles(repository, worker, prior);
+    applyFiles(worker.path, scan(worker.path).files, files);
+  }
+  sealRoleView(c, reservation);
+  return { worker, directory };
+}
+
+function collectWorkerCandidate(
+  c: Context,
+  repository: ReturnType<typeof git>,
+  worker: Projection,
+  allowedFiles: readonly string[],
+  reservation: RoleAdmission["reservation"],
+): Candidate | null {
+  const base = scopedFiles(repository, worker, worker.baseTree);
+  const paths = changed(base, scan(worker.path).files);
+  if (!paths.length || !pathsWithinScope(allowedFiles, paths)) return null;
+
+  const candidate = repository.adapter.collect(worker, paths);
+  const files = scopedFiles(repository, worker, candidate.tree);
+  sealRoleView(c, reservation, () => requireFiles(worker.path, files, false));
+  return candidate;
 }
 
 export function reviewChange(
@@ -209,282 +222,6 @@ function launchFacts(
           },
         }
       : {}),
-  };
-}
-
-export function codex(
-  c: Context,
-  prepared: {
-    request: CodexRoleRequest;
-    reservation: RoleAdmission["reservation"];
-  },
-  confirmThread: (binding: ThreadBinding) => boolean,
-  started = false,
-  refuseMovedTarget?: () => void,
-) {
-  const reservation = prepared.reservation;
-  const a = prepared.request.assignment;
-  const { sync, ordinaryChecks } = reservation.target;
-  const ordinaryStage = ordinaryChecks?.target;
-  function currentTarget() {
-    const current = facts(c, !!sync || c.refreshTarget);
-    if (
-      current.head !== a.worktree.head ||
-      current.active.profile.id !== a.profileId ||
-      (sync && current.head !== sync.taskHead)
-    )
-      return false;
-    if (sync && current.git.mainTip !== sync.mainTip) {
-      refuseMovedTarget?.();
-      return false;
-    }
-    if (!ordinaryStage) return true;
-    const task = c.store.read((tx) =>
-      integrationCheckout(tx, reservation.owner, ordinaryStage.taskRef),
-    );
-    return (
-      !!task &&
-      sameTargetBranches(
-        ordinaryStage,
-        git(c, reservation.owner).target.branches(task),
-      )
-    );
-  }
-  return createLiveCodexAdapter({
-    conflictOutputSchema: conflictRoleOutputSchema,
-    verifyBoundary: c.runtime.verifyBoundary,
-    readScopedCredential: c.runtime.readScopedCredential,
-    observeArtifactExit: c.runtime.observeArtifactExit,
-    async claimReservedLaunch(request, intent) {
-      if (!same(request, prepared.request) || !currentTarget()) return false;
-      if (!started) {
-        await startEffect(c, reservation);
-        if ((refuseMovedTarget || ordinaryStage) && !currentTarget())
-          return false;
-      }
-      return (
-        write(c, (tx) => {
-          requireRun(tx, a);
-          requireCurrent(
-            tx.get<EffectSlot>("effect", [reservation.id])?.state ===
-              "executing",
-          );
-          tx.insert("codex-launch", [reservation.id], intent);
-        }) === "recorded"
-      );
-    },
-    async recordArtifactIdentity(artifacts) {
-      const { identity, ...intent } = artifacts;
-      return (
-        write(c, (tx) => {
-          requireRun(tx, a);
-          tx.expect("codex-launch", [reservation.id], intent);
-          requireCurrent(
-            identity &&
-              tx.get<EffectSlot>("effect", [reservation.id])?.state ===
-                "executing",
-          );
-          tx.insert("codex-artifacts", [reservation.id], artifacts);
-        }) === "recorded"
-      );
-    },
-    async bindThread(binding) {
-      if (!confirmThread(binding)) return false;
-      return (
-        write(c, (tx) => {
-          requireRun(tx, a);
-          requireCurrent(
-            tx.get<EffectSlot>("effect", [reservation.id])?.state ===
-              "executing" && tx.get("codex-artifacts", [reservation.id]),
-          );
-          tx.insert("codex-thread-id", [binding.threadId], reservation.id);
-          tx.insert("codex-thread", [a.runId, reservation.id], binding);
-        }) === "recorded"
-      );
-    },
-    async readArtifactDisposition(artifacts) {
-      return c.store.read((tx) => {
-        const run = requireRun(tx, a);
-        const stop = tx.get<RuntimeStop>("runtime-stop", [reservation.id]);
-        const slot = tx.get<EffectSlot>("effect", [reservation.id]);
-        return run &&
-          slot?.state === "observed" &&
-          same(stop?.observation.artifacts, artifacts)
-          ? { artifacts, disposition: "durably-recorded" as const }
-          : null;
-      });
-    },
-  });
-}
-
-export async function recordRuntimeStop(
-  c: Context,
-  reservation: RoleAdmission["reservation"],
-  sdk: CodexObservation,
-) {
-  if (sdk.exit !== "stopped" || !sdk.artifacts) return;
-  await sealRoleHome(c, reservation, sdk);
-  const a = reservation.target.assignment;
-  recorded(
-    write(c, (tx) => {
-      requireRun(tx, a);
-      requireCurrent(
-        tx.get<EffectSlot>("effect", [reservation.id])?.state === "executing",
-      );
-      tx.expect("codex-artifacts", [reservation.id], sdk.artifacts);
-      if (sdk.threadId) {
-        const binding = tx.get<ThreadBinding>("codex-thread", [
-          a.runId,
-          reservation.id,
-        ]);
-        requireCurrent(
-          binding?.threadId === sdk.threadId && binding.assignmentId === a.id,
-        );
-      }
-      tx.insert("runtime-stop", [reservation.id], {
-        reservation,
-        observation: sdk,
-      } satisfies RuntimeStop);
-    }),
-    "verified process stop",
-  );
-}
-
-async function observedPrice(
-  c: Context,
-  reservation: RoleAdmission["reservation"],
-  sdk: CodexObservation,
-) {
-  const price = c.runtime.pricing;
-  const { threadId, startedAt } = sdk;
-  if (
-    !price ||
-    sdk.exit !== "stopped" ||
-    !threadId ||
-    !startedAt ||
-    sdk.threadIdentityVerified !== true
-  )
-    return null;
-
-  const a = reservation.target.assignment;
-  const bound = c.store.read((tx) => {
-    const binding = tx.get<ThreadBinding>("codex-thread", [
-      a.runId,
-      reservation.id,
-    ]);
-    return (
-      binding?.threadId === threadId &&
-      binding.reservationId === reservation.id &&
-      binding.runId === a.runId &&
-      binding.planRef === a.planRef &&
-      binding.assignmentId === a.id &&
-      binding.attemptId === a.attemptId &&
-      binding.sessionId === a.sessionId &&
-      binding.role === a.role &&
-      tx.get<string>("codex-thread-id", [threadId]) === reservation.id
-    );
-  });
-  if (!bound) return null;
-
-  const observation: PricingObservation = {
-    ...sdk,
-    exit: sdk.exit,
-    threadId,
-    startedAt,
-  };
-  const signal = AbortSignal.any([c.signal, AbortSignal.timeout(1_000)]);
-  return c.telemetry
-    .observe(
-      "usage-import",
-      {
-        runId: a.runId,
-        attemptId: a.attemptId,
-        assignmentId: a.id,
-        category: a.scope.kind,
-      },
-      async () => {
-        signal.throwIfAborted();
-        let cancellation: ReturnType<typeof addAbortListener> | undefined;
-        const stopped = new Promise<never>((_resolve, reject) => {
-          cancellation = addAbortListener(signal, () => reject(signal.reason));
-        });
-        let result;
-        try {
-          result = await Promise.race([
-            stopped,
-            Promise.resolve().then(() => price(observation, signal)),
-          ]);
-        } finally {
-          cancellation?.[Symbol.dispose]();
-        }
-        if (
-          result !== null &&
-          (!usdAmount.safeParse(result?.chargeUsd).success ||
-            typeof result?.source !== "string" ||
-            !result.source.trim())
-        )
-          throw new Error("Pricing observation is invalid");
-        return result;
-      },
-    )
-    .catch(() => null);
-}
-
-export async function inventory(
-  c: Context,
-  reservation: RoleAdmission["reservation"],
-  sdk: CodexObservation,
-): Promise<UsageInventory | null> {
-  if (sdk.exit !== "stopped") return null;
-  const a = reservation.target.assignment;
-  const receiptId = randomUUID();
-  const segmentId = `segment:${a.sessionId}`;
-  const { usage } = sdk;
-  const pricing = await observedPrice(c, reservation, sdk);
-  const observed = usage !== null || pricing !== null;
-  return {
-    id: `usage:${a.attemptId}`,
-    assignment: a,
-    phase: "closed",
-    segments: [
-      {
-        id: segmentId,
-        sessionId: a.sessionId,
-        evidenceId: receiptId,
-        state: observed ? "observed" : "unavailable",
-      },
-    ],
-    observations: observed
-      ? [
-          {
-            identity: {
-              runId: a.runId,
-              approvedRef: a.planRef,
-              scope: a.scope.kind === "card" ? "card" : "stage",
-              scopeId:
-                a.scope.kind === "card"
-                  ? a.scope.cardId
-                  : a.scope.kind === "sync"
-                    ? a.scope.previewId
-                    : "stage",
-              role: a.role,
-              assignmentId: a.id,
-              attemptId: a.attemptId,
-              segmentId,
-            },
-            receiptId,
-            mode: "cumulative",
-            epoch: a.sessionId,
-            sequence: 0,
-            input: usage?.inputTokens ?? null,
-            cachedInput: usage?.cachedInputTokens ?? null,
-            output: usage?.outputTokens ?? null,
-            reasoning: usage?.reasoningOutputTokens ?? null,
-            context: null,
-            chargeUsd: pricing?.chargeUsd ?? null,
-          },
-        ]
-      : [],
   };
 }
 
@@ -571,10 +308,7 @@ export async function restoreBlockedQuestions(c: Context) {
 
 async function settleRole(
   c: Context,
-  prepared: Extract<
-    ReturnType<typeof prepareRoleRequest>,
-    { kind: "prepared" }
-  >,
+  prepared: PreparedRole,
   sdk: CodexObservation,
   candidate: Candidate | null,
 ) {
@@ -728,29 +462,13 @@ async function runRole(
   };
   const decision = decideRoleLaunch(launch, authority);
   if (decision.kind !== "eligible") blocked(decision.reason);
-  const view = allocateRoleView(
+  const { worker, directory } = materializeRoleView(
     c,
+    repository,
+    a,
+    approval,
     decision.reservation,
-    a.role === "reviewer" ? "candidate" : "projection",
   );
-  const worker =
-    a.role !== "reviewer" ? workerProjection(repository, a, view) : null;
-  const directory = worker
-    ? worker.path
-    : repository.adapter.materialize(a.input, view);
-  if (worker && approval.kind === "correction") {
-    const prior =
-      c.store.read((tx) =>
-        tx.get<string>("correction-base-tree", [a.attemptId]),
-      ) ?? approval.intent.candidate;
-    const files = new Map(
-      [...filesAt(repository.session(), prior)].filter(([path]) =>
-        inScope(path, worker.scope),
-      ),
-    );
-    applyFiles(worker.path, scan(worker.path).files, files);
-  }
-  sealRoleView(c, decision.reservation);
   const cardContext =
     a.scope.kind === "card"
       ? readCardRoleContext(c.store, f.owner, f.run.version, c.operator)
@@ -784,45 +502,22 @@ async function runRole(
     blocked(prepared.reason);
   }
   recorded(c.ports.roles.reserveLaunch(launch), "model launch reservation");
-  const adapter = codex(c, prepared, (binding) => {
-    const thread = ordinaryThread(binding);
-    return !!thread && roleThreadAvailable(prepared, thread, currentThreads(c));
-  });
-  const sdk = await c.telemetry.observe(
-    "model",
-    {
-      runId: a.runId,
-      attemptId: a.attemptId,
-      assignmentId: a.id,
-      category: a.scope.kind,
-    },
-    () => adapter.start(prepared.request, signal),
-  );
+  const sdk = await startOrdinaryRole(c, prepared, signal);
   if (sdk.exit === "not-started") {
     await refuseRoleView(c, decision.reservation, sdk);
     blocked("model-start-refused");
   }
   await recordRuntimeStop(c, decision.reservation, sdk);
-  let candidate: Candidate | null = null;
-  if (worker && sdk.exit === "stopped" && sdk.kind === "completed") {
-    const base = new Map(
-      [...filesAt(repository.session(), worker.baseTree)].filter(([path]) =>
-        inScope(path, worker.scope),
-      ),
-    );
-    const paths = changed(base, scan(worker.path).files);
-    if (paths.length && pathsWithinScope(a.files, paths)) {
-      candidate = repository.adapter.collect(worker, paths);
-      const files = new Map(
-        [...filesAt(repository.session(), candidate.tree)].filter(([path]) =>
-          inScope(path, worker.scope),
-        ),
-      );
-      sealRoleView(c, decision.reservation, () =>
-        requireFiles(worker.path, files, false),
-      );
-    }
-  }
+  const candidate =
+    worker && sdk.exit === "stopped" && sdk.kind === "completed"
+      ? collectWorkerCandidate(
+          c,
+          repository,
+          worker,
+          a.files,
+          decision.reservation,
+        )
+      : null;
   const outcome = await settleRole(c, prepared, sdk, candidate);
   await retireRoleArtifacts(c, decision.reservation);
   if (
@@ -840,6 +535,53 @@ async function runRole(
     }
   }
   return outcome;
+}
+
+type WorkerAssignmentInput = Readonly<{
+  role: "implementer" | "correction";
+  cardId: string;
+  assignmentId: string;
+  attemptId: string;
+  sessionId: string;
+  generation: number;
+  worktree: Worktree;
+}>;
+
+function workerAssignment(
+  {
+    owner,
+    active,
+    head,
+  }: Pick<ReturnType<typeof facts>, "owner" | "active" | "head">,
+  input: WorkerAssignmentInput,
+): ModelAssignment {
+  const { profile } = active;
+  const {
+    role,
+    cardId,
+    assignmentId,
+    attemptId,
+    sessionId,
+    generation,
+    worktree,
+  } = input;
+  return {
+    ...owner,
+    id: assignmentId,
+    attemptId,
+    sessionId,
+    actor: `${role}:${attemptId}`,
+    role,
+    generation,
+    profileId: profile.id,
+    requested: profile.roles.implementer,
+    scope: { kind: "card", cardId },
+    files: profile.cards.find(({ id }) => id === cardId)!.allowedFiles,
+    worktree,
+    input: head,
+    reviewId: null,
+    toolPolicy: "restricted-v1",
+  };
 }
 
 export async function assign(c: Context, cardId: string, signal: AbortSignal) {
@@ -887,7 +629,7 @@ export async function assign(c: Context, cardId: string, signal: AbortSignal) {
   );
   if (approval?.kind !== "delivery")
     blocked("assignment-authority-unavailable");
-  const w = await worker(
+  const worktree = await worker(
     c,
     facts(c),
     repository,
@@ -895,24 +637,16 @@ export async function assign(c: Context, cardId: string, signal: AbortSignal) {
     step.generation,
     cardId,
   );
-  const a: ModelAssignment = {
-    ...f.owner,
-    id: randomUUID(),
+  const assignment = workerAssignment(f, {
+    role: "implementer",
+    cardId,
+    assignmentId: randomUUID(),
     attemptId,
     sessionId: randomUUID(),
-    actor: `implementer:${attemptId}`,
-    role: "implementer",
     generation: step.generation,
-    profileId: f.active.profile.id,
-    requested: f.active.profile.roles.implementer,
-    scope: { kind: "card", cardId },
-    files: f.active.profile.cards.find(({ id }) => id === cardId)!.allowedFiles,
-    worktree: w,
-    input: f.head,
-    reviewId: null,
-    toolPolicy: "restricted-v1",
-  };
-  return runRole(c, a, approval, repository, signal);
+    worktree,
+  });
+  return runRole(c, assignment, approval, repository, signal);
 }
 
 export function checked(c: Context, f: ReturnType<typeof facts>) {
@@ -1292,7 +1026,7 @@ export async function fix(c: Context, cardId: string, signal: AbortSignal) {
   );
   if (approval?.kind !== "correction")
     blocked("correction-reservation-unverified");
-  const w = await worker(
+  const worktree = await worker(
     c,
     facts(c),
     repository,
@@ -1300,26 +1034,18 @@ export async function fix(c: Context, cardId: string, signal: AbortSignal) {
     step.generation,
     cardId,
   );
-  const a: ModelAssignment = {
-    ...f.owner,
-    id: randomUUID(),
+  const assignment = workerAssignment(f, {
+    role: "correction",
+    cardId,
+    assignmentId: randomUUID(),
     attemptId,
     sessionId: randomUUID(),
-    actor: `correction:${attemptId}`,
-    role: "correction",
     generation: step.generation,
-    profileId: f.active.profile.id,
-    requested: f.active.profile.roles.implementer,
-    scope: { kind: "card", cardId },
-    files: f.active.profile.cards.find(({ id }) => id === cardId)!.allowedFiles,
-    worktree: w,
-    input: f.head,
-    reviewId: null,
-    toolPolicy: "restricted-v1",
-  };
+    worktree,
+  });
   return runRole(
     c,
-    a,
+    assignment,
     approval,
     repository,
     signal,

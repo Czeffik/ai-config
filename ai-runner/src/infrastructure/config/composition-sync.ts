@@ -118,12 +118,12 @@ import {
   verifyUnstartedRoleView,
 } from "./composition-artifacts.js";
 import { git, worktree, effectCommand, signature } from "./composition-git.js";
+import { reviewChange } from "./composition-roles.js";
 import {
-  reviewChange,
   codex,
   recordRuntimeStop,
   inventory,
-} from "./composition-roles.js";
+} from "./composition-role-runtime.js";
 
 type SyncRequest = Parameters<typeof decideSyncPreview>[0];
 

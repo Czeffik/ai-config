@@ -22,7 +22,7 @@ import type { RoleApproval } from "../sqlite/attempts.js";
 import type { StoredCorrectionOutcome } from "../sqlite/correction-outcome.js";
 import type { Reader } from "../sqlite/ledger.js";
 import { recordedOutput } from "../sqlite/role-output.js";
-import type { RuntimeStop } from "./composition-roles.js";
+import type { RuntimeStop } from "./composition-role-runtime.js";
 
 export function reportCompletion(tx: Reader, assignment: ModelAssignment) {
   const role = tx.get<RoleCompletionIntent>("role-result", [

@@ -66,7 +66,7 @@ import type { Request } from "../../interfaces/cli/cli.js";
 import type { Run } from "../sqlite/ledger.js";
 import type { Storage, Transaction } from "../sqlite/storage.js";
 import { isInside } from "./repository.js";
-import type { RuntimeStop } from "./composition-roles.js";
+import type { RuntimeStop } from "./composition-role-runtime.js";
 
 function stoppedReview(tx: Reader, run: Run, id: string) {
   const role = tx.get<RoleCompletionIntent>("review-submission-result", [id]);
