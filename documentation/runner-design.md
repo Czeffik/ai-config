@@ -58,7 +58,13 @@ Both Must fix and Should fix block commit and handoff; Nice to have is advisory.
 
 The installed `@openai/codex-sdk` 0.180.0 `dist/index.d.ts` lines 195–230 expose token usage on `turn.completed`; `turn.failed` carries an error without usage. These event shapes do not report observed model or effort, context size, price, or failed-turn usage. Treat those observations as unknown unless independently sourced; requested settings are not observed settings. The package README states that threads persist in `~/.codex/sessions`, and `dist/index.js` lines 198–203 show inherited process environment by default. The Codex adapter supplies an explicit minimal environment and isolated HOME. The trusted runtime verifies containment and release of scoped credentials. Synthetic fixtures use no live credentials.
 
-Private observations bind version, run, planning revision, plan, attempt, session, segment, role, source, ordered UTC time window, observation time, and exact decimal USD string or unknown. External planning and plan-review sessions bind to the exact plan; execution binds to runner receipts. Imports are idempotent and do not authorize work. A separately observed USD 2 planner and USD 3 execution total USD 5, with USD 2 planning and USD 3 execution; missing planning observation leaves the all-in total unknown. Distinguish estimates from charges and link claimed prevented failures to verified evidence. Export remains private.
+The private report joins the expected attempt and session inventory to local evidence, including failures, retries and corrections. It shows input, cached input, output and reasoning tokens where measured. Cached tokens are part of input and reasoning tokens are part of output. Missing measurements stay unknown. Reporting counters requires a verified SDK stop and matching committed usage receipt. The runtime verifies both thread indexes and the original thread owner before recording the capture witness. That witness can recover counters for the same attempt if an index later changes. If no capture witness was recorded, recovery needs both current thread indexes and matching ownership. A fresh charge lookup always requires current ownership and both current indexes. [Private report fields and selections](ai-runner.md#token-usage-and-api-equivalents)
+
+Each API equivalent uses exact decimals and an immutable Standard short-context text rate record matched to the attempt's verified UTC start day. The report uses the observed model when available and labels any requested-model fallback. A stop after midnight keeps its start-day rate. A later retry gets its own date. The private catalog retains the price date, acquisition time, model, source, tier, rates and source fingerprint. Reports show provenance with opaque model and fingerprint aliases. Missing counts or matching rates leave the estimate unknown. Known estimates sum once per segment and incomplete coverage leaves the full total unknown.
+
+Only `refresh-prices --authorize` sends a request to the official OpenAI pricing table. It fetches the public table for the observed UTC day. The runner also reads bundled rates and accepts an authorized offline import of a documented, dated copy of the official table with its matching digest. Imports preserve the price date and record acquisition time separately. The catalog rejects conflicting records for the same model and day. Reports and exports read a local snapshot without network traffic. Preview, doctor and role operations have no price refresh path. The estimate grants no spending or launch authority.
+
+External planning and plan-review observations bind to the exact approved plan and their own session and segment identities. Repeat imports of identical evidence count once. Independently observed charges and historical estimates retain their own evidence. The owner can select a session, card, role or run and export the same private projection. [External usage binding](ai-runner.md#external-planning-and-coordinator-usage)
 
 ## Recovery
 
@@ -66,25 +72,24 @@ On explicit restart, reconcile durable reservations, attempts, questions, limits
 
 ## Views
 
-The single-machine design uses private host-local SQLite and local processes, avoiding a shared service at the cost of host-local availability and operator-managed backup. It does not write the legacy Docker volume.
+The system context shows the owner and external systems. The single-machine design uses private host-local SQLite and local processes, avoiding a shared service at the cost of host-local availability and operator-managed backup. It does not write the legacy Docker volume.
 
 ```mermaid
-C4Context
-  Person(owner, "Owner")
-  System(runner, "Local TypeScript runner", "Coordinates approved work")
-  System_Ext(model, "Model provider", "Explicit live roles")
-  System_Ext(git, "Local Git repository", "Owned worktrees")
-  Rel(owner, runner, "Approves, operates and accepts")
-  Rel(runner, model, "Starts reserved role attempts")
-  Rel(runner, git, "Checks and records exact candidates")
+flowchart LR
+  owner[Owner] -->|Approves, operates and accepts| runner[Local TypeScript runner]
+  runner -->|Shows private usage and estimates| owner
+  runner -->|Starts reserved role attempts| model[External model provider]
+  runner -->|Checks and records exact candidates| git[Local Git repository]
+  runner -->|Fetches only on authorized refresh| pricing[Public OpenAI pricing table]
 ```
 
-The container view is scoped to one host. Separate supervisor processes use separate run ownership while a private store coordinates durable state. The offline checker is disposable and receives a candidate copy.
+The container view is scoped to one host. Separate supervisor processes use separate run ownership while a private store coordinates durable state. The offline checker is disposable and receives a candidate copy. The CLI writes an export to a new private file on owner authorization.
 
 ```mermaid
 flowchart LR
   owner[Owner] --> cli[Local CLI and supervisor]
-  cli --> store[(Private SQLite)]
+  cli -->|Reads local evidence and dated rate records| store[(Private SQLite)]
+  cli -->|Writes authorized export| report[Private JSON report]
   cli --> git[Git worktrees]
   cli --> roles[Isolated role processes]
   cli --> checker[Disposable offline checker]
@@ -93,7 +98,7 @@ flowchart LR
   evidence --> cli
 ```
 
-The component view shows the intended dependency direction. Adapters implement domain ports; interfaces invoke domain commands. Infrastructure controls effects and never gives role processes direct runner state ownership.
+The component view shows the intended dependency direction. Interfaces invoke domain commands and infrastructure adapters implement ports. Infrastructure controls effects and never gives role processes direct runner state ownership.
 
 ```mermaid
 flowchart LR
@@ -105,6 +110,20 @@ flowchart LR
   adapters --> checker[Offline checker]
   adapters --> sdk[Model SDK]
 ```
+
+The reporting component view follows local evidence. Delivery report composition reads the inventory, observations and saved rate records from one SQLite snapshot. It validates the saved and bundled rates together. The private projection preserves available token and charge evidence if price evidence is missing or invalid.
+
+```mermaid
+flowchart TD
+  runtime[Trusted role runtime] -->|Records stop and thread witness| store[(Private SQLite)]
+  prices[Comparison price adapter] -->|Adds validated dated rates| store
+  store -->|Supplies evidence and saved rates| composition[Delivery report composition]
+  bundled[Bundled rate snapshots] --> composition
+  composition -->|Supplies selected evidence and rates| projection[Private report projection]
+  projection -->|Reconciles usage and estimates| usage[Domain usage and API equivalent]
+```
+
+The delivery sequence shows the target foreground flow for one implementation and review cycle.
 
 ```mermaid
 sequenceDiagram
@@ -143,8 +162,6 @@ sequenceDiagram
     end
   end
 ```
-
-These views describe the target, not a deployed implementation. All four diagrams rendered to SVG using Mermaid 11.17.2 in local headless Chrome; the target Markdown renderer remains unverified.
 
 ## Local package checks
 
