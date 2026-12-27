@@ -163,7 +163,7 @@ export function completeConflictFixture() {
     prior: {
       ...facts,
       ...completeBranch,
-      preview: { ...conflict, taskHead: h2, base: h0 },
+      preview: { ...structuredClone(conflict), taskHead: h2, base: h0 },
       ancestors: { base: h0, taskHead: h2, mainTip: observedMain },
     },
     observedChain: { state: f.state, operator: f.operator, links },
@@ -277,5 +277,13 @@ export function conflictStartFixture() {
     now: 10,
     observation: null,
   };
-  return { command, state, source, approval: a, prior, request, clean };
+  return {
+    command,
+    state,
+    source,
+    approval: a,
+    prior,
+    request,
+    clean: { ...clean },
+  };
 }

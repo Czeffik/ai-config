@@ -7,6 +7,10 @@ import {
 } from "../../../src/interfaces/conflict-role/index.js";
 import { conflictStartFixture } from "./fixtures.js";
 
+// Each invocation creates its own spies. Clearing all mocks when a sibling
+// starts would erase calls that this test still needs to verify after an await.
+vi.setConfig({ clearMocks: false });
+
 const instructions =
   "---\nname: resolve-conflict\ndisable-model-invocation: true\n---\nResolution procedure";
 const foreignCommit = "8".repeat(40);

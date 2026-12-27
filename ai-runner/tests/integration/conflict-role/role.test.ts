@@ -14,6 +14,10 @@ import {
 } from "../../../src/interfaces/conflict-role/index.js";
 import { conflictStartFixture } from "./fixtures.js";
 
+// Each invocation creates its own spies. Clearing all mocks when a sibling
+// starts would erase calls that this test still needs to verify after an await.
+vi.setConfig({ clearMocks: false });
+
 const noDecisions = async (subject: ConflictDecisionSubject) => ({
   kind: "verified" as const,
   subject,

@@ -1,7 +1,5 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { temporaryHome } from "../sqlite/fixtures.js";
+import { expect, it, vi } from "vitest";
 import type { EffectIntent } from "../../../src/domain/coordination/effects.js";
 import { readConflictDecisions } from "../../../src/infrastructure/config/composition-stage-context.js";
 import { reserveEffect } from "../../../src/infrastructure/sqlite/effects.js";
@@ -14,19 +12,12 @@ import type { ConflictDecisionSubject } from "../../../src/interfaces/conflict-r
 import { startConflictRole } from "../../../src/interfaces/target-sync/conflict.js";
 import { conflictStartFixture } from "./fixtures.js";
 
-const roots: string[] = [];
-afterEach(() => {
-  for (const root of roots.splice(0))
-    rmSync(root, { force: true, recursive: true });
-});
+// Each invocation creates its own spies. Clearing all mocks when a sibling
+// starts would erase calls that this test still needs to verify after an await.
+vi.setConfig({ clearMocks: false });
 
-function decisionLedger() {
+function decisionLedger(store: ReturnType<typeof openStorage>) {
   const { command, state, source, approval } = conflictStartFixture();
-  const root = mkdtempSync(
-    join(realpathSync(tmpdir()), "runner-conflict-decisions-"),
-  );
-  roots.push(root);
-  const store = openStorage(join(root, "store"), "create");
   const owner = approval.owner;
   const run: Run = {
     state: state.conflictChain.state,
@@ -134,7 +125,6 @@ function decisionLedger() {
       transport,
     });
   return {
-    store,
     subject,
     read,
     row,
@@ -149,8 +139,9 @@ function decisionLedger() {
 
 it("dispatches with authenticated relevant clarification and verifies genuinely empty history", async () => {
   // given: an approved reservation with no owner answers yet
-  const fixture = decisionLedger();
-  using _store = fixture.store;
+  using temp = temporaryHome();
+  using store = openStorage(temp.home, "create");
+  const fixture = decisionLedger(store);
   expect(await fixture.read(fixture.subject)).toMatchObject({
     kind: "verified",
     clarifications: [],
@@ -188,8 +179,9 @@ it.each([
   "event identity missing",
 ] as const)("holds before projection and transport when %s", async (defect) => {
   // given: a recorded clarification with broken durable provenance
-  const fixture = decisionLedger();
-  using store = fixture.store;
+  using temp = temporaryHome();
+  using store = openStorage(temp.home, "create");
+  const fixture = decisionLedger(store);
   fixture.recordAnswer();
   const { key, row, eventKey } = fixture;
   expect(
@@ -235,8 +227,9 @@ it.each([
 
 it("authenticates the version and complete subject even with an empty history", async () => {
   // given: a real empty ledger for a current pending reservation
-  const fixture = decisionLedger();
-  using _store = fixture.store;
+  using temp = temporaryHome();
+  using store = openStorage(temp.home, "create");
+  const fixture = decisionLedger(store);
   const { subject, read } = fixture;
   // when and then: altered identity and scope cannot produce verified empty evidence
   for (const change of [
