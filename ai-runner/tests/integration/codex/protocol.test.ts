@@ -1,7 +1,8 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import {
   chmod,
   mkdir,
-  mkdtemp,
   readFile,
   readdir,
   rename,
@@ -10,10 +11,9 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, expect, test, vi } from "vitest";
+import { aroundEach, expect, test, vi } from "vitest";
 import { evaluateCorrection } from "../../../src/domain/review/contract.js";
 import type { ModelAssignment } from "../../../src/domain/coordination/identity.js";
 import {
@@ -32,26 +32,28 @@ import {
   conflictSchema,
 } from "../../fixtures/codex/conflict.js";
 
-const roots: string[] = [];
+import {
+  roleDirectory,
+  withRoleWorkspace,
+} from "../../fixtures/roles/workspace.js";
+
+// Each invocation creates its own spies. Clearing all mocks when a sibling
+// starts would erase calls that this test still needs to verify after an await.
+vi.setConfig({ clearMocks: false });
+
+aroundEach(withRoleWorkspace);
+
 const tree = "a".repeat(40);
 const fixture = fileURLToPath(
   new URL("../../fixtures/codex/protocol.mjs", import.meta.url),
 );
-
-afterEach(async () => {
-  vi.unstubAllEnvs();
-  await Promise.all(
-    roots.splice(0).map((root) => rm(root, { force: true, recursive: true })),
-  );
-});
 
 async function setup(
   task = "success",
   role: ModelAssignment["role"] = "implementer",
   outputMode?: CodexOutputMode,
 ) {
-  const parent = await mkdtemp(join(tmpdir(), "runner-codex-test-"));
-  roots.push(parent);
+  const parent = await roleDirectory("protocol-");
   const executable = join(parent, "protocol");
   // The SDK drives a real subprocess. Both its effort probe and turn use this private fixture.
   await writeFile(
@@ -154,13 +156,29 @@ async function setup(
 
 test("binds the reserved attempt and reported usage independently of model text", async () => {
   // given: an isolated fixture and synthetic ambient values
-  const { request, adapter, bindThread } = await setup();
-  vi.stubEnv("OPENAI_API_KEY", "synthetic-parent-value");
-  vi.stubEnv("OFFLINE_TEST_PARENT_SECRET", "synthetic-parent-value");
-  vi.stubEnv("__CF_USER_TEXT_ENCODING", "synthetic-parent-value");
-
-  // when: the locked SDK starts one streamed turn
-  const observed = await adapter.start(request);
+  const { request, parent, executable } = await setup();
+  // when: an isolated process starts one streamed turn under those overrides
+  const { stdout } = await promisify(execFile)(
+    globalThis.process.execPath,
+    [
+      "--import",
+      new URL("../sqlite/resolve-typescript.mjs", import.meta.url).href,
+      fileURLToPath(new URL("./ambient-process.ts", import.meta.url)),
+      JSON.stringify({ request, parent, executable }),
+    ],
+    {
+      timeout: 4_000,
+      env: {
+        HOME: parent,
+        TMPDIR: parent,
+        PATH: globalThis.process.env.PATH,
+        OPENAI_API_KEY: "synthetic-parent-value",
+        OFFLINE_TEST_PARENT_SECRET: "synthetic-parent-value",
+        __CF_USER_TEXT_ENCODING: "synthetic-parent-value",
+      },
+    },
+  );
+  const { observed, bindings, process, mode, released } = JSON.parse(stdout);
 
   // then: result and usage are separate from claimed settings
   expect(observed).toMatchObject({
@@ -179,23 +197,22 @@ test("binds the reserved attempt and reported usage independently of model text"
       reasoningOutputTokens: 21,
     },
   });
-  expect(bindThread).toHaveBeenCalledExactlyOnceWith({
-    runId: "run",
-    planRef: "approved-plan",
-    reservationId: "reservation",
-    assignmentId: "assignment",
-    attemptId: "attempt",
-    sessionId: "runner-session",
-    role: "implementer",
-    threadId: "fixture-thread",
-  });
+  expect(bindings).toEqual([
+    {
+      runId: "run",
+      planRef: "approved-plan",
+      reservationId: "reservation",
+      assignmentId: "assignment",
+      attemptId: "attempt",
+      sessionId: "runner-session",
+      role: "implementer",
+      threadId: "fixture-thread",
+    },
+  ]);
   expect(Date.parse(observed.endedAt)).toBeGreaterThanOrEqual(
     Date.parse(observed.startedAt!),
   );
   const home = observed.artifacts!.directory;
-  const process = JSON.parse(
-    await readFile(join(home, "codex", "synthetic-process.json"), "utf8"),
-  );
   const allowedEnvironment = [
     "CODEX_API_KEY",
     "CODEX_HOME",
@@ -238,10 +255,8 @@ test("binds the reserved attempt and reported usage independently of model text"
     type: "object",
     required: ["result"],
   });
-  expect((await stat(home)).mode & 0o777).toBe(0o700);
-  expect(await adapter.release(observed.artifacts!, "durably-recorded")).toBe(
-    true,
-  );
+  expect(mode).toBe(0o700);
+  expect(released).toBe(true);
   await expect(stat(home)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
@@ -461,9 +476,13 @@ test("cancels a running turn and retains uncertainty after termination", async (
   const { request, adapter, bindThread } = await setup("cancel");
   const controller = new AbortController();
   const running = adapter.start(request, controller.signal);
-  await vi.waitFor(() => expect(bindThread).toHaveBeenCalledTimes(1));
-  // when: the caller cancels
-  controller.abort();
+  try {
+    await vi.waitFor(() => expect(bindThread).toHaveBeenCalledTimes(1));
+  } finally {
+    // when: the caller cancels, including if the binding check failed
+    controller.abort();
+    await running;
+  }
   // then: cancellation carries no completion authority
   const result = await running;
   expect(result).toMatchObject({ kind: "cancelled", exit: "stopped" });
@@ -488,15 +507,19 @@ test.each([
 
     // when: the launcher stops the turn, or the caller cancels a running turn
     if (scenario === "cancel") {
-      await vi.waitFor(async () => {
-        expect(
-          await readFile(
-            join(request.projection.directory, "scope.txt"),
-            "utf8",
-          ),
-        ).toBe("interrupted synthetic edit");
-      });
-      controller.abort();
+      try {
+        await vi.waitFor(async () => {
+          expect(
+            await readFile(
+              join(request.projection.directory, "scope.txt"),
+              "utf8",
+            ),
+          ).toBe("interrupted synthetic edit");
+        });
+      } finally {
+        controller.abort();
+        await running;
+      }
     }
     const observation = await running;
 
@@ -955,8 +978,12 @@ test.each([
     // when: the caller cancels an observed start or the execution watchdog expires
     const running = adapter.start(request, controller.signal);
     if (stop === "caller") {
-      await vi.waitFor(() => expect(bindThread).toHaveBeenCalledOnce());
-      controller.abort();
+      try {
+        await vi.waitFor(() => expect(bindThread).toHaveBeenCalledOnce());
+      } finally {
+        controller.abort();
+        await running;
+      }
     }
     const result = await running;
     // then: a bounded independent observation controls whether termination is confirmed

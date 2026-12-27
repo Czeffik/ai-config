@@ -1,7 +1,5 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { temporaryHome } from "../sqlite/fixtures.js";
+import { aroundEach, expect, it } from "vitest";
 import { readStageReviewContext } from "../../../src/infrastructure/config/composition-stage-context.js";
 import {
   runEvent,
@@ -10,16 +8,11 @@ import {
 } from "../../../src/infrastructure/sqlite/ledger.js";
 import { openStorage } from "../../../src/infrastructure/sqlite/storage.js";
 import { prepareRoleRequest } from "../../../src/interfaces/roles/index.js";
-import { cleanRoles } from "../../fixtures/roles/assignments.js";
 import { reviewerAdmission } from "../../fixtures/roles/reviews.js";
 import { runProtocol } from "../../fixtures/roles/protocol.js";
+import { withRoleWorkspace } from "../../fixtures/roles/workspace.js";
 
-const roots: string[] = [];
-afterEach(async () => {
-  await cleanRoles();
-  for (const root of roots.splice(0))
-    rmSync(root, { force: true, recursive: true });
-});
+aroundEach(withRoleWorkspace);
 
 const clarifiedRefund = {
   id: "refund-deduction",
@@ -32,8 +25,9 @@ const clarifiedRefund = {
 it("carries the exact owner clarification and affected cards into stage review", async () => {
   // given: current owner evidence for the separately checked stage
   const admission = await reviewerAdmission("stage");
-  const { store, owner, run, recorded } = stageLedger(admission);
-  using db = store;
+  using temp = temporaryHome();
+  using db = openStorage(temp.home, "create");
+  const { owner, run, recorded } = stageLedger(admission, db);
   expect(
     db.write((tx) => {
       tx.insert(
@@ -132,14 +126,12 @@ it("pauses stage review on missing, stale or unrelated clarification evidence", 
   }
 });
 
-function stageLedger(admission: Awaited<ReturnType<typeof reviewerAdmission>>) {
+function stageLedger(
+  admission: Awaited<ReturnType<typeof reviewerAdmission>>,
+  store: ReturnType<typeof openStorage>,
+) {
   if (admission.facts.approval.kind !== "ordinary-review")
     throw Error("Missing review fixture");
-  const root = mkdtempSync(
-    join(realpathSync(tmpdir()), "runner-stage-context-"),
-  );
-  roots.push(root);
-  const store = openStorage(join(root, "store"), "create");
   const run: Run = {
     state: admission.facts.approval.intent.state,
     version: admission.facts.stateVersion,
@@ -170,14 +162,15 @@ function stageLedger(admission: Awaited<ReturnType<typeof reviewerAdmission>>) {
   expect(store.write((tx) => tx.insert("run", [owner.runId], run))).toBe(
     "recorded",
   );
-  return { store, owner, run, recorded };
+  return { owner, run, recorded };
 }
 
 it("requires both the authenticated answer and its matching durable event", async () => {
   // given: an answered question in the exact run and plan with missing provenance
   const admission = await reviewerAdmission("stage");
-  const { store, owner, run, recorded } = stageLedger(admission);
-  using db = store;
+  using temp = temporaryHome();
+  using db = openStorage(temp.home, "create");
+  const { owner, run, recorded } = stageLedger(admission, db);
   const key = [
     owner.runId,
     owner.planRef,

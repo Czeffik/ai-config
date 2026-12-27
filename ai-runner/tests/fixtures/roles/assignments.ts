@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type {
   ModelAssignment,
@@ -22,13 +21,7 @@ import {
   scheduling,
 } from "../../unit/delivery/fixtures.js";
 import { finding } from "../../unit/review/fixtures.js";
-
-const roots: string[] = [];
-export async function cleanRoles() {
-  await Promise.all(
-    roots.splice(0).map((root) => rm(root, { force: true, recursive: true })),
-  );
-}
+import { roleDirectory } from "./workspace.js";
 
 export const findings = {
   "must-fix": finding({
@@ -76,10 +69,7 @@ export async function admission(
 ): Promise<RoleAdmission> {
   if (approval.kind === "conflict" || approval.kind === "sync-review")
     throw Error("ordinary fixture");
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), "runner-role-mapping-")),
-  );
-  roots.push(root);
+  const root = await roleDirectory("assignment-");
   const projection = {
     directory: join(root, "projection"),
     access: assignment.worktree.access,

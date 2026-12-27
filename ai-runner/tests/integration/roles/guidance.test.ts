@@ -1,18 +1,11 @@
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { assembleRoleGuidance } from "../../../src/infrastructure/config/composition-role-context.js";
-import { repository } from "../../fixtures/git/repository.js";
-
-const roots: string[] = [];
-afterEach(() => {
-  for (const root of roots.splice(0))
-    rmSync(root, { force: true, recursive: true });
-});
+import { gitFixture } from "../git/fixtures.js";
 
 function guidanceRepository() {
-  const fixture = repository();
-  roots.push(fixture.root);
+  const fixture = gitFixture();
   const write = (path: string, content: string) => {
     const file = join(fixture.repository, path);
     mkdirSync(dirname(file), { recursive: true });
@@ -28,7 +21,8 @@ function guidanceRepository() {
 
 it("selects committed root, applicable nested guidance and linked project rules", () => {
   // given: a pinned repository and an owner-approved scope for future source files
-  const { session, write, commit } = guidanceRepository();
+  using fixture = guidanceRepository();
+  const { session, write, commit } = fixture;
   write(
     "AGENTS.md",
     "ROOT-GUIDANCE\n[rule](rules/refunds.md#formula)\n[env](src/.env)\n[editor](.codex/config.toml)\n[other guide](rules/unrelated/AGENTS.md)\n",
@@ -70,7 +64,8 @@ it("selects committed root, applicable nested guidance and linked project rules"
 
 it("follows required rule links from the approved reading map through shared rules and cycles", () => {
   // given: an approved reading map delegates to rules with their own requirements
-  const { session, write, commit } = guidanceRepository();
+  using fixture = guidanceRepository();
+  const { session, write, commit } = fixture;
   write("AGENTS.md", "Read [collaboration](rules/collaboration.md).\n");
   write("src/AGENTS.md", "Read [Setup](../rules/quality/setup.md#checks).\n");
   write("other/AGENTS.md", "Read [sibling](../rules/sibling.md).\n");
@@ -120,7 +115,8 @@ it("follows required rule links from the approved reading map through shared rul
 
 it("refuses required linked rules missing from the approved tree", () => {
   // given: a required rule exists only in the mutable checkout
-  const { session, write, commit } = guidanceRepository();
+  using fixture = guidanceRepository();
+  const { session, write, commit } = fixture;
   write("AGENTS.md", "Read [collaboration](rules/collaboration.md).\n");
   write("rules/collaboration.md", "- Code → [Testing](testing.md)\n");
   const approvedHead = commit();
@@ -140,7 +136,8 @@ it.each([
   "enforces the %s limit on required linked rules",
   (_, files, padding, error) => {
     // given: required linked rule files exceed one of the guidance budgets
-    const { session, write, commit } = guidanceRepository();
+    using fixture = guidanceRepository();
+    const { session, write, commit } = fixture;
     write("AGENTS.md", "Read [collaboration](rules/collaboration.md).\n");
     write(
       "rules/collaboration.md",
@@ -162,7 +159,8 @@ it.each([
 
 it("excludes oversized unrelated files and refuses guidance over its byte budget", () => {
   // given: a large unrelated file and ordinary root guidance
-  const { session, write, commit } = guidanceRepository();
+  using fixture = guidanceRepository();
+  const { session, write, commit } = fixture;
   write("AGENTS.md", "ROOT-GUIDANCE\n");
   write("src/private.txt", "x".repeat(80_000));
   const small = commit();
@@ -179,7 +177,7 @@ it("excludes oversized unrelated files and refuses guidance over its byte budget
 
 it("does not follow a guidance symlink outside the approved tree", () => {
   // given: a committed AGENTS symlink to a file outside the repository
-  const fixture = guidanceRepository();
+  using fixture = guidanceRepository();
   const outside = join(fixture.root, "outside.md");
   writeFileSync(outside, "UNRELATED-OUTSIDE-CONTENT");
   symlinkSync(outside, join(fixture.repository, "AGENTS.md"));
@@ -192,7 +190,7 @@ it("does not follow a guidance symlink outside the approved tree", () => {
 
 it("rejects a required linked rule committed as a symlink", () => {
   // given: an approved reading map links to a symlink outside the repository
-  const fixture = guidanceRepository();
+  using fixture = guidanceRepository();
   const outside = join(fixture.root, "outside.md");
   writeFileSync(outside, "UNRELATED-OUTSIDE-CONTENT");
   fixture.write("AGENTS.md", "Read [collaboration](rules/collaboration.md).\n");

@@ -34,15 +34,11 @@ export async function correctionLedger(
   input: RoleAdmission,
   prepared: PreparedRole,
 ) {
-  const temp = temporaryHome();
-  const store = openSqliteRunner(temp.home);
-  const seed = openStorage(temp.home);
-  const dispose = () => {
-    seed[Symbol.dispose]();
-    store[Symbol.dispose]();
-    temp[Symbol.dispose]();
-  };
+  const resources = new DisposableStack();
   try {
+    const temp = resources.use(temporaryHome());
+    const store = resources.use(openSqliteRunner(temp.home));
+    const seed = resources.use(openStorage(temp.home));
     const { approval, correction } = prepared;
     if (
       approval.kind !== "correction" ||
@@ -287,10 +283,10 @@ export async function correctionLedger(
           outcome: ordinary.correctionOutcome(correction.correlationId),
         };
       },
-      [Symbol.dispose]: dispose,
+      [Symbol.dispose]: () => resources.dispose(),
     };
   } catch (error) {
-    dispose();
+    resources.dispose();
     throw error;
   }
 }

@@ -1,18 +1,15 @@
-import { afterEach, expect, it } from "vitest";
+import { aroundEach, expect, it } from "vitest";
 import {
   prepareRoleRequest,
   mapRoleResult,
 } from "../../../src/interfaces/roles/index.js";
-import {
-  cleanRoles,
-  authorAdmission,
-  findings,
-} from "../../fixtures/roles/assignments.js";
+import { authorAdmission, findings } from "../../fixtures/roles/assignments.js";
 import { reviewerAdmission } from "../../fixtures/roles/reviews.js";
 import { runProtocol, settled } from "../../fixtures/roles/protocol.js";
 import { freshReviewLedger } from "../../fixtures/roles/sqlite-review.js";
+import { withRoleWorkspace } from "../../fixtures/roles/workspace.js";
 
-afterEach(cleanRoles);
+aroundEach(withRoleWorkspace);
 
 it("maps an approved card and its limits to the restricted F4 role request", async () => {
   // given: an independently reserved implementer

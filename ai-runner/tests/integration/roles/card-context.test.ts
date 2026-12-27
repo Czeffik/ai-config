@@ -1,7 +1,6 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { temporaryHome } from "../sqlite/fixtures.js";
+import { withRoleWorkspace } from "../../fixtures/roles/workspace.js";
+import { aroundEach, expect, it } from "vitest";
 import type { Blocker } from "../../../src/domain/delivery/blocker.js";
 import type { ExecutionAnswerIntent } from "../../../src/domain/delivery/answers.js";
 import { readCardRoleContext } from "../../../src/infrastructure/config/composition-stage-context.js";
@@ -16,34 +15,24 @@ import {
   prepareRoleRequest,
   type RoleAdmission,
 } from "../../../src/interfaces/roles/index.js";
-import {
-  authorAdmission,
-  cleanRoles,
-} from "../../fixtures/roles/assignments.js";
+import { authorAdmission } from "../../fixtures/roles/assignments.js";
 import {
   checkCorrectionAdmission,
   reviewerAdmission,
 } from "../../fixtures/roles/reviews.js";
 
-const roots: string[] = [];
-afterEach(async () => {
-  await cleanRoles();
-  for (const root of roots.splice(0))
-    rmSync(root, { force: true, recursive: true });
-});
+aroundEach(withRoleWorkspace);
 
-function cardLedger(admission: RoleAdmission) {
+function cardLedger(
+  admission: RoleAdmission,
+  store: ReturnType<typeof openStorage>,
+) {
   const { approval, stateVersion } = admission.facts;
   if (approval.kind === "conflict" || approval.kind === "sync-review")
     throw Error("Expected an ordinary card approval");
   const assignment = admission.launch.assignment;
   if (assignment.scope.kind !== "card") throw Error("Expected a card role");
   const { cardId } = assignment.scope;
-  const root = mkdtempSync(
-    join(realpathSync(tmpdir()), "runner-card-context-"),
-  );
-  roots.push(root);
-  const store = openStorage(join(root, "store"), "create");
   const run: Run = {
     state: approval.intent.state,
     version: stateVersion,
@@ -171,7 +160,7 @@ function cardLedger(admission: RoleAdmission) {
       ...(cardContext ? { cardContext } : {}),
     });
   }
-  return { store, owner, run, cardId, operator, key, read, prepare, record };
+  return { owner, run, cardId, operator, key, read, prepare, record };
 }
 
 it.each([
@@ -182,8 +171,9 @@ it.each([
   "projects the %s context in recorded order",
   async (_, admission) => {
     // given: two clarifications for the assigned card and an independent open blocker
-    const fixture = cardLedger(await admission());
-    using _db = fixture.store;
+    using temp = temporaryHome();
+    using db = openStorage(temp.home, "create");
+    const fixture = cardLedger(await admission(), db);
     fixture.record(
       "z-first",
       fixture.cardId,
@@ -222,8 +212,9 @@ it.each(["answer row", "answer event", "blocker event"] as const)(
   "pauses before producing a role request when the %s is missing",
   async (defect) => {
     // given: a genuine approval and an incomplete decision history
-    const fixture = cardLedger(await authorAdmission(true));
-    using db = fixture.store;
+    using temp = temporaryHome();
+    using db = openStorage(temp.home, "create");
+    const fixture = cardLedger(await authorAdmission(true), db);
     const { answerEventId } = fixture.record(
       "answered",
       fixture.cardId,
@@ -252,8 +243,9 @@ it.each(["question text", "affected cards"] as const)(
   "pauses when the answered question and blocker disagree on %s",
   async (defect) => {
     // given: internally consistent blocker and answer records with different decision subjects
-    const fixture = cardLedger(await authorAdmission(true));
-    using _db = fixture.store;
+    using temp = temporaryHome();
+    using db = openStorage(temp.home, "create");
+    const fixture = cardLedger(await authorAdmission(true), db);
     if (defect === "question text") {
       fixture.record("deduction", fixture.cardId, "Yes.", {
         answeredText: "Should we round the deduction?",
@@ -275,8 +267,9 @@ it.each(["question text", "affected cards"] as const)(
 
 it("uses the claiming card as part of the recorded decision scope", async () => {
   // given: the blocker names card A and the writer also records the claiming card
-  const fixture = cardLedger(await authorAdmission(true));
-  using _db = fixture.store;
+  using temp = temporaryHome();
+  using db = openStorage(temp.home, "create");
+  const fixture = cardLedger(await authorAdmission(true), db);
   fixture.record("deduction", fixture.cardId, "Use the approved deduction.", {
     reportedCards: ["A"],
   });
@@ -296,8 +289,9 @@ it("uses the claiming card as part of the recorded decision scope", async () => 
 
 it("verifies empty history while preserving a pending blocker on the assigned card", async () => {
   // given: an approved ordinary card with an empty ledger
-  const fixture = cardLedger(await authorAdmission(true));
-  using _db = fixture.store;
+  using temp = temporaryHome();
+  using db = openStorage(temp.home, "create");
+  const fixture = cardLedger(await authorAdmission(true), db);
   const first = fixture.prepare();
   if (first.kind !== "prepared") throw Error(JSON.stringify(first));
   expect(JSON.parse(first.request.task).decisions).toEqual([]);
@@ -318,10 +312,9 @@ it("verifies empty history while preserving a pending blocker on the assigned ca
 
 it("authenticates the requested run, owner, plan and version even without decisions", async () => {
   // given: an empty ledger at the real state version
-  const { store, owner, run, operator } = cardLedger(
-    await authorAdmission(true),
-  );
-  using db = store;
+  using temp = temporaryHome();
+  using db = openStorage(temp.home, "create");
+  const { owner, run, operator } = cardLedger(await authorAdmission(true), db);
 
   // when and then: stale or unrelated requests have no verified empty context
   expect(readCardRoleContext(db, owner, run.version - 1, operator)).toBeNull();

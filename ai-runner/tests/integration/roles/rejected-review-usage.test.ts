@@ -1,15 +1,16 @@
-import { afterEach, expect, it } from "vitest";
+import { aroundEach, expect, it } from "vitest";
 import type { UsageInventory } from "../../../src/infrastructure/sqlite/outbox.js";
 import {
   mapRoleResult,
   prepareRoleRequest,
 } from "../../../src/interfaces/roles/index.js";
-import { cleanRoles, findings } from "../../fixtures/roles/assignments.js";
+import { findings } from "../../fixtures/roles/assignments.js";
 import { runProtocol, settled } from "../../fixtures/roles/protocol.js";
 import { reviewerAdmission } from "../../fixtures/roles/reviews.js";
 import { freshReviewLedger } from "../../fixtures/roles/sqlite-review.js";
+import { withRoleWorkspace } from "../../fixtures/roles/workspace.js";
 
-afterEach(cleanRoles);
+aroundEach(withRoleWorkspace);
 
 it.each([
   ["card", "complete", "0.25"],

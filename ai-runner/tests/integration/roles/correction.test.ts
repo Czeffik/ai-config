@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "vitest";
+import { aroundEach, expect, it } from "vitest";
 import {
   recheckOutput,
   workerOutput,
@@ -7,7 +7,7 @@ import {
   mapRoleResult,
   prepareRoleRequest,
 } from "../../../src/interfaces/roles/index.js";
-import { cleanRoles, findings } from "../../fixtures/roles/assignments.js";
+import { findings } from "../../fixtures/roles/assignments.js";
 import {
   reviewerAdmission,
   correctionAdmission,
@@ -16,8 +16,9 @@ import {
 import { runProtocol, settled } from "../../fixtures/roles/protocol.js";
 import { freshReviewLedger } from "../../fixtures/roles/sqlite-review.js";
 import { correctionLedger } from "../../fixtures/roles/sqlite-correction.js";
+import { withRoleWorkspace } from "../../fixtures/roles/workspace.js";
 
-afterEach(cleanRoles);
+aroundEach(withRoleWorkspace);
 
 async function examinedCard() {
   const input = await reviewerAdmission("card");
