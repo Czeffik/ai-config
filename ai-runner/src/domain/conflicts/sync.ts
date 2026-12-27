@@ -75,6 +75,12 @@ import {
 } from "./chain.js";
 export type { SyncHeadReceipt } from "./chain.js";
 import { type DeepReadonly } from "../contracts.js";
+import type {
+  SyncCandidate,
+  SyncCheckSet,
+  SyncPreview,
+} from "./jvm-sync-commit-start.js";
+export type { SyncCheckSet } from "./jvm-sync-commit-start.js";
 
 import {
   sameTargetBranches as onBranches,
@@ -89,18 +95,6 @@ type PlanCommand = Readonly<{
   planRef: string;
   operator: string;
 }>;
-type Preview = Branches &
-  Readonly<
-    { base: string; previewId: string; observedVersion: number } & (
-      | { kind: "clean"; tree: string }
-      | {
-          kind: "conflict";
-          hunks: ConflictPacket["hunks"];
-          targetHistory: readonly string[];
-          ambiguous: boolean;
-        }
-    )
-  >;
 type SyncRequest = Readonly<{
   plan: PlanCommand;
   branch: Branches;
@@ -126,7 +120,7 @@ type SyncFacts = Branches &
     priorSyncs?: readonly SyncHeadReceipt[];
     /** Active slot for the current preview. Former slots are read by attempt. */
     conflictSlot?: ConflictSlot | null;
-    preview: Preview | null;
+    preview: SyncPreview | null;
     ancestors: Readonly<{
       base: string;
       taskHead: string;
@@ -137,25 +131,6 @@ type SyncFacts = Branches &
     sessionsStarted: number;
     spentUsd: string | null;
     uncertain: boolean;
-  }>;
-type SyncCandidate = Branches &
-  Readonly<{
-    owner: Owner;
-    previewId: string;
-    previewVersion: number;
-    targetPinId: string | null;
-    base: string;
-    tree: string;
-    resolution: Readonly<{
-      assignmentId: string;
-      attemptId: string;
-      worker: string;
-      observationId: string;
-      reservationId: string;
-      resultEventId: string;
-      recoveryId: string | null;
-      recordedVersion: number;
-    }> | null;
   }>;
 const rejected = (reason: string) =>
   snapshot({ kind: "rejected" as const, reason });
@@ -432,7 +407,7 @@ function validateConflictInput(
   c: SyncRequest,
   f: SyncFacts,
   bound: Pinned,
-  p: Extract<Preview, { kind: "conflict" }>,
+  p: Extract<SyncPreview, { kind: "conflict" }>,
 ) {
   const b = c.branch;
   const approved = bound.active.profile;
@@ -1307,12 +1282,6 @@ export function decideResolution(c: Resolution, f: ResolutionFacts) {
 }
 
 type Binding = z.infer<typeof checkReceiptBindings>[number];
-export type SyncCheckSet = Readonly<{
-  candidate: SyncCandidate;
-  bindings: readonly Binding[];
-  receipts: readonly z.infer<typeof machineReceipt>[];
-  attempts: Readonly<Record<string, string>>;
-}>;
 export type SyncReviewRecord = Readonly<{
   id: string;
   approval: SyncReviewApproval;
@@ -2023,7 +1992,7 @@ function validateSyncCommitInput(
 ) {
   const { candidate, checks } = basis;
   const { commit } = c;
-  const review = f.review;
+  const { preview, review } = f;
   if (
     c.expectedVersion !== f.stateVersion ||
     !validVersion(c.expectedVersion + 1) ||
@@ -2033,12 +2002,13 @@ function validateSyncCommitInput(
     commit === candidate.taskHead ||
     commit === candidate.mainTip ||
     !same(c.checkBindings, checks.bindings) ||
+    !preview ||
     !review ||
     review.id !== c.reviewId ||
     !verifiedReview(review, basis)
   )
     return rejected("sync-evidence-unverified");
-  return { kind: "validated" as const, commit, review };
+  return { kind: "validated" as const, commit, review, preview };
 }
 
 /** Only this commit effect updates the task ref. The local main ref and both ordered parents
@@ -2053,14 +2023,35 @@ export function decideSyncCommit(
   const { basis } = result;
   const input = validateSyncCommitInput(c, f, basis);
   if (input.kind !== "validated") return input;
-  const { commit, review } = input;
+  const { commit, review, preview } = input;
   const { candidate, pinned, checks } = basis;
+  const { verifiedApproval } = pinned;
 
+  const expected = {
+    candidate,
+    checks,
+    review,
+    stageCheckGate: basis.stageCheckGate,
+    checkRecords: basis.checkRecords,
+    effectSlot: f.effectSlot,
+    pin: f.targetPin ?? null,
+    ...(verifiedApproval ? { verifiedApproval } : {}),
+    ...(pinned.priorSyncs.length ? { priorSyncs: pinned.priorSyncs } : {}),
+  };
   const reservation: SyncEffect = {
     id: c.reservationId,
     expectedVersion: c.expectedVersion,
     owner: pinned.owner,
     target: {
+      ...(verifiedApproval
+        ? {
+            jvmSyncCommit: {
+              expected: { ...expected, verifiedApproval },
+              links: c.links,
+              preview,
+            },
+          }
+        : {}),
       kind: "sync",
       binding: review.approval.binding,
       stageReview: review.approval.stageReview,
@@ -2079,19 +2070,7 @@ export function decideSyncCommit(
     kind: "eligible" as const,
     reservation,
     effectKey: effectKey(reservation),
-    expected: {
-      candidate,
-      checks,
-      review,
-      stageCheckGate: basis.stageCheckGate,
-      checkRecords: basis.checkRecords,
-      effectSlot: f.effectSlot,
-      pin: f.targetPin ?? null,
-      ...(pinned.verifiedApproval
-        ? { verifiedApproval: pinned.verifiedApproval }
-        : {}),
-      ...(pinned.priorSyncs.length ? { priorSyncs: pinned.priorSyncs } : {}),
-    },
+    expected,
   });
 }
 

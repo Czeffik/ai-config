@@ -33,6 +33,12 @@ import {
 } from "../conflicts/checks.js";
 
 import {
+  verifyJvmSyncCommitStart,
+  type SyncCommitStartLookup,
+  type SyncCommitTarget,
+} from "../conflicts/jvm-sync-commit-start.js";
+
+import {
   ordinaryCheckCurrent,
   ordinaryRefAvailable,
   ordinaryCheckerMayStart,
@@ -84,12 +90,7 @@ export type EffectTarget =
       gitCommonDirectory: string;
     }>
   | CardCommitTarget
-  | Readonly<{
-      kind: "sync";
-      update: RefUpdate;
-      binding: SyncBinding;
-      stageReview: StageReviewBinding;
-    }>;
+  | SyncCommitTarget;
 export type EffectReservation<T extends EffectTarget = EffectTarget> =
   Reservation<T>;
 export type EffectSlot = Slot<EffectTarget>;
@@ -192,6 +193,9 @@ export type EffectIntent = Readonly<{
   jvmCommitStart?: NonNullable<
     ReturnType<typeof verifyJvmCardCommitStart>
   >["jvmCommitStart"];
+  jvmSyncCommitStart?: NonNullable<
+    ReturnType<typeof verifyJvmSyncCommitStart>
+  >["jvmSyncCommitStart"];
   observation: Observation | null;
   at?: number;
   nextCheckerGate?: OrdinaryCheckGate;
@@ -382,6 +386,7 @@ interface EffectLookup extends ConflictChainLookup {
   /** Independent observations for the ordinary JVM checker, supplied by the caller. */
   ordinaryCheckLookup?: OrdinaryCheckLookup;
   ordinaryCommitLookup?: OrdinaryCommitStartLookup;
+  syncCommitLookup?: SyncCommitStartLookup;
 }
 
 /** A lease acquisition/redelivery cannot change this state. Recovery consumes an independent
@@ -531,6 +536,12 @@ function decideStart(
       kind: "rejected" as const,
       reason: "ordinary-commit-source-stale" as const,
     });
+  const syncCommit = syncCommitStartEvidence(facts, source);
+  if (!syncCommit)
+    return snapshot({
+      kind: "rejected" as const,
+      reason: "sync-commit-source-stale" as const,
+    });
   return snapshot({
     kind: "eligible" as const,
     intent: {
@@ -539,6 +550,7 @@ function decideStart(
       at: command.now,
       ...checker,
       ...commit,
+      ...syncCommit,
       ...checkerTransition(facts, "executing"),
       ...refHoldChange(facts, "executing"),
       next: "executing" as const,
@@ -597,6 +609,39 @@ function commitStartEvidence(
   const digest = source?.digest?.bind(source);
   return run && lookup && digest
     ? verifyJvmCardCommitStart(
+        { ...reservation, target },
+        facts,
+        run,
+        digest,
+        lookup,
+      )
+    : null;
+}
+
+function syncCommitStartEvidence(
+  facts: EffectState,
+  source: EffectLookup | undefined,
+): Pick<EffectIntent, "verifiedApproval" | "jvmSyncCommitStart"> | null {
+  const { reservation, ordinaryCheck } = facts;
+  const { owner, target } = reservation;
+  if (target.kind !== "sync") return {};
+
+  const lookup = source?.syncCommitLookup;
+  const run = lookup?.syncCommitRun(owner);
+  const projectedState = ordinaryCheck?.run.state;
+  if (
+    !target.jvmSyncCommit &&
+    projectedState?.history.at(-1)?.profile.version !== 2 &&
+    (!lookup || run?.state.history.at(-1)?.profile.version === 1)
+  )
+    return {};
+
+  const digest = source?.digest?.bind(source);
+  return run &&
+    lookup &&
+    digest &&
+    (!projectedState || same(projectedState, run.state))
+    ? verifyJvmSyncCommitStart(
         { ...reservation, target },
         facts,
         run,
@@ -827,7 +872,15 @@ function refHoldChange(facts: EffectState, state: EffectStatus) {
  * current Git and worker or historical proof under the same guard. Ref starts compare
  * verified absence of an executing or uncertain checker in the same transaction.
  * For a JVM commit, repeat the trusted START reads and compare the entire
- * verified approval and JVM commit evidence under the same write guard.
+ * verified approval and JVM commit evidence under the same write guard. For a
+ * JVM sync, reload the held slot and original intent and compare the current
+ * run, approval, pinned refs, merge derivation, review and check proofs under
+ * that guard. Read the JVM sync START fence again under that same guard.
+ * If the START transaction result is unknown, the JVM sync writer must fence
+ * the exact reservation ID and ordinal before redelivery can be admitted,
+ * even when the durable slot still reads reserved. Expose that fence through
+ * the independent START lookup until explicit reconciliation of the same
+ * reservation.
  * Only a reserved-to-executing winner can invoke the effect.
  * A technical failure with an unknown transaction result requires reconciliation. */
 export interface EffectPort extends EffectLookup {
