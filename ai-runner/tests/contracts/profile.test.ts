@@ -371,6 +371,7 @@ describe("approved profile contract", () => {
     }
   });
   it("rejects authorization headers and private keys without exposing them", () => {
+    // given: a synthetic header and a multiline key
     const profile = validProfile();
     const values = [
       "Authorization: Bearer " + "X".repeat(40),
@@ -383,10 +384,15 @@ describe("approved profile contract", () => {
         { ...profile, identity: { ...profile.identity, gitName: value } },
         { ...profile, [value]: "unknown" },
       ]) {
+        // when: the credential occurs in a field or an unknown key
         const result = approvedProfile.safeParse(candidate);
+        // then: serialized diagnostics cannot echo any line, even with escaped newlines
         expect(result.success).toBe(false);
-        if (!result.success)
-          expect(JSON.stringify(result.error.issues)).not.toContain(value);
+        if (!result.success) {
+          const issues = JSON.stringify(result.error.issues);
+          for (const line of value.split("\n"))
+            expect(issues).not.toContain(line);
+        }
       }
     }
   });
