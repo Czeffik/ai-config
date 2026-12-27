@@ -316,7 +316,7 @@ export function validEffectReservation({
   }
 }
 
-function currentAuthority(
+function hasCurrentAuthority(
   command: Readonly<{ authority: StartAuthority; now: number }>,
   facts: EffectState,
 ) {
@@ -335,7 +335,7 @@ function currentAuthority(
   );
 }
 
-function exactObservation(
+function isExactObservation(
   observation: Observation | null,
   facts: EffectState,
 ): observation is Observation {
@@ -351,12 +351,9 @@ function exactObservation(
   );
 }
 
-/** A lease acquisition/redelivery cannot change this state. Recovery consumes an independent
- * inspection of the exact effect. Verified absence retires this reservation without granting a retry. */
-export function decideEffect(
+function validateEffectInput(
   command: EffectCommand,
   facts: EffectState | null,
-  source?: ConflictChainLookup,
 ) {
   if (
     !facts ||
@@ -379,10 +376,23 @@ export function decideEffect(
       reason: "ordinary-check-reservation-stale" as const,
     });
 
+  return { kind: "validated" as const, facts };
+}
+
+/** A lease acquisition/redelivery cannot change this state. Recovery consumes an independent
+ * inspection of the exact effect. Verified absence retires this reservation without granting a retry. */
+export function decideEffect(
+  command: EffectCommand,
+  facts: EffectState | null,
+  source?: ConflictChainLookup,
+) {
+  const input = validateEffectInput(command, facts);
+  if (input.kind === "rejected") return input;
   if (command.kind === "settle-unstarted")
-    return settleUnstarted(command, facts);
-  if (command.kind === "start") return decideStart(command, facts, source);
-  return decideRecovery(command, facts);
+    return settleUnstarted(command, input.facts);
+  if (command.kind === "start")
+    return decideStart(command, input.facts, source);
+  return decideRecovery(command, input.facts);
 }
 
 function staleCheckerReservation(
@@ -446,13 +456,16 @@ function settleUnstarted(
       kind: "rejected" as const,
       reason: "effect-not-unstarted" as const,
     });
-  if (!currentAuthority(command, facts))
+  if (!hasCurrentAuthority(command, facts))
     return snapshot({
       kind: "rejected" as const,
       reason: "authority-unverified" as const,
     });
   const observation = command.observation;
-  if (!exactObservation(observation, facts) || observation.status !== "absent")
+  if (
+    !isExactObservation(observation, facts) ||
+    observation.status !== "absent"
+  )
     return snapshot({
       kind: "rejected" as const,
       reason: "absence-unverified" as const,
@@ -480,7 +493,7 @@ function decideStart(
   const blocked =
     startActivityBlock(facts) ?? startEvidenceBlock(facts, source);
   if (blocked) return blocked;
-  if (!currentAuthority(command, facts))
+  if (!hasCurrentAuthority(command, facts))
     return snapshot({
       kind: "rejected" as const,
       reason: "authority-unverified" as const,
@@ -676,7 +689,7 @@ function decideRecovery(
       kind: "rejected" as const,
       reason: "checker-absence-requires-settlement" as const,
     });
-  const bound = exactObservation(observation, facts);
+  const bound = isExactObservation(observation, facts);
   const disposition: EffectIntent["disposition"] =
     bound && observation.status === "absent" && !interruptedBeforeStart
       ? "preserve"

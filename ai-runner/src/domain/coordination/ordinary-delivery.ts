@@ -41,6 +41,7 @@ import {
   type OrdinaryCheckRecord,
   type OrdinaryRun,
 } from "./ordinary-checks.js";
+import type { CardCommitIntent } from "../delivery/evidence.js";
 import { inspectGuardedCommit } from "./worktrees.js";
 import { same, snapshot, validVersion, type Owner } from "./identity.js";
 
@@ -112,14 +113,11 @@ export interface OrdinaryReviewPort
     intent: OrdinaryReviewReservation,
   ): ReturnType<ReviewReservationPort["apply"]>;
 }
-export function decideOrdinaryReview(
-  raw: unknown,
+function validateReviewReservation(
+  intent: ReviewReservationIntent,
   digest: Digest,
-  source: Omit<OrdinaryReviewPort, "reserveReview">,
+  source: OrdinaryReviewLookup,
 ) {
-  const decision = decideReview(raw, source);
-  if (decision.kind !== "eligible") return decision;
-  const { intent } = decision;
   const expected = currentEvidence(intent, digest, source);
   if (
     !expected ||
@@ -130,7 +128,20 @@ export function decideOrdinaryReview(
     source.ordinaryCheckAttempt(intent.attemptId) !== null ||
     source.ordinaryReview(intent.attemptId) !== null
   )
-    return rejected("ordinary-review-evidence-unverified");
+    return null;
+  return expected;
+}
+
+export function decideOrdinaryReview(
+  raw: unknown,
+  digest: Digest,
+  source: Omit<OrdinaryReviewPort, "reserveReview">,
+) {
+  const decision = decideReview(raw, source);
+  if (decision.kind !== "eligible") return decision;
+  const { intent } = decision;
+  const expected = validateReviewReservation(intent, digest, source);
+  if (!expected) return rejected("ordinary-review-evidence-unverified");
   return snapshot({
     kind: "eligible" as const,
     reservation: { intent, expected },
@@ -159,6 +170,27 @@ export interface OrdinaryReviewResultPort
     expected: Evidence,
   ): ReturnType<ReviewResultPort["apply"]>;
 }
+function validateReviewResult(
+  intent: ReviewResultIntent,
+  digest: Digest,
+  port: OrdinaryReviewResultPort,
+) {
+  const expected = currentEvidence(intent, digest, port);
+  const review = port.ordinaryReview(intent.attemptId);
+  if (
+    !expected ||
+    expected.run.phase !== intent.phase ||
+    !review ||
+    intent.kind !== "review" ||
+    !same(review.expected.proof, expected.proof) ||
+    review.intent.attemptId !== intent.attemptId ||
+    review.intent.reviewer !== intent.assignment.reviewer ||
+    !isCurrentSubject(expected, intent.subject)
+  )
+    return null;
+  return expected;
+}
+
 /** F3b evaluates and binds the independent review. The CAS also compares the
  * checker provenance used when the review was reserved, including its attempts. */
 export async function recordOrdinaryReview(
@@ -173,19 +205,8 @@ export async function recordOrdinaryReview(
     currentSubject: (runId, planRef) => port.currentSubject?.(runId, planRef),
     correctionReservation: (id) => port.correctionReservation?.(id),
     async apply(intent) {
-      const expected = currentEvidence(intent, digest, port);
-      const review = port.ordinaryReview(intent.attemptId);
-      if (
-        !expected ||
-        expected.run.phase !== intent.phase ||
-        !review ||
-        intent.kind !== "review" ||
-        !same(review.expected.proof, expected.proof) ||
-        review.intent.attemptId !== intent.attemptId ||
-        review.intent.reviewer !== intent.assignment.reviewer ||
-        !isCurrentSubject(expected, intent.subject)
-      )
-        return { kind: "conflict" };
+      const expected = validateReviewResult(intent, digest, port);
+      if (!expected) return { kind: "conflict" };
       return port.recordReview(intent, expected);
     },
   });
@@ -205,6 +226,60 @@ export interface OrdinaryCorrectionPort
     expected: FailedCardBasis,
   ): ReturnType<AuthorizedCorrectionPort["apply"]>;
 }
+function validateFailedCard(
+  intent: AuthorizedCorrectionIntent,
+  digest: Digest,
+  port: OrdinaryCorrectionPort,
+): FailedCardBasis | null {
+  const run = port.ordinaryRun(owner(intent));
+  if (
+    !run ||
+    run.version !== intent.expectedVersion ||
+    run.phase !== "fixing" ||
+    run.liveRole !== "none" ||
+    !same(intent.state, run.state) ||
+    !same(intent.links, run.links) ||
+    !authenticOrdinaryAuthority(run, intent.authority, port)
+  )
+    return null;
+  if (
+    !intent.failedAttemptId ||
+    !intent.failedCheck ||
+    run.subject.origin?.cardId !== intent.cardId
+  )
+    return null;
+  const record = port.ordinaryCheckRecord(intent.failedAttemptId);
+  const gate = port.ordinaryCheckGate(ordinaryCheckKey(run.subject));
+  const failure = gate?.failures.find(
+    (entry) => entry.attemptId === intent.failedAttemptId,
+  );
+  const active = run.state.history.at(-1);
+  if (
+    !active ||
+    !gate ||
+    gate.pending.length ||
+    !same(gate.subject, run.subject) ||
+    !record ||
+    !failure ||
+    failure.recordedVersion !== record.recordedVersion ||
+    failure.receiptId !== intent.failedCheck.id ||
+    failure.recipeId !== intent.failedCheck.recipeId ||
+    !matchingCheckRecord(
+      run.subject,
+      intent.failedCheck,
+      run.version,
+      record,
+    ) ||
+    !same(active.profile.checker, record.attempt.checker) ||
+    !active.profile.checks.some((recipe) =>
+      same(recipe, record.attempt.recipe),
+    ) ||
+    evaluateOrdinaryFailurePlan(run, digest, active.head) === false
+  )
+    return null;
+  return snapshot({ run, gate, record });
+}
+
 /** Project the trusted checker reservation to F3b. Its own correction limits,
  * scheduling, trigger and cohort checks still decide whether work may start. */
 export async function requestOrdinaryCorrection(
@@ -237,53 +312,9 @@ export async function requestOrdinaryCorrection(
         : null;
     },
     async apply(intent) {
-      const run = port.ordinaryRun(owner(intent));
-      if (
-        !run ||
-        run.version !== intent.expectedVersion ||
-        run.phase !== "fixing" ||
-        run.liveRole !== "none" ||
-        !same(intent.state, run.state) ||
-        !same(intent.links, run.links) ||
-        !authenticOrdinaryAuthority(run, intent.authority, port)
-      )
-        return { kind: "conflict" };
-      if (
-        !intent.failedAttemptId ||
-        !intent.failedCheck ||
-        run.subject.origin?.cardId !== intent.cardId
-      )
-        return { kind: "conflict" };
-      const record = port.ordinaryCheckRecord(intent.failedAttemptId);
-      const gate = port.ordinaryCheckGate(ordinaryCheckKey(run.subject));
-      const failure = gate?.failures.find(
-        (entry) => entry.attemptId === intent.failedAttemptId,
-      );
-      const active = run.state.history.at(-1);
-      if (
-        !active ||
-        !gate ||
-        gate.pending.length ||
-        !same(gate.subject, run.subject) ||
-        !record ||
-        !failure ||
-        failure.recordedVersion !== record.recordedVersion ||
-        failure.receiptId !== intent.failedCheck.id ||
-        failure.recipeId !== intent.failedCheck.recipeId ||
-        !matchingCheckRecord(
-          run.subject,
-          intent.failedCheck,
-          run.version,
-          record,
-        ) ||
-        !same(active.profile.checker, record.attempt.checker) ||
-        !active.profile.checks.some((recipe) =>
-          same(recipe, record.attempt.recipe),
-        ) ||
-        evaluateOrdinaryFailurePlan(run, digest, active.head) === false
-      )
-        return { kind: "conflict" };
-      return port.reserveCorrection(intent, snapshot({ run, gate, record }));
+      const failure = validateFailedCard(intent, digest, port);
+      if (!failure) return { kind: "conflict" };
+      return port.reserveCorrection(intent, failure);
     },
   });
 }
@@ -363,14 +394,11 @@ function verificationPosition(c: Basis, source: OrdinaryVerificationLookup) {
   return { position, previous };
 }
 
-export function decideOrdinaryVerification(
-  raw: unknown,
+function validateStageVerification(
+  c: StageVerificationIntent,
   digest: Digest,
   port: Omit<OrdinaryVerificationPort, "recordVerification">,
 ) {
-  const result = decideStageVerification(raw, port);
-  if (result.kind !== "eligible") return result;
-  const c = result.intent;
   const expected = currentEvidence(c, digest, port);
   const position = verificationPosition(c, port);
   const review = reviewReceipt.safeParse(port.codeReview(c.review.id));
@@ -393,7 +421,21 @@ export function decideOrdinaryVerification(
       same(position.previous.proof, expected.proof) &&
       same(position.previous.review, review.data))
   )
-    return rejected("ordinary-stage-evidence-unverified");
+    return null;
+  return { expected, position: position.position, review: review.data };
+}
+
+export function decideOrdinaryVerification(
+  raw: unknown,
+  digest: Digest,
+  port: Omit<OrdinaryVerificationPort, "recordVerification">,
+) {
+  const result = decideStageVerification(raw, port);
+  if (result.kind !== "eligible") return result;
+  const c = result.intent;
+  const evidence = validateStageVerification(c, digest, port);
+  if (!evidence) return rejected("ordinary-stage-evidence-unverified");
+  const { expected, position, review } = evidence;
   const verification: Verification = {
     id: c.verificationId,
     runId: c.state.runId,
@@ -406,7 +448,7 @@ export function decideOrdinaryVerification(
     proof: expected.proof,
     links: expected.run.links,
     subject: c.subject,
-    review: review.data,
+    review,
     recordedVersion: c.expectedVersion + 1,
     eventId: c.eventId,
   };
@@ -414,7 +456,7 @@ export function decideOrdinaryVerification(
     intent: c,
     expected,
     record,
-    position: position.position,
+    position,
     nextPosition: { currentId: verification.id, readyId: null },
   };
   return snapshot({ kind: "eligible" as const, intent });
@@ -448,6 +490,38 @@ export interface OrdinaryFinishPort
   acceptance(id: string): unknown;
   finish(intent: OrdinaryFinishIntent): ReturnType<FinishPort["apply"]>;
 }
+function validateStageFinish(
+  intent: FinishIntent,
+  digest: Digest,
+  port: OrdinaryFinishPort,
+) {
+  const expected = currentEvidence(intent, digest, port);
+  const cursor = verificationPosition(intent, port);
+  const record = cursor?.previous;
+  if (
+    !expected ||
+    expected.run.phase !== intent.phase ||
+    expected.run.liveRole !== "none" ||
+    !cursor ||
+    !record ||
+    !same(record.verification, intent.verification) ||
+    !same(record.proof, expected.proof) ||
+    !same(record.links, expected.run.links) ||
+    !same(
+      record.subject,
+      readSubject(port, intent.state.runId, intent.planRef, "reviewed"),
+    ) ||
+    !same(record.review, validateCodeReview(port, record.subject)) ||
+    (intent.action === "ready"
+      ? cursor.position.readyId !== null
+      : cursor.position.readyId !== record.verification.id ||
+        !intent.acceptance ||
+        !same(intent.acceptance, port.acceptance(intent.acceptance.id)))
+  )
+    return null;
+  return { expected, record, position: cursor.position };
+}
+
 /** Keep the projection accepted by F3b while requiring the current checked and
  * reviewed subject, authenticated decision and latest verification position. */
 export async function finishOrdinaryStage(
@@ -458,30 +532,9 @@ export async function finishOrdinaryStage(
   return finishStage(raw, {
     verification: (id) => port.ordinaryVerification(id)?.verification ?? null,
     async apply(intent) {
-      const expected = currentEvidence(intent, digest, port);
-      const cursor = verificationPosition(intent, port);
-      const record = cursor?.previous;
-      if (
-        !expected ||
-        expected.run.phase !== intent.phase ||
-        expected.run.liveRole !== "none" ||
-        !cursor ||
-        !record ||
-        !same(record.verification, intent.verification) ||
-        !same(record.proof, expected.proof) ||
-        !same(record.links, expected.run.links) ||
-        !same(
-          record.subject,
-          readSubject(port, intent.state.runId, intent.planRef, "reviewed"),
-        ) ||
-        !same(record.review, readCodeReview(port, record.subject)) ||
-        (intent.action === "ready"
-          ? cursor.position.readyId !== null
-          : cursor.position.readyId !== record.verification.id ||
-            !intent.acceptance ||
-            !same(intent.acceptance, port.acceptance(intent.acceptance.id)))
-      )
-        return { kind: "conflict" };
+      const evidence = validateStageFinish(intent, digest, port);
+      if (!evidence) return { kind: "conflict" };
+      const { expected, record, position } = evidence;
       const next = {
         currentId: record.verification.id,
         readyId: record.verification.id,
@@ -491,14 +544,14 @@ export async function finishOrdinaryStage(
           intent,
           expected,
           verification: record,
-          position: cursor.position,
+          position,
           nextPosition: next,
         }),
       );
     },
   });
 }
-function readCodeReview(
+function validateCodeReview(
   port: OrdinaryFinishPort,
   subject: Pick<Subject, "reviewId">,
 ) {
@@ -508,17 +561,12 @@ function readCodeReview(
   return result && result.success ? result.data : null;
 }
 
-/** Fence the F3b commit and its deferred Git effect with the same current checker
- * and independent review basis. The caller CASes this exact intent to reserve. */
-export function decideOrdinaryCardCommit(
-  raw: unknown,
+function validateCardCommitEvidence(
+  delivery: CardCommitIntent,
   guard: Parameters<typeof inspectGuardedCommit>[1],
   digest: Digest,
-  source: OrdinaryReviewLookup & Parameters<typeof inspectGuardedCommit>[2],
+  source: OrdinaryReviewLookup,
 ) {
-  const result = inspectGuardedCommit(raw, guard, source);
-  if (result.kind !== "eligible") return result;
-  const { delivery } = result;
   const expected = currentEvidence(delivery, digest, source);
   const review = source.ordinaryReview(delivery.review.attemptId);
   const origin = expected?.proof.gate.subject.origin;
@@ -538,7 +586,23 @@ export function decideOrdinaryCardCommit(
     !ordinaryRefAvailable(expected.run) ||
     expected.run.refEffect?.state === "reserved"
   )
-    return rejected("ordinary-card-evidence-unverified");
+    return null;
+  return expected;
+}
+
+/** Fence the F3b commit and its deferred Git effect with the same current checker
+ * and independent review basis. The caller CASes this exact intent to reserve. */
+export function decideOrdinaryCardCommit(
+  raw: unknown,
+  guard: Parameters<typeof inspectGuardedCommit>[1],
+  digest: Digest,
+  source: OrdinaryReviewLookup & Parameters<typeof inspectGuardedCommit>[2],
+) {
+  const result = inspectGuardedCommit(raw, guard, source);
+  if (result.kind !== "eligible") return result;
+  const { delivery } = result;
+  const expected = validateCardCommitEvidence(delivery, guard, digest, source);
+  if (!expected) return rejected("ordinary-card-evidence-unverified");
   return snapshot({
     ...result,
     expected,

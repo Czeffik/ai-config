@@ -164,7 +164,7 @@ type ReadyTarget = TargetBranches &
 
 /** Disabled sync comes from the approved profile. Otherwise require the exact
  * independently observed current pin and proof that main is an ancestor. */
-function readyTarget(run: OrdinaryRun): ReadyTarget | null | undefined {
+function validateReadyTarget(run: OrdinaryRun): ReadyTarget | null | undefined {
   const { subject, target } = run;
   const active = run.state.history.at(-1);
   if (
@@ -326,7 +326,7 @@ export type OrdinaryCheckIntent = DeepReadonly<{
   authority: Authority;
   retry: OrdinaryRetryDecision | null;
   worker: NonNullable<ReturnType<typeof checkableCard>> | null;
-  correction: ReturnType<typeof corrected>;
+  correction: ReturnType<typeof validateCorrection>;
   eventId: string;
 }>;
 export type OrdinaryCheckCompletion = Readonly<{
@@ -377,7 +377,11 @@ export function authenticOrdinaryAuthority(
   );
 }
 
-function checkBasis(owner: Owner, digest: Digest, source: OrdinaryCheckLookup) {
+function validateCheckBasis(
+  owner: Owner,
+  digest: Digest,
+  source: OrdinaryCheckLookup,
+) {
   const run = source.ordinaryRun(owner);
   if (
     !run ||
@@ -414,7 +418,7 @@ function checkBasis(owner: Owner, digest: Digest, source: OrdinaryCheckLookup) {
 }
 
 function checkableCard(
-  basis: NonNullable<ReturnType<typeof checkBasis>>,
+  basis: NonNullable<ReturnType<typeof validateCheckBasis>>,
   source: OrdinaryCheckLookup,
 ) {
   const { run, active, chain } = basis;
@@ -472,7 +476,9 @@ function checkableCard(
   return { exit, worker, completion };
 }
 
-function stageMatches(basis: NonNullable<ReturnType<typeof checkBasis>>) {
+function stageMatches(
+  basis: NonNullable<ReturnType<typeof validateCheckBasis>>,
+) {
   const { run, active, chain } = basis;
   return (
     run.subject.phase === "ordinary-stage" &&
@@ -485,7 +491,7 @@ function stageMatches(basis: NonNullable<ReturnType<typeof checkBasis>>) {
   );
 }
 
-function corrected(
+function validateCorrection(
   gate: OrdinaryCheckGate,
   subject: OrdinaryCheckSubject,
   source: OrdinaryCheckLookup,
@@ -518,7 +524,7 @@ function corrected(
   return correction;
 }
 
-function admitRetry(
+function validateRetry(
   c: Reserve,
   gate: OrdinaryCheckGate,
   source: OrdinaryCheckLookup,
@@ -569,12 +575,12 @@ function admitRetry(
   };
 }
 
-export function decideOrdinaryCheck(
+function validateOrdinaryCheckInput(
   c: Reserve,
   digest: Digest,
   source: OrdinaryCheckLookup,
 ) {
-  const basis = checkBasis(c.owner, digest, source);
+  const basis = validateCheckBasis(c.owner, digest, source);
   if (
     !basis ||
     basis.run.version !== c.expectedVersion ||
@@ -591,8 +597,18 @@ export function decideOrdinaryCheck(
     source.ordinaryCheckAttempt(c.attemptId) !== null ||
     source.ordinaryCheckRecord(c.attemptId) !== null
   )
-    return rejected("ordinary-check-admission-unverified");
-  const target = readyTarget(basis.run);
+    return null;
+  return basis;
+}
+
+export function decideOrdinaryCheck(
+  c: Reserve,
+  digest: Digest,
+  source: OrdinaryCheckLookup,
+) {
+  const basis = validateOrdinaryCheckInput(c, digest, source);
+  if (!basis) return rejected("ordinary-check-admission-unverified");
+  const target = validateReadyTarget(basis.run);
   if (target === undefined) return rejected("ordinary-target-not-ready");
   const work = c.subject.origin ? checkableCard(basis, source) : null;
   if (c.subject.origin ? !work : !stageMatches(basis))
@@ -615,9 +631,9 @@ export function decideOrdinaryCheck(
       gate.subject.generation >= c.subject.generation)
   )
     return rejected("ordinary-check-subject-stale");
-  let correction: ReturnType<typeof corrected> = null;
+  let correction: ReturnType<typeof validateCorrection> = null;
   if (c.retry) {
-    const retry = admitRetry(c, gate, source);
+    const retry = validateRetry(c, gate, source);
     if (!retry) return rejected("ordinary-check-retry-unverified");
     gate = {
       ...gate,
@@ -626,7 +642,7 @@ export function decideOrdinaryCheck(
       current: same(gate.subject, c.subject) ? gate.current : [],
     };
   } else if (gate.failures.length) {
-    correction = corrected(gate, c.subject, source);
+    correction = validateCorrection(gate, c.subject, source);
     if (!work || work.worker.step !== "correction" || !correction)
       return rejected("ordinary-check-failure-unresolved");
     gate = { ...gate, failures: [] };
@@ -680,10 +696,7 @@ export async function reserveOrdinaryCheck(
     : rejected("ordinary-check-state-conflict");
 }
 
-export async function recordOrdinaryCheck(
-  c: Complete,
-  port: OrdinaryCheckPort,
-) {
+function validateCheckObservation(c: Complete, port: OrdinaryCheckLookup) {
   const attempt = port.ordinaryCheckAttempt(c.attemptId);
   const execution = port.ordinaryExecution(c.observationId);
   if (
@@ -698,21 +711,16 @@ export async function recordOrdinaryCheck(
     !executionMatches(attempt, execution) ||
     execution.observedVersion > c.expectedVersion
   )
-    return rejected("ordinary-check-observation-unverified");
-  const record = snapshot({
-    attempt,
-    execution,
-    recordedVersion: c.expectedVersion + 1,
-    eventId: c.eventId,
-  });
-  const previous = port.ordinaryCheckRecord(c.attemptId);
-  if (previous)
-    return same(record, previous)
-      ? snapshot({
-          kind: "duplicate" as const,
-          receiptId: execution.receipt.id,
-        })
-      : rejected("ordinary-check-observation-conflicts");
+    return null;
+  return { attempt, execution };
+}
+
+function validateCheckerStart(
+  c: Complete,
+  attempt: OrdinaryCheckAttempt,
+  execution: OrdinaryCheckExecution,
+  port: OrdinaryCheckLookup,
+) {
   const start = port.ordinaryCheckerStart(attempt.id);
   if (
     !start ||
@@ -742,6 +750,18 @@ export async function recordOrdinaryCheck(
     !gate.pending.some((entry) => same(entry, attempt))
   )
     return rejected("ordinary-check-observation-stale");
+  return { kind: "validated" as const, run, gate, start, attempt, execution };
+}
+
+function settleOrdinaryCheck(
+  c: Complete,
+  record: OrdinaryCheckRecord,
+  verified: Extract<
+    ReturnType<typeof validateCheckerStart>,
+    { kind: "validated" }
+  >,
+): OrdinaryCheckCompletion {
+  const { run, gate, start, attempt, execution } = verified;
   const active = run.state.history.at(-1);
   const scope = attempt.subject.origin;
   const recipes = active?.profile.checks.filter((entry) =>
@@ -760,7 +780,7 @@ export async function recordOrdinaryCheck(
     run.liveRole === "none" &&
     ordinaryRefAvailable(run) &&
     same(run.subject, attempt.subject) &&
-    same(attempt.target, readyTarget(run));
+    same(attempt.target, validateReadyTarget(run));
   const next = settleCheck(record, gate, current);
   const complete =
     !next.pending.length &&
@@ -794,7 +814,7 @@ export async function recordOrdinaryCheck(
               !next.retry
             ? "checking"
             : run.phase;
-  const intent = snapshot({
+  return snapshot({
     expected: { run, gate },
     next,
     record,
@@ -804,11 +824,37 @@ export async function recordOrdinaryCheck(
     nextPhase,
     checkerHold: null,
   });
+}
+
+export async function recordOrdinaryCheck(
+  c: Complete,
+  port: OrdinaryCheckPort,
+) {
+  const observation = validateCheckObservation(c, port);
+  if (!observation) return rejected("ordinary-check-observation-unverified");
+  const { attempt, execution } = observation;
+  const record = snapshot({
+    attempt,
+    execution,
+    recordedVersion: c.expectedVersion + 1,
+    eventId: c.eventId,
+  });
+  const previous = port.ordinaryCheckRecord(c.attemptId);
+  if (previous)
+    return same(record, previous)
+      ? snapshot({
+          kind: "duplicate" as const,
+          receiptId: execution.receipt.id,
+        })
+      : rejected("ordinary-check-observation-conflicts");
+  const currentStart = validateCheckerStart(c, attempt, execution, port);
+  if (currentStart.kind === "rejected") return currentStart;
+  const intent = settleOrdinaryCheck(c, record, currentStart);
   return (await port.record(intent)) === "recorded"
     ? snapshot({
         kind: "recorded" as const,
         receiptId: execution.receipt.id,
-        disposition,
+        disposition: intent.disposition,
       })
     : rejected("ordinary-check-state-conflict");
 }
@@ -826,10 +872,10 @@ export function ordinaryCheckProof(
   digest: Digest,
   source: OrdinaryCheckLookup,
 ) {
-  const basis = checkBasis(owner, digest, source);
+  const basis = validateCheckBasis(owner, digest, source);
   if (!basis || basis.run.version !== version) return null;
   const { run, active, chain } = basis;
-  const target = readyTarget(run);
+  const target = validateReadyTarget(run);
   if (
     target === undefined ||
     !ordinaryRefSettled(run) ||
@@ -922,7 +968,7 @@ export function ordinaryCheckCurrent(
     observed.run.version === version &&
     ordinaryRefSettled(observed.run, ownReservation) &&
     observed.run.checkerEffect === null &&
-    same(expected.target, readyTarget(observed.run)) &&
+    same(expected.target, validateReadyTarget(observed.run)) &&
     gate.current.length > 0 &&
     !gate.pending.length &&
     !gate.failures.length &&
@@ -964,7 +1010,7 @@ export function ordinaryCheckerMayStart(
   return (
     ordinaryRefAvailable(run) &&
     run.checkerEffect === null &&
-    same(attempt.target, readyTarget(run)) &&
+    same(attempt.target, validateReadyTarget(run)) &&
     run.liveRole === "none" &&
     run.phase !== "accepted" &&
     (run.phase !== "paused" || attempt.retryId !== null) &&

@@ -124,7 +124,7 @@ function receiptsById(observations: readonly Observation[]) {
   return receipts;
 }
 
-function reconcileUsage(f: DeliveryFacts) {
+function validateUsageInput(f: DeliveryFacts) {
   const { event, completion, usage, usageInventory: inventory } = f;
   if (
     !completion ||
@@ -216,6 +216,13 @@ function reconcileUsage(f: DeliveryFacts) {
     )
   )
     return { kind: "rejected" as const };
+  return { kind: "validated" as const, inventory, usage };
+}
+
+function reconcileUsage(f: DeliveryFacts) {
+  const input = validateUsageInput(f);
+  if (input.kind !== "validated") return input;
+  const { inventory, usage } = input;
   const result = reconcileSegments({ observations: inventory.observations });
   return result.kind === "reconciled"
     ? {
@@ -223,23 +230,16 @@ function reconcileUsage(f: DeliveryFacts) {
         inputs: usage,
         inventory,
         result,
-        unavailableSegments: segments
+        unavailableSegments: usage.segments
           .filter(({ state }) => state === "unavailable")
           .map(({ id }) => id),
       }
     : { kind: "rejected" as const };
 }
 
-/** Leasing only schedules event reads. Any external write must independently win its effect
- * reservation and start transition, even when requested by a subscriber. */
-export function decideDelivery(c: DeliveryCommand, f: DeliveryFacts) {
+function validateDeliveryInput(c: DeliveryCommand, f: DeliveryFacts) {
   const event = outboxEvent.safeParse(f.event);
   const row = f.row;
-  const stale = { kind: "rejected" as const, reason: "stale-lease" as const };
-  const uncertain = {
-    kind: "paused" as const,
-    reason: "effect-uncertain" as const,
-  };
   if (
     !event.success ||
     c.eventId !== event.data.id ||
@@ -252,10 +252,39 @@ export function decideDelivery(c: DeliveryCommand, f: DeliveryFacts) {
       kind: "rejected" as const,
       reason: "event-unverified" as const,
     });
-  if (row?.status === "acknowledged")
-    return snapshot({ kind: "duplicate" as const });
+  return { kind: "validated" as const, event: event.data, row };
+}
+
+function validateStoppedLease(
+  c: Extract<DeliveryCommand, { kind: "adopt-expired" }>,
+  row: DeliveryRow,
+  stop: StoppedDelivery | undefined,
+) {
+  if (
+    row.status !== "leased" ||
+    c.now < row.until ||
+    !stop ||
+    !stop.inspectionRequired ||
+    stop.id !== c.stopId ||
+    !id.safeParse(stop.id).success ||
+    !same(stop.row, row)
+  )
+    return null;
+  return stop;
+}
+
+function decideLeaseChange(
+  c: DeliveryCommand,
+  f: DeliveryFacts,
+  row: DeliveryRow | null,
+) {
+  const stale = { kind: "rejected" as const, reason: "stale-lease" as const };
+  const uncertain = {
+    kind: "paused" as const,
+    reason: "effect-uncertain" as const,
+  };
+
   let next: DeliveryRow;
-  let usage: DeliveryIntent["usage"] = null;
   let reconciliation: Reconciliation | null = null;
   if (c.kind === "claim") {
     if (!f.enabled)
@@ -307,17 +336,7 @@ export function decideDelivery(c: DeliveryCommand, f: DeliveryFacts) {
       reconciliation = o;
       next = { ...row, status: o.disposition };
     } else if (c.kind === "adopt-expired") {
-      const stop = f.stopped;
-      if (
-        row.status !== "leased" ||
-        c.now < row.until ||
-        !stop ||
-        !stop.inspectionRequired ||
-        stop.id !== c.stopId ||
-        !id.safeParse(stop.id).success ||
-        !same(stop.row, row)
-      )
-        return snapshot(uncertain);
+      if (!validateStoppedLease(c, row, f.stopped)) return snapshot(uncertain);
       // Custody establishes that the lease can no longer be used. The effect's
       // outcome remains unknown until the independent inspection is recorded.
       next = { ...row, status: "uncertain" };
@@ -325,28 +344,43 @@ export function decideDelivery(c: DeliveryCommand, f: DeliveryFacts) {
       if (row.status !== "leased" || c.now >= row.until) return snapshot(stale);
       next = { ...row, status: c.outcome };
     }
-    if (next.status === "acknowledged" && c.consumer === "usage") {
-      const resolution = reconcileUsage(f);
-      if (resolution.kind === "awaiting")
-        return snapshot({
-          kind: "paused" as const,
-          reason: "usage-pending" as const,
-        });
-      if (resolution.kind === "rejected")
-        return snapshot({
-          kind: "rejected" as const,
-          reason: "usage-unverified" as const,
-        });
-      usage = {
-        inputs: resolution.inputs,
-        inventory: resolution.inventory,
-        result: resolution.result,
-        unavailableSegments: resolution.unavailableSegments,
-      };
-    }
+  }
+  return { kind: "eligible" as const, next, reconciliation };
+}
+
+/** Leasing only schedules event reads. Any external write must independently win its effect
+ * reservation and start transition, even when requested by a subscriber. */
+export function decideDelivery(c: DeliveryCommand, f: DeliveryFacts) {
+  const input = validateDeliveryInput(c, f);
+  if (input.kind === "rejected") return input;
+  const { event, row } = input;
+  if (row?.status === "acknowledged")
+    return snapshot({ kind: "duplicate" as const });
+  const lease = decideLeaseChange(c, f, row);
+  if (lease.kind !== "eligible") return lease;
+  const { next, reconciliation } = lease;
+  let usage: DeliveryIntent["usage"] = null;
+  if (next.status === "acknowledged" && c.consumer === "usage") {
+    const resolution = reconcileUsage(f);
+    if (resolution.kind === "awaiting")
+      return snapshot({
+        kind: "paused" as const,
+        reason: "usage-pending" as const,
+      });
+    if (resolution.kind === "rejected")
+      return snapshot({
+        kind: "rejected" as const,
+        reason: "usage-unverified" as const,
+      });
+    usage = {
+      inputs: resolution.inputs,
+      inventory: resolution.inventory,
+      result: resolution.result,
+      unavailableSegments: resolution.unavailableSegments,
+    };
   }
   const intent: DeliveryIntent = {
-    event: event.data,
+    event,
     result: f.result,
     expected: row,
     next,

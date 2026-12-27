@@ -286,15 +286,8 @@ function authorized(
   );
 }
 
-/** F3b supplies a durable scheduled role reservation. The independently verified adapter
- * binding supplies its actor, worktree, session and effective environment. */
-export function decideRoleLaunch(
-  c: RoleLaunch,
-  f: LaunchFacts | null,
-  source?: ConflictChainLookup,
-) {
+function validateRoleLaunchInput(c: RoleLaunch, f: LaunchFacts | null) {
   const a = c.assignment;
-  const e = c.environment;
   const w = a.worktree;
   if (f?.approval.kind === "conflict") {
     const approval = f.approval;
@@ -336,16 +329,74 @@ export function decideRoleLaunch(
     a.toolPolicy !== "restricted-v1" ||
     (a.role === "reviewer" &&
       f.approval.kind !== "ordinary-review" &&
-      f.approval.kind !== "sync-review") ||
-    !authorized(a, f, c.observedHead, source) ||
-    e.assignmentId !== a.id ||
-    !same(e.worktree, w) ||
-    !same(e.settings, a.requested) ||
-    e.input !== a.input ||
-    e.mode !== "isolated" ||
-    e.gitWrite ||
-    e.stateWrite ||
-    !e.restricted
+      f.approval.kind !== "sync-review")
+  )
+    return snapshot({
+      kind: "rejected" as const,
+      reason: "launch-unverified" as const,
+    });
+  return { kind: "validated" as const, facts: f };
+}
+
+function matchesLaunchEnvironment(
+  a: ModelAssignment,
+  e: RoleLaunch["environment"],
+) {
+  return (
+    e.assignmentId === a.id &&
+    same(e.worktree, a.worktree) &&
+    same(e.settings, a.requested) &&
+    e.input === a.input &&
+    e.mode === "isolated" &&
+    !e.gitWrite &&
+    !e.stateWrite &&
+    e.restricted
+  );
+}
+
+function modelTarget(
+  assignment: ModelAssignment,
+  approval: LaunchFacts["approval"],
+): ModelReservation["target"] {
+  const target = { kind: "model" as const, assignment };
+  switch (approval.kind) {
+    case "conflict":
+      return {
+        ...target,
+        sync: approval.binding,
+        conflictPacket: approval.packet,
+        conflictChain: approval.completedChain,
+        conflictRecovery: approval.stageRecovery,
+      };
+    case "sync-review":
+      return {
+        ...target,
+        sync: approval.binding,
+        stageReview: approval.stageReview,
+      };
+    case "ordinary-review": {
+      const { gate, target: checkedTarget } = approval.expected.proof;
+      return { ...target, ordinaryChecks: { gate, target: checkedTarget } };
+    }
+    default:
+      return target;
+  }
+}
+
+/** F3b supplies a durable scheduled role reservation. The independently verified adapter
+ * binding supplies its actor, worktree, session and effective environment. */
+export function decideRoleLaunch(
+  c: RoleLaunch,
+  f: LaunchFacts | null,
+  source?: ConflictChainLookup,
+) {
+  const input = validateRoleLaunchInput(c, f);
+  if (input.kind === "rejected") return input;
+  const { facts } = input;
+  const { assignment: a, environment: e } = c;
+  if (
+    !authorized(a, facts, c.observedHead, source) ||
+    !matchesLaunchEnvironment(a, e)
   )
     return snapshot({
       kind: "rejected" as const,
@@ -355,36 +406,12 @@ export function decideRoleLaunch(
     id: c.reservationId,
     expectedVersion: c.expectedVersion,
     owner: { runId: a.runId, planRef: a.planRef, repository: a.repository },
-    target: {
-      kind: "model",
-      assignment: a,
-      ...(f.approval.kind === "conflict" || f.approval.kind === "sync-review"
-        ? { sync: f.approval.binding }
-        : {}),
-      ...(f.approval.kind === "conflict"
-        ? {
-            conflictPacket: f.approval.packet,
-            conflictChain: f.approval.completedChain,
-            conflictRecovery: f.approval.stageRecovery,
-          }
-        : {}),
-      ...(f.approval.kind === "sync-review"
-        ? { stageReview: f.approval.stageReview }
-        : {}),
-      ...(f.approval.kind === "ordinary-review"
-        ? {
-            ordinaryChecks: {
-              gate: f.approval.expected.proof.gate,
-              target: f.approval.expected.proof.target,
-            },
-          }
-        : {}),
-    },
+    target: modelTarget(a, facts.approval),
   };
   return snapshot({
     kind: "eligible" as const,
     reservation,
-    expected: f,
+    expected: facts,
     environment: e,
     effectKey: effectKey(reservation),
   });
@@ -480,7 +507,7 @@ const reviewEnvelope = z.strictObject({
   tree: gitObject,
   findings: z.array(z.unknown()),
 });
-function reviewRole(
+function validateRoleReview(
   a: ModelAssignment,
   raw: unknown,
   facts: ReviewFacts | undefined,
@@ -504,11 +531,114 @@ function reviewRole(
   return review.kind === "rejected" ? null : review;
 }
 
-export function decideRoleCompletion(c: Completion, f: CompletionFacts) {
-  const rejected = {
-    kind: "rejected" as const,
-    reason: "completion-unverified" as const,
-  };
+function validateRoleBlocker(
+  a: ModelAssignment,
+  question: Extract<RoleResult, { kind: "blocker" }>["question"],
+  facts: CompletionFacts["blocker"],
+) {
+  if (!facts || a.scope.kind !== "card" || a.role === "conflict-resolution")
+    return null;
+  const reviewSubject = a.reviewSubject;
+  if (
+    a.role === "reviewer" &&
+    (!reviewSubject?.claimId ||
+      !reviewSubject.generation ||
+      !reviewSubject.workerAttemptId)
+  )
+    return null;
+  const worktree = a.worktree;
+  const blocker = readBlocker(
+    facts.lookup,
+    a.runId,
+    a.planRef,
+    reviewSubject?.head ?? worktree.head,
+    facts.integratedAttempts,
+    a.attemptId,
+    {
+      id: reviewSubject?.claimId ?? worktree.claimId,
+      generation: reviewSubject?.generation ?? worktree.generation,
+      cardId: a.scope.cardId,
+      attemptId: reviewSubject?.workerAttemptId ?? worktree.attemptId,
+    },
+    question,
+  );
+  if (
+    !blocker ||
+    blocker.reservation.actor !== a.actor ||
+    blocker.reservation.role !== a.role
+  )
+    return null;
+  return blocker;
+}
+
+function validCandidate(
+  files: readonly string[],
+  result: Extract<RoleResult, { kind: "candidate" | "resolution" }>,
+) {
+  return (
+    gitObject.safeParse(result.tree).success &&
+    pathsWithinScope(files, result.changedPaths)
+  );
+}
+
+const validateFailureReason = id.safeParse;
+
+function classifyRoleResult(
+  a: ModelAssignment,
+  result: RoleResult,
+  f: CompletionFacts,
+) {
+  let state: RoleDisposition;
+  let review: ReviewResult | null = null;
+  let blocker: Blocker | null = null;
+  switch (result.kind) {
+    case "candidate":
+      if (
+        a.role === "reviewer" ||
+        a.role === "conflict-resolution" ||
+        !validCandidate(a.files, result)
+      )
+        return null;
+      state = "candidate-pending";
+      break;
+    case "resolution":
+      if (
+        a.role !== "conflict-resolution" ||
+        !f.role.reservation.target.conflictPacket ||
+        !validCandidate(a.files, result) ||
+        !pathsWithinScope(a.files, result.unresolvedPaths)
+      )
+        return null;
+      state = "resolution-pending";
+      break;
+    case "review":
+      if (a.role !== "reviewer") return null;
+      review = validateRoleReview(a, result.submission, f.review);
+      if (!review) return null;
+      state =
+        review.kind === "paused" ||
+        (review.kind === "blocked" && a.scope.kind !== "card")
+          ? "paused"
+          : review.kind === "blocked"
+            ? "correction-required"
+            : "review-evidence";
+      break;
+    case "blocker":
+      blocker = validateRoleBlocker(a, result.question, f.blocker);
+      if (!blocker) return null;
+      state = "blocked";
+      break;
+    case "failed":
+    case "cancelled":
+    case "uncertain":
+      if (!validateFailureReason(result.reason).success) return null;
+      state = result.kind;
+      break;
+  }
+  return { state, review, blocker };
+}
+
+function validateRoleCompletionInput(c: Completion, f: CompletionFacts) {
   const a = c.assignment;
   const o = f.observation;
   if (
@@ -524,7 +654,7 @@ export function decideRoleCompletion(c: Completion, f: CompletionFacts) {
     (o.observed.model !== null && o.observed.model !== a.requested.model) ||
     (o.observed.effort !== null && o.observed.effort !== a.requested.effort)
   )
-    return snapshot(rejected);
+    return null;
   const transition = roleTransition.safeParse({
     version: 1,
     id: c.transitionId,
@@ -557,7 +687,18 @@ export function decideRoleCompletion(c: Completion, f: CompletionFacts) {
     !validVersion(c.expectedVersion) ||
     c.expectedVersion <= f.role.reservation.expectedVersion
   )
-    return snapshot(rejected);
+    return null;
+  return { observation: o, transition: transition.data, event: event.data };
+}
+
+export function decideRoleCompletion(c: Completion, f: CompletionFacts) {
+  const rejected = {
+    kind: "rejected" as const,
+    reason: "completion-unverified" as const,
+  };
+  const input = validateRoleCompletionInput(c, f);
+  if (!input) return snapshot(rejected);
+  const { observation: o, transition, event } = input;
   let reconciles: RoleCompletionIntent["reconciles"] = null;
   if (f.previous) {
     const previous = f.previous;
@@ -567,11 +708,11 @@ export function decideRoleCompletion(c: Completion, f: CompletionFacts) {
     );
     if (
       sameReservation &&
-      same(previous.transition, transition.data) &&
-      same(previous.event, event.data) &&
+      same(previous.transition, transition) &&
+      same(previous.event, event) &&
       same(previous.evidence.observation, o)
     )
-      return snapshot({ kind: "duplicate" as const, eventId: event.data.id });
+      return snapshot({ kind: "duplicate" as const, eventId: event.id });
     if (
       !sameReservation ||
       previous.state !== "uncertain" ||
@@ -594,94 +735,13 @@ export function decideRoleCompletion(c: Completion, f: CompletionFacts) {
   }
   if (c.expectedVersion !== f.version) return snapshot(rejected);
 
-  let state: RoleDisposition;
-  let review: ReviewResult | null = null;
-  let blocker: Blocker | null = null;
-  switch (o.result.kind) {
-    case "candidate":
-      if (
-        a.role === "reviewer" ||
-        a.role === "conflict-resolution" ||
-        !gitObject.safeParse(o.result.tree).success ||
-        !pathsWithinScope(a.files, o.result.changedPaths)
-      )
-        return snapshot(rejected);
-      state = "candidate-pending";
-      break;
-    case "resolution":
-      if (
-        a.role !== "conflict-resolution" ||
-        !f.role.reservation.target.conflictPacket ||
-        !gitObject.safeParse(o.result.tree).success ||
-        !pathsWithinScope(a.files, o.result.changedPaths) ||
-        !pathsWithinScope(a.files, o.result.unresolvedPaths)
-      )
-        return snapshot(rejected);
-      state = "resolution-pending";
-      break;
-    case "review":
-      if (a.role !== "reviewer") return snapshot(rejected);
-      review = reviewRole(a, o.result.submission, f.review);
-      if (!review) return snapshot(rejected);
-      state =
-        review.kind === "paused" ||
-        (review.kind === "blocked" && a.scope.kind !== "card")
-          ? "paused"
-          : review.kind === "blocked"
-            ? "correction-required"
-            : "review-evidence";
-      break;
-    case "blocker": {
-      if (
-        !f.blocker ||
-        a.scope.kind !== "card" ||
-        a.role === "conflict-resolution"
-      )
-        return snapshot(rejected);
-      const reviewSubject = a.reviewSubject;
-      if (
-        a.role === "reviewer" &&
-        (!reviewSubject?.claimId ||
-          !reviewSubject.generation ||
-          !reviewSubject.workerAttemptId)
-      )
-        return snapshot(rejected);
-      const worktree = a.worktree;
-      blocker = readBlocker(
-        f.blocker.lookup,
-        a.runId,
-        a.planRef,
-        reviewSubject?.head ?? worktree.head,
-        f.blocker.integratedAttempts,
-        a.attemptId,
-        {
-          id: reviewSubject?.claimId ?? worktree.claimId,
-          generation: reviewSubject?.generation ?? worktree.generation,
-          cardId: a.scope.cardId,
-          attemptId: reviewSubject?.workerAttemptId ?? worktree.attemptId,
-        },
-        o.result.question,
-      );
-      if (
-        !blocker ||
-        blocker.reservation.actor !== a.actor ||
-        blocker.reservation.role !== a.role
-      )
-        return snapshot(rejected);
-      state = "blocked";
-      break;
-    }
-    case "failed":
-    case "cancelled":
-    case "uncertain":
-      if (!id.safeParse(o.result.reason).success) return snapshot(rejected);
-      state = o.result.kind;
-      break;
-  }
+  const result = classifyRoleResult(c.assignment, o.result, f);
+  if (!result) return snapshot(rejected);
+  const { state, review, blocker } = result;
   const intent: RoleCompletionIntent = {
     expected: f.role,
-    transition: transition.data,
-    event: event.data,
+    transition,
+    event,
     state,
     effect: state === "uncertain" ? "uncertain" : "observed",
     reconciles,

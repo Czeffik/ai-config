@@ -1,5 +1,9 @@
 import { relativePath, relativePattern } from "../contracts.js";
-import { decideCardCommit, type CardCommitPort } from "../delivery/evidence.js";
+import {
+  decideCardCommit,
+  type CardCommitIntent,
+  type CardCommitPort,
+} from "../delivery/evidence.js";
 import {
   gitObject,
   id,
@@ -19,7 +23,7 @@ import {
   type RefUpdate,
 } from "./effects.js";
 
-function safePath(path: string) {
+function isSafePath(path: string) {
   return (
     relativePath.safeParse(path).success &&
     path.split("/").every((part) => part.toLowerCase() !== ".git")
@@ -66,7 +70,8 @@ export function pathsWithinScope(
     scope.every((pattern) => relativePattern.safeParse(pattern).success) &&
     paths.every(
       (path) =>
-        safePath(path) && scope.some((pattern) => matchPattern(pattern, path)),
+        isSafePath(path) &&
+        scope.some((pattern) => matchPattern(pattern, path)),
     )
   );
 }
@@ -120,7 +125,7 @@ function nested(path: string, root: string) {
     root.startsWith("/") &&
     !root.endsWith("/") &&
     path.startsWith(`${root}/`) &&
-    safePath(path.slice(root.length + 1))
+    isSafePath(path.slice(root.length + 1))
   );
 }
 function overlaps(path: string, other: string) {
@@ -136,7 +141,7 @@ function validWorktree(tree: Worktree, facts: WorktreeFacts) {
     !overlaps(tree.path, tree.repository) &&
     tree.ref.startsWith("refs/heads/codex/") &&
     tree.ref !== facts.taskRef &&
-    safePath(tree.ref) &&
+    isSafePath(tree.ref) &&
     !tree.ref.includes("..") &&
     tree.ref
       .split("/")
@@ -154,17 +159,8 @@ function validWorktree(tree: Worktree, facts: WorktreeFacts) {
     )
   );
 }
-/** Compare both global canonical-path and repository/ref custody rows and any
- * overlapping inventory in the transaction that records the effect. Preserve
- * both custody rows until independently observing the exact cleanup. */
-export function decideWorktree(c: WorktreeCommand, f: WorktreeFacts) {
-  const {
-    worktree: w,
-    observed: o,
-    owner,
-    reservationId: idValue,
-    expectedVersion,
-  } = c;
+function validateWorktreeInput(c: WorktreeCommand, f: WorktreeFacts) {
+  const { worktree: w, owner, reservationId: idValue, expectedVersion } = c;
   if (
     expectedVersion !== f.version ||
     !id.safeParse(idValue).success ||
@@ -204,6 +200,71 @@ export function decideWorktree(c: WorktreeCommand, f: WorktreeFacts) {
       kind: "rejected" as const,
       reason: "worktree-reservation-unavailable" as const,
     });
+  const reservation: EffectReservation = {
+    id: idValue,
+    expectedVersion,
+    owner,
+    target,
+  };
+  return { kind: "validated" as const, reservation };
+}
+
+function overlapsWorktree(w: Worktree, existing: Worktree) {
+  return (
+    overlaps(w.path, existing.path) ||
+    (w.repository === existing.repository && w.ref === existing.ref) ||
+    w.id === existing.id
+  );
+}
+
+function validateMaterialization(c: WorktreeCommand, f: WorktreeFacts) {
+  const { worktree: w, observed } = c;
+  const { custody } = f;
+  if (
+    !custody ||
+    (!(custody.path === null && custody.ref === null) &&
+      !holdsCustody(custody, w, f.gitCommonDirectory, "pending")) ||
+    observed.kind !== "absent" ||
+    observed.canonicalPath !== w.path ||
+    c.proof !== null ||
+    f.worktrees.some((existing) => overlapsWorktree(w, existing))
+  )
+    return null;
+  return observed;
+}
+
+function validateCleanup(c: WorktreeCommand, f: WorktreeFacts) {
+  const { worktree: w, observed: o } = c;
+  const linked = f.worktrees.filter((existing) =>
+    overlapsWorktree(w, existing),
+  );
+  if (
+    !holdsCustody(f.custody, w, f.gitCommonDirectory, "linked") ||
+    linked.length !== 1 ||
+    !same(linked[0], w) ||
+    o.kind !== "linked" ||
+    !same(o.worktree, w) ||
+    o.canonicalPath !== w.path ||
+    o.gitCommonDirectory !== f.gitCommonDirectory ||
+    o.worker !== "stopped" ||
+    o.dirtyPaths.length ||
+    o.unsafePaths.length ||
+    !c.proof ||
+    !same(c.proof, f.release) ||
+    !same(c.proof.worktree, w) ||
+    !gitObject.safeParse(c.proof.candidate).success ||
+    !id.safeParse(c.proof.id).success
+  )
+    return null;
+  return o;
+}
+
+/** Compare both global canonical-path and repository/ref custody rows and any
+ * overlapping inventory in the transaction that records the effect. Preserve
+ * both custody rows until independently observing the exact cleanup. */
+export function decideWorktree(c: WorktreeCommand, f: WorktreeFacts) {
+  const input = validateWorktreeInput(c, f);
+  if (input.kind === "rejected") return input;
   const custody = f.custody;
   if (
     custody?.path?.state === "uncertain" ||
@@ -213,87 +274,46 @@ export function decideWorktree(c: WorktreeCommand, f: WorktreeFacts) {
       kind: "preserved" as const,
       reason: "custody-uncertain" as const,
     });
-  const occupied = (existing: Worktree) =>
-    overlaps(w.path, existing.path) ||
-    (w.repository === existing.repository && w.ref === existing.ref) ||
-    w.id === existing.id;
-  if (c.kind === "materialize") {
-    if (
-      !custody ||
-      (!(custody.path === null && custody.ref === null) &&
-        !holdsCustody(custody, w, f.gitCommonDirectory, "pending")) ||
-      o.kind !== "absent" ||
-      o.canonicalPath !== w.path ||
-      c.proof !== null ||
-      f.worktrees.some(occupied)
-    )
-      return snapshot({
-        kind: "rejected" as const,
-        reason: "path-unavailable" as const,
-      });
-  } else {
-    const linked = f.worktrees.filter(occupied);
-    if (
-      !holdsCustody(custody, w, f.gitCommonDirectory, "linked") ||
-      linked.length !== 1 ||
-      !same(linked[0], w) ||
-      o.kind !== "linked" ||
-      !same(o.worktree, w) ||
-      o.canonicalPath !== w.path ||
-      o.gitCommonDirectory !== f.gitCommonDirectory ||
-      o.worker !== "stopped" ||
-      o.dirtyPaths.length ||
-      o.unsafePaths.length ||
-      !c.proof ||
-      !same(c.proof, f.release) ||
-      !same(c.proof.worktree, w) ||
-      !gitObject.safeParse(c.proof.candidate).success ||
-      !id.safeParse(c.proof.id).success
-    )
-      return snapshot({
-        kind: "preserved" as const,
-        reason: "cleanup-unverified" as const,
-      });
-  }
-  const reservation: EffectReservation = {
-    id: idValue,
-    expectedVersion,
-    owner,
-    target,
-  };
+  const observation =
+    c.kind === "materialize"
+      ? validateMaterialization(c, f)
+      : validateCleanup(c, f);
+  if (!observation)
+    return c.kind === "materialize"
+      ? snapshot({
+          kind: "rejected" as const,
+          reason: "path-unavailable" as const,
+        })
+      : snapshot({
+          kind: "preserved" as const,
+          reason: "cleanup-unverified" as const,
+        });
+  const { reservation } = input;
   return snapshot({
     kind: "eligible" as const,
     reservation,
     expected: f,
-    observation: o,
+    observation,
     effectKey: effectKey(reservation),
-    custodyKeys: worktreeCustodyKeys(w, f.gitCommonDirectory),
+    custodyKeys: worktreeCustodyKeys(c.worktree, f.gitCommonDirectory),
   });
 }
 
 type CommitWorktree = Extract<WorktreeObservation, { kind: "linked" }>;
-/** Reuses the F3b scheduling, exact check, correction and independent review gates before
- * inspecting a single-parent update on the approved task branch. Effect
- * reservation additionally requires authoritative ordinary checker provenance. */
-export function inspectGuardedCommit(
-  raw: unknown,
-  guard: Readonly<{
-    reservationId: string;
-    expectedVersion: number;
-    taskRef: string;
-    taskHead: string;
-    resultTree: string;
-    allowedPaths: readonly string[];
-    worktree: Worktree;
-    observation: CommitWorktree;
-    gitCommonDirectory: string;
-    effectSlot: EffectSlot | null;
-  }>,
-  port: Omit<CardCommitPort, "apply">,
-) {
-  const decision = decideCardCommit(raw, port);
-  if (decision.kind !== "eligible") return decision;
-  const d = decision.intent;
+type CommitGuard = Readonly<{
+  reservationId: string;
+  expectedVersion: number;
+  taskRef: string;
+  taskHead: string;
+  resultTree: string;
+  allowedPaths: readonly string[];
+  worktree: Worktree;
+  observation: CommitWorktree;
+  gitCommonDirectory: string;
+  effectSlot: EffectSlot | null;
+}>;
+
+function validateCommitGuard(d: CardCommitIntent, guard: CommitGuard) {
   const approved = d.state.history.at(-1)!;
   const w = guard.worktree;
   const o = guard.observation;
@@ -333,6 +353,22 @@ export function inspectGuardedCommit(
       kind: "rejected" as const,
       reason: "git-scope-mismatch" as const,
     });
+  return null;
+}
+
+/** Reuses the F3b scheduling, exact check, correction and independent review gates before
+ * inspecting a single-parent update on the approved task branch. Effect
+ * reservation additionally requires authoritative ordinary checker provenance. */
+export function inspectGuardedCommit(
+  raw: unknown,
+  guard: CommitGuard,
+  port: Omit<CardCommitPort, "apply">,
+) {
+  const decision = decideCardCommit(raw, port);
+  if (decision.kind !== "eligible") return decision;
+  const d = decision.intent;
+  const mismatch = validateCommitGuard(d, guard);
+  if (mismatch) return mismatch;
   const update: RefUpdate = {
     ref: guard.taskRef,
     commit: d.intent.commit,
