@@ -37,33 +37,51 @@ export interface PlanTransitionPort {
     intent: PlanTransitionIntent,
   ): Promise<Readonly<{ kind: "recorded" | "conflict" }>>;
 }
-const command = z.strictObject({
-  action: z.enum(["save", "review", "approve", "replan", "ask", "answer"]),
+const id = z
+  .string()
+  .min(1)
+  .refine((value) => value.trim().length > 0);
+const authorization = z.strictObject({
   command: z.unknown(),
   expectedStateVersion: z.number().int().nonnegative().safe(),
-  eventId: z
-    .string()
-    .min(1)
-    .refine((value) => value.trim().length > 0),
-  authority: z.strictObject({
-    actor: z
-      .string()
-      .min(1)
-      .refine((value) => value.trim().length > 0),
-    proofId: z
-      .string()
-      .min(1)
-      .refine((value) => value.trim().length > 0),
-  }),
-  reviewReceiptId: z
-    .string()
-    .min(1)
-    .refine((value) => value.trim().length > 0)
-    .optional(),
+  authority: z.strictObject({ actor: id, proofId: id }),
 });
+const transition = authorization.extend({
+  action: z.enum(["save", "review", "approve", "replan", "ask", "answer"]),
+  eventId: id,
+  reviewReceiptId: id.optional(),
+});
+
+const validateTransitionInput = transition.safeParse;
+const validateAuthorizationInput = authorization.safeParse;
+
+const decide = {
+  save: savePlan,
+  review: reviewPlan,
+  approve: approvePlan,
+  replan,
+  ask: askQuestion,
+  answer: answerQuestion,
+};
+
+function authorizedTransition(
+  input: z.infer<typeof transition>,
+  state: PlanState,
+) {
+  const { action, reviewReceiptId, authority } = input;
+  if (state.owner !== authority.actor) return false;
+  const active = state.history.at(-1);
+  if (action === "review")
+    return !!reviewReceiptId && active?.review?.receiptId === reviewReceiptId;
+  if (reviewReceiptId) return false;
+  return (
+    action !== "approve" || active?.approval?.proofId === authority.proofId
+  );
+}
+
 /** State, operator and clock observations must come from trusted application boundaries. */
 export async function transitionPlan(raw: unknown, port: PlanTransitionPort) {
-  const parsed = command.safeParse(raw);
+  const parsed = validateTransitionInput(raw);
   if (!parsed.success)
     return freeze({
       kind: "rejected" as const,
@@ -77,37 +95,11 @@ export async function transitionPlan(raw: unknown, port: PlanTransitionPort) {
     authority,
     reviewReceiptId,
   } = parsed.data;
-  const decision =
-    action === "save"
-      ? savePlan(input)
-      : action === "review"
-        ? reviewPlan(input)
-        : action === "approve"
-          ? approvePlan(input)
-          : action === "replan"
-            ? replan(input)
-            : action === "ask"
-              ? askQuestion(input)
-              : answerQuestion(input);
+  const decision = decide[action](input);
   if (
     decision.kind === "rejected" ||
-    (action === "review" && !reviewReceiptId) ||
-    (action !== "review" && reviewReceiptId)
+    !authorizedTransition(parsed.data, decision.state)
   )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-decision" as const,
-    });
-  const active = decision.state.history.at(-1);
-  if (
-    (action === "review" && active?.review?.receiptId !== reviewReceiptId) ||
-    (action === "approve" && active?.approval?.proofId !== authority.proofId)
-  )
-    return freeze({
-      kind: "rejected" as const,
-      reason: "invalid-decision" as const,
-    });
-  if (decision.state.owner !== authority.actor)
     return freeze({
       kind: "rejected" as const,
       reason: "invalid-decision" as const,
@@ -157,22 +149,7 @@ export async function authorizeRecordedPlan(
   raw: unknown,
   port: PlanAuthorizationPort,
 ) {
-  const parsed = z
-    .strictObject({
-      command: z.unknown(),
-      expectedStateVersion: z.number().int().nonnegative().safe(),
-      authority: z.strictObject({
-        actor: z
-          .string()
-          .min(1)
-          .refine((value) => value.trim().length > 0),
-        proofId: z
-          .string()
-          .min(1)
-          .refine((value) => value.trim().length > 0),
-      }),
-    })
-    .safeParse(raw);
+  const parsed = validateAuthorizationInput(raw);
   if (!parsed.success)
     return freeze({ kind: "rejected" as const, reason: "invalid-command" });
   const eligible = evaluatePlanAuthorization(parsed.data.command);

@@ -229,49 +229,104 @@ function chronological(s: State, at: string): boolean {
   );
 }
 
-export function savePlan(raw: unknown) {
-  if (!bounded(raw)) return rejected();
-  const parsed = z
-    .strictObject({ ...base, profile: approvedProfile, plan })
-    .safeParse(raw);
-  if (!parsed.success) return rejected();
-  const { state: s, operator, at, digest, profile, plan: p } = parsed.data;
-  if (
-    !validState(s, digest) ||
-    !chronological(s, at) ||
-    s.owner !== operator ||
-    s.questions.some((q) => !q.answer) ||
-    profile.identity.operator !== operator ||
-    profile.target.repository !== s.repository ||
-    (s.history.length > 0 &&
-      (s.history.at(-1)?.status !== "invalidated" ||
-        !ordered(s.history.at(-1)!.invalidation!.at, at))) ||
-    p.cards.some(
-      (c) =>
-        (c.editConflicts ?? []).some(
-          (id) => id === c.id || !p.cards.some((other) => other.id === id),
-        ) ||
-        new Set(c.editConflicts ?? []).size !== (c.editConflicts ?? []).length,
-    ) ||
+const saveInput = z.strictObject({ ...base, profile: approvedProfile, plan });
+const reviewInput = selected.extend({
+  author: id,
+  reviewer: id,
+  reviewReceiptId: id,
+  findings: z.array(z.enum(["must-fix", "should-fix", "nice-to-have"])),
+});
+const approvalInput = selected.extend({ approvalProofId: id });
+const replacementInput = selected.extend({ reason: id });
+const questionInput = z.strictObject({
+  ...base,
+  questionId: id,
+  consequence: id,
+  recommendation: id,
+});
+const answerInput = z.strictObject({
+  ...base,
+  questionId: id,
+  generation: z.number().int().positive(),
+  answer: id,
+  answerKind: z.enum(["clarification", "requirement-change"]),
+});
+
+type PlanInput = {
+  state: State;
+  operator: string;
+  digest: Digest;
+  at?: string;
+};
+
+function validatePlanInput<T extends PlanInput>(
+  schema: z.ZodType<T>,
+  raw: unknown,
+): T | null {
+  if (!bounded(raw)) return null;
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) return null;
+  const { state, digest, at, operator } = parsed.data;
+  if (!validState(state, digest)) return null;
+  if (at !== undefined && !chronological(state, at)) return null;
+  return state.owner === operator ? parsed.data : null;
+}
+
+function validPlanGraph({ cards }: z.infer<typeof plan>) {
+  const ids = new Set(cards.map((card) => card.id));
+  for (const card of cards) {
+    const conflicts = card.editConflicts ?? [];
+    if (conflicts.some((id) => id === card.id || !ids.has(id))) return false;
+    if (new Set(conflicts).size !== conflicts.length) return false;
+  }
+  return (
     validateGraph({
-      cards: p.cards.map(({ id, dependsOn }) => ({ id, dependsOn })),
-    }).kind !== "valid"
-  )
-    return rejected();
+      cards: cards.map(({ id, dependsOn }) => ({ id, dependsOn })),
+    }).kind === "valid"
+  );
+}
+
+function matchesApprovedScope({ plan, profile }: z.infer<typeof saveInput>) {
+  if (plan.cards.length !== profile.cards.length) return false;
+  return plan.cards.every((card) => {
+    const approved = profile.cards.find((item) => item.id === card.id);
+    if (!approved || card.allowedFiles.length !== approved.allowedFiles.length)
+      return false;
+    const allowed = new Set(approved.allowedFiles);
+    return (
+      allowed.size === approved.allowedFiles.length &&
+      new Set(card.allowedFiles).size === card.allowedFiles.length &&
+      card.allowedFiles.every((path) => allowed.has(path))
+    );
+  });
+}
+
+function validateSaveInput(raw: unknown) {
+  const input = validatePlanInput(saveInput, raw);
+  if (!input) return null;
+  const { state, profile, operator, at, plan } = input;
+  if (state.questions.some((question) => !question.answer)) return null;
   if (
-    p.cards.length !== profile.cards.length ||
-    p.cards.some((c) => {
-      const approved = profile.cards.find((item) => item.id === c.id);
-      return (
-        !approved ||
-        c.allowedFiles.length !== approved.allowedFiles.length ||
-        new Set(c.allowedFiles).size !== c.allowedFiles.length ||
-        new Set(approved.allowedFiles).size !== approved.allowedFiles.length ||
-        c.allowedFiles.some((path) => !approved.allowedFiles.includes(path))
-      );
-    })
+    profile.identity.operator !== operator ||
+    profile.target.repository !== state.repository
   )
-    return rejected();
+    return null;
+  const previous = state.history.at(-1);
+  if (
+    previous &&
+    (previous.status !== "invalidated" ||
+      !previous.invalidation ||
+      !ordered(previous.invalidation.at, at))
+  )
+    return null;
+  if (!validPlanGraph(plan) || !matchesApprovedScope(input)) return null;
+  return input;
+}
+
+export function savePlan(raw: unknown) {
+  const input = validateSaveInput(raw);
+  if (!input) return rejected();
+  const { state: s, at, digest, profile, plan: p } = input;
   const revision = s.revision + 1;
   const v: State["history"][number] = {
     ref: reference(digest, s.runId, revision, s.repository, s.head, profile, p),
@@ -292,33 +347,21 @@ export function savePlan(raw: unknown) {
     state: { ...s, revision, history: [...s.history, v] },
   });
 }
+
 export function reviewPlan(raw: unknown) {
-  if (!bounded(raw)) return rejected();
-  const parsed = selected
-    .extend({
-      author: id,
-      reviewer: id,
-      reviewReceiptId: id,
-      findings: z.array(z.enum(["must-fix", "should-fix", "nice-to-have"])),
-    })
-    .safeParse(raw);
-  if (!parsed.success) return rejected();
+  const input = validatePlanInput(reviewInput, raw);
+  if (!input) return rejected();
   const {
     state: s,
-    operator,
     at,
-    digest,
     planRef,
     author,
     reviewer,
     reviewReceiptId,
     findings,
-  } = parsed.data;
+  } = input;
   const v = current(s, planRef);
   if (
-    !validState(s, digest) ||
-    !chronological(s, at) ||
-    s.owner !== operator ||
     s.questions.some((q) => !q.answer) ||
     !v ||
     v.head !== s.head ||
@@ -338,23 +381,13 @@ export function reviewPlan(raw: unknown) {
     }),
   });
 }
+
 export function approvePlan(raw: unknown) {
-  if (!bounded(raw)) return rejected();
-  const parsed = selected.extend({ approvalProofId: id }).safeParse(raw);
-  if (!parsed.success) return rejected();
-  const {
-    state: s,
-    operator,
-    at,
-    digest,
-    planRef,
-    approvalProofId,
-  } = parsed.data;
+  const input = validatePlanInput(approvalInput, raw);
+  if (!input) return rejected();
+  const { state: s, operator, at, planRef, approvalProofId } = input;
   const v = current(s, planRef);
   if (
-    !validState(s, digest) ||
-    !chronological(s, at) ||
-    s.owner !== operator ||
     s.questions.some((q) => !q.answer) ||
     !v ||
     v.head !== s.head ||
@@ -372,22 +405,13 @@ export function approvePlan(raw: unknown) {
     }),
   });
 }
+
 export function evaluatePlanAuthorization(raw: unknown) {
-  if (!bounded(raw)) return rejected();
-  const parsed = auth.safeParse(raw);
-  if (!parsed.success) return rejected();
-  const {
-    state: s,
-    operator,
-    digest,
-    planRef,
-    repository,
-    head: observedHead,
-  } = parsed.data;
+  const input = validatePlanInput(auth, raw);
+  if (!input) return rejected();
+  const { state: s, operator, planRef, repository, head: observedHead } = input;
   const v = current(s, planRef);
   if (
-    !validState(s, digest) ||
-    s.owner !== operator ||
     s.questions.some((q) => !q.answer) ||
     !v ||
     v.status !== "approved" ||
@@ -402,16 +426,13 @@ export function evaluatePlanAuthorization(raw: unknown) {
     return rejected();
   return freeze({ kind: "eligible" as const, planRef });
 }
+
 export function replan(raw: unknown) {
-  if (!bounded(raw)) return rejected();
-  const parsed = selected.extend({ reason: id }).safeParse(raw);
-  if (!parsed.success) return rejected();
-  const { state: s, operator, digest, planRef, at, reason } = parsed.data;
+  const input = validatePlanInput(replacementInput, raw);
+  if (!input) return rejected();
+  const { state: s, planRef, at, reason } = input;
   const v = current(s, planRef);
   if (
-    !validState(s, digest) ||
-    !chronological(s, at) ||
-    s.owner !== operator ||
     !v ||
     v.status === "invalidated" ||
     !ordered(
@@ -433,30 +454,11 @@ export function replan(raw: unknown) {
 }
 
 export function askQuestion(raw: unknown) {
-  if (!bounded(raw)) return rejected();
-  const parsed = z
-    .strictObject({
-      ...base,
-      questionId: id,
-      consequence: id,
-      recommendation: id,
-    })
-    .safeParse(raw);
-  if (!parsed.success) return rejected();
-  const {
-    state: s,
-    operator,
-    at,
-    digest,
-    questionId,
-    consequence,
-    recommendation,
-  } = parsed.data;
+  const input = validatePlanInput(questionInput, raw);
+  if (!input) return rejected();
+  const { state: s, at, questionId, consequence, recommendation } = input;
   const active = s.history.at(-1);
   if (
-    !validState(s, digest) ||
-    !chronological(s, at) ||
-    s.owner !== operator ||
     (active !== undefined &&
       !ordered(
         active.savedAt,
@@ -491,35 +493,15 @@ export function askQuestion(raw: unknown) {
     },
   });
 }
+
 export function answerQuestion(raw: unknown) {
-  if (!bounded(raw)) return rejected();
-  const parsed = z
-    .strictObject({
-      ...base,
-      questionId: id,
-      generation: z.number().int().positive(),
-      answer: id,
-      answerKind: z.enum(["clarification", "requirement-change"]),
-    })
-    .safeParse(raw);
-  if (!parsed.success) return rejected();
-  const {
-    state: s,
-    operator,
-    at,
-    digest,
-    questionId,
-    generation,
-    answer,
-    answerKind,
-  } = parsed.data;
+  const input = validatePlanInput(answerInput, raw);
+  if (!input) return rejected();
+  const { state: s, at, questionId, generation, answer, answerKind } = input;
   const q = s.questions.find(
     (item) => item.id === questionId && item.generation === generation,
   );
   if (
-    !validState(s, digest) ||
-    !chronological(s, at) ||
-    s.owner !== operator ||
     !q ||
     (s.history.at(-1) !== undefined &&
       !ordered(s.history.at(-1)!.savedAt, at)) ||
