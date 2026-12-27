@@ -1,4 +1,4 @@
-import { fork } from "node:child_process";
+import { execFileSync, fork } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
@@ -13,35 +13,26 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { fileURLToPath } from "node:url";
+import { expect, it, vi } from "vitest";
 import { decideWorktree } from "../../../src/domain/coordination/worktrees.js";
 import { recordEffect } from "../../../src/domain/coordination/effects.js";
-import { repository, signature } from "../../fixtures/git/repository.js";
+import {
+  gitFixture,
+  incorporated,
+  type Fixture,
+  type Owned,
+} from "./fixtures.js";
+import { signature } from "../../fixtures/git/repository.js";
 
 // Each scenario synchronously runs real Git commands with fsync in a disposable repository.
 vi.setConfig({ testTimeout: 15_000 });
 
-let f: ReturnType<typeof repository>;
-beforeEach(() => {
-  f = repository();
-});
-afterEach(() => {
-  vi.unstubAllEnvs();
-  rmSync(f.root, { recursive: true, force: true });
-});
-
-async function owned(runId = "one") {
-  const git = f.adapter();
-  const worker = f.claim(runId, "worker");
-  const integration = f.claim(runId, "integration");
-  await git.create(`create-${worker.id}`, worker, "worker");
-  f.approveIntegration(`create-${integration.id}`, integration);
-  await git.create(`create-${integration.id}`, integration, "integration");
-  return { git, worker, integration };
-}
-
-type Owned = Awaited<ReturnType<typeof owned>>;
-function candidate({ git, worker }: Owned, content = "approved result\n") {
+function candidate(
+  f: Fixture,
+  { git, worker }: Owned,
+  content = "approved result\n",
+) {
   const view = git.project(worker, ["src/"]);
   expect(existsSync(join(view.path, ".git"))).toBe(false);
   expect(existsSync(join(view.path, "shared"))).toBe(false);
@@ -53,12 +44,13 @@ function candidate({ git, worker }: Owned, content = "approved result\n") {
 
 it("isolates two runs and incorporates one exact candidate with durable intent and cleanup", async () => {
   // given: two sets of linked worktrees and one unrelated worktree
+  using f = gitFixture();
   const foreign = join(f.root, "foreign");
   f.git("worktree", "add", "-b", "foreign", foreign, f.head);
   writeFileSync(join(foreign, "foreign.ignored"), "preserve");
-  const [a, b] = await Promise.all([owned("one"), owned("two")]);
-  const result = candidate(a);
-  const otherResult = candidate(b, "second run result\n");
+  const [a, b] = await Promise.all([f.owned("one"), f.owned("two")]);
+  const result = candidate(f, a);
+  const otherResult = candidate(f, b, "second run result\n");
   const otherPreparation = b.git.prepare(b.integration, otherResult, signature);
   expect(a.git.observeCandidate(result)).toMatchObject({
     worktree: a.worker,
@@ -150,8 +142,9 @@ it("isolates two runs and incorporates one exact candidate with durable intent a
 
 it("finds the exact direct child after restart and preserves a changed task parent", async () => {
   // given: a verified candidate whose ref update already ran
-  const a = await owned();
-  const result = candidate(a);
+  using f = gitFixture();
+  const a = await f.owned();
+  const result = candidate(f, a);
   const preparation = a.git.prepare(a.integration, result, signature);
   await a.git.advance("commit-one", a.integration, result, preparation);
 
@@ -161,8 +154,8 @@ it("finds the exact direct child after restart and preserves a changed task pare
     status: "observed",
     result: { kind: "ref-updated", update: preparation.update, clean: true },
   });
-  const b = await owned("other");
-  const other = candidate(b);
+  const b = await f.owned("other");
+  const other = candidate(f, b);
   const otherPreparation = b.git.prepare(b.integration, other, signature);
   f.gitAt(b.integration.path, "commit", "--allow-empty", "-m", "base drift");
 
@@ -192,6 +185,7 @@ it.each([
   "refuses an unsafe %s before invoking any project code",
   async (mechanism) => {
     // given: a sentinel and a local repository mechanism
+    using f = gitFixture();
     const worker = f.claim("one", "worker");
     const sentinel = join(f.root, "sentinel");
     const script = join(f.root, "control");
@@ -239,7 +233,8 @@ it.each([
 
 it("enforces complete rename endpoints, exact-file and directory-prefix scope, and declared safe additions", async () => {
   // given: a confined view of the exact source file
-  const a = await owned();
+  using f = gitFixture();
+  const a = await f.owned();
   const view = a.git.project(a.worker, ["src/file"]);
   f.uses.set(a.worker.id, "exited");
 
@@ -281,17 +276,10 @@ it("enforces complete rename endpoints, exact-file and directory-prefix scope, a
 
 it("preserves dirty, in-use, stale-generation and reused worker resources", async () => {
   // given: the exact child already integrates the claimed worker result
-  const a = await owned();
-  const result = candidate(a);
-  const prepared = a.git.prepare(a.integration, result, signature);
-  await a.git.advance("commit-one", a.integration, result, prepared);
-  f.receipts.set("receipt-one", {
-    id: "receipt-one",
-    intentId: "commit-one",
-    update: prepared.update,
-    worktree: a.worker,
-    integration: a.integration,
-  });
+  using f = gitFixture();
+  const a = await f.owned();
+  const result = candidate(f, a);
+  incorporated(f, a, result, "commit-one", "receipt-one");
 
   // when: cleanup sees ignored content or uncertain ownership and use
   writeFileSync(join(a.worker.path, "generated.ignored"), "preserve");
@@ -328,8 +316,11 @@ it("preserves dirty, in-use, stale-generation and reused worker resources", asyn
 
 it("rejects symlink projection content, traversal, missing changes and a modified baseline", async () => {
   // given: one owned baseline and no active user
-  const a = await owned();
+  using f = gitFixture();
+  const a = await f.owned();
   f.uses.set(a.worker.id, "exited");
+
+  // when: the requested scope, content or original baseline is invalid
   expect(() => a.git.project(a.worker, ["src/../"])).toThrow();
   const view = a.git.project(a.worker, ["src/"]);
   expect(() => a.git.collect(view, [])).toThrow();
@@ -346,38 +337,58 @@ it("rejects symlink projection content, traversal, missing changes and a modifie
   );
 });
 
-it("ignores foreign Git environment before initial repository observation", async () => {
+it("ignores foreign Git environment before initial repository observation", () => {
   // given: environment overrides for another Git installation and a shell control
+  using f = gitFixture();
   const foreign = join(f.root, "foreign");
   const sentinel = join(f.root, "environment-sentinel");
   const hook = join(f.root, "environment-hook");
   writeFileSync(hook, `#!/bin/sh\ntouch "${sentinel}"\n`, { mode: 0o755 });
   f.git("worktree", "add", "-b", "foreign", foreign, f.head);
-  vi.stubEnv("GIT_DIR", join(f.gitCommonDirectory, "worktrees/foreign"));
-  vi.stubEnv("GIT_WORK_TREE", foreign);
-  vi.stubEnv("GIT_INDEX_FILE", join(f.root, "foreign-index"));
-  vi.stubEnv("GIT_CONFIG_COUNT", "1");
-  vi.stubEnv("GIT_CONFIG_KEY_0", "core.fsmonitor");
-  vi.stubEnv("GIT_CONFIG_VALUE_0", hook);
 
-  // when: the trusted adapter makes the first Git observation and creates a worktree
-  const a = await owned();
+  // when: a separate process creates and observes its own checkout under those overrides
+  const output = execFileSync(
+    process.execPath,
+    [
+      "--import",
+      new URL("../sqlite/resolve-typescript.mjs", import.meta.url).href,
+      fileURLToPath(new URL("./observe-process.ts", import.meta.url)),
+    ],
+    {
+      encoding: "utf8",
+      timeout: 15_000,
+      env: {
+        HOME: f.home,
+        TMPDIR: f.root,
+        PATH: process.env.PATH,
+        GIT_DIR: join(f.gitCommonDirectory, "worktrees/foreign"),
+        GIT_WORK_TREE: foreign,
+        GIT_INDEX_FILE: join(f.root, "foreign-index"),
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: "core.fsmonitor",
+        GIT_CONFIG_VALUE_0: hook,
+      },
+    },
+  );
 
   // then: only the registered repository and worktree were used
   expect(existsSync(sentinel)).toBe(false);
   expect(existsSync(join(f.root, "foreign-index"))).toBe(false);
   expect(f.gitAt(foreign, "rev-parse", "HEAD")).toBe(f.head);
-  expect(a.git.observeTask(a.integration)).toEqual({
-    ref: a.integration.ref,
-    head: f.head,
-    tree: f.git("rev-parse", "HEAD^{tree}"),
+  const { observed, expected } = JSON.parse(output);
+  expect(expected).toMatchObject({
+    ref: "refs/heads/codex/one-integration",
+    head: expect.stringMatching(/^[0-9a-f]{40}$/),
+    tree: expect.stringMatching(/^[0-9a-f]{40}$/),
   });
+  expect(observed).toEqual(expected);
 });
 
 it("plans a distinct pinned parent pair for later target sync and rejects a moved pin", async () => {
   // given: an exact ordinary task head and an independently advanced main
-  const a = await owned();
-  const result = candidate(a);
+  using f = gitFixture();
+  const a = await f.owned();
+  const result = candidate(f, a);
   const ordinary = a.git.prepare(a.integration, result, signature);
   await a.git.advance("commit-one", a.integration, result, ordinary);
   f.git("commit", "--allow-empty", "-m", "pinned main fixture");
@@ -411,17 +422,10 @@ it("plans a distinct pinned parent pair for later target sync and rejects a move
 
 it("reconciles an interruption between non-forced worktree removal and scoped ref deletion", async () => {
   // given: an exact receipt and cleanup intent interrupted before finishing
-  const a = await owned();
-  const result = candidate(a);
-  const prepared = a.git.prepare(a.integration, result, signature);
-  await a.git.advance("commit-one", a.integration, result, prepared);
-  f.receipts.set("receipt-one", {
-    id: "receipt-one",
-    intentId: "commit-one",
-    update: prepared.update,
-    worktree: a.worker,
-    integration: a.integration,
-  });
+  using f = gitFixture();
+  const a = await f.owned();
+  const result = candidate(f, a);
+  const receipt = incorporated(f, a, result, "commit-one", "receipt-one");
   f.onRecord((intent) => {
     if (intent.kind === "remove") f.uses.set(a.worker.id, "unknown");
   });
@@ -446,7 +450,7 @@ it("reconciles an interruption between non-forced worktree removal and scoped re
 
   // then: only the exact disposable ref was removed and the durable task result survived
   expect(f.git("for-each-ref", "--format=%(refname)", a.worker.ref)).toBe("");
-  expect(f.git("rev-parse", a.integration.ref)).toBe(prepared.update.commit);
+  expect(f.git("rev-parse", a.integration.ref)).toBe(receipt.update.commit);
   expect(restarted.recover("remove-one")).toEqual({
     status: "observed",
     result: { kind: "worktree-removed", worktree: a.worker },
@@ -457,6 +461,7 @@ it.each(["symlink", "submodule"])(
   "rejects a baseline containing a %s before reserving creation",
   async (entry) => {
     // given: an exact commit containing an unsupported Git leaf mode
+    using f = gitFixture();
     if (entry === "symlink") {
       symlinkSync("shared", join(f.repository, "unsupported"));
       f.git("add", "unsupported");
@@ -488,6 +493,7 @@ it.each(["symlink", "submodule"])(
 
 it("recovers a physical creation while its durable custody is still pending", async () => {
   // given: the creation ran but the durable store has yet to observe it
+  using f = gitFixture();
   const worker = f.claim("one", "worker");
   f.pending.add(worker.id);
   await f.adapter().create("create-one", worker, "worker");
@@ -508,17 +514,10 @@ it("recovers a physical creation while its durable custody is still pending", as
 
 it("resumes a snapshot with the exact result staged under its original worker parent", async () => {
   // given: a verified cleanup intent interrupted after staging, before advancing the disposable ref
-  const a = await owned();
-  const result = candidate(a);
-  const prepared = a.git.prepare(a.integration, result, signature);
-  await a.git.advance("commit-one", a.integration, result, prepared);
-  f.receipts.set("receipt-one", {
-    id: "receipt-one",
-    intentId: "commit-one",
-    update: prepared.update,
-    worktree: a.worker,
-    integration: a.integration,
-  });
+  using f = gitFixture();
+  const a = await f.owned();
+  const result = candidate(f, a);
+  const receipt = incorporated(f, a, result, "commit-one", "receipt-one");
   f.onRecord((intent) => {
     if (intent.kind === "snapshot") f.uses.set(a.worker.id, "unknown");
   });
@@ -536,13 +535,14 @@ it("resumes a snapshot with the exact result staged under its original worker pa
   // then: only the owned worker was retired
   expect(cleanup.kind).toBe("removed");
   expect(existsSync(a.worker.path)).toBe(false);
-  expect(f.git("rev-parse", a.integration.ref)).toBe(prepared.update.commit);
+  expect(f.git("rev-parse", a.integration.ref)).toBe(receipt.update.commit);
 });
 
 it("rechecks the task parent after recording the exact commit intent", async () => {
   // given: a candidate that was current during prepare and an external branch update during reservation
-  const a = await owned();
-  const result = candidate(a);
+  using f = gitFixture();
+  const a = await f.owned();
+  const result = candidate(f, a);
   const prepared = a.git.prepare(a.integration, result, signature);
   f.onRecord((intent) => {
     if (intent.kind === "advance")
@@ -573,9 +573,10 @@ it("rechecks the task parent after recording the exact commit intent", async () 
 
 it("resumes a successor plan at the same integration checkout and exact HEAD", async () => {
   // given: an earlier card is incorporated and a successor plan uses that exact baseline
-  const a = await owned("one");
-  const other = await owned("other");
-  const first = candidate(a);
+  using f = gitFixture();
+  const a = await f.owned("one");
+  const other = await f.owned("other");
+  const first = candidate(f, a);
   const prepared = a.git.prepare(a.integration, first, signature);
   await a.git.advance("commit-before-replan", a.integration, first, prepared);
   const observed = a.git.observeTask(a.integration);
@@ -667,6 +668,7 @@ it("resumes a successor plan at the same integration checkout and exact HEAD", a
   f.claims.set(worker.id, worker);
   await restarted.create("create-successor-worker", worker, "worker");
   const second = candidate(
+    f,
     { git: restarted, worker, integration: renewed },
     "replanned result\n",
   );
@@ -689,6 +691,7 @@ it("resumes a successor plan at the same integration checkout and exact HEAD", a
 
 it("observes unclaimed absence before domain reservation and recovers the exact worker effect", async () => {
   // given: an approved worker claim with neither path nor ref custody acquired
+  using f = gitFixture();
   const git = f.adapter();
   const worker = f.claim("run", "worker");
   const integration = f.claim("run", "integration");
@@ -854,6 +857,7 @@ it("observes unclaimed absence before domain reservation and recovers the exact 
 
 it("requires distinct current-plan admission to materialize the task integration branch", async () => {
   // given: the task ref has pending custody but no integration admission
+  using f = gitFixture();
   const git = f.adapter();
   const integration = f.claim("one", "integration");
   await expect(
@@ -881,6 +885,7 @@ it("requires distinct current-plan admission to materialize the task integration
 
 it("refuses a declared common directory with its own common-directory marker", () => {
   // given: a declared common directory with a benign self marker
+  using f = gitFixture();
   const worker = f.claim("one", "worker");
   writeFileSync(join(f.gitCommonDirectory, "commondir"), ".\n");
 
@@ -896,14 +901,15 @@ it("refuses a declared common directory with its own common-directory marker", (
 
 it("advances two independent processes through overlapping durable intents in one repository", async () => {
   // given: two exact candidates, two per-run state records, and a dirty foreign checkout
+  using f = gitFixture();
   const foreign = join(f.root, "foreign");
   f.git("worktree", "add", "-b", "foreign", foreign, f.head);
   writeFileSync(join(foreign, "foreign.ignored"), "keep foreign data");
-  const a = await owned("one");
-  const b = await owned("two");
+  const a = await f.owned("one");
+  const b = await f.owned("two");
   const jobs = [a, b].map((run) => {
     const { worker, integration } = run;
-    const result = candidate(run, `result for ${worker.runId}\n`);
+    const result = candidate(f, run, `result for ${worker.runId}\n`);
     return {
       id: `commit-${worker.runId}`,
       integration,
@@ -1000,18 +1006,10 @@ it.each([
   "preserves and reconciles historical worker cleanup across renewal (%s)",
   async (checkpoint) => {
     // given: an exact old-plan worker result and its durable receipt
-    const a = await owned("old");
-    const result = candidate(a);
-    const prepared = a.git.prepare(a.integration, result, signature);
-    await a.git.advance("old-commit", a.integration, result, prepared);
-    const receipt = {
-      id: "old-receipt",
-      intentId: "old-commit",
-      update: prepared.update,
-      worktree: a.worker,
-      integration: a.integration,
-    };
-    f.receipts.set(receipt.id, receipt);
+    using f = gitFixture();
+    const a = await f.owned("old");
+    const result = candidate(f, a);
+    const receipt = incorporated(f, a, result, "old-commit", "old-receipt");
     const removalId = "old-removal";
 
     let removed;
@@ -1075,18 +1073,11 @@ it.each([
 
 it("preserves old-plan cleanup when linked succession or current ancestry is unverified", async () => {
   // given: historical incorporation and a foreign workflow with its own approved renewal
-  const a = await owned("old");
-  const b = await owned("foreign");
-  const result = candidate(a);
-  const prepared = a.git.prepare(a.integration, result, signature);
-  await a.git.advance("old-commit", a.integration, result, prepared);
-  f.receipts.set("old-receipt", {
-    id: "old-receipt",
-    intentId: "old-commit",
-    update: prepared.update,
-    worktree: a.worker,
-    integration: a.integration,
-  });
+  using f = gitFixture();
+  const a = await f.owned("old");
+  const b = await f.owned("foreign");
+  const result = candidate(f, a);
+  incorporated(f, a, result, "old-commit", "old-receipt");
   const foreign = b.git.observeTask(b.integration);
   const foreignNext = { ...b.integration, planRef: "foreign-next" };
   f.approveRenewal("foreign-renewal", b.integration, foreignNext, foreign);
@@ -1132,18 +1123,11 @@ it("preserves old-plan cleanup when linked succession or current ancestry is unv
 
 it("requires stopped custody for absent unsettled removals and durable completion for released replay", async () => {
   // given: an exact receipt and a removal interrupted with its intent still unsettled
-  const a = await owned("old");
-  const result = candidate(a);
-  const prepared = a.git.prepare(a.integration, result, signature);
-  await a.git.advance("old-commit", a.integration, result, prepared);
-  const receiptId = "old-receipt";
-  f.receipts.set(receiptId, {
-    id: receiptId,
-    intentId: "old-commit",
-    update: prepared.update,
-    worktree: a.worker,
-    integration: a.integration,
-  });
+  using f = gitFixture();
+  const a = await f.owned("old");
+  const result = candidate(f, a);
+  const receipt = incorporated(f, a, result, "old-commit", "old-receipt");
+  const receiptId = receipt.id;
   const removalId = "interrupted-remove";
   f.onRecord((intent) => {
     if (intent.kind === "remove") f.uses.set(a.worker.id, "unknown");
@@ -1209,5 +1193,5 @@ it("requires stopped custody for absent unsettled removals and durable completio
   expect(await restarted.cleanup(removalId, a.worker, receiptId)).toEqual(
     removed,
   );
-  expect(f.git("rev-parse", a.integration.ref)).toBe(prepared.update.commit);
+  expect(f.git("rev-parse", a.integration.ref)).toBe(receipt.update.commit);
 });
