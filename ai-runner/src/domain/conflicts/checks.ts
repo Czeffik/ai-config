@@ -5,7 +5,16 @@ import {
   type DeepReadonly,
 } from "../contracts.js";
 import type { ConflictPacket } from "../operations.js";
-import { machineReceipt, receiptMatchesCheck } from "../evidence.js";
+import {
+  expectedJvmCheckContext,
+  machineReceipt,
+  receiptMatchesCheck,
+  sameJvmBuildContext,
+  verifyJvmBuildContext,
+  type JvmBuildContext,
+  type JvmBuildFacts,
+  type JvmBuildSubject,
+} from "../evidence.js";
 import {
   gitObject,
   id,
@@ -199,11 +208,13 @@ export function canAdoptStageSubject(
 export function reserveStageCheck(
   gate: StageCheckGate,
   attempt: SyncCheckAttempt,
+  jvmBuildFacts?: JvmBuildFacts | null,
 ) {
   return reserveCheck(
     gate,
     attempt,
     canAdoptStageSubject(gate, attempt.subject),
+    jvmBuildFacts,
   );
 }
 
@@ -211,12 +222,14 @@ export function reserveCheck<S extends CheckSubject>(
   gate: CheckGate<S>,
   attempt: CheckAttempt<S>,
   canAdopt: boolean,
+  jvmBuildFacts?: JvmBuildFacts | null,
 ) {
   const subject = attempt.subject;
   const recipe = attempt.recipe.recipeId;
   const retry = gate.retry;
   if (
     !canAdopt ||
+    !checkAttemptMatchesBuild(attempt, jvmBuildFacts) ||
     gate.pending.some(
       (entry) => entry.recipe.recipeId === recipe || entry.id === attempt.id,
     ) ||
@@ -260,6 +273,7 @@ type StageCheckTransition = Readonly<{
   next: StageCheckGate;
 }>;
 type CheckRecipe = DeepReadonly<z.infer<typeof check>>;
+const parseCheckRecipe = check.safeParse;
 type CheckReceipt = z.infer<typeof machineReceipt>;
 
 export type CheckSubject = Readonly<{
@@ -275,6 +289,7 @@ export type CheckAttempt<S extends CheckSubject> = Readonly<{
   expectedVersion: number;
   reservedVersion: number;
   retryId: string | null;
+  jvmBuild?: JvmBuildContext;
 }>;
 
 export type CheckExecution<S extends CheckSubject> = Readonly<{
@@ -326,11 +341,12 @@ export function prepareSyncCheckAttempt(
   subject: SyncCheckSubject,
   profile: ApprovedProfile,
   retryId: string | null = null,
+  jvmBuildFacts?: JvmBuildFacts | null,
 ) {
   const recipe = profile.checks.find(
     (entry) => entry.scope === "stage" && entry.recipeId === recipeId,
   );
-  return recipe
+  return recipe && (profile.version === 2) === (recipe.name !== "npm-test")
     ? prepareCheckAttempt(
         attemptId,
         version,
@@ -338,6 +354,7 @@ export function prepareSyncCheckAttempt(
         recipe,
         profile.checker,
         retryId,
+        jvmBuildFacts,
       )
     : null;
 }
@@ -357,6 +374,103 @@ function validCheckAttemptInput(
   );
 }
 
+function checkBuildSubject(
+  subject: CheckSubject,
+  receiptId: string | undefined,
+): JvmBuildSubject | null {
+  const details: CheckSubject &
+    Partial<{
+      phase: JvmBuildSubject["phase"];
+      sourceId: string;
+      head: string;
+      binding: SyncBinding;
+    }> = subject;
+  const { phase, sourceId, head, binding } = details;
+  if (!sourceId) return null;
+  const identity = {
+    runId: subject.owner.runId,
+    planRef: subject.owner.planRef,
+    tree: subject.tree,
+    generation: subject.generation,
+    sourceId,
+  };
+  switch (phase) {
+    case "ordinary-card":
+    case "ordinary-stage":
+      return head ? { ...identity, phase, head } : null;
+    case "pre-sync":
+    case "post-sync": {
+      if (!binding || binding.repository !== subject.owner.repository)
+        return null;
+      const { taskHead, previewId, targetPinId } = binding;
+      const sync = { previewId, targetPinId };
+      if (phase === "pre-sync")
+        return { ...identity, phase, head: taskHead, sync };
+      // A renewed preview names the new subject. The verified receipt still
+      // identifies the original merge, including its original parents.
+      if (!receiptId || (sourceId !== previewId && sourceId !== receiptId))
+        return null;
+      return {
+        ...identity,
+        phase,
+        head: taskHead,
+        sync: { ...sync, receiptId },
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+function observedCheckBuild(
+  subject: CheckSubject,
+  facts: JvmBuildFacts | null | undefined,
+) {
+  const identity = checkBuildSubject(subject, facts?.syncHead?.id);
+  return identity ? verifyJvmBuildContext(identity, facts) : null;
+}
+
+function validCheckAttemptBuild(attempt: CheckAttempt<CheckSubject>) {
+  const { recipe, jvmBuild, subject, checker } = attempt;
+  if (recipe.name === "npm-test") return jvmBuild === undefined;
+  if (!jvmBuild) return false;
+  const approved = parseCheckRecipe(recipe);
+  if (!approved.success || approved.data.name === "npm-test") return false;
+  if (approved.data.scope === "card") {
+    const origin = "origin" in subject ? subject.origin : null;
+    if (
+      !origin ||
+      typeof origin !== "object" ||
+      !("cardId" in origin) ||
+      origin.cardId !== approved.data.cardId
+    )
+      return false;
+  }
+  const { source: _source, parents: _parents, ...identity } = jvmBuild;
+  const expected = expectedJvmCheckContext(jvmBuild, approved.data, attempt.id);
+  return (
+    !!expected &&
+    same(identity, checkBuildSubject(subject, jvmBuild.sync?.receiptId)) &&
+    expected.checkerDigest === checker.digest &&
+    expected.imageId === checker.imageId
+  );
+}
+
+/** Recheck the sealed attempt against independently observed facts for the same subject. */
+export function checkAttemptMatchesBuild(
+  attempt: CheckAttempt<CheckSubject>,
+  facts?: JvmBuildFacts | null,
+) {
+  return (
+    validCheckAttemptBuild(attempt) &&
+    (attempt.recipe.name === "npm-test" ||
+      sameJvmBuildContext(
+        attempt.jvmBuild,
+        observedCheckBuild(attempt.subject, facts),
+      ))
+  );
+}
+
 export function prepareCheckAttempt<S extends CheckSubject>(
   attemptId: string,
   version: number,
@@ -364,8 +478,13 @@ export function prepareCheckAttempt<S extends CheckSubject>(
   recipe: CheckRecipe,
   checker: ApprovedProfile["checker"],
   retryId: string | null,
+  jvmBuildFacts?: JvmBuildFacts | null,
 ) {
   if (!validCheckAttemptInput(attemptId, version, subject)) return null;
+  const jvmBuild =
+    recipe.name === "npm-test"
+      ? null
+      : observedCheckBuild(subject, jvmBuildFacts);
   const attempt: CheckAttempt<S> = {
     id: attemptId,
     subject,
@@ -374,8 +493,9 @@ export function prepareCheckAttempt<S extends CheckSubject>(
     expectedVersion: version,
     reservedVersion: version + 1,
     retryId,
+    ...(jvmBuild ? { jvmBuild } : {}),
   };
-  return snapshot(attempt);
+  return validCheckAttemptBuild(attempt) ? snapshot(attempt) : null;
 }
 
 export function executionMatches(
@@ -398,6 +518,7 @@ export function executionMatches(
     a.reservedVersion === a.expectedVersion + 1 &&
     a.reservedVersion <= e.startedVersion &&
     e.startedVersion <= e.observedVersion &&
+    validCheckAttemptBuild(a) &&
     receiptMatchesCheck(e.receipt, a.recipe, {
       runId: s.owner.runId,
       planRef: s.owner.planRef,
@@ -405,6 +526,7 @@ export function executionMatches(
       candidate: s.tree,
       checkerDigest: a.checker.digest,
       imageId: a.checker.imageId,
+      jvmBuild: a.jvmBuild,
     })
   );
 }
@@ -414,12 +536,14 @@ export function matchingCheckRecord(
   receipt: CheckReceipt,
   version: number,
   record: CheckRecord<CheckSubject> | null | undefined,
+  jvmBuildFacts?: JvmBuildFacts | null,
 ) {
   return (
     !!record &&
     same(record.attempt.subject, current) &&
     same(record.execution.receipt, receipt) &&
     executionMatches(record.attempt, record.execution) &&
+    checkAttemptMatchesBuild(record.attempt, jvmBuildFacts) &&
     validVersion(record.recordedVersion) &&
     record.execution.observedVersion < record.recordedVersion &&
     record.recordedVersion <= version
@@ -440,12 +564,16 @@ type CheckFacts = Readonly<{
   previous: SyncCheckRecord | null;
   stageCheckGate?: StageCheckGate | null;
   live?: boolean;
+  jvmBuildFacts?: JvmBuildFacts | null;
 }>;
 export interface SyncCheckPort {
   /** Compare exact attempt, independent observation and expected version. Record the
    * truthful observation once, including failures and superseded subjects. For a stage
    * failure, persist its receipt and place that exact stage subject in owner-pause
-   * state in the same transaction. Compare the entire stage gate before updating it. */
+   * state in the same transaction. Compare the entire stage gate before updating it.
+   * For a JVM promotion, recompute settlement with fresh Git observations from
+   * trusted custody independently of the stored seal. Refuse the write if those
+   * observations are missing or disagree with the attempt. */
   apply(
     record: SyncCheckRecord,
     expectedVersion: number,
@@ -455,9 +583,22 @@ export interface SyncCheckPort {
 export function settleCheck<S extends CheckSubject, G extends CheckGate<S>>(
   record: CheckRecord<S>,
   gate: G,
-  live = true,
+  live?: boolean,
+  jvmBuildFacts?: JvmBuildFacts | null,
 ) {
   const { attempt, execution, recordedVersion } = record;
+  const sameSubject = same(gate.subject, attempt.subject);
+  const jvm = attempt.recipe.name !== "npm-test";
+  if (
+    jvm &&
+    (!gate.pending.some((entry) => same(entry, attempt)) ||
+      !executionMatches(attempt, execution) ||
+      (sameSubject &&
+        live !== false &&
+        (live !== true || !checkAttemptMatchesBuild(attempt, jvmBuildFacts))))
+  )
+    return gate;
+  const currentSubject = (live ?? true) && sameSubject;
   const receipt = execution.receipt;
   const pending = gate.pending.filter((entry) => entry.id !== attempt.id);
   const retry = gate.retry;
@@ -467,7 +608,6 @@ export function settleCheck<S extends CheckSubject, G extends CheckGate<S>>(
     retry.attemptId === attempt.id &&
     retry.recipeId === receipt.recipeId &&
     retry.authorizedVersion <= attempt.expectedVersion;
-  const currentSubject = live && same(gate.subject, attempt.subject);
   const otherRecipes = gate.current.filter(
     (binding) => binding.recipeId !== receipt.recipeId,
   );
@@ -557,11 +697,26 @@ export async function recordSyncCheck(
     !gate.pending.some((entry) => same(entry, attempt))
   )
     return rejected;
-  const live = f.live ?? true;
+  let live = f.live ?? true;
+  if (attempt.recipe.name !== "npm-test") {
+    const currentSubject = same(gate.subject, attempt.subject);
+    if (
+      !currentSubject &&
+      gate.subject.generation <= attempt.subject.generation
+    )
+      return rejected;
+    live = currentSubject && f.live === true;
+    if (
+      currentSubject &&
+      f.live !== false &&
+      (!live || !checkAttemptMatchesBuild(attempt, f.jvmBuildFacts))
+    )
+      return rejected;
+  }
   const stage = snapshot({
     live,
     expected: gate,
-    next: settleCheck(record, gate, live),
+    next: settleCheck(record, gate, live, f.jvmBuildFacts),
   });
   return (await port.apply(record, c.expectedVersion, stage)) === "recorded"
     ? snapshot({
