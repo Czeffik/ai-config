@@ -1,10 +1,14 @@
-# Domain
+# Domain decisions
 
 Read the [runner instructions](../../AGENTS.md), [architecture](../../../rules/architecture.md) and [testing](../../../rules/testing.md). In a scoped role projection, use the runner design guidance below. With a full checkout, also read the [runner design](../../../documentation/runner-design.md).
 
-Put commands, decisions, validation, immutable outcomes and minimal required ports here. Use supplied facts; perform no I/O, logging, SDK calls, process launches or adapter imports. Standard library and justified integration-independent libraries are allowed. Each business operation yields one outcome, including rejection. Test each decision first with explicit inputs and in-memory port doubles; cover prohibited effects as well as successful behavior. Keep the executable boundary checks and their negative fixtures green.
+Each business command, including a read, returns one immutable outcome. Represent rejection explicitly. Validate supplied facts before requesting effects through minimal domain ports. Use the standard library and justified integration-independent libraries. Keep I/O, logging, process launches, SDKs and adapter imports outside this directory.
 
-The event design links a role result, attempt evidence and one outcome event through an atomic transition intent. This lets independent consumers process the durable result without keeping a model session open. Define the necessary intent and port here; infrastructure owns the transaction, outbox, delivery and recovery. No domain result alone is a trusted receipt or authorization for an external effect.
+Extend the area that owns the rule. For example, change card eligibility in `delivery` for both manual and automatic work. Create a separate domain when a distinct set of decisions and invariants needs its own vocabulary, as usage accounting does. A new CLI verb, provider or card sequence alone needs no new domain. Keep shared profile and evidence contracts here.
+
+Link the role result, attempt evidence and one outcome event in an atomic transition intent so consumers can proceed without an open session. Infrastructure owns the transaction, outbox, delivery and recovery. A domain result alone proves neither receipt provenance nor authorization for an external effect.
+
+Write [decision tests](../../tests/unit) first with explicit inputs and in-memory ports. Assert outcomes and absence of prohibited calls. Preserve the executable [boundary checks](../../tests/unit/architecture.test.ts) and negative fixtures.
 
 ## Runner design for scoped roles
 

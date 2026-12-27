@@ -4,6 +4,27 @@ Read the root [project instructions](../AGENTS.md), [collaboration](../rules/col
 
 Keep interfaces responsible for triggers and responses, domain decisions and required ports independent of I/O, and infrastructure responsible for external effects. Domain commands return immutable outcomes, including rejection. Test behavior before implementing it; use doubles for domain ports and preserve the architecture checks for cycles, adapter bypass and forbidden domain dependencies. Extend the relevant suite and fixtures before making it a gate.
 
+## Where changes belong
+
+Read the [source guide](src/AGENTS.md) before changing an operation, the [test guide](tests/AGENTS.md) for proof at the affected boundary and the [script guide](scripts/AGENTS.md) when changing dependency checks. Use the local guide in the directory you edit. Read both sides when a port or its evidence changes.
+
+Keep a rule at the nearest common parent. A child guide explains the problem, exclusions, a local tradeoff, a correct example, a failure to avoid and the smallest useful check. Link to commands and shared constraints. Update the guide alongside changes to ownership, trusted inputs, effects or verification. Give new domain and adapter directories their own examples. Keep fixture setup and cleanup documented with the relevant test dependency.
+
+### Scope for a runner assignment
+
+[Role guidance](src/infrastructure/config/composition-role-context.ts) comes from the approved Git revision. A role can read up to 32 guidance files, up to 16 KiB each. The 64 KiB total includes the instruction, headings and linked rules. Review the union of all card paths before approving a stage. Splitting cards within one stage leaves the same combined scope for its reviewer.
+
+For example, plan two independently verifiable stages when persistence and usage import can ship separately. The paths below are relative to `ai-runner/`.
+
+| Stage                             | Production scope                                            | Test scope                                                 |
+| --------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------- |
+| Store a record and prove rollback | `src/infrastructure/sqlite/**`                              | `tests/integration/sqlite/**`                              |
+| Reconcile imported charges        | `src/domain/usage/**`, `src/infrastructure/usage-import/**` | `tests/unit/usage/**`, `tests/integration/usage-import/**` |
+
+Include any affected shared files explicitly. Recheck the combined guidance whenever a path or rule changes. A scope such as `ai-runner/**` exceeds the file limit here. If the context cannot fit, keep the required evidence and ask the owner to approve smaller stages. Keep a single invariant and its tests together. Never omit instructions or raise the limits to make a review fit.
+
+## Build and verification
+
 Use the Node patch in [.nvmrc](.nvmrc). From the repository root, install and check the package with:
 
 ```sh

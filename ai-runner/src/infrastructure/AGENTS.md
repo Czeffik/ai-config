@@ -2,9 +2,11 @@
 
 Read the [runner instructions](../../AGENTS.md), [engineering](../../../rules/engineering.md), [system architecture](../../../rules/system-architecture.md) and [adapter testing](../../../rules/testing-adapters.md). In a scoped role projection, use the runner design guidance below. With a full checkout, also read the [runner design](../../../documentation/runner-design.md).
 
-Implement domain ports and own SQLite transactions, Git, subprocesses, the SDK, checker isolation and telemetry here. Adapters depend on domain contracts. Validate current ownership and exact approved identities before effects; reserve attempts durably before launch. Do not silently retry uncertain effects, mint receipts from free text, perform unapproved Git operations or clean unrelated files. Use disposable fixtures, isolated homes and no live credentials or paid model traffic in tests.
+Implement domain ports for SQLite, Git, subprocesses, SDK calls, isolated checks and telemetry. Map external observations to domain facts. The domain validates business commands and returns one immutable outcome, including rejection. Recheck ownership and approved identities before effects. Reserve attempts durably before launch. Never silently retry uncertain effects, infer receipts from prose, perform unapproved Git operations or clean unrelated files.
 
-The store atomically records state, attempt evidence and an event through a transactional outbox so independent subscribers can recover without losing the outcome or requiring a waiting model session. Test transaction rollback, duplicate delivery, competing workers and crash recovery at the adapter and component boundaries.
+Extend an adapter when the protocol and resource owner stay the same. Add a separate adapter for a new integration or lifetime. Use a class or closure for owned state, pure functions for mapping. Wire clients in config. If REST is introduced, exercise the real client against a local protocol stub and check requests, response mapping and failure handling.
+
+Use disposable fixtures, isolated homes and no live credentials or paid model traffic. The transactional outbox commits state, attempt evidence and event together so subscribers recover independently without waiting model sessions. Test rollback, duplicates, competing workers and crash recovery through adapters and components.
 
 ## Runner design for scoped roles
 
