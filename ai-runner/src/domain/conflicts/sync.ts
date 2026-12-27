@@ -18,7 +18,7 @@ import {
 import { conflictPacket, type ConflictPacket } from "../operations.js";
 import {
   evaluatePlanAuthorization,
-  type askQuestion,
+  type PlanState,
 } from "../plans/lifecycle.js";
 import { usdAmount } from "../usage.js";
 import {
@@ -80,10 +80,6 @@ import {
   type TargetPin,
 } from "./target.js";
 
-type PlanState = Extract<
-  ReturnType<typeof askQuestion>,
-  { kind: "asked" }
->["state"];
 type PlanCommand = Readonly<{
   state: PlanState;
   digest: (value: string) => string;

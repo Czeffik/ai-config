@@ -18,7 +18,10 @@ import {
   type ContributorLookup,
   type Contributor,
 } from "./contributors.js";
-import { evaluatePlanAuthorization } from "../plans/lifecycle.js";
+import {
+  evaluatePlanAuthorization,
+  type PlanState,
+} from "../plans/lifecycle.js";
 import {
   evaluateCorrection,
   evaluateReview,
@@ -52,14 +55,10 @@ const command = z.strictObject({
   kind: z.enum(["review", "correction"]),
   submission: z.unknown(),
 });
-type State = Extract<
-  ReturnType<typeof import("../plans/lifecycle.js").askQuestion>,
-  { kind: "asked" }
->["state"];
 type Result =
   ReturnType<typeof evaluateReview> | ReturnType<typeof evaluateCorrection>;
 export type ReviewResultIntent = DeepReadonly<{
-  state: State;
+  state: PlanState;
   subject: Subject;
   planRef: string;
   authority: { actor: string; proofId: string };
@@ -103,7 +102,7 @@ export async function recordRoleReview(
       reason: "invalid-command" as const,
     });
   const c = parsed.data;
-  const state = c.state as State;
+  const state = c.state as PlanState;
   if (!state || typeof state !== "object" || !Array.isArray(state.history))
     return freeze({
       kind: "rejected" as const,

@@ -7,7 +7,10 @@ import {
 } from "./blocker.js";
 import { z } from "zod";
 import { freeze, type DeepReadonly } from "../contracts.js";
-import { evaluatePlanAuthorization } from "../plans/lifecycle.js";
+import {
+  evaluatePlanAuthorization,
+  type PlanState,
+} from "../plans/lifecycle.js";
 import {
   deliveryLink,
   type IntegrationLookup,
@@ -54,15 +57,11 @@ const command = z.strictObject({
   questionRecorded: z.boolean(),
   eventId: id,
 });
-type State = Extract<
-  ReturnType<typeof import("../plans/lifecycle.js").askQuestion>,
-  { kind: "asked" }
->["state"];
 type Input = z.infer<typeof command>;
 export type BlockerRecoveryIntent = DeepReadonly<
   Omit<Input, "state" | "digest"> &
     ReturnType<typeof questionDisposition> & {
-      state: State;
+      state: PlanState;
       blocker: Blocker;
       planReviewId: string;
       approvalProofId: string;
@@ -87,7 +86,7 @@ export async function recoverBlockedClaim(
       reason: "invalid-command" as const,
     });
   const c = parsed.data;
-  const state = c.state as State;
+  const state = c.state as PlanState;
   if (!state || typeof state !== "object" || !Array.isArray(state.history))
     return freeze({
       kind: "rejected" as const,

@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { freeze, type DeepReadonly } from "../contracts.js";
-import { evaluatePlanAuthorization } from "../plans/lifecycle.js";
+import {
+  evaluatePlanAuthorization,
+  type PlanState,
+} from "../plans/lifecycle.js";
 const id = z.string().refine((value) => value.trim().length > 0);
 const command = z.strictObject({
   state: z.unknown(),
@@ -34,14 +37,10 @@ const fakeReceipt = z.strictObject({
   question: command.shape.question,
   attemptId: id,
 });
-type State = Extract<
-  ReturnType<typeof import("../plans/lifecycle.js").askQuestion>,
-  { kind: "asked" }
->["state"];
 type Input = z.infer<typeof command>;
 export type NotificationIntent = DeepReadonly<
   Omit<Input, "state" | "digest"> & {
-    state: State;
+    state: PlanState;
     action: "reserve" | "finish";
     priorDelivery: z.infer<typeof fakeReceipt> | null;
     result: "failed" | "delivered" | null;
@@ -78,7 +77,7 @@ async function applyNotification(
       reason: "invalid-command" as const,
     });
   const c = parsed.data;
-  const state = c.state as State;
+  const state = c.state as PlanState;
   if (!state || typeof state !== "object" || !Array.isArray(state.history))
     return freeze({
       kind: "rejected" as const,

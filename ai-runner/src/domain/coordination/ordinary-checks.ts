@@ -30,7 +30,7 @@ import {
 import { checksEvidenceComplete, type MachineReceipt } from "../evidence.js";
 import {
   evaluatePlanAuthorization,
-  type askQuestion,
+  type PlanState,
 } from "../plans/lifecycle.js";
 import {
   gitObject,
@@ -50,10 +50,6 @@ import {
   type TargetPin,
 } from "../conflicts/target.js";
 
-type PlanState = Extract<
-  ReturnType<typeof askQuestion>,
-  { kind: "asked" }
->["state"];
 type Link = z.infer<typeof deliveryLink>;
 type Authority = Readonly<{ actor: string; proofId: string }>;
 type Digest = (payload: string) => string;

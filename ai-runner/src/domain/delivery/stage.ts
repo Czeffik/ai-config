@@ -18,7 +18,10 @@ import {
   machineReceipt,
 } from "../evidence.js";
 import { reviewEvidence } from "../operations.js";
-import { evaluatePlanAuthorization } from "../plans/lifecycle.js";
+import {
+  evaluatePlanAuthorization,
+  type PlanState,
+} from "../plans/lifecycle.js";
 import {
   readContributors,
   includesAuthors,
@@ -62,14 +65,10 @@ const command = z.strictObject({
   verificationId: id,
   eventId: id,
 });
-type State = Extract<
-  ReturnType<typeof import("../plans/lifecycle.js").askQuestion>,
-  { kind: "asked" }
->["state"];
 type Input = z.infer<typeof command>;
 export type StageVerificationIntent = DeepReadonly<
   Omit<Input, "digest" | "state"> & {
-    state: State;
+    state: PlanState;
     subject: Subject;
     schedule: Schedule;
     contributors: Contributor[];
@@ -102,7 +101,7 @@ export function decideStageVerification(
       reason: "invalid-command" as const,
     });
   const c = parsed.data;
-  const state = c.state as State;
+  const state = c.state as PlanState;
   if (!state || typeof state !== "object" || !Array.isArray(state.history))
     return freeze({
       kind: "rejected" as const,

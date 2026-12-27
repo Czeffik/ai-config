@@ -8,12 +8,9 @@ import {
   askQuestion,
   answerQuestion,
   evaluatePlanAuthorization,
+  type PlanState,
 } from "./lifecycle.js";
 
-type PlanState = Extract<
-  ReturnType<typeof askQuestion>,
-  { kind: "asked" }
->["state"];
 export type PlanTransitionIntent = DeepReadonly<{
   runId: string;
   expectedStateVersion: number;

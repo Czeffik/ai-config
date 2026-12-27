@@ -7,7 +7,7 @@ import {
 } from "../delivery/links.js";
 import {
   evaluatePlanAuthorization,
-  type askQuestion,
+  type PlanState,
 } from "../plans/lifecycle.js";
 import {
   gitObject,
@@ -18,10 +18,6 @@ import {
   type SyncBinding,
 } from "../coordination/identity.js";
 
-type PlanState = Extract<
-  ReturnType<typeof askQuestion>,
-  { kind: "asked" }
->["state"];
 type PlanRevision = PlanState["history"][number];
 type DeliveryChain = NonNullable<ReturnType<typeof validateDeliveryChain>>;
 export type SyncHeadReceipt = Readonly<{

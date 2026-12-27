@@ -44,7 +44,10 @@ export function reconcileCommit(raw: unknown) {
 
 import { type DeepReadonly } from "../contracts.js";
 import { commitIntent } from "../operations.js";
-import { evaluatePlanAuthorization } from "../plans/lifecycle.js";
+import {
+  evaluatePlanAuthorization,
+  type PlanState,
+} from "../plans/lifecycle.js";
 import {
   deliveryLink,
   type IntegrationLookup,
@@ -63,14 +66,10 @@ const recover = z.strictObject({
   observed: observation,
   eventId: id,
 });
-type State = Extract<
-  ReturnType<typeof import("../plans/lifecycle.js").askQuestion>,
-  { kind: "asked" }
->["state"];
 type RecoveryInput = z.infer<typeof recover>;
 export type RecoveryIntent = DeepReadonly<
   Omit<RecoveryInput, "state" | "digest"> & {
-    state: State;
+    state: PlanState;
     proof: CommitProof;
     planReviewId: string;
     approvalProofId: string;
@@ -97,7 +96,7 @@ export async function recoverInterruptedCommit(
       reason: "invalid-command" as const,
     });
   const c = parsed.data;
-  const state = c.state as State;
+  const state = c.state as PlanState;
   if (!state || typeof state !== "object" || !Array.isArray(state.history))
     return freeze({
       kind: "rejected" as const,

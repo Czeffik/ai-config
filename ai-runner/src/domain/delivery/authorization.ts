@@ -8,7 +8,10 @@ import {
   type IntegrationLookup,
 } from "./links.js";
 export { deliveryLink, validateDeliveryChain, type IntegrationLookup };
-import { evaluatePlanAuthorization } from "../plans/lifecycle.js";
+import {
+  evaluatePlanAuthorization,
+  type PlanState,
+} from "../plans/lifecycle.js";
 import {
   workerEffect,
   selectedWork,
@@ -56,10 +59,6 @@ const command = z.strictObject({
   blockedCards: z.array(id),
   activeCards: z.array(id),
 });
-type PlanState = Extract<
-  ReturnType<typeof import("../plans/lifecycle.js").askQuestion>,
-  { kind: "asked" }
->["state"];
 type Link = z.infer<typeof deliveryLink>;
 export type DeliveryReservationIntent = DeepReadonly<{
   state: PlanState;

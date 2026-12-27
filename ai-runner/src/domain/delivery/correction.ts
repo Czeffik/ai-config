@@ -23,7 +23,10 @@ import {
 import { checkRecipeId, freeze, type DeepReadonly } from "../contracts.js";
 import { machineReceipt, receiptMatchesCheck } from "../evidence.js";
 import { reviewEvidence } from "../operations.js";
-import { evaluatePlanAuthorization } from "../plans/lifecycle.js";
+import {
+  evaluatePlanAuthorization,
+  type PlanState,
+} from "../plans/lifecycle.js";
 import {
   deliveryLink,
   type IntegrationLookup,
@@ -70,14 +73,10 @@ const command = z.strictObject({
   eventId: id,
   uncertain: z.boolean(),
 });
-type State = Extract<
-  ReturnType<typeof import("../plans/lifecycle.js").askQuestion>,
-  { kind: "asked" }
->["state"];
 type Input = z.infer<typeof command>;
 export type AuthorizedCorrectionIntent = DeepReadonly<
   Omit<Input, "state" | "digest"> & {
-    state: State;
+    state: PlanState;
     role: "implementer";
     step: StepSnapshot;
     priorAttempt: PriorAttempt | null;
@@ -119,7 +118,7 @@ export async function requestAuthorizedCorrection(
       reason: "invalid-command" as const,
     });
   const c = parsed.data;
-  const state = c.state as State;
+  const state = c.state as PlanState;
   if (!state || typeof state !== "object" || !Array.isArray(state.history))
     return freeze({
       kind: "rejected" as const,

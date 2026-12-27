@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { approvedProfile, freeze, relativePattern } from "../contracts.js";
+import {
+  approvedProfile,
+  freeze,
+  relativePattern,
+  type DeepReadonly,
+} from "../contracts.js";
 import { validateGraph } from "./decisions.js";
 
 const id = z
@@ -62,6 +67,9 @@ const state = z.strictObject({
   history: z.array(version),
   questions: z.array(question),
 });
+type State = z.infer<typeof state>;
+export type PlanState = DeepReadonly<State>;
+
 // Reject deeply nested, cyclic, or explicitly undefined input before recursive parsers.
 function bounded(value: unknown): boolean {
   const pending: Array<{ value: unknown; depth: number; leaving: boolean }> = [
@@ -85,7 +93,6 @@ function bounded(value: unknown): boolean {
   }
   return true;
 }
-type State = z.infer<typeof state>;
 const rejected = () =>
   freeze({ kind: "rejected" as const, reason: "invalid-plan" as const });
 type Digest = (canonical: string) => string;

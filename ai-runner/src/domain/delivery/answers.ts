@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { freeze, type DeepReadonly } from "../contracts.js";
-import { evaluatePlanAuthorization, replan } from "../plans/lifecycle.js";
+import {
+  evaluatePlanAuthorization,
+  replan,
+  type PlanState,
+} from "../plans/lifecycle.js";
 import {
   deliveryLink,
   type IntegrationLookup,
@@ -46,14 +50,10 @@ const decision = z.strictObject({
     }),
   }),
 });
-type State = Extract<
-  ReturnType<typeof import("../plans/lifecycle.js").askQuestion>,
-  { kind: "asked" }
->["state"];
 type Question = z.infer<typeof command>["question"];
 export type ExecutionAnswerIntent = DeepReadonly<{
-  previousState: State;
-  state: State;
+  previousState: PlanState;
+  state: PlanState;
   previousQuestion: Question;
   question: Omit<Question, "answer"> & {
     answer: {
@@ -101,7 +101,7 @@ export async function answerAndReplan(raw: unknown, port: ExecutionAnswerPort) {
       reason: "invalid-command" as const,
     });
   const c = parsed.data;
-  const state = c.state as State;
+  const state = c.state as PlanState;
   if (!state || typeof state !== "object" || !Array.isArray(state.history))
     return freeze({
       kind: "rejected" as const,

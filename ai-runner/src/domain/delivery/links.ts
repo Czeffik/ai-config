@@ -1,3 +1,4 @@
+import type { PlanState } from "../plans/lifecycle.js";
 import { conflicts } from "./selection.js";
 import { z } from "zod";
 import { checkRecipeId, freeze } from "../contracts.js";
@@ -59,10 +60,7 @@ export function directChild(
 }
 type Link = z.infer<typeof deliveryLink>;
 export type CommitProof = z.infer<typeof commitProof>;
-type Active = Extract<
-  ReturnType<typeof import("../plans/lifecycle.js").askQuestion>,
-  { kind: "asked" }
->["state"]["history"][number];
+type Active = PlanState["history"][number];
 /** A trusted integration read joins the actual direct child with its independently
  * recorded intent, checked F7a decision and complete contributor inventory. */
 export interface IntegrationLookup {
