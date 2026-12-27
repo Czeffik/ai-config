@@ -3,47 +3,65 @@ import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { reserveStart } from "../../../src/domain/delivery/reservation.js";
-import { openSqliteRunner } from "../../../src/infrastructure/sqlite/index.js";
+import {
+  openSqliteRunner,
+  type Supervisor,
+} from "../../../src/infrastructure/sqlite/index.js";
 import { approvedRun, temporaryHome } from "./fixtures.js";
+
+function reservationProcess(home: string, fence: Supervisor, id: string) {
+  const child = fork(
+    fileURLToPath(new URL("./reserve-process.ts", import.meta.url)),
+    [home, JSON.stringify(fence), id],
+    {
+      execArgv: [
+        "--import",
+        fileURLToPath(new URL("./resolve-typescript.mjs", import.meta.url)),
+      ],
+      stdio: ["ignore", "ignore", "inherit", "ipc"],
+      // End a stalled barrier before the test deadline, even if its peer fails.
+      timeout: 4_000,
+      killSignal: "SIGKILL",
+    },
+  );
+  const closed = new Promise<void>((resolve) =>
+    child.once("close", () => resolve()),
+  );
+  return {
+    async receive(command?: "prepare" | "reserve") {
+      const response = Promise.race([
+        once(child, "message"),
+        closed.then(() => {
+          throw Error(
+            `Reservation process ${id} closed before ${command ?? "open"} response`,
+          );
+        }),
+      ]);
+      if (command) child.send(command);
+      return (await response)[0];
+    },
+    async [Symbol.asyncDispose]() {
+      if (child.exitCode === null && child.signalCode === null)
+        child.kill("SIGKILL");
+      await closed;
+    },
+  };
+}
 
 it("one of two processes reserves a role and leaves unrelated writes available during the wait", async () => {
   // given: two real processes with independent connections and one eligible step
   using temp = temporaryHome();
   using store = openSqliteRunner(temp.home);
   const { f, initial, fence, scope } = await approvedRun(store);
-  const children = ["attempt-first", "attempt-second"].map((id) =>
-    fork(
-      fileURLToPath(new URL("./reserve-process.ts", import.meta.url)),
-      [temp.home, JSON.stringify(fence), id],
-      {
-        execArgv: [
-          "--import",
-          fileURLToPath(new URL("./resolve-typescript.mjs", import.meta.url)),
-        ],
-        stdio: ["ignore", "ignore", "inherit", "ipc"],
-      },
-    ),
-  );
-  try {
-    expect(
-      await Promise.all(
-        children.map(async (child) => (await once(child, "message"))[0]),
-      ),
-    ).toEqual(["open", "open"]);
+  {
+    await using first = reservationProcess(temp.home, fence, "attempt-first");
+    await using second = reservationProcess(temp.home, fence, "attempt-second");
+    const both = (command?: "prepare" | "reserve") =>
+      Promise.all([first.receive(command), second.receive(command)]);
+    expect(await both()).toEqual(["open", "open"]);
     // when: both workers race and the winner stays alive with its connection open
-    const waiting = Promise.all(
-      children.map(async (child) => (await once(child, "message"))[0]),
-    );
-    for (const child of children) child.send("prepare");
-    expect(await waiting).toEqual(["ready", "ready"]);
-    const results = Promise.all(
-      children.map(async (child) => (await once(child, "message"))[0]),
-    );
-    for (const child of children) child.send("reserve");
-    const outcomes = (await results).flat() as {
-      kind: string;
-      attemptId?: string;
-    }[];
+    expect(await both("prepare")).toEqual(["ready", "ready"]);
+    const outcomes = await both("reserve");
     // then: exactly one reserves, a different run can write and a repeated start keeps the budget
     expect(outcomes).toContainEqual({
       kind: "rejected",
@@ -63,15 +81,6 @@ it("one of two processes reserves a role and leaves unrelated writes available d
         scope.reservations,
       ),
     ).toMatchObject({ kind: "paused" });
-  } finally {
-    await Promise.all(
-      children.map(async (child) => {
-        if (child.exitCode !== null || child.signalCode !== null) return;
-        const exited = once(child, "exit");
-        child.kill("SIGKILL");
-        await exited;
-      }),
-    );
   }
   // and: reopening after crash preserves the original reservation and counters
   using reopened = openSqliteRunner(temp.home);

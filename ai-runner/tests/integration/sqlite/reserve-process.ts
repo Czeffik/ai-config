@@ -10,6 +10,7 @@ const home = process.argv[2]!;
 const fence = JSON.parse(process.argv[3]!) as Supervisor;
 const attemptId = process.argv[4]!;
 const store = openSqliteRunner(home);
+process.once("disconnect", () => process.exit(1));
 process.send?.("open");
 process.once("message", async () => {
   const port = store.run(fence).reservations;
