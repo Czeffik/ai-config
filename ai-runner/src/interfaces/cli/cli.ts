@@ -6,6 +6,7 @@ Usage: bin/ai-runner [--home PATH] [--json] COMMAND
 Run a local Java experiment (interactive, ChatGPT credits may apply)
   local --repo PATH --task TEXT --accept-credit-risk [--settings FILE] [--image sha256:ID] [--branch TYPE/DESCRIPTION]
   local-status [ID]
+  local-integrate ID
   local-recover ID
   local-resume ID --authorize --accept-credit-risk
 
@@ -51,6 +52,7 @@ See documentation/ai-runner.md for the walkthrough and command matrix.
 const synopsis = {
   help: [0, 0],
   "local-status": [0, 1],
+  "local-integrate": [1, 1],
   "local-recover": [1, 1],
   "local-resume": [1, 1, "authorize", "accept-credit-risk"],
   local: [

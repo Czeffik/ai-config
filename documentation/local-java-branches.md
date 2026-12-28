@@ -43,3 +43,19 @@ Only a resumable checkpoint can continue. Check the reported branch and remainin
 ```sh
 bin/ai-runner local-resume "$id" --authorize --accept-credit-risk
 ```
+
+## Integrate a reviewed branch
+
+Use the same owner, host and private home. Run this command to inspect the proposed local fast-forward. It uses no model or credits.
+
+```sh
+bin/ai-runner local-integrate "$id"
+```
+
+The preview shows the repository, exact refs, full commit IDs, prospective tree, plan digest, cumulative diff, checks, review, outstanding actions and risks. A noninteractive invocation only inspects the proposal. Main must still point to the original starting commit. Both refs need Git reflog coverage. If automatic branch reflogs are disabled and either log is absent, integration stops. A changed target, divergent work or unresolved review requires separate inspection. Moving either ref away and back invalidates the preview. The runner never merges, rebases, switches your checkout or pushes changes.
+
+If main is checked out, inspect `git -C "$repo" worktree list`. Release main in every checkout yourself when safe and request a new preview. Keep the task checkout intact. Inspect locked registrations or unfinished Git operations before continuing.
+
+For a write, use an interactive terminal. Review the fresh offline Java check and the complete proposal. Pause **all other Git and IDE writers across this repository until the command exits**, including other worktrees. Confirm the maintenance window, then confirm the exact pair separately. Press Enter to decline. Keep the window in effect until exit even after giving consent. A manual checkout can race the final registration check and leave files and index inconsistent with main. The runner coordinates its own writes on this host. It cannot exclude independent tools.
+
+A successful command advances only local main, leaving the task branch and journal available. Use `local-status "$id"` to check the recorded result. After interruption, stop the prior writer and use `local-recover "$id"`. Recovery requires the exact recorded transaction and Git writer evidence. Uncertain effects require manual inspection. Recovery never repeats or reverses a ref update.

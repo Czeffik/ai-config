@@ -1,3 +1,12 @@
+import {
+  confirmIntegration,
+  authorizeIntegration,
+  previewIntegration,
+  type IntegrationPair,
+  type IntegrationConsent,
+  type IntegrationObservation,
+} from "../../domain/local-feature-integration.js";
+import type { observeIntegration } from "../git/local-feature-integration.js";
 import { randomUUID } from "node:crypto";
 import { readdirSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -53,6 +62,14 @@ export type FeatureState = Readonly<{
   version: number;
   writerPid: number | null;
   recorded: readonly LocalFeatureCommitIntent[];
+  integration: Readonly<{
+    pair: IntegrationPair;
+    consent: IntegrationConsent;
+    writerId: string;
+    before: ReturnType<typeof observeIntegration>;
+    check: Check;
+    after: IntegrationObservation | null;
+  }> | null;
   phase:
     | "reserved"
     | "linked"
@@ -63,6 +80,8 @@ export type FeatureState = Readonly<{
     | "implementing"
     | "checking"
     | "committing"
+    | "integrating"
+    | "integrated"
     | "ready"
     | "stopped";
   input: FeatureInput;
@@ -168,6 +187,56 @@ export function tip(state: FeatureState) {
   );
 }
 
+export function verifiedIntegrationIntent(state: FeatureState) {
+  const { integration, phase } = state;
+  if (
+    !integration ||
+    !state.binding ||
+    state.active !== null ||
+    state.assignment !== null ||
+    state.pending !== null ||
+    state.reopened !== false ||
+    state.baselineCheck?.passed !== true ||
+    (phase !== "integrating" && phase !== "integrated")
+  )
+    return false;
+  const { pair, check, before, consent, after, writerId } = integration;
+  if (
+    pair.version + (phase === "integrating" ? 1 : 2) !== state.version ||
+    !/^[a-f0-9-]{36}$/u.test(writerId) ||
+    (phase === "integrating"
+      ? after !== null
+      : !after || state.writerPid !== null)
+  )
+    return false;
+  const preview = previewIntegration(state, {
+    ...before,
+    clean: true,
+    custody: true,
+    version: pair.version,
+    ownerUid: process.getuid!(),
+    image: state.input.image,
+    check,
+    pending: localFeatureActions({
+      version: pair.version,
+      observed: pair.version,
+      plan: state.evidence?.decision?.kind ?? state.reservation.plan,
+      approved: state.evidence?.decision?.digest ?? null,
+      digest: state.evidence
+        ? featureDigest(state, state.evidence.plan, state.evidence.review)
+        : null,
+      recovery: state.reservation.recovery,
+      integration: state.reservation.integration,
+      verified: completeFeature(state),
+    }).pending,
+  });
+  return (
+    preview.kind === "preview" &&
+    authorizeIntegration(pair, preview.pair, consent).kind === "authorized" &&
+    !!state.evidence
+  );
+}
+
 export function actions(
   state: FeatureState,
   observed: number,
@@ -184,12 +253,19 @@ export function actions(
     reservation,
   } = state;
   const running = writerStatus(state.writerPid) === "active";
+  const integrated =
+    phase === "integrated" &&
+    state.integration?.after &&
+    verifiedIntegrationIntent(state) &&
+    confirmIntegration(state.integration.pair, state.integration.after).kind ===
+      "integrated";
   return localFeatureActions({
     version: state.version,
     observed,
-    plan: reopened
-      ? "reopened"
-      : (evidence?.decision?.kind ?? reservation.plan),
+    plan:
+      reopened !== false
+        ? "reopened"
+        : (evidence?.decision?.kind ?? reservation.plan),
     approved: evidence?.decision?.digest ?? null,
     digest: evidence
       ? featureDigest(state, evidence.plan, evidence.review)
@@ -203,9 +279,9 @@ export function actions(
           state.writerPid !== null))
         ? "required"
         : reservation.recovery,
-    integration: reservation.integration,
+    integration: integrated ? "integrated" : reservation.integration,
     verified:
-      phase === "ready" &&
+      ((phase === "ready" && state.integration === null) || !!integrated) &&
       baselineCheck?.passed === true &&
       completeFeature(state),
   });
@@ -253,6 +329,10 @@ export function summary(
     writer: writerStatus(state.writerPid),
     assignment: state.assignment,
     verified: result.kind === "verified",
+    integrated: result.kind === "verified" && phase === "integrated",
+    integration: state.integration
+      ? { pair: state.integration.pair, after: state.integration.after }
+      : null,
     pending: result.pending,
     revisions: state.attempts.map(
       ({ subject, paths, commit, check, review, correctionOf, fixOf }) => ({
@@ -333,7 +413,7 @@ export function localStatus(home: string, id?: string) {
         requireOwnership(state);
         if (state.binding) {
           const { adapter } = featureGit(state.input, taskId);
-          if (state.phase === "ready")
+          if (state.phase === "ready" || state.phase === "integrated")
             adapter.observe(state.binding, tip(state));
           else adapter.linked(state.binding, tip(state));
         }
@@ -490,6 +570,7 @@ export function allocate(input: FeatureInput, notice: (text: string) => void) {
       version: 1,
       writerPid: process.pid,
       recorded: [],
+      integration: null,
       phase: "reserved",
       input,
       reservation,

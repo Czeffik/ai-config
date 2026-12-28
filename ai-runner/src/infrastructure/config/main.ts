@@ -251,6 +251,12 @@ async function execute(request: Request) {
     const { localStatus } = await import("./local-feature-state.js");
     return localStatus(home, args[0]);
   }
+  if (operation === "local-integrate") {
+    const { integrateFeature } = await import("./local-feature-integration.js");
+    const { integrationTerminal } =
+      await import("../../interfaces/cli/local-feature-integration.js");
+    return integrateFeature(home, args[0]!, integrationTerminal());
+  }
   if (operation === "local-recover") {
     const { recoverFeature } = await import("./local-feature-recovery.js");
     return recoverFeature(home, args[0]!);

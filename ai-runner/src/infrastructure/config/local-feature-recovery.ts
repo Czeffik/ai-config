@@ -1,3 +1,4 @@
+import { settleIntegration } from "./local-feature-effect.js";
 import { decideLocalFeatureRecovery } from "../../domain/local-feature-recovery.js";
 import { CliError } from "../../interfaces/cli/cli.js";
 import { localTaskText } from "../../interfaces/cli/local-feature.js";
@@ -55,7 +56,10 @@ function consistentCheckpoint(state: FeatureState) {
 
 function decide(task: FeatureWriter) {
   const { state } = task;
-  requireGit(consistentCheckpoint(state), "Inconsistent local checkpoint.");
+  requireGit(
+    state.integration === null && consistentCheckpoint(state),
+    "Inconsistent local checkpoint.",
+  );
   const observation = inspectFeature(task);
   const decision = decideLocalFeatureRecovery(
     {
@@ -99,6 +103,15 @@ export function recoverFeature(home: string, id: string) {
   try {
     using task = reopenTask(home, id);
     using guard = task.repositoryGuard();
+    if (task.state.integration) {
+      settleIntegration(task, guard);
+      const data = {
+        kind: "local-recovery",
+        result: "integrated",
+        task: summary(task.state),
+      };
+      return { data, text: localTaskText(data.task) };
+    }
     const result = decide(task);
     const { state } = task;
     guard.verify();

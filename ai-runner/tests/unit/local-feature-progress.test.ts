@@ -197,3 +197,15 @@ test("the final review must describe the full verified chain", async () => {
     }),
   ).toBe(false);
 });
+
+test("only settled integration clears the final pending action", () => {
+  // given: a verified, current outcome from the integration observer
+  const settled = { ...clear, integration: "integrated" };
+  // when: evaluating the exact version and an outdated projection
+  const done = localFeatureActions(settled);
+  const stale = localFeatureActions({ ...settled, observed: 2 });
+  // then: only the current projection is fully resolved
+  expect(done).toEqual({ kind: "verified", pending: [] });
+  expect(stale.kind).toBe("blocked");
+  expect(stale.pending).toContain("inspect journal");
+});

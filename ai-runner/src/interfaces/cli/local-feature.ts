@@ -36,6 +36,7 @@ export type TaskSummary = Readonly<{
   active: { role: string; taskId: string } | null;
   assignment: { taskId: string } | null;
   verified: boolean;
+  integrated: boolean;
   pending: readonly string[];
   revisions: readonly {
     taskId: string;
@@ -56,7 +57,11 @@ export function localTaskText(task: TaskSummary) {
       task.repository + " · " + task.targetRef + " " + task.start,
       task.ref + " · " + task.worktree,
       "Private state " + task.directory,
-      task.verified ? "Verified branch" : "Unverified work",
+      task.integrated
+        ? "Integrated into local main"
+        : task.verified
+          ? "Verified branch"
+          : "Unverified work",
       ...(task.active
         ? [
             `${task.writer === "active" ? "Active" : "Unresolved"}: ${task.active.role} ${task.active.taskId}`,
@@ -69,7 +74,7 @@ export function localTaskText(task: TaskSummary) {
           `${r.taskId} #${r.attempt} · ${r.parent} → ${r.commit ?? "uncommitted"} · checks ${r.check} · review ${r.review}`,
       ),
       "Cumulative review: " + task.cumulativeReview,
-      "Pending: " + task.pending.join(", "),
+      "Pending: " + (task.pending.join(", ") || "none"),
       ...(task.remaining.length
         ? ["Remaining: " + task.remaining.join(", ")]
         : []),

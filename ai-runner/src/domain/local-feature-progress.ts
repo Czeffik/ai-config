@@ -36,7 +36,7 @@ export function localFeatureActions(state: Actions) {
     !Number.isSafeInteger(state.version) ||
     state.version < 1 ||
     state.version !== state.observed ||
-    state.integration !== "pending"
+    (state.integration !== "pending" && state.integration !== "integrated")
   )
     pending.push("inspect journal");
   if (
@@ -52,7 +52,13 @@ export function localFeatureActions(state: Actions) {
   if (state.recovery !== "clear") pending.push("recovery");
   if (state.verified !== true) pending.push("verification");
   const kind = pending.length ? "blocked" : "verified";
-  return freeze({ kind, pending: [...pending, "integration"] } as const);
+  return freeze({
+    kind,
+    pending:
+      state.integration === "integrated"
+        ? pending
+        : [...pending, "integration"],
+  } as const);
 }
 
 export type FinalReview = Readonly<{
