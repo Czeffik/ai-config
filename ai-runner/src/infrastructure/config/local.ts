@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { containsCredential } from "../../domain/contract-values.js";
+import { maxLocalTasks } from "../../domain/local-budget.js";
 import {
   deliverLocal,
   type Check,
@@ -15,7 +16,9 @@ import {
   approveLocal,
   approveBranch,
   requireLocalExecution,
+  localBudgetText,
   localOptions,
+  localSettingsPath,
   localText,
   terminalText,
 } from "../../interfaces/cli/local.js";
@@ -28,7 +31,7 @@ import { runFeature, resumeFeature } from "./local-feature.js";
 import { bundledRates } from "./api-pricing.js";
 import { reportPrices } from "./comparison-prices.js";
 import { localCalls, localTotals } from "./local-calls.js";
-import { localSettings } from "./local-settings.js";
+import { localConfiguration, type localSettings } from "./local-settings.js";
 import { localWorkspace } from "./local-workspace.js";
 import { isInside, repositoryPath } from "./repository.js";
 import { openCliStore } from "./store.js";
@@ -42,6 +45,19 @@ function localPrices(home: string, exists: boolean) {
     return bundledRates;
   }
 }
+export function previewLocalExperiment(request: Request) {
+  const { team, budget } = localConfiguration(localSettingsPath(request));
+  return {
+    data: {
+      kind: "local-preview",
+      team,
+      budget,
+      assumptions: { implementationTasks: maxLocalTasks },
+    },
+    text: `${localBudgetText(budget)}\nToken usage unknown · API-equivalent USD unknown.\n`,
+  };
+}
+
 function experimentInput(request: Request, home: string) {
   if (request.operation === "local-resume") {
     requireLocalExecution(request);
@@ -56,14 +72,20 @@ function experimentInput(request: Request, home: string) {
       image,
       branch: { type, description },
       saved,
+      limits: undefined,
     };
   }
   const branch = branchOption(request);
   const { repo, task, settings, image } = localOptions(request);
+  const { team, limits } = localConfiguration(
+    settings,
+    branch ? "branch" : "inspection",
+  );
   return {
     repository: repositoryPath(repo),
     task,
-    team: localSettings(settings),
+    team,
+    limits,
     image,
     branch,
     saved: null,
@@ -75,12 +97,11 @@ export async function localExperiment(
   home: string,
   exists: boolean,
 ) {
-  const started = performance.now();
-  const start = new Date().toISOString();
-  const { repository, task, image, team, branch, saved } = experimentInput(
-    request,
-    home,
-  );
+  // Node’s monotonic clock starts before CLI decoding and workspace preflight.
+  const started = 0;
+  const start = new Date(performance.timeOrigin).toISOString();
+  const { repository, task, image, team, branch, saved, limits } =
+    experimentInput(request, home);
   if (isInside(realpathSync(homedir()), repository))
     throw new CliError(
       "git-state",
@@ -93,7 +114,11 @@ export async function localExperiment(
     : uncommittedWorkspace(repository, image, task);
   const directory = mkdtempSync(join(homedir(), ".ai-runner-local-"));
   const reportPath = join(directory, "report.json");
-  const { calls, ask } = localCalls(directory, team, localPrices(home, exists));
+  const { calls, launchRole, askBranch } = localCalls(
+    directory,
+    team,
+    localPrices(home, exists),
+  );
   process.stderr.write(
     terminalText(
       `Local ChatGPT experiment · account credits may apply\n${repository}\n${reportPath}\n`,
@@ -110,10 +135,11 @@ export async function localExperiment(
         start,
         started,
         directory,
+        limits,
       },
       workspace.current,
       {
-        ask,
+        launchRole,
         approve: (plan, presentation) =>
           approveLocal(plan, presentation, randomBytes(3).toString("hex")),
       },
@@ -132,9 +158,9 @@ export async function localExperiment(
   let changed: readonly string[] = [];
   try {
     const roles = {
-      ask: async (request: Parameters<typeof ask>[0]) => {
+      ask: async (request: Parameters<typeof askBranch>[0]) => {
         try {
-          return await ask(request);
+          return await askBranch(request);
         } catch (error) {
           failure =
             error instanceof Error && !containsCredential(error.message)
@@ -277,10 +303,14 @@ export async function executeLocalExperiment(
   {
     directory,
     started,
+    limits,
+    nowMs = () => performance.now(),
     ...context
   }: {
     directory: string;
     started: number;
+    limits?: unknown;
+    nowMs?: () => number;
     repository: string;
     task: string;
     image: string;
@@ -289,7 +319,11 @@ export async function executeLocalExperiment(
     start: string;
   },
   workspace: ReturnType<typeof localWorkspace>,
-  { ask, approve }: Pick<Ports, "ask" | "approve">,
+  {
+    ask,
+    approve,
+    launchRole,
+  }: Pick<Ports, "approve" | "launchRole"> & Partial<Pick<Ports, "ask">>,
   calls: readonly ReturnType<typeof localCalls>["calls"][number][],
 ) {
   let approved = false;
@@ -299,48 +333,57 @@ export async function executeLocalExperiment(
     diff: "",
     changed: [],
   };
-  const outcome = await deliverLocal(context.task, {
-    ...workspace,
-    ask: async (request) => {
-      try {
-        return await ask(request);
-      } catch (error) {
-        failure =
-          error instanceof Error && !containsCredential(error.message)
-            ? error.message
-            : "The Codex call failed.";
-        throw error;
-      }
+  const outcome = await deliverLocal(
+    context.task,
+    {
+      ...workspace,
+      ...(launchRole && { launchRole }),
+      ask: async (request) => {
+        try {
+          if (!ask) throw Error("No local role launcher was configured.");
+          return await ask(request);
+        } catch (error) {
+          failure =
+            error instanceof Error && !containsCredential(error.message)
+              ? error.message
+              : "The Codex call failed.";
+          throw error;
+        }
+      },
+      approve: async (plan, presentation) => {
+        const waiting = nowMs();
+        try {
+          const selected = await approve(plan, presentation);
+          approved = selected !== false;
+          return selected;
+        } finally {
+          approvalMs = Math.round(nowMs() - waiting);
+        }
+      },
+      recordDemonstration: async (decision) => {
+        try {
+          await writeFile(
+            join(directory, "demonstration.json"),
+            JSON.stringify(decision, null, 2),
+            { mode: 0o600, flag: "wx", flush: true },
+          );
+        } catch (error) {
+          failure = "The demonstration decision could not be recorded.";
+          throw error;
+        }
+      },
     },
-    approve: async (plan, presentation) => {
-      const waiting = performance.now();
-      try {
-        const selected = await approve(plan, presentation);
-        approved = selected !== false;
-        return selected;
-      } finally {
-        approvalMs = Math.round(performance.now() - waiting);
-      }
-    },
-    recordDemonstration: async (decision) => {
-      try {
-        await writeFile(
-          join(directory, "demonstration.json"),
-          JSON.stringify(decision, null, 2),
-          { mode: 0o600, flag: "wx", flush: true },
-        );
-      } catch (error) {
-        failure = "The demonstration decision could not be recorded.";
-        throw error;
-      }
-    },
-  });
+    { limits, nowMs, startedAtMs: started },
+  );
   try {
     changes = { diff: workspace.diff(), changed: workspace.changed() };
   } catch {
     failure =
       "Repository changed or could not be verified. Inspect the worktree manually.";
   }
+  failure ??=
+    calls.find(({ recordingFailure }) => recordingFailure)?.recordingFailure ??
+    null;
   const ready = failure === null && outcome.kind === "ready";
   const reportPath = join(directory, "report.json");
   const data = {
@@ -348,7 +391,7 @@ export async function executeLocalExperiment(
     ready,
     ...context,
     end: new Date().toISOString(),
-    durationMs: Math.round(performance.now() - started),
+    durationMs: Math.round(nowMs() - started),
     approvalMs,
     approved,
     outcome: failure === null ? outcome : stoppedReport(outcome, failure),

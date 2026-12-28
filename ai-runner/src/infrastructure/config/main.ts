@@ -234,6 +234,10 @@ async function execute(request: Request) {
   const { operation, args, flags } = request;
   if (operation === "models")
     return modelPreview(args[0]!, required(request, "provider"));
+  if (operation === "local" && flags.preview === true) {
+    const { previewLocalExperiment } = await import("./local.js");
+    return previewLocalExperiment(request);
+  }
   const operator = localOperator();
   if (operation === "identity")
     return {

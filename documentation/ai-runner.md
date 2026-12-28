@@ -45,7 +45,7 @@ The flag authorizes real sessions for this invocation. [ChatGPT login](https://d
 
 To record verified increments on a separate branch, use [local Java task branches](local-java-branches.md). The following review and approval rules apply to the default mode without `--branch`.
 
-The runner checks the baseline in offline Docker, then starts fresh Codex sessions for analysis, planning and independent review. Inspect the displayed plan, baseline reference and paths. Review the `files` list for write permission. Each task receives its editable files, the selected read-only paths from `contextFiles` and files from required earlier tasks. The runner applies only the approved paths, tests a private copy and sends the actual diff and results for independent review. One plan revision and up to two code correction rounds are available. An unresolved mandatory finding or failed required check stops inspection. Advisory findings and their responses remain visible in the report.
+The runner checks the baseline in offline Docker, then starts fresh Codex sessions for analysis, planning and independent review. Inspect the displayed plan, baseline reference and paths. Review the `files` list for write permission. Each task receives its editable files, the selected read-only paths from `contextFiles` and files from required earlier tasks. The runner applies only the approved paths, tests a private copy and sends the actual diff and results for independent review. The [local iteration budget](#preview-the-local-iteration-budget) governs additional drafts and corrections. An unresolved mandatory finding or failed required check stops inspection. Advisory findings and their responses remain visible in the report.
 
 A must-fix blocks its affected milestone. A should-fix identifies a concrete improvement with bounded harm and needs a disposition. Nice-to-have suggestions add optional value, and nitpicks are cosmetic. Reviewers cite an observed failure or credible risk and identify the applicable rule and evidence. Missing evidence is a question. The runner validates and links reports to the reviewed plan or checked files. The check output and independent review supply the evidence for their conclusions.
 
@@ -66,6 +66,42 @@ Default local delivery leaves changes uncommitted for human inspection. A zero e
 The terminal prints the private report location. Inspect `report.json`, `summary.txt` and `changes.patch` there. `calls.json` records attempts during execution. Treat those files and any demonstration decision as sensitive and remove them when finished. An interrupted or stopped run can leave partial edits. If the worktree loses custody, the report marks inspection stopped and retains earlier verified evidence as history. Inspect Git and the private output before starting again. Recovery requires manual inspection. Use `--json` for JSON stdout. Approval still requires a terminal. Elapsed time includes approval. Subtract `approvalMs` when comparing automated time. Input includes cached input and output includes reasoning. Missing observations stay unknown. The [dated API comparison](#token-usage-and-api-equivalents) uses bundled rates or the local price catalog for the call's UTC day. The CLI stream does not attest effective model or effort. Estimates use requested models and cannot establish actual charges.
 
 By default, analysis and planning use the shared `deliver-task` planner, both reviews use its reviewer and both coding roles use its implementer. To change only selected roles, add `--settings /absolute/path/to/settings.json`. Use a JSON object with keys `analyst`, `planner`, `planReviewer`, `implementer`, `codeReviewer` or `corrector`. Each override needs a model available on your account and `low`, `medium` or `high` effort. For example, `{"analyst":{"model":"gpt-6.2-sol","effort":"medium"}}` changes the analyst alone. Failed calls stop the run without a model substitution.
+
+### Preview the local iteration budget
+
+Preview the session ceiling for default local delivery before authorizing a Java experiment. The separate `--branch` workflow checks each increment and the cumulative branch. It accepts role-only settings and rejects `limits` and `--preview`. From the built ai-config checkout, run either preview without a project path, terminal, Docker or Codex login.
+
+```sh
+bin/ai-runner local --preview
+bin/ai-runner --json local --preview
+```
+
+To preview or use explicit limits, create a settings file outside the experiment checkout. This example allows two plan revisions, zero code corrections, at most nine starts and a 15-minute launch deadline. It also shows an optional analyst override.
+
+```sh
+settings=$(mktemp "${TMPDIR:-/tmp}/ai-runner-settings.XXXXXX")
+cat > "$settings" <<'JSON'
+{"analyst":{"model":"gpt-6.2-sol","effort":"medium"},"limits":{"planRevisions":2,"codeCorrections":0,"maxCalls":9,"maxElapsedSeconds":900}}
+JSON
+bin/ai-runner --json local --preview --settings "$settings"
+```
+
+The example shows zero starts, nine maximum calls and `analyst` as the next eligible role. Pass the same `--settings "$settings"` to an authorized interactive run to use those values. Settings files with only role overrides still work. Remove the example file when finished.
+
+| Setting | Default | Accepted values and effect |
+| --- | --- | --- |
+| `planRevisions` | 1 | 0–3 additional planner starts after the initial draft. |
+| `codeCorrections` | 2 | 0–4 corrector starts after initial implementation. |
+| `maxCalls` | Derived | 0–22. An explicit cap can only tighten the structural ceiling. |
+| `maxElapsedSeconds` | Absent | A nonnegative safe integer up to 9,007,199,254,740,991 seconds. Zero prevents model launches. |
+
+Unknown keys and invalid values are usage errors. Preview reads settings and shows their origins, counts, assumptions, and the next eligible role or stop reasons. Duration, token usage and price are unknown on preview. The command creates no checkout, session, store or report. Omit execution flags when previewing. The live command still requires `--accept-credit-risk` and an interactive terminal.
+
+With `T` implementation tasks, `P` allowed plan revisions and `C` allowed corrections, the structural ceiling is `1 + 2*(1+P) + T + 1 + 2*C`. It starts with room for four tasks and tightens after plan review using the approved task count and the planning starts actually used. Defaults allow at most 14 calls. The hard ceiling is 22. A clean one-task pass takes five starts, including both independent reviews. With zero revisions and corrections the initial checks and reviews still apply. The runner displays the effective envelope before each role attempt. It reserves enough calls for required author and reviewer pairs, and for all initial implementation tasks plus code review before the first edit.
+
+Elapsed time begins at invocation and includes preflight and approval. The report accounts for human wait separately. Codex login status and schema preparation can consume time. Admission runs again immediately before Codex exec. A denied launch or a proven spawn refusal with no child process records zero starts. An in-flight launch can finish under its existing timeout. The runner still checks applied edits and reports any independent review that remains due. A repeated material obligation with no improvement on relevant evidence stops the loop even when another blocker appears. The private report lists concurrent budget reasons, required checks and any next authorization.
+
+Compare the invocation's `calls.json` with `outcome.attempts` in `report.json` using `attemptId`. `reserved` means the journal recorded preparation before a confirmed outcome. `not-started` means the runner confirmed cancellation before exec. A failed launch that may have started consumes its slot once. Missing observations leave totals unknown. `totals.known` and `totals.knownUsd` retain measured token and priced USD subtotals. With an interrupted or uncertain attempt, reconcile the private attempt files, candidate diff and check evidence before authorizing a fresh invocation. Recovery is manual.
 
 ## Rehearse a delivery offline
 
@@ -212,7 +248,7 @@ Run each command with `bin/ai-runner --home "$store"` from the runner checkout, 
 
 | Phase | Current CLI | Legacy differences |
 | --- | --- | --- |
-| Local experiment | [`local --repo PATH --task TEXT --accept-credit-risk`](#run-a-local-java-experiment) | Separate interactive workflow without a registered production run. |
+| Local experiment | [`local --preview [--settings FILE]`](#preview-the-local-iteration-budget), then [`local --repo PATH --task TEXT --accept-credit-risk`](#run-a-local-java-experiment) | Preview is read-only. Execution is interactive and separate from registered runs. |
 | Local Java task branch | [`local --branch TYPE/DESCRIPTION`](local-java-branches.md) with the local experiment flags, then `local-status [ID]` | Private task history and read-only inspection. |
 | Integrate a reviewed branch | [`local-integrate ID`](local-java-branches.md#integrate-a-reviewed-branch) | Inspect a local fast-forward. A write requires a maintenance window and separate terminal confirmation of the exact pair. |
 | Interrupted Java task branch | [`local-recover ID` and `local-resume ID --authorize --accept-credit-risk`](local-java-branches.md#recover-an-interrupted-task) | Reconcile without model calls. Renew execution and credit authorization in a terminal to continue a resumable checkpoint. |

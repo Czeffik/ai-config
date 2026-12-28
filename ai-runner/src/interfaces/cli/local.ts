@@ -2,6 +2,10 @@ import type {
   Plan as BranchPlan,
   Outcome as BranchOutcome,
 } from "../../domain/local-types.js";
+import {
+  maxLocalTasks,
+  type LocalBudgetSnapshot,
+} from "../../domain/local-budget.js";
 import { createInterface } from "node:readline/promises";
 import type {
   ApprovalChoice,
@@ -10,6 +14,12 @@ import type {
   Plan,
 } from "../../domain/local.js";
 import { CliError, required, type Request } from "./cli.js";
+
+export function localSettingsPath(request: Request) {
+  return request.flags.settings === undefined
+    ? undefined
+    : required(request, "settings");
+}
 
 export function requireLocalExecution(request: Request) {
   if (request.flags["accept-credit-risk"] !== true)
@@ -28,10 +38,7 @@ export function localOptions(request: Request) {
   return {
     repo: required(request, "repo"),
     task: required(request, "task"),
-    settings:
-      request.flags.settings === undefined
-        ? undefined
-        : required(request, "settings"),
+    settings: localSettingsPath(request),
     image:
       request.flags.image === undefined
         ? "sha256:5be2de72020e933ab2be18918bcfaaa644d162dd370ea556dc2270c235c5ed77"
@@ -145,11 +152,34 @@ export async function approveLocal(
   }
 }
 
+export function localBudgetText(budget: LocalBudgetSnapshot) {
+  const { limits, origins } = budget;
+  const lines = [
+    `Maximum calls ${budget.maximumCalls} · ${budget.starts} started · ${budget.remainingCalls} remaining`,
+    `Plan revisions ${budget.planRevisions}/${limits.planRevisions} (${origins.planRevisions}) · code corrections ${budget.codeCorrections}/${limits.codeCorrections} (${origins.codeCorrections})`,
+    `Call cap ${limits.maxCalls ?? "structural"} (${origins.maxCalls}) · launch deadline ${limits.maxElapsedSeconds === null ? "none" : `${limits.maxElapsedSeconds} s`} (${origins.maxElapsedSeconds})`,
+    budget.plannedTasks === null
+      ? `Assumes up to ${maxLocalTasks} implementation tasks until the plan is reviewed.`
+      : `Implementation tasks in reviewed plan ${budget.plannedTasks}.`,
+    `Elapsed ${budget.elapsedSeconds === null ? "unknown" : `${budget.elapsedSeconds.toFixed(3)} s`} including approval · human wait ${budget.approvalWaitSeconds === null ? "unknown" : `${budget.approvalWaitSeconds.toFixed(3)} s`}`,
+  ];
+  if (budget.nextRole) lines.push(`Next eligible role ${budget.nextRole}`);
+  if (budget.reasons.length)
+    lines.push(`Budget reasons ${budget.reasons.join(", ")}`);
+  if (budget.outstandingRole)
+    lines.push(`Outstanding role ${budget.outstandingRole}`);
+  if (budget.outstandingCheck?.evidenceRef)
+    lines.push(`Outstanding check ${budget.outstandingCheck.evidenceRef}`);
+  if (budget.nextAuthorization) lines.push(budget.nextAuthorization);
+  return lines.join("\n");
+}
+
 type Totals = {
   inputTokens: number | null;
   cachedInputTokens: number | null;
   outputTokens: number | null;
   reasoningOutputTokens: number | null;
+  known: { inputTokens: number | null; outputTokens: number | null };
   totalUsd: string | null;
   knownUsd: string | null;
 };
@@ -167,6 +197,7 @@ export function localText(report: {
     taskId: string;
     durationMs: number | null;
     status: string;
+    reason: string | null;
     usage: { inputTokens: number | null; outputTokens: number | null } | null;
   }[];
 }) {
@@ -228,13 +259,16 @@ export function localText(report: {
       `Remaining risks: ${outcome.remainingRisks.join("\n") || "none reported"}`,
     );
   }
+  if (outcome && "budget" in outcome && outcome.budget)
+    lines.push(localBudgetText(outcome.budget));
   lines.push(report.diff, "Codex sessions · input / output tokens");
   for (const call of report.calls)
     lines.push(
-      `  ${call.role} (${call.taskId}) ${call.status} · ${call.usage?.inputTokens ?? "?"} / ${call.usage?.outputTokens ?? "?"} · ${call.durationMs} ms`,
+      `  ${call.role} (${call.taskId}) ${call.status} · ${call.usage?.inputTokens ?? "?"} / ${call.usage?.outputTokens ?? "?"} · ${call.durationMs === null ? "duration unknown" : `${call.durationMs} ms`}${call.reason ? ` · ${call.reason}` : ""}`,
     );
   lines.push(
     `Input ${totals.inputTokens ?? "?"} (cached ${totals.cachedInputTokens ?? "?"}) · output ${totals.outputTokens ?? "?"} (reasoning ${totals.reasoningOutputTokens ?? "?"})`,
+    `Known token subtotal · input ${totals.known.inputTokens ?? "?"} · output ${totals.known.outputTokens ?? "?"}`,
     `API-equivalent USD ${totals.totalUsd ?? "unknown"} (priced subtotal ${totals.knownUsd ?? "unknown"}, requested models). Subscription charges unknown.`,
     `Elapsed ${(report.durationMs / 1000).toFixed(1)} s including approval · ${report.reportPath}\n`,
   );

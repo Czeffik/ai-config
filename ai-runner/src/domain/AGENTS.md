@@ -66,4 +66,6 @@ For JVM coverage, [verify the build context](jvm-build-context.ts) from independ
 
 ## Local Java task decisions
 
+[Java scope](local-java.ts) validates paths and context in both modes. Keep the [branch delivery](local-feature-delivery.ts) review schema and fixed correction allowance consistent with the saved branch journal. The [default experiment](local.ts) uses its own review policy and iteration budget. A demonstration decision cannot authorize a branch commit.
+
 [Branch admission](local-feature.ts) uses owner-supplied names and observed local refs. A name never proves ownership. [Increment verification](local-feature-increment.ts) binds a check and independent review to the same parent, candidate tree, attempt and approved scope. Keep these observations separate from registered delivery evidence. Run the local feature unit cases under [unit tests](../../tests/unit).

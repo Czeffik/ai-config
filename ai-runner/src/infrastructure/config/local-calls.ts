@@ -1,57 +1,79 @@
-import { writeFileSync } from "node:fs";
+import { renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { containsCredential } from "../../domain/contract-values.js";
-import type { Request } from "../../domain/local.js";
+import type {
+  LocalLaunchBoundary,
+  LocalLaunchResult,
+} from "../../domain/local-budget.js";
+import { localUsageFields } from "../../domain/local-review-history.js";
+import type { Ports, Request, Role } from "../../domain/local.js";
 import {
   estimateLocalUsage,
   type RateSnapshot,
 } from "../../domain/usage/api-equivalent.js";
 import { addAmounts } from "../../domain/usage/decimal.js";
+import { localBudgetText } from "../../interfaces/cli/local.js";
 import { runLocalCodex } from "../codex/local.js";
 import type { TokenUsage } from "../codex/protocol.js";
 import type { localSettings } from "./local-settings.js";
 
 type Choice = { model: string; effort: string };
 type Call = {
-  role: string;
+  attemptId: string;
+  role: Role;
   taskId: string;
   provider: "codex";
   requested: Choice;
   actualModel: null;
   actualEffort: null;
   sessionId: string | null;
-  start: string;
+  start: string | null;
   end: string | null;
   durationMs: number | null;
-  status: "started" | "failed" | "completed";
+  status: "reserved" | "not-started" | "failed" | "completed";
+  reason: string | null;
+  recordingFailure: string | null;
+  usageKnown: boolean | null;
   usage: TokenUsage | null;
   apiEquivalent: ReturnType<typeof estimateLocalUsage> | null;
   exit: number | null;
+  signal: NodeJS.Signals | null;
 };
 
 export function localTotals(
-  calls: readonly Pick<Call, "usage" | "apiEquivalent">[],
+  calls: readonly (Pick<Call, "usage" | "apiEquivalent"> &
+    Partial<Pick<Call, "status">>)[],
 ) {
-  function sum(key: keyof TokenUsage) {
-    let total = 0;
-    for (const { usage } of calls) {
-      const amount = usage?.[key];
-      if (amount == null) return null;
-      total += amount;
-    }
-    return calls.length ? total : null;
+  const started = calls.filter(
+    ({ status }) => status !== "not-started" && status !== "reserved",
+  );
+  const known = Object.fromEntries(
+    localUsageFields.map((field) => {
+      const values = started.flatMap(({ usage }) =>
+        usage?.[field] == null ? [] : [usage[field]],
+      );
+      const sum = values.reduce((total, value) => total + value, 0);
+      return [field, values.length && Number.isSafeInteger(sum) ? sum : null];
+    }),
+  ) as TokenUsage;
+  function total(field: keyof TokenUsage) {
+    return started.every(({ usage }) => usage?.[field] != null)
+      ? known[field]
+      : null;
   }
-  const amounts = calls.flatMap(({ apiEquivalent: price }) =>
+  const amounts = started.flatMap(({ apiEquivalent: price }) =>
     price?.kind === "estimated" ? [price.amountUsd] : [],
   );
   const knownUsd = amounts.length ? addAmounts(amounts) : null;
   return {
-    inputTokens: sum("inputTokens"),
-    cachedInputTokens: sum("cachedInputTokens"),
-    outputTokens: sum("outputTokens"),
-    reasoningOutputTokens: sum("reasoningOutputTokens"),
+    inputTokens: total("inputTokens"),
+    cachedInputTokens: total("cachedInputTokens"),
+    cacheWriteInputTokens: total("cacheWriteInputTokens"),
+    outputTokens: total("outputTokens"),
+    reasoningOutputTokens: total("reasoningOutputTokens"),
+    known,
     knownUsd,
-    totalUsd: amounts.length === calls.length ? knownUsd : null,
+    totalUsd: amounts.length === started.length ? knownUsd : null,
   };
 }
 
@@ -59,21 +81,25 @@ export function localCalls(
   directory: string,
   team: ReturnType<typeof localSettings>,
   rates: readonly RateSnapshot[],
+  run = runLocalCodex,
 ) {
   const calls: Call[] = [];
-  const save = () =>
-    writeFileSync(
-      join(directory, "calls.json"),
-      JSON.stringify(calls, null, 2),
-      { mode: 0o600, flush: true },
-    );
-  async function ask({ role, taskId, prompt, schema }: Request) {
-    if (containsCredential(prompt))
-      throw Error(
-        "Possible credential in the role input. Inspect the selected files.",
-      );
+  const save = () => {
+    const next = join(directory, "calls.next.json");
+    writeFileSync(next, JSON.stringify(calls, null, 2), {
+      mode: 0o600,
+      flush: true,
+    });
+    renameSync(next, join(directory, "calls.json"));
+  };
+
+  function attempt(
+    { role, taskId, prompt, schema }: Request,
+    boundary: LocalLaunchBoundary | null,
+  ): LocalLaunchResult {
     const requested = team[role];
     const call: Call = {
+      attemptId: boundary?.attemptId ?? `branch.${calls.length + 1}`,
       role,
       taskId,
       provider: "codex",
@@ -81,42 +107,79 @@ export function localCalls(
       actualModel: null,
       actualEffort: null,
       sessionId: null,
-      start: new Date().toISOString(),
+      start: null,
       end: null,
       durationMs: null,
-      status: "started",
+      status: "reserved",
+      reason: null,
+      recordingFailure: null,
+      usageKnown: null,
       usage: null,
       apiEquivalent: null,
       exit: null,
+      signal: null,
     };
-    process.stderr.write(
-      `\n${role} · ${requested.model} / ${requested.effort} … `,
-    );
     calls.push(call);
-    save();
-    const start = performance.now();
+    let output: unknown;
+    let started: number | null = null;
     try {
-      const result = runLocalCodex(requested, prompt, schema);
-      call.sessionId = result.sessionId;
-      call.usage = result.usage;
-      call.exit = result.exit;
-      if (!result.answer || containsCredential(result.answer))
+      const totals = localTotals(calls);
+      process.stderr.write(
+        `\n${boundary ? localBudgetText(boundary.budget) : "Local task branch"}\nInput tokens ${totals.inputTokens ?? "unknown"} · output tokens ${totals.outputTokens ?? "unknown"} · API-equivalent USD ${totals.totalUsd ?? "unknown"}\n${role} · ${requested.model} / ${requested.effort}\n`,
+      );
+      save();
+      if (containsCredential(prompt))
         throw Error(
-          `No usable answer from ${role}. Check model access, login and CLI compatibility before starting a new run.`,
+          "Possible credential in the role input. Inspect the selected files.",
         );
-      call.status = "completed";
-      return result.answer;
-    } finally {
-      call.end = new Date().toISOString();
-      call.durationMs = Math.round(performance.now() - start);
-      if (call.status === "started") call.status = "failed";
-      const usage = call.usage;
+      const result = run(requested, prompt, schema, () => {
+        const start = new Date().toISOString();
+        const monotonicStart = performance.now();
+        const admission = boundary?.admit();
+        if (admission?.kind === "denied") {
+          call.reason = admission.budget.reasons.join(", ") || "Launch denied.";
+          return false;
+        }
+        call.start = start;
+        started = monotonicStart;
+        return true;
+      });
+      if (result?.kind === "not-started") {
+        call.reason = result.reason;
+        call.start = null;
+        started = null;
+      } else if (result?.kind === "observed") {
+        call.sessionId = result.sessionId;
+        call.usage = result.usage;
+        call.exit = result.exit;
+        call.signal = result.signal;
+        if (!result.answer || containsCredential(result.answer))
+          throw Error(
+            `No usable answer from ${role}. Inspect the private reports and working tree.`,
+          );
+        output = result.answer;
+      }
+    } catch (error) {
+      call.reason =
+        error instanceof Error && !containsCredential(error.message)
+          ? error.message
+          : "The Codex attempt failed.";
+    }
+
+    call.end = new Date().toISOString();
+    if (started === null) {
+      call.status = "not-started";
+    } else {
+      call.durationMs = Math.round(performance.now() - started);
+      call.status = output === undefined ? "failed" : "completed";
+      call.usageKnown =
+        call.usage?.inputTokens != null && call.usage?.outputTokens != null;
       call.apiEquivalent = estimateLocalUsage(
         {
           segment: {
-            input: usage?.inputTokens ?? null,
-            cachedInput: usage?.cachedInputTokens ?? null,
-            output: usage?.outputTokens ?? null,
+            input: call.usage?.inputTokens ?? null,
+            cachedInput: call.usage?.cachedInputTokens ?? null,
+            output: call.usage?.outputTokens ?? null,
           },
           attemptStartedAt: call.start,
           observedModel: call.actualModel,
@@ -124,9 +187,38 @@ export function localCalls(
         },
         rates,
       );
-      save();
-      process.stderr.write(`${call.status} in ${call.durationMs} ms\n`);
     }
+    try {
+      save();
+    } catch {
+      call.recordingFailure =
+        "Cannot record the role attempt. Reconcile the private files before a new invocation.";
+      if (started !== null) call.status = "failed";
+    }
+    const observation: LocalLaunchResult =
+      call.status === "completed"
+        ? { kind: "completed", output, usage: call.usage }
+        : call.status === "failed"
+          ? { kind: "failed", usage: call.usage }
+          : { kind: "not-started" };
+    return observation;
   }
-  return { ask, calls };
+  const launchRole: NonNullable<Ports["launchRole"]> = async (
+    request,
+    boundary,
+  ) => attempt(request, boundary);
+  // Branch starts are authorized and recorded by the task writer, including on resume.
+  const askBranch = async (request: Request) => {
+    const result = attempt(request, null);
+    if (result.kind !== "completed") {
+      const call = calls.at(-1)!;
+      throw Error(
+        call.recordingFailure ??
+          call.reason ??
+          "Local task branch launch failed.",
+      );
+    }
+    return result.output;
+  };
+  return { launchRole, askBranch, calls };
 }

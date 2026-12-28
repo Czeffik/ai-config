@@ -4,6 +4,7 @@ const help = `ai-runner local CLI v2
 Usage: bin/ai-runner [--home PATH] [--json] COMMAND
 
 Run a local Java experiment (interactive, ChatGPT credits may apply)
+  local --preview [--settings FILE]
   local --repo PATH --task TEXT --accept-credit-risk [--settings FILE] [--image sha256:ID] [--branch TYPE/DESCRIPTION]
   local-status [ID]
   local-integrate ID
@@ -59,6 +60,7 @@ const synopsis = {
     0,
     0,
     "branch",
+    "preview",
     "repo",
     "task",
     "settings",
@@ -254,6 +256,14 @@ export function decode(argv: readonly string[]): Request {
       "Wrong number of arguments. Run --help for the local CLI syntax.",
     );
   }
+  if (
+    operation === "local" &&
+    parsed.values.preview === true &&
+    ["branch", "repo", "task", "image", "accept-credit-risk"].some((key) =>
+      seen.has(key),
+    )
+  )
+    throw usage("Local preview accepts --settings without execution options.");
   return {
     operation: operation as Operation,
     args: parsed.positionals,
