@@ -32,7 +32,9 @@ export function observedSnapshot(input: SnapshotInput) {
   return result.snapshot;
 }
 
-export function timelineFixture(fixture: ReturnType<typeof historyFixture>) {
+export function timelineFixture(
+  fixture: Pick<ReturnType<typeof historyFixture>, "workspace" | "report">,
+) {
   const observed = fixture.workspace.historyObservation();
   if (observed.kind !== "observed") throw Error(observed.reason);
   const identity = { runId, pin: observed.pin };
@@ -172,6 +174,7 @@ export function timelineFixture(fixture: ReturnType<typeof historyFixture>) {
   }
   return {
     identity,
+    store,
     record,
     save,
     attempt,

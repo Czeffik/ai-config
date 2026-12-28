@@ -5,12 +5,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { containsCredential } from "../../domain/contract-values.js";
 import { maxLocalTasks } from "../../domain/local-budget.js";
-import {
-  deliverLocal,
-  type Check,
-  type Outcome,
-  type Ports,
-} from "../../domain/local.js";
+import { type Check, type Outcome, type Ports } from "../../domain/local.js";
+import { containsHistoryCredential } from "../../domain/review/history/bounds.js";
+import { verifyPolicyEvidence } from "../../domain/review/history/workflow.js";
 import { CliError, type Request } from "../../interfaces/cli/cli.js";
 import {
   approveLocal,
@@ -30,7 +27,9 @@ import { readTask } from "./local-feature-state.js";
 import { runFeature, resumeFeature } from "./local-feature.js";
 import { bundledRates } from "./api-pricing.js";
 import { reportPrices } from "./comparison-prices.js";
+import { privateReports } from "../review-history/store.js";
 import { localCalls, localTotals } from "./local-calls.js";
+import { captureLocalHistory, runLocalWorkflow } from "./local-history.js";
 import { localConfiguration, type localSettings } from "./local-settings.js";
 import { localWorkspace } from "./local-workspace.js";
 import { isInside, repositoryPath } from "./repository.js";
@@ -111,13 +110,15 @@ export async function localExperiment(
     throw new CliError("preflight", "Possible credential in the task.");
   const workspace = branch
     ? null
-    : uncommittedWorkspace(repository, image, task);
+    : uncommittedWorkspace(repository, image, task, team);
   const directory = mkdtempSync(join(homedir(), ".ai-runner-local-"));
   const reportPath = join(directory, "report.json");
   const { calls, launchRole, askBranch } = localCalls(
     directory,
     team,
     localPrices(home, exists),
+    undefined,
+    workspace ? localPreflight(() => privateReports(directory)) : undefined,
   );
   process.stderr.write(
     terminalText(
@@ -131,17 +132,21 @@ export async function localExperiment(
         task,
         image,
         team,
-        baseline: workspace.baseline,
         start,
         started,
         directory,
         limits,
       },
-      workspace.current,
+      workspace,
       {
         launchRole,
-        approve: (plan, presentation) =>
-          approveLocal(plan, presentation, randomBytes(3).toString("hex")),
+        approve: (plan, presentation, historyRef) =>
+          approveLocal(
+            plan,
+            presentation,
+            randomBytes(3).toString("hex"),
+            historyRef,
+          ),
       },
       calls,
     );
@@ -256,29 +261,43 @@ export async function localExperiment(
   return { data, text, exit: ready ? 0 : 1 };
 }
 
-function uncommittedWorkspace(repository: string, image: string, task: string) {
+function localPreflight<T>(prepare: () => T) {
   try {
-    const current = localWorkspace(repository, image);
-    if (containsCredential(task) || containsCredential(current.read()))
-      throw Error(
-        "Possible credential in the task or source files. Review the selected inputs before running.",
-      );
-    const baseline = current.check();
-    if (!baseline.passed)
-      throw Error(
-        "Baseline Java checks failed before model launch.\n" + baseline.output,
-      );
-    return { current, baseline };
+    return prepare();
   } catch (error) {
     throw new CliError(
       "preflight",
       terminalText(
-        error instanceof Error
+        error instanceof Error && !containsHistoryCredential(error.message)
           ? error.message
           : "Cannot open this Java checkout.",
       ),
     );
   }
+}
+
+function uncommittedWorkspace(
+  repository: string,
+  image: string,
+  task: string,
+  team: ReturnType<typeof localSettings>,
+) {
+  return localPreflight(() => {
+    const workspace = localWorkspace(repository, image);
+    if (
+      containsHistoryCredential([
+        task,
+        repository,
+        image,
+        team,
+        workspace.read(),
+      ])
+    )
+      throw Error(
+        "Possible credential in the task or source files. Review the selected inputs before running.",
+      );
+    return workspace;
+  });
 }
 
 function stoppedReport(outcome: Outcome, failure: string): Outcome {
@@ -305,6 +324,7 @@ export async function executeLocalExperiment(
     started,
     limits,
     nowMs = () => performance.now(),
+    baseline,
     ...context
   }: {
     directory: string;
@@ -315,7 +335,7 @@ export async function executeLocalExperiment(
     task: string;
     image: string;
     team: ReturnType<typeof localSettings>;
-    baseline: Check;
+    baseline?: Check;
     start: string;
   },
   workspace: ReturnType<typeof localWorkspace>,
@@ -326,6 +346,23 @@ export async function executeLocalExperiment(
   }: Pick<Ports, "approve" | "launchRole"> & Partial<Pick<Ports, "ask">>,
   calls: readonly ReturnType<typeof localCalls>["calls"][number][],
 ) {
+  const write = localPreflight(() => privateReports(directory));
+  const journal = localPreflight(() =>
+    captureLocalHistory(
+      directory,
+      workspace,
+      context.image,
+      {
+        requested: (role) => context.team[role],
+        usageKnown: (attemptId) =>
+          calls.find(({ attemptId: id }) => id === attemptId)?.usageKnown ??
+          null,
+      },
+      write,
+      baseline ? () => baseline : undefined,
+    ),
+  );
+  let reviewedPlanRef: string | null = null;
   let approved = false;
   let approvalMs = 0;
   let failure: string | null = null;
@@ -333,8 +370,9 @@ export async function executeLocalExperiment(
     diff: "",
     changed: [],
   };
-  const outcome = await deliverLocal(
+  const outcome = await runLocalWorkflow(
     context.task,
+    journal,
     {
       ...workspace,
       ...(launchRole && { launchRole }),
@@ -344,16 +382,17 @@ export async function executeLocalExperiment(
           return await ask(request);
         } catch (error) {
           failure =
-            error instanceof Error && !containsCredential(error.message)
+            error instanceof Error && !containsHistoryCredential(error.message)
               ? error.message
               : "The Codex call failed.";
           throw error;
         }
       },
-      approve: async (plan, presentation) => {
+      approve: async (plan, presentation, historyRef) => {
+        reviewedPlanRef = historyRef ?? null;
         const waiting = nowMs();
         try {
-          const selected = await approve(plan, presentation);
+          const selected = await approve(plan, presentation, historyRef);
           approved = selected !== false;
           return selected;
         } finally {
@@ -376,7 +415,9 @@ export async function executeLocalExperiment(
     { limits, nowMs, startedAtMs: started },
   );
   try {
-    changes = { diff: workspace.diff(), changed: workspace.changed() };
+    const observed = { diff: workspace.diff(), changed: workspace.changed() };
+    if (containsHistoryCredential(observed)) throw Error("unsafe-evidence");
+    changes = observed;
   } catch {
     failure =
       "Repository changed or could not be verified. Inspect the worktree manually.";
@@ -384,12 +425,38 @@ export async function executeLocalExperiment(
   failure ??=
     calls.find(({ recordingFailure }) => recordingFailure)?.recordingFailure ??
     null;
+  const evidence = journal.read();
+  if (evidence.kind === "refused") failure ??= evidence.reason;
+  else if (!failure && outcome.kind === "ready") {
+    if (!approved || !reviewedPlanRef)
+      failure = "Plan approval could not be verified.";
+    else {
+      const result = verifyPolicyEvidence(
+        {
+          checkpoint: evidence.checkpoint,
+          current: workspace.historyObservation(),
+          planRef: reviewedPlanRef,
+        },
+        journal.history.sha256,
+      );
+      if (result.kind === "refused") failure = result.reason;
+    }
+  }
   const ready = failure === null && outcome.kind === "ready";
   const reportPath = join(directory, "report.json");
+  const historyPath = join(directory, "review-history.txt");
   const data = {
     kind: "local-experiment",
     ready,
     ...context,
+    baseline: journal.baseline(),
+    historyPath,
+    history: {
+      runId: journal.history.identity.runId,
+      checkpointPath: join(directory, "review-history.json"),
+      cursor: evidence.kind === "verified" ? evidence.checkpoint.cursor : null,
+      reviewedPlanRef,
+    },
     end: new Date().toISOString(),
     durationMs: Math.round(nowMs() - started),
     approvalMs,
@@ -401,9 +468,14 @@ export async function executeLocalExperiment(
     totals: localTotals(calls),
     reportPath,
   };
+  if (containsHistoryCredential(data))
+    throw new CliError(
+      "preflight",
+      "Unsafe local report. Inspect the private history and worktree.",
+    );
   const text = localText(data);
-  writeFileSync(join(directory, "summary.txt"), text, { mode: 0o600 });
-  writeFileSync(join(directory, "changes.patch"), data.diff, { mode: 0o600 });
-  writeFileSync(reportPath, JSON.stringify(data, null, 2), { mode: 0o600 });
+  write("changes.patch", data.diff);
+  write("summary.txt", text);
+  write("report.json", JSON.stringify(data, null, 2));
   return { data, text, exit: ready ? 0 : 1 };
 }

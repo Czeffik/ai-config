@@ -1,3 +1,7 @@
+import type {
+  Response,
+  ReviewRound as PolicyReviewRound,
+} from "../../local-review-policy.js";
 import type { AuthorObservation } from "./observations.js";
 import type { ReviewRound } from "./rounds.js";
 import type { CheckoutPin, Snapshot } from "./snapshots.js";
@@ -34,7 +38,7 @@ export type HistoryEvent = Readonly<{
     | {
         kind: "attempt-completed";
         attemptId: string;
-        status: "completed" | "failed";
+        status: "completed" | "failed" | "not-started";
         observed: HistorySettings | null;
         usageKnown: boolean | null;
       }
@@ -62,6 +66,7 @@ export type HistoryEvent = Readonly<{
         editId: string;
         candidateRef: string;
         paths: readonly string[];
+        summary?: string;
       }
     | { kind: "author-response"; author: AuthorObservation }
     | {
@@ -70,6 +75,20 @@ export type HistoryEvent = Readonly<{
         status: readonly WorkspaceHistoryStatus[];
       }
     | { kind: "review-recorded"; review: ReviewRound }
+    | {
+        kind: "policy-responses";
+        candidateRef: string;
+        attemptId: string;
+        responses: readonly Response[];
+        summary?: string;
+        withheldPaths?: readonly string[];
+      }
+    | {
+        kind: "policy-review";
+        candidateRef: string;
+        attemptId: string;
+        evaluation: PolicyReviewRound;
+      }
     | { kind: "approval-intent"; planRef: string }
     | {
         kind: "approval-observed";
@@ -141,3 +160,34 @@ export type WorkspaceHistoryObservation = Readonly<
       status: readonly WorkspaceHistoryStatus[];
     }
 >;
+
+export function lastHistoryEvent<K extends HistoryEvent["kind"]>(
+  checkpoint: HistoryCheckpoint,
+  kind: K,
+  phase: HistoryEvent["phase"],
+) {
+  for (let index = checkpoint.records.length - 1; index >= 0; index--) {
+    const record = checkpoint.records[index]!;
+    if (record.event.kind === kind && record.event.phase === phase)
+      return {
+        sequence: record.sequence,
+        event: record.event as Extract<HistoryEvent, { kind: K }>,
+      };
+  }
+  return undefined;
+}
+
+export function latestHistorySnapshot(
+  checkpoint: HistoryCheckpoint,
+  phase: HistoryEvent["phase"],
+) {
+  for (let index = checkpoint.records.length - 1; index >= 0; index--) {
+    const event = checkpoint.records[index]!.event;
+    if (
+      event.phase === phase &&
+      (event.kind === "snapshot" || event.kind === "edit-observed")
+    )
+      return checkpoint.snapshots.find(({ ref }) => ref === event.candidateRef);
+  }
+  return undefined;
+}

@@ -1,5 +1,13 @@
 import { z } from "zod";
 import { freeze } from "../../domain/contract-values.js";
+import type { ReviewAttempt } from "../../domain/local-review-history.js";
+import {
+  exclusionSchema,
+  localCriteria,
+  localResponse,
+  localReview,
+  type AttributedResponse,
+} from "../../domain/local-review-policy.js";
 import {
   byteLength,
   containsHistoryCredential,
@@ -7,6 +15,7 @@ import {
   safePath,
   safeText,
   sha256Digest,
+  type Json,
 } from "../../domain/review/history/bounds.js";
 import type {
   HistoryEvent,
@@ -38,11 +47,21 @@ const settings = z
   .strictObject({ model: label.nullable(), effort: label.nullable() })
   .nullable();
 const phase = z.enum(["plan", "code"]);
+const role = z.enum([
+  "analyst",
+  "planner",
+  "planReviewer",
+  "implementer",
+  "codeReviewer",
+  "corrector",
+]);
+const attemptStatus = z.enum(["completed", "failed", "not-started"]);
+const roundNumber = z.number().int().min(0).max(5);
 const common = {
   key: label,
   utc: z.iso.datetime({ precision: 3 }),
   phase,
-  round: z.number().int().min(0).max(3),
+  round: roundNumber,
 };
 const storedPin = z.strictObject({
   head: z.string().regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?(?![\s\S])/u),
@@ -132,20 +151,113 @@ function decodeRound(value: unknown): ReviewRound | null {
   };
 }
 
+const logicalCandidate = z
+  .string()
+  .regex(/^(?:plan|candidate):[a-f0-9]{64}(?![\s\S])/u);
+const logicalBaseline = z.string().regex(/^files:[a-f0-9]{64}(?![\s\S])/u);
+const logicalCheck = z.string().regex(/^check:[a-f0-9]{64}(?![\s\S])/u);
+const contentRef = z.string().regex(/^content:[a-f0-9]{64}(?![\s\S])/u);
+const outputRef = z.string().regex(/^author-output:[a-f0-9]{64}(?![\s\S])/u);
+const counter = z.int().nonnegative().nullable().optional();
+const policyAttempt = z
+  .strictObject({
+    attemptId: label,
+    role,
+    status: attemptStatus,
+    usageKnown: z.boolean().nullable(),
+    usage: z
+      .strictObject({
+        inputTokens: counter,
+        cachedInputTokens: counter,
+        cacheWriteInputTokens: counter,
+        outputTokens: counter,
+        reasoningOutputTokens: counter,
+      })
+      .nullable()
+      .optional(),
+  })
+  .transform(({ usage, ...attempt }): ReviewAttempt => {
+    if (usage === undefined) return attempt;
+    if (usage === null) return { ...attempt, usage };
+    return {
+      ...attempt,
+      usage: Object.fromEntries(
+        Object.entries(usage).filter(([, value]) => value !== undefined),
+      ),
+    };
+  });
+const policySubject = z.strictObject({
+  phase,
+  round: roundNumber.min(1),
+  baselineRef: logicalBaseline,
+  candidateRef: logicalCandidate,
+  check: z
+    .strictObject({
+      passed: z.boolean(),
+      output: text,
+      demonstrated: z.strictObject({ goal: label, evidence: text }).optional(),
+      evidenceRef: logicalCheck,
+    })
+    .nullable(),
+  attempt: policyAttempt,
+});
+const policyReply = z
+  .strictObject({
+    author: z.union([policyAttempt, z.literal("operator")]),
+    candidateRef: logicalCandidate.nullable(),
+    response: localResponse,
+    criterion: z
+      .strictObject({
+        value: localCriteria.element,
+        taskId: label,
+        outputRef,
+        evidenceRefs: z.record(path, contentRef),
+        independentEvidence:
+          localReview.shape.confirmations.element.shape.evidence,
+      })
+      .optional(),
+  })
+  .transform(({ criterion, ...reply }): AttributedResponse =>
+    criterion === undefined ? reply : { ...reply, criterion },
+  );
+const policyEvaluation = z.strictObject({
+  subject: policySubject,
+  review: localReview,
+  comments: z.array(
+    z.strictObject({
+      id: label,
+      duplicateKey: label,
+      aliases: z.array(label),
+      reports: z.array(
+        z.strictObject({
+          finding: localReview.shape.findings.element,
+          subject: policySubject,
+        }),
+      ),
+      priority: localReview.shape.findings.element.shape.priority,
+      material: z.boolean(),
+      milestone: localReview.shape.findings.element.shape.milestone,
+      status: z.enum(["open", "resolved", "deferred", "decision"]),
+      pending: text.nullable(),
+      awaitingAuthorResponse: z.boolean(),
+      responses: z.array(policyReply),
+      rechecks: z.array(
+        z.strictObject({
+          result: localReview.shape.rechecks.element,
+          subject: policySubject,
+        }),
+      ),
+    }),
+  ),
+});
+
 const events = z.discriminatedUnion("kind", [
   z.strictObject({ ...common, kind: z.literal("snapshot"), candidateRef: ref }),
   z.strictObject({
     ...common,
     kind: z.literal("attempt-started"),
     attemptId: label,
-    role: z.enum([
-      "analyst",
-      "planner",
-      "planReviewer",
-      "implementer",
-      "codeReviewer",
-      "corrector",
-    ]),
+    role,
     taskId: label,
     candidateRef: ref.nullable(),
     requested: settings,
@@ -154,7 +266,7 @@ const events = z.discriminatedUnion("kind", [
     ...common,
     kind: z.literal("attempt-completed"),
     attemptId: label,
-    status: z.enum(["completed", "failed"]),
+    status: attemptStatus,
     observed: settings,
     usageKnown: z.boolean().nullable(),
   }),
@@ -186,6 +298,7 @@ const events = z.discriminatedUnion("kind", [
     editId: label,
     candidateRef: ref,
     paths,
+    summary: text.optional(),
   }),
   z.strictObject({
     ...common,
@@ -210,6 +323,22 @@ const events = z.discriminatedUnion("kind", [
     ...common,
     kind: z.literal("review-recorded"),
     review: z.unknown(),
+  }),
+  z.strictObject({
+    ...common,
+    kind: z.literal("policy-responses"),
+    candidateRef: ref,
+    attemptId: label,
+    responses: z.array(localResponse),
+    summary: text.optional(),
+    withheldPaths: paths.min(1).optional(),
+  }),
+  z.strictObject({
+    ...common,
+    kind: z.literal("policy-review"),
+    candidateRef: ref,
+    attemptId: label,
+    evaluation: policyEvaluation,
   }),
   z.strictObject({
     ...common,
@@ -277,12 +406,42 @@ export function decodeCheckpoint(value: unknown) {
   return stored.safeParse(value);
 }
 
+function safePolicyText(value: unknown): boolean {
+  if (typeof value === "string") return safeText(value);
+  return (
+    value === null ||
+    typeof value !== "object" ||
+    Object.values(value).every(safePolicyText)
+  );
+}
+
+const planExclusions = z.array(exclusionSchema);
+
+export function decodePlanExclusions(plan: Json) {
+  if (!plan || typeof plan !== "object" || !("releaseOnly" in plan)) return [];
+  const parsed = planExclusions.safeParse(plan.releaseOnly);
+  return parsed.success ? parsed.data : [];
+}
+
 export function decodeEvent(value: unknown): HistoryEvent | null {
   const parsed = events.safeParse(value);
   if (!parsed.success) return null;
+  if (parsed.data.phase === "plan" && parsed.data.round > 4) return null;
   if (parsed.data.kind === "review-recorded") {
     const review = decodeRound(parsed.data.review);
     return review ? freeze({ ...parsed.data, review }) : null;
+  }
+  if (parsed.data.kind === "policy-responses") {
+    const { summary, withheldPaths, ...response } = parsed.data;
+    return freeze({
+      ...response,
+      ...(summary === undefined ? {} : { summary }),
+      ...(withheldPaths === undefined ? {} : { withheldPaths }),
+    });
+  }
+  if (parsed.data.kind === "edit-observed") {
+    const { summary, ...edit } = parsed.data;
+    return freeze(summary === undefined ? edit : { ...edit, summary });
   }
   if (parsed.data.kind === "author-response") {
     const author = parseAuthor(parsed.data.author);
@@ -290,6 +449,11 @@ export function decodeEvent(value: unknown): HistoryEvent | null {
       ? freeze({ ...parsed.data, author: author.data })
       : null;
   }
+  if (
+    parsed.data.kind === "policy-review" &&
+    !safePolicyText(parsed.data.evaluation)
+  )
+    return null;
   return freeze(parsed.data);
 }
 
@@ -297,8 +461,15 @@ export function validateEvent(value: unknown) {
   const event = decodeEvent(value);
   if (!event) return { kind: "refused", reason: "invalid-event" } as const;
   const encoded = serialize(event);
-  if (byteLength(encoded) > 2 * historyLimits.output)
+  // The policy projection can repeat prior bounded exchanges in several comments.
+  const limit =
+    event.kind === "policy-review"
+      ? historyLimits.packet
+      : 2 * historyLimits.output;
+  if (byteLength(encoded) > limit)
     return { kind: "refused", reason: "history-bound-exceeded" } as const;
+  if (event.kind === "policy-responses" && !safePolicyText(event.responses))
+    return { kind: "refused", reason: "invalid-event" } as const;
   if (containsHistoryCredential(event) || containsHistoryCredential(encoded))
     return { kind: "refused", reason: "unsafe-evidence" } as const;
   return { kind: "event", event } as const;

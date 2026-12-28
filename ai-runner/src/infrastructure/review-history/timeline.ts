@@ -1,3 +1,10 @@
+import type { ReviewAttempt } from "../../domain/local-review-history.js";
+import {
+  exactResponses,
+  outstanding,
+  requestsOwnerChoice,
+  type ReviewRound as PolicyRound,
+} from "../../domain/local-review-policy.js";
 import { encode } from "../../domain/review/history/bounds.js";
 import type {
   HistoryCheckpoint,
@@ -18,7 +25,7 @@ import {
   type Snapshot,
 } from "../../domain/review/history/snapshots.js";
 import { sha256 } from "./diff.js";
-import { eventCursor, sameEvidence } from "./encoding.js";
+import { decodePlanExclusions, eventCursor, sameEvidence } from "./encoding.js";
 
 type Event<Kind extends HistoryEvent["kind"]> = Extract<
   HistoryEvent,
@@ -28,6 +35,13 @@ type Event<Kind extends HistoryEvent["kind"]> = Extract<
 type CompletedAttempt = Readonly<{
   started: Event<"attempt-started">;
   completed: Event<"attempt-completed">;
+}>;
+
+type Selection = Event<"snapshot" | "edit-observed">;
+type PolicyReview = Readonly<{
+  event: Event<"policy-review">;
+  snapshot: Selection;
+  check: Event<"check-completed"> | undefined;
 }>;
 
 type Effect = Event<
@@ -65,6 +79,39 @@ function agreesWithAttempt(
   );
 }
 
+function agreesWithPolicyAttempt(
+  observation: ReviewAttempt,
+  { started, completed }: CompletedAttempt,
+) {
+  return (
+    started.role === observation.role &&
+    completed.status === "completed" &&
+    observation.status === completed.status &&
+    observation.usageKnown === completed.usageKnown
+  );
+}
+
+function matchesPolicyCheck(
+  subject: PolicyRound["subject"],
+  check: Event<"check-completed">,
+) {
+  if (!subject.check) return false;
+  const { evidenceRef, ...evidence } = subject.check;
+  return (
+    check.passed === evidence.passed &&
+    check.output === evidence.output &&
+    evidenceRef ===
+      `check:${sha256(encode(JSON.stringify([subject.candidateRef, evidence])))}`
+  );
+}
+
+function preservesEvidence<T>(prior: readonly T[], current: readonly T[]) {
+  return (
+    current.length >= prior.length &&
+    prior.every((entry, index) => sameEvidence(entry, current[index]))
+  );
+}
+
 function pathsBetween(before: Snapshot, after: Snapshot) {
   const left = new Map(before.files.map((file) => [file.path, file]));
   const right = new Map(after.files.map((file) => [file.path, file]));
@@ -78,15 +125,29 @@ function pathsBetween(before: Snapshot, after: Snapshot) {
 class Timeline {
   readonly #snapshots = new Map<string, Snapshot>();
   readonly #baselines = new Map<HistoryEvent["phase"], Snapshot>();
-  readonly #latestSnapshots = new Map<HistoryEvent["phase"], Snapshot>();
+  readonly #latestSnapshots = new Map<HistoryEvent["phase"], Selection>();
+  readonly #attemptSnapshots = new Map<string, Selection>();
+  readonly #checkSnapshots = new Map<string, Selection>();
   readonly #pending = new Map<string, Effect>();
   readonly #completedAttempts = new Map<string, CompletedAttempt>();
   readonly #checks = new Map<string, Event<"check-completed">>();
+  readonly #latestCheck = new Map<
+    HistoryEvent["phase"],
+    Event<"check-completed">
+  >();
   readonly #reviewChecks = new Map<string, Event<"check-completed">>();
   readonly #authors = new Map<string, Event<"author-response">>();
   readonly #reviews = { plan: [] as ReviewRound[], code: [] as ReviewRound[] };
+  readonly #policyResponses = new Map<string, Event<"policy-responses">>();
+  readonly #policyReviews = {
+    plan: [] as PolicyReview[],
+    code: [] as PolicyReview[],
+  };
   readonly #effects = new Set<string>();
+  #reviewFormat: "legacy" | "policy" | null = null;
   #declined = false;
+  #approvedPlanRef: string | null = null;
+  #correctionWithheld = false;
   readonly #identity: HistoryIdentity;
 
   constructor(identity: HistoryIdentity) {
@@ -97,7 +158,18 @@ class Timeline {
     return [...this.#pending.values()];
   }
 
-  #saveSnapshot(snapshot: Snapshot, event: HistoryEvent) {
+  #roundCount(phase: HistoryEvent["phase"]) {
+    return this.#reviews[phase].length + this.#policyReviews[phase].length;
+  }
+
+  #reviewedRef(phase: HistoryEvent["phase"]) {
+    return (
+      this.#policyReviews[phase].at(-1)?.event.candidateRef ??
+      this.#reviews[phase].at(-1)?.candidateRef
+    );
+  }
+
+  #saveSnapshot(snapshot: Snapshot, event: Selection) {
     if (
       snapshot.scope.artifact !== event.phase ||
       snapshot.scope.runId !== this.#identity.runId ||
@@ -114,10 +186,10 @@ class Timeline {
       if (baseline || event.round !== 0) return false;
       this.#baselines.set(event.phase, snapshot);
     } else {
-      if (!baseline || event.round !== this.#reviews[event.phase].length + 1)
+      if (!baseline || event.round !== this.#roundCount(event.phase) + 1)
         return false;
-      const parent = this.#reviews[event.phase].at(-1);
-      const previous = parent ? this.#snapshots.get(parent.candidateRef) : null;
+      const parent = this.#reviewedRef(event.phase);
+      const previous = parent ? this.#snapshots.get(parent) : null;
       if (
         previous === undefined ||
         compareSnapshots({ baseline, previous, current: snapshot }).kind !==
@@ -126,14 +198,14 @@ class Timeline {
         return false;
     }
     this.#snapshots.set(snapshot.ref, snapshot);
-    this.#latestSnapshots.set(event.phase, snapshot);
+    this.#latestSnapshots.set(event.phase, event);
     return true;
   }
 
   #currentReviewedPlan(ref: string) {
     return (
-      this.#reviews.plan.at(-1)?.candidateRef === ref &&
-      this.#latestSnapshots.get("plan")?.ref === ref
+      this.#reviewedRef("plan") === ref &&
+      this.#latestSnapshots.get("plan")?.candidateRef === ref
     );
   }
 
@@ -146,25 +218,38 @@ class Timeline {
     if (this.#pending.size > 0 || this.#effects.has(id)) return false;
     this.#effects.add(id);
     this.#pending.set(id, event);
+    const selected = this.#latestSnapshots.get(event.phase);
     if (
-      event.kind === "attempt-started" &&
-      event.candidateRef !== null &&
-      (event.role === "codeReviewer" || event.role === "planReviewer")
-    ) {
-      const check = this.#checks.get(event.candidateRef);
-      if (check && sameStep(check, event))
-        this.#reviewChecks.set(event.attemptId, check);
+      event.kind === "check-started" &&
+      selected?.candidateRef === event.candidateRef
+    )
+      this.#checkSnapshots.set(event.checkId, selected);
+    if (event.kind === "attempt-started" && event.candidateRef !== null) {
+      if (selected?.candidateRef === event.candidateRef)
+        this.#attemptSnapshots.set(event.attemptId, selected);
+      if (event.role === "codeReviewer" || event.role === "planReviewer") {
+        const check = this.#checks.get(event.candidateRef);
+        const prior = this.#policyReviews[event.phase].at(-1);
+        const repeated =
+          prior &&
+          prior.snapshot === selected &&
+          prior.check === check &&
+          prior.event.round + 1 === event.round;
+        if (check && (sameStep(check, event) || repeated))
+          this.#reviewChecks.set(event.attemptId, check);
+      }
     }
     return true;
   }
 
   #review(event: Event<"review-recorded">) {
+    if (this.#reviewFormat === "policy") return false;
     const { review } = event;
     const candidate = this.#candidate(event, review.candidateRef);
     if (
       !candidate ||
       candidate.baselineRef === null ||
-      this.#latestSnapshots.get(event.phase)?.ref !== candidate.ref ||
+      this.#latestSnapshots.get(event.phase)?.candidateRef !== candidate.ref ||
       review.phase !== event.phase ||
       review.round !== event.round ||
       !sameEvidence(candidate.scope, review.scope) ||
@@ -252,11 +337,260 @@ class Timeline {
     if (validateRecordedHistory([...rounds, review]).kind !== "validated")
       return false;
     rounds.push(review);
+    this.#reviewFormat = "legacy";
+    return true;
+  }
+
+  #approvedExclusions(candidate: Snapshot) {
+    const ref = candidate.approvedPlanRef;
+    const plan =
+      ref && ref === this.#approvedPlanRef && this.#snapshots.get(ref);
+    // A plan with release exclusions only permits an affirmative demonstration approval.
+    return plan ? decodePlanExclusions(plan.plan) : [];
+  }
+
+  #policyResponse(event: Event<"policy-responses">) {
+    const { phase, candidateRef, attemptId, responses, withheldPaths } = event;
+    const selected = this.#latestSnapshots.get(phase);
+    const candidate = this.#candidate(event, candidateRef);
+    const call = this.#completedAttempts.get(attemptId);
+    const prior = this.#policyReviews[phase].at(-1)?.event;
+    const before = this.#attemptSnapshots.get(attemptId);
+    const expectedRole = phase === "plan" ? "planner" : "corrector";
+    const comments = outstanding(prior?.evaluation.comments ?? []);
+    if (
+      this.#reviewFormat === "legacy" ||
+      this.#pending.size > 0 ||
+      event.round !== this.#roundCount(phase) + 1 ||
+      selected?.candidateRef !== candidateRef ||
+      !candidate ||
+      candidate.baselineRef === null ||
+      !call ||
+      !before ||
+      call.started.role !== expectedRole ||
+      call.completed.status !== "completed" ||
+      !sameStep(call.started, event) ||
+      before.candidateRef !==
+        (prior?.candidateRef ?? this.#baselines.get(phase)?.ref) ||
+      [...this.#policyResponses.values()].some((saved) =>
+        sameStep(saved, event),
+      ) ||
+      !exactResponses(comments, responses)
+    )
+      return false;
+    if (withheldPaths !== undefined) {
+      if (phase !== "code" || before !== selected) return false;
+      const exclusions = this.#approvedExclusions(candidate);
+      const needsOwner = responses.some((response) => {
+        const comment = comments.find(({ id }) => id === response.id);
+        return (
+          comment?.material &&
+          requestsOwnerChoice(comment, response, exclusions)
+        );
+      });
+      if (!needsOwner) return false;
+    } else if (
+      before.candidateRef === candidateRef &&
+      responses.some(({ decision }) => decision === "fixed")
+    ) {
+      return false;
+    }
+    this.#policyResponses.set(attemptId, event);
+    this.#correctionWithheld = withheldPaths !== undefined;
+    this.#reviewFormat = "policy";
+    return true;
+  }
+
+  #policyAttributions(
+    event: Event<"policy-review">,
+    currentReplies: Event<"policy-responses"> | undefined,
+  ) {
+    const { phase, evaluation } = event;
+    const rounds = [
+      ...this.#policyReviews[phase].map((saved) => saved.event),
+      event,
+    ];
+    const reviewAt = (round: number) => rounds[round - 1];
+    const responseIds = new Set(currentReplies?.responses.map(({ id }) => id));
+    const findings = new Set(evaluation.review.findings.map(({ id }) => id));
+    const rechecks = new Set(evaluation.review.rechecks.map(({ id }) => id));
+    if (
+      findings.size !== evaluation.review.findings.length ||
+      rechecks.size !== evaluation.review.rechecks.length
+    )
+      return false;
+    const priorComments = new Map(
+      rounds
+        .at(-2)
+        ?.evaluation.comments.map((comment) => [comment.id, comment]),
+    );
+    const commentIds = new Set<string>();
+    const aliases = new Set<string>();
+    const duplicateKeys = new Set<string>();
+    for (const comment of evaluation.comments) {
+      const prior = priorComments.get(comment.id);
+      if (
+        prior &&
+        (prior.duplicateKey !== comment.duplicateKey ||
+          !preservesEvidence(prior.aliases, comment.aliases) ||
+          !preservesEvidence(prior.reports, comment.reports) ||
+          !preservesEvidence(prior.responses, comment.responses) ||
+          !preservesEvidence(prior.rechecks, comment.rechecks))
+      )
+        return false;
+      if (
+        commentIds.has(comment.id) ||
+        duplicateKeys.has(comment.duplicateKey) ||
+        !comment.reports.length ||
+        !comment.aliases.includes(comment.id) ||
+        !comment.aliases.every((alias) => {
+          if (aliases.has(alias)) return false;
+          aliases.add(alias);
+          return comment.reports.some(({ finding }) => finding.id === alias);
+        })
+      )
+        return false;
+      commentIds.add(comment.id);
+      duplicateKeys.add(comment.duplicateKey);
+      for (const { finding, subject } of comment.reports) {
+        const origin = reviewAt(subject.round)?.evaluation;
+        if (
+          !origin ||
+          !sameEvidence(origin.subject, subject) ||
+          !comment.aliases.includes(finding.id) ||
+          finding.duplicateKey !== comment.duplicateKey ||
+          !origin.review.findings.some((report) =>
+            sameEvidence(report, finding),
+          ) ||
+          (subject.round === event.round && !findings.delete(finding.id))
+        )
+          return false;
+      }
+      for (const { result, subject } of comment.rechecks) {
+        const origin = reviewAt(subject.round)?.evaluation;
+        if (
+          !origin ||
+          !sameEvidence(origin.subject, subject) ||
+          result.id !== comment.id ||
+          !origin.review.rechecks.some((recheck) =>
+            sameEvidence(recheck, result),
+          ) ||
+          (subject.round === event.round && !rechecks.delete(result.id))
+        )
+          return false;
+      }
+      for (const reply of comment.responses) {
+        if (reply.response.id !== comment.id) return false;
+        if (reply.author === "operator") continue;
+        const call = this.#completedAttempts.get(reply.author.attemptId);
+        if (
+          !call ||
+          call.started.phase !== phase ||
+          call.started.round > event.round ||
+          !agreesWithPolicyAttempt(reply.author, call)
+        )
+          return false;
+        if (reply.criterion) {
+          if (
+            call.started.taskId !== reply.criterion.taskId ||
+            !["planner", "implementer", "corrector"].includes(call.started.role)
+          )
+            return false;
+          continue;
+        }
+        const explicit = this.#policyResponses.get(reply.author.attemptId);
+        const reviewed = explicit && reviewAt(explicit.round);
+        if (
+          !explicit ||
+          !reviewed ||
+          explicit.candidateRef !== reviewed.candidateRef ||
+          reply.candidateRef !== reviewed.evaluation.subject.candidateRef ||
+          !explicit.responses.some((answer) =>
+            sameEvidence(answer, reply.response),
+          )
+        )
+          return false;
+        if (explicit === currentReplies) responseIds.delete(reply.response.id);
+      }
+    }
+    return (
+      responseIds.size === 0 &&
+      findings.size === 0 &&
+      rechecks.size === 0 &&
+      [...priorComments.keys()].every((id) => commentIds.has(id))
+    );
+  }
+
+  #policyReview(event: Event<"policy-review">) {
+    const {
+      phase,
+      round,
+      candidateRef,
+      attemptId,
+      evaluation: { subject },
+    } = event;
+    const selected = this.#latestSnapshots.get(phase);
+    const candidate = this.#candidate(event, candidateRef);
+    const call = this.#completedAttempts.get(attemptId);
+    const prior = this.#policyReviews[phase].at(-1);
+    const logicalBaseline = prior ?? this.#policyReviews.plan.at(-1);
+    const expectedRole = phase === "plan" ? "planReviewer" : "codeReviewer";
+    if (
+      this.#reviewFormat === "legacy" ||
+      this.#pending.size > 0 ||
+      round !== this.#roundCount(phase) + 1 ||
+      !selected ||
+      selected.candidateRef !== candidateRef ||
+      !candidate ||
+      candidate.baselineRef === null ||
+      subject.phase !== phase ||
+      subject.round !== round ||
+      !subject.candidateRef.startsWith(
+        phase === "plan" ? "plan:" : "candidate:",
+      ) ||
+      (logicalBaseline &&
+        subject.baselineRef !==
+          logicalBaseline.event.evaluation.subject.baselineRef) ||
+      (prior?.snapshot === selected &&
+        subject.candidateRef !== prior.event.evaluation.subject.candidateRef) ||
+      !call ||
+      !sameStep(call.started, event) ||
+      this.#attemptSnapshots.get(attemptId) !== selected ||
+      attemptId !== subject.attempt.attemptId ||
+      subject.attempt.role !== expectedRole ||
+      !agreesWithPolicyAttempt(subject.attempt, call)
+    )
+      return false;
+    const check = this.#reviewChecks.get(attemptId);
+    if (phase === "code") {
+      if (
+        !check ||
+        check !== this.#latestCheck.get(phase) ||
+        this.#checkSnapshots.get(check.checkId) !== selected ||
+        !matchesPolicyCheck(subject, check)
+      )
+        return false;
+    } else if (subject.check !== null) return false;
+    const author = [...this.#policyResponses.values()].find((response) =>
+      sameStep(response, event),
+    );
+    if (
+      (author && author.candidateRef !== candidateRef) ||
+      !this.#policyAttributions(event, author)
+    )
+      return false;
+    this.#policyReviews[phase].push({ event, snapshot: selected, check });
+    this.#reviewFormat = "policy";
     return true;
   }
 
   observe(event: HistoryEvent, snapshots: ReadonlyMap<string, Snapshot>) {
     if (this.#declined && event.kind !== "stopped") return false;
+    if (
+      this.#correctionWithheld &&
+      (event.kind !== "stopped" || event.possiblePaths.length > 0)
+    )
+      return false;
     switch (event.kind) {
       case "snapshot": {
         const snapshot = snapshots.get(event.candidateRef);
@@ -275,7 +609,12 @@ class Timeline {
       case "attempt-completed": {
         const key = `attempt:${event.attemptId}`;
         const started = this.#pending.get(key);
-        if (started?.kind !== "attempt-started" || !sameStep(started, event))
+        if (
+          started?.kind !== "attempt-started" ||
+          !sameStep(started, event) ||
+          (event.status === "not-started" &&
+            (event.usageKnown !== null || event.observed !== null))
+        )
           return false;
         this.#completedAttempts.set(event.attemptId, {
           started,
@@ -298,12 +637,14 @@ class Timeline {
         )
           return false;
         this.#checks.set(event.candidateRef, event);
+        this.#latestCheck.set(event.phase, event);
         return this.#pending.delete(key);
       }
       case "edit-intent":
         return (
           event.phase === "code" &&
-          this.#latestSnapshots.get("code")?.ref === event.candidateRef &&
+          this.#latestSnapshots.get("code")?.candidateRef ===
+            event.candidateRef &&
           this.#start(`edit:${event.editId}`, event)
         );
       case "edit-observed": {
@@ -315,7 +656,7 @@ class Timeline {
         const after = snapshots.get(event.candidateRef);
         return (
           before !== null &&
-          this.#latestSnapshots.get(event.phase)?.ref === before.ref &&
+          this.#latestSnapshots.get(event.phase)?.candidateRef === before.ref &&
           after !== undefined &&
           event.paths.every((path) => intent.paths.includes(path)) &&
           sameEvidence(pathsBetween(before, after), [...event.paths].sort()) &&
@@ -327,6 +668,7 @@ class Timeline {
         const { candidateRef, attempt } = event.author;
         const call = this.#completedAttempts.get(attempt.id);
         if (
+          this.#reviewFormat === "policy" ||
           !this.#candidate(event, candidateRef) ||
           !call ||
           !agreesWithAttempt(attempt, call) ||
@@ -337,10 +679,15 @@ class Timeline {
         )
           return false;
         this.#authors.set(attempt.id, event);
+        this.#reviewFormat = "legacy";
         return true;
       }
       case "review-recorded":
         return this.#review(event);
+      case "policy-responses":
+        return this.#policyResponse(event);
+      case "policy-review":
+        return this.#policyReview(event);
       case "approval-intent":
         return (
           event.phase === "plan" &&
@@ -353,6 +700,8 @@ class Timeline {
         if (intent?.kind !== "approval-intent" || !sameStep(intent, event))
           return false;
         this.#declined = event.decision === "declined";
+        if (event.decision === "approved")
+          this.#approvedPlanRef = event.planRef;
         return this.#pending.delete(key);
       }
       case "workspace-refused":

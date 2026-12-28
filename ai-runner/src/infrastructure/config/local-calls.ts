@@ -5,6 +5,7 @@ import type {
   LocalLaunchBoundary,
   LocalLaunchResult,
 } from "../../domain/local-budget.js";
+import { containsHistoryCredential } from "../../domain/review/history/bounds.js";
 import { localUsageFields } from "../../domain/local-review-history.js";
 import type { Ports, Request, Role } from "../../domain/local.js";
 import {
@@ -15,6 +16,7 @@ import { addAmounts } from "../../domain/usage/decimal.js";
 import { localBudgetText } from "../../interfaces/cli/local.js";
 import { runLocalCodex } from "../codex/local.js";
 import type { TokenUsage } from "../codex/protocol.js";
+import type { PrivateReportWriter } from "../review-history/store.js";
 import type { localSettings } from "./local-settings.js";
 
 type Choice = { model: string; effort: string };
@@ -82,11 +84,14 @@ export function localCalls(
   team: ReturnType<typeof localSettings>,
   rates: readonly RateSnapshot[],
   run = runLocalCodex,
+  write?: PrivateReportWriter,
 ) {
   const calls: Call[] = [];
   const save = () => {
+    const contents = JSON.stringify(calls, null, 2);
+    if (write) return write("calls.json", contents);
     const next = join(directory, "calls.next.json");
-    writeFileSync(next, JSON.stringify(calls, null, 2), {
+    writeFileSync(next, contents, {
       mode: 0o600,
       flush: true,
     });
@@ -97,6 +102,7 @@ export function localCalls(
     { role, taskId, prompt, schema }: Request,
     boundary: LocalLaunchBoundary | null,
   ): LocalLaunchResult {
+    const unsafe = write ? containsHistoryCredential : containsCredential;
     const requested = team[role];
     const call: Call = {
       attemptId: boundary?.attemptId ?? `branch.${calls.length + 1}`,
@@ -128,7 +134,7 @@ export function localCalls(
         `\n${boundary ? localBudgetText(boundary.budget) : "Local task branch"}\nInput tokens ${totals.inputTokens ?? "unknown"} · output tokens ${totals.outputTokens ?? "unknown"} · API-equivalent USD ${totals.totalUsd ?? "unknown"}\n${role} · ${requested.model} / ${requested.effort}\n`,
       );
       save();
-      if (containsCredential(prompt))
+      if (unsafe(prompt))
         throw Error(
           "Possible credential in the role input. Inspect the selected files.",
         );
@@ -149,11 +155,18 @@ export function localCalls(
         call.start = null;
         started = null;
       } else if (result?.kind === "observed") {
-        call.sessionId = result.sessionId;
+        const sessionId = result.sessionId;
+        call.sessionId =
+          !write ||
+          (typeof sessionId === "string" &&
+            /^[A-Za-z0-9._-]{1,256}$/u.test(sessionId) &&
+            !unsafe(sessionId))
+            ? sessionId
+            : null;
         call.usage = result.usage;
         call.exit = result.exit;
         call.signal = result.signal;
-        if (!result.answer || containsCredential(result.answer))
+        if (!result.answer || unsafe(result.answer))
           throw Error(
             `No usable answer from ${role}. Inspect the private reports and working tree.`,
           );
@@ -161,7 +174,7 @@ export function localCalls(
       }
     } catch (error) {
       call.reason =
-        error instanceof Error && !containsCredential(error.message)
+        error instanceof Error && !unsafe(error.message)
           ? error.message
           : "The Codex attempt failed.";
     }

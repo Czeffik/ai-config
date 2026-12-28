@@ -56,6 +56,12 @@ export type HistoryPacketInput = Readonly<{
   schema: Readonly<Record<string, unknown>>;
   cumulativePatch?: string;
   repositoryContext?: string;
+  layout?: Readonly<{
+    production: string;
+    tests: string;
+    newFileDirectories: readonly string[];
+  }>;
+  delivery?: string;
   projection?: "auto" | "full";
   byteLimit?: number;
 }>;
@@ -158,6 +164,8 @@ function validateAuthority(
   if (
     containsHistoryCredential({
       authority,
+      delivery: input.delivery,
+      layout: input.layout,
       check: input.check,
       cumulativePatch: input.cumulativePatch,
       instructions: input.instructions,
@@ -202,7 +210,7 @@ function filesFor(snapshot: Snapshot) {
   };
 }
 
-function anchor(path: string, location: string) {
+export function anchor(path: string, location: string) {
   return (
     location === path ||
     location.startsWith(path + "#") ||
@@ -247,7 +255,7 @@ function pathContext(
   return relevant;
 }
 
-function planScopeKey(plan: Json) {
+export function planScopeKey(plan: Json) {
   if (!plan || typeof plan !== "object" || Array.isArray(plan)) return null;
   const { acceptanceCriteria, tasks } = plan as Readonly<Record<string, Json>>;
   if (!Array.isArray(tasks) || !Array.isArray(acceptanceCriteria)) return null;
@@ -314,7 +322,12 @@ function simpleJavaCorrection(before: string, after: string) {
   });
 }
 
-function codeWidening(input: HistoryPacketInput, delta: readonly FileChange[]) {
+export function codeWidening(
+  input: Pick<HistoryPacketInput, "previous" | "role" | "baseline"> & {
+    authority: Pick<Authority, "contractPaths" | "checkPaths">;
+  },
+  delta: readonly FileChange[],
+) {
   if (
     delta.some(
       ({ path, before, after }) =>
@@ -326,6 +339,10 @@ function codeWidening(input: HistoryPacketInput, delta: readonly FileChange[]) {
     )
   )
     return "changed-dependency";
+  // The first corrector sees the exact candidate already assessed in full.
+  // Baseline-to-candidate edits in the approved task are its starting scope.
+  // A newly added test stays visible both as a complete replacement and a hunk.
+  const initialCorrection = !input.previous && input.role === "corrector";
   const baseline = new Map(
     input.baseline.files.map((file) => [file.path, file]),
   );
@@ -333,9 +350,11 @@ function codeWidening(input: HistoryPacketInput, delta: readonly FileChange[]) {
     delta.some(({ path, kind, before }) => {
       const original = baseline.get(path);
       return (
-        kind === "added" ||
+        (kind === "added" &&
+          !(initialCorrection && input.authority.checkPaths.includes(path))) ||
         kind === "deleted" ||
-        (original &&
+        (!initialCorrection &&
+          original &&
           before &&
           original.content === before.content &&
           original.mode === before.mode &&
@@ -354,11 +373,14 @@ function wideningReason(
   roleIsReviewer: boolean,
   delta: readonly FileChange[],
 ) {
-  if (!previous) return "first-review";
+  if (!previous && input.role !== "corrector") return "first-review";
   if (input.projection === "full") return "requested-full";
-  if (!sameCriteria(previous.scope.criteria, current.scope.criteria))
+  if (
+    previous &&
+    !sameCriteria(previous.scope.criteria, current.scope.criteria)
+  )
     return "changed-criteria";
-  if (current.scope.artifact === "plan" && previous.plan !== null) {
+  if (previous && current.scope.artifact === "plan" && previous.plan !== null) {
     const priorScope = planScopeKey(previous.plan);
     if (priorScope === null || priorScope !== planScopeKey(current.plan))
       return "changed-plan-scope";
@@ -366,6 +388,7 @@ function wideningReason(
   const last = input.rounds.at(-1);
   const former = roleIsReviewer ? last : input.rounds.at(-2);
   if (
+    previous &&
     input.check?.passed === false &&
     (former?.check?.passed !== false ||
       former.check.output !== input.check.output)
@@ -699,6 +722,9 @@ export function buildHistoryPacket(
           }
         : undefined,
     repositoryContext: input.repositoryContext,
+    paths: plan ? observed.files.map(({ path }) => path) : undefined,
+    layout: input.layout,
+    delivery: input.delivery,
     editablePaths: input.authority.editablePaths,
     risks: input.rounds.at(-1)?.risks ?? [],
     changedPaths: delta.map(changedPath),

@@ -79,6 +79,7 @@ export async function presentLocalApproval(
   presentation: ApprovalPresentation,
   code: string,
   question: (prompt: string) => Promise<string>,
+  historyRef?: string,
 ): Promise<ApprovalChoice | false> {
   const { baselineRef, planRef, releaseOnly, demonstration, optionalComments } =
     presentation;
@@ -94,6 +95,7 @@ export async function presentLocalApproval(
     "Independently reviewed plan",
     JSON.stringify(plan, null, 2),
     `Plan ${planRef} · baseline ${baselineRef}`,
+    ...(historyRef ? [`Review history plan ${historyRef}`] : []),
     canDemonstrate
       ? `Type ${demoCode} to authorize edits and offline checks for the stated demonstration and release exclusions.`
       : `Type ${code} to authorize the listed edits and offline checks for inspection.`,
@@ -133,6 +135,7 @@ export async function approveLocal(
   plan: Plan,
   presentation: ApprovalPresentation,
   code: string,
+  historyRef?: string,
 ) {
   const terminal = createInterface({
     input: process.stdin,
@@ -141,8 +144,12 @@ export async function approveLocal(
   const closed = new AbortController();
   terminal.once("close", () => closed.abort());
   try {
-    return await presentLocalApproval(plan, presentation, code, (prompt) =>
-      terminal.question(prompt, { signal: closed.signal }),
+    return await presentLocalApproval(
+      plan,
+      presentation,
+      code,
+      (prompt) => terminal.question(prompt, { signal: closed.signal }),
+      historyRef,
     );
   } catch (error) {
     if (closed.signal.aborted) return false;
@@ -191,6 +198,7 @@ export function localText(report: {
   changed: readonly string[];
   diff: string;
   reportPath: string;
+  historyPath?: string;
   totals: Totals;
   calls: readonly {
     role: string;
@@ -270,6 +278,9 @@ export function localText(report: {
     `Input ${totals.inputTokens ?? "?"} (cached ${totals.cachedInputTokens ?? "?"}) · output ${totals.outputTokens ?? "?"} (reasoning ${totals.reasoningOutputTokens ?? "?"})`,
     `Known token subtotal · input ${totals.known.inputTokens ?? "?"} · output ${totals.known.outputTokens ?? "?"}`,
     `API-equivalent USD ${totals.totalUsd ?? "unknown"} (priced subtotal ${totals.knownUsd ?? "unknown"}, requested models). Subscription charges unknown.`,
+    ...(report.historyPath
+      ? [`Private review history · ${report.historyPath}`]
+      : []),
     `Elapsed ${(report.durationMs / 1000).toFixed(1)} s including approval · ${report.reportPath}\n`,
   );
   return terminalText(lines.join("\n"));

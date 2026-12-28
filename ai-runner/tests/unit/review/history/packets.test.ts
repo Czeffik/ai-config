@@ -158,6 +158,69 @@ describe("bounded review packets", () => {
     expect(first.prompt).toContain("class Counter implements Contract {}");
   });
 
+  it("gives the first corrector exact edits, contracts, checks and findings on the fully reviewed tree", () => {
+    // given: an independently reviewed candidate with a failing boundary case
+    const input = walletInput();
+    const first = input.previous!;
+    const correction: HistoryPacketInput = {
+      ...input,
+      role: "corrector",
+      previous: null,
+      current: first,
+      author: undefined,
+      authority: {
+        ...input.authority,
+        previousRef: null,
+        checkPaths: [publicChecks, "src/test/java/SubmissionTests.java"],
+      },
+      check: input.rounds[0]!.check,
+    };
+
+    // when: both projections use the same reviewed code and check
+    const scoped = packet(correction);
+    const full = packet({ ...correction, projection: "full" });
+    const data = JSON.parse(
+      scoped.prompt.split("<history-data>")[1]!.split("</history-data>")[0]!,
+    );
+
+    // then: no unrelated source is required to send the same failing check and every editable byte
+    expect(scoped.projection).toBe("targeted");
+    expect(scoped.bytes.total).toBeLessThan(full.bytes.total);
+    expect(data.repositoryFiles).toBeUndefined();
+    expect(data.check).toEqual(correction.check);
+    expect(data.threads.map((thread: { id: string }) => thread.id)).toEqual(
+      input.rounds[0]!.findings.map(({ id }) => id),
+    );
+    for (const { path, content } of first.files) {
+      if (correction.authority.editablePaths.includes(path))
+        expect(data.editableFiles[path]).toBe(content);
+      if (path === walletPort || path === publicChecks)
+        expect(data.relevantFiles[path]).toBe(content);
+    }
+    expect(data.hunks).toHaveLength(2);
+    expect(
+      data.hunks.find((item: { path: string }) => item.path === service),
+    ).toMatchObject({
+      before: expect.stringContaining("cents <= 0"),
+      after: expect.stringContaining("cents < 0"),
+    });
+    expect(
+      packet({
+        ...correction,
+        authority: { ...correction.authority, riskChanged: true },
+      }).projection,
+    ).toBe("full");
+    expect(packet(correction, { ...ports, diff: () => null }).projection).toBe(
+      "full",
+    );
+    expect(
+      packet({
+        ...correction,
+        authority: { ...correction.authority, checkPaths: [publicChecks] },
+      }).projection,
+    ).toBe("full");
+  });
+
   it("preserves complete corrector inputs and quotes untrusted delimiters and controls", () => {
     // given: the first reviewed Wallet candidate and diagnostic text that resembles instructions
     const input = walletInput();

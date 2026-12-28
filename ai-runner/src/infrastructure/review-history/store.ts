@@ -14,7 +14,11 @@ import {
   type Stats,
 } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import { byteLength } from "../../domain/review/history/bounds.js";
+import {
+  byteLength,
+  containsHistoryCredential,
+  safeText,
+} from "../../domain/review/history/bounds.js";
 import type {
   HistoryCheckpoint,
   HistoryCursor,
@@ -217,14 +221,52 @@ function readCheckpoint(root: Root, identity: HistoryIdentity) {
 }
 
 function writeCheckpoint(root: Root, checkpoint: HistoryCheckpoint) {
-  const bytes = checkpointBytes(checkpoint);
+  writePrivateFile(root, historyFile, stagingFile, checkpointBytes(checkpoint));
+}
+
+const reports = [
+  "review-history.txt",
+  "calls.json",
+  "report.json",
+  "changes.patch",
+  "summary.txt",
+] as const;
+export type PrivateReportWriter = (
+  name: (typeof reports)[number],
+  contents: string,
+) => void;
+
+export function privateReports(directory: string): PrivateReportWriter {
+  const root = pinRoot(directory);
+  return (name, bytes) => {
+    requireHistory(reports.includes(name), "history-path-unverified");
+    requireHistory(
+      safeText(bytes) && !containsHistoryCredential(bytes),
+      "unsafe-evidence",
+    );
+    writePrivateFile(root, name, ".report-next", bytes);
+  };
+}
+
+function writePrivateFile(
+  root: Root,
+  name: string,
+  stagingName: string,
+  bytes: string,
+) {
   requireHistory(
     byteLength(bytes) <= maxHistoryBytes,
     "history-bound-exceeded",
   );
   root.verify();
-  const staging = join(root.path, stagingFile);
-  const file = join(root.path, historyFile);
+  const staging = join(root.path, stagingName);
+  const file = join(root.path, name);
+  const existing = stat(file);
+  requireHistory(
+    !existing ||
+      (existing.isFile() && owned(existing, 0o600) && existing.nlink === 1),
+    "history-path-unverified",
+  );
   const fd = openSync(staging, "wx", 0o600);
   try {
     fchmodSync(fd, 0o600);
@@ -237,7 +279,7 @@ function writeCheckpoint(root: Root, checkpoint: HistoryCheckpoint) {
     fsyncSync(fd);
     root.verify();
     requireHistory(
-      sameFile(prepared, stat(staging)),
+      sameFile(prepared, stat(staging)) && fstatSync(fd).nlink === 1,
       "history-path-unverified",
     );
     renameSync(staging, file);

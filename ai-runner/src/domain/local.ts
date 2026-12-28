@@ -1,3 +1,19 @@
+import { inventoryChanges } from "./review/history/snapshots.js";
+import {
+  type LocalHistoryPorts,
+  openLocalHistory,
+  localHistoryReason,
+  snapshotFiles,
+  stopHistory,
+} from "./review/history/workflow.js";
+import {
+  codeMilestone,
+  startJournal,
+  policyJournal,
+  type PolicyJournal,
+} from "./review/history/local-observations.js";
+import { preparedPolicyCandidate } from "./review/history/policy-evidence.js";
+export { codeMilestone };
 import { z } from "zod";
 import {
   containsCredential,
@@ -68,6 +84,7 @@ export type Check = DeepReadonly<{
 export type Edit = Readonly<{ path: string; content: string }>;
 export type Request = Readonly<{
   role: Role;
+  startedAt?: string;
   taskId: string;
   prompt: string;
   schema: Record<string, unknown>;
@@ -83,6 +100,7 @@ export type DemonstrationDecision = DeepReadonly<{
   exclusions: ReleaseExclusion[];
 }>;
 export type Ports = Readonly<{
+  history?: LocalHistoryPorts;
   read(): Files;
   ask(request: Request): Promise<unknown>;
   launchRole?(
@@ -92,6 +110,7 @@ export type Ports = Readonly<{
   approve(
     plan: Plan,
     presentation: ApprovalPresentation,
+    historyRef?: string,
   ): Promise<boolean | ApprovalChoice>;
   recordDemonstration?(decision: DemonstrationDecision): void | Promise<void>;
   apply(edits: readonly Edit[]): void;
@@ -164,7 +183,11 @@ type Progress = {
   lastVerifiedCandidateRef: string | null;
   demonstratedFlow: { candidateRef: string; evidence: string } | null;
 };
-type ActiveProgress = Progress & { budget: LocalBudget };
+type ActiveProgress = Progress & {
+  budget: LocalBudget;
+  journal?: PolicyJournal;
+};
+type RolePorts = Omit<Ports, "approve"> & { journal?: PolicyJournal };
 export type Outcome = DeepReadonly<
   Progress & {
     attempts: readonly ReviewAttempt[];
@@ -216,7 +239,7 @@ function validateResponse<T extends z.ZodType>(schema: T, response: unknown) {
 }
 
 async function ask<T extends z.ZodType>(
-  ports: Ports,
+  ports: RolePorts,
   role: Role,
   id: string,
   schema: T,
@@ -224,6 +247,7 @@ async function ask<T extends z.ZodType>(
   data: object,
 ): Promise<z.output<T> | null> {
   if (containsCredential(data)) return null;
+  if (ports.journal) data = ports.journal.context(role, data);
   const outputSchema = z.toJSONSchema(schema, { target: "draft-7" });
   delete outputSchema.$schema;
   const response = await ports.ask({
@@ -254,29 +278,43 @@ function validatePlan(
 
 class BudgetStop extends Error {}
 
-function observeAttempts(ports: Ports, budget: LocalBudget): Ports {
+function observeAttempts<T extends Omit<Ports, "approve">>(
+  ports: T,
+  budget: LocalBudget,
+  journal?: PolicyJournal,
+) {
   return {
     ...ports,
-    ask: async (request) => {
+    ...(journal ? { journal } : {}),
+    ask: async (request: Request) => {
       const boundary = budget.reserve(
         request.role,
         `${request.role}.${request.taskId}`,
       );
       if (!boundary) throw new BudgetStop();
-      let result: LocalLaunchResult;
-      try {
-        if (ports.launchRole)
-          result = await ports.launchRole(request, boundary);
-        else if (boundary.admit().kind === "admitted")
-          result = { kind: "completed", output: await ports.ask(request) };
-        else throw new BudgetStop();
-      } catch {
-        budget.settle();
-        throw new BudgetStop();
-      }
-      if (!budget.settle(result) || result.kind !== "completed")
-        throw new BudgetStop();
-      return result.output;
+      const dispatch = async (request: Request) => {
+        let result: LocalLaunchResult;
+        try {
+          if (ports.launchRole)
+            result = await ports.launchRole(request, boundary);
+          else if (boundary.admit().kind === "admitted")
+            result = { kind: "completed", output: await ports.ask(request) };
+          else throw new BudgetStop();
+        } catch {
+          budget.settle();
+          throw new BudgetStop();
+        }
+        if (!budget.settle(result) || result.kind !== "completed")
+          throw new BudgetStop();
+        return result.output;
+      };
+      return journal
+        ? journal.attempt(
+            request,
+            (startedAt) => dispatch({ ...request, startedAt }),
+            () => budget.latest,
+          )
+        : dispatch(request);
     },
   };
 }
@@ -305,7 +343,7 @@ function budgetSummary(budget: LocalBudget) {
 }
 
 function finish(
-  progress: Progress & { budget?: LocalBudget },
+  progress: Progress & { budget?: LocalBudget; journal?: PolicyJournal },
   kind: Outcome["kind"],
   summary: string,
 ): Outcome {
@@ -318,7 +356,9 @@ function finish(
     ...progress.planReviews,
     ...progress.codeReviews,
   ].flatMap(({ risks }) => risks);
-  const { budget, ...details } = progress;
+  const { budget, journal, ...details } = progress;
+  if (kind === "ready") journal?.confirm();
+  else journal?.stopped(summary);
   budget?.observeElapsed();
   const snapshot = budget?.snapshot() ?? null;
   return freeze({
@@ -387,6 +427,7 @@ async function acceptReview(
     exclusions,
   });
   if (!evaluated) return null;
+  progress.journal?.reviewed(evaluated);
   progress.history.push(evaluated);
   progress.budget.reviewed(
     reviewProgress(history.at(-1), evaluated, exclusions, evidence),
@@ -414,6 +455,12 @@ function planVerification(plan: Plan | null) {
     : [];
 }
 
+function checkRecipe(scope: JavaScope) {
+  return scope.nested
+    ? "Compile production and tests separately with javac --release 21 -proc:none. Run the existing PublicChecks independently on the baseline and candidate and require SubmissionTests on the candidate. Both use java -ea and -Dproduct pointing to the production classes."
+    : "Compile Java with javac -proc:none and run each *Test main with java -ea.";
+}
+
 async function reviewPlan(
   requirement: string,
   context: string,
@@ -428,9 +475,7 @@ async function reviewPlan(
     requirement,
     repositoryContext: context,
     paths: Object.keys(files),
-    checkRecipe: scope.nested
-      ? "Compile production and tests separately with javac --release 21 -proc:none. Run the existing PublicChecks independently on the baseline and candidate and require SubmissionTests on the candidate. Both use java -ea and -Dproduct pointing to the production classes."
-      : "Compile Java with javac -proc:none and run each *Test main with java -ea.",
+    checkRecipe: checkRecipe(scope),
     ...nestedContext(scope, files),
   };
   for (let round = 1; ; round++) {
@@ -471,6 +516,12 @@ async function reviewPlan(
       return {
         stopped: "The planner returned invalid review responses or criteria.",
       } as const;
+    progress.journal?.draft(
+      plan,
+      changed,
+      progress.budget.latest.attemptId,
+      responses,
+    );
     progress.plan = plan;
     progress.planComments = recordResponses(
       progress.planComments,
@@ -565,7 +616,7 @@ async function reviewPlan(
   }
 }
 
-function candidateMatches(ports: Ports, files: Files, diff?: string) {
+function candidateMatches(ports: RolePorts, files: Files, diff?: string) {
   return (
     sameFiles(files, ports.read()) &&
     (diff === undefined || diff === ports.diff())
@@ -607,7 +658,7 @@ function validateEdits(
 }
 
 async function applyChange(
-  ports: Ports,
+  ports: RolePorts,
   role: "implementer" | "corrector",
   id: string,
   allowed: readonly string[],
@@ -689,12 +740,25 @@ async function applyChange(
   }
   if (!decision && paths.length) {
     clearCurrentCandidate(progress);
-    ports.apply(change.edits);
+    if (progress.journal)
+      progress.journal.apply(
+        change.edits,
+        () => ports.apply(change.edits),
+        change.summary,
+      );
+    else ports.apply(change.edits);
     if (!sameFiles(expectedFiles, ports.read()))
       return {
         stopped: "The applied files do not match the authorized edit batch.",
       } as const;
   }
+  if (role === "corrector")
+    progress.journal?.responses(
+      author.attempt.attemptId,
+      change.responses,
+      change.summary,
+      decision && paths.length ? paths : undefined,
+    );
   return {
     change: freeze({
       taskId: id,
@@ -779,12 +843,12 @@ function afterCodeReview(progress: ActiveProgress, candidateRef: string) {
   );
 }
 
-async function verifyAndCorrect(
+async function reviewCode(
   requirement: string,
   plan: Plan,
   baseline: Files,
   scope: JavaScope,
-  ports: Ports,
+  ports: RolePorts,
   progress: ActiveProgress,
   authors: Author[],
   baselineRef: string,
@@ -830,7 +894,12 @@ async function verifyAndCorrect(
     const reuse: boolean = !!(previous && response && !response.changed);
     const check: Check | null = reuse
       ? previous!.check
-      : validateResponse(checkSchema, ports.check());
+      : validateResponse(
+          checkSchema,
+          progress.journal
+            ? progress.journal.check(ports.check)
+            : ports.check(),
+        );
     if (!check)
       return finish(
         progress,
@@ -1077,13 +1146,24 @@ async function approveReviewedPlan(
     demonstration: plan.demonstration,
     optionalComments,
   });
-  const started = progress.budget.approvalStarted();
-  let selected: boolean | ApprovalChoice;
-  try {
-    selected = await ports.approve(plan, presentation);
-  } finally {
-    progress.budget.approvalEnded(started);
-  }
+  const prompt = async (ref?: string) => {
+    const started = progress.budget.approvalStarted();
+    try {
+      return await ports.approve(plan, presentation, ref);
+    } finally {
+      progress.budget.approvalEnded(started);
+    }
+  };
+  const selected = progress.journal
+    ? await progress.journal.approval(
+        prompt,
+        (choice) =>
+          !(
+            "stopped" in
+            decideLocalApproval(presentation, choice, progress.planComments)
+          ),
+      )
+    : await prompt();
   const approval = decideLocalApproval(
     presentation,
     selected,
@@ -1125,7 +1205,10 @@ async function checkPartialImplementation(
 ) {
   if (!progress.implementations.length) return;
   const files = ports.read();
-  const check = validateResponse(checkSchema, ports.check());
+  const check = validateResponse(
+    checkSchema,
+    progress.journal ? progress.journal.check(ports.check) : ports.check(),
+  );
   if (!check) return;
   progress.checks.push(freeze(check));
   progress.budget.checked(check);
@@ -1137,7 +1220,7 @@ async function checkPartialImplementation(
 }
 
 async function checkStoppedCandidate(
-  ports: Ports,
+  ports: RolePorts,
   progress: ActiveProgress,
   baselineRef: string,
 ) {
@@ -1231,6 +1314,7 @@ async function runLocal(
     );
   if (!budget.requireStarts(plan.tasks.length + 1, "implementer"))
     throw new BudgetStop();
+  progress.journal?.beginCode(plan);
   let implementation: Awaited<ReturnType<typeof implement>>;
   try {
     implementation = await implement(requirement, plan, scope, ports, progress);
@@ -1244,7 +1328,7 @@ async function runLocal(
     return finish(progress, "stopped", implementation.stopped);
   }
   try {
-    return await verifyAndCorrect(
+    return await reviewCode(
       requirement,
       plan,
       baseline,
@@ -1266,21 +1350,7 @@ export async function deliverLocal(
   ports: Ports,
   options: LocalBudgetOptions = {},
 ): Promise<Outcome> {
-  const progress: Progress = {
-    plan: null,
-    planReviews: [],
-    implementations: [],
-    checks: [],
-    codeReviews: [],
-    corrections: [],
-    history: [],
-    planComments: [],
-    codeComments: [],
-    demonstrationDecision: null,
-    currentCandidateRef: null,
-    lastVerifiedCandidateRef: null,
-    demonstratedFlow: null,
-  };
+  const progress = newProgress();
   if (typeof task !== "string")
     return finish(progress, "stopped", "The task must be text.");
   const requirement = task.trim();
@@ -1295,15 +1365,107 @@ export async function deliverLocal(
   if (!settings)
     return finish(progress, "stopped", "The local limits are invalid.");
   const budget = new LocalBudget(settings, options.nowMs, options.startedAtMs);
-  const active = { ...progress, budget };
+  const active: ActiveProgress = { ...progress, budget };
   try {
-    return await runLocal(requirement, observeAttempts(ports, budget), active);
+    if (ports.history) {
+      const scope = localJavaScope(Object.keys(ports.read()));
+      active.journal = startJournal(
+        ports.history,
+        requirement,
+        checkRecipe(scope),
+      );
+    }
+    return await runLocal(
+      requirement,
+      observeAttempts(ports, budget, active.journal),
+      active,
+    );
   } catch (error) {
     if (error instanceof BudgetStop)
       return finish(active, "stopped", budgetSummary(budget));
     clearCurrentCandidate(active);
     budget.stop(["technical-uncertainty"]);
     // Ports record technical details in the local report. Errors may contain sensitive data.
-    return finish(active, "stopped", "A local operation failed.");
+    return finish(active, "stopped", localHistoryReason(error));
+  }
+}
+
+function newProgress(): Progress {
+  return {
+    plan: null,
+    planReviews: [],
+    implementations: [],
+    checks: [],
+    codeReviews: [],
+    corrections: [],
+    history: [],
+    planComments: [],
+    codeComments: [],
+    demonstrationDecision: null,
+    currentCandidateRef: null,
+    lastVerifiedCandidateRef: null,
+    demonstratedFlow: null,
+  };
+}
+
+// Inspect an already prepared candidate with the same code review and budget
+// rules. This boundary cannot record an approval or publish a local report.
+export async function verifyAndCorrect({
+  requirement,
+  plan,
+  planRef,
+  ports,
+}: {
+  requirement: string;
+  plan: Plan;
+  planRef: string;
+  ports: Omit<Ports, "approve"> & { history: LocalHistoryPorts };
+}): Promise<Outcome> {
+  const budget = new LocalBudget(resolveLocalLimits(undefined)!);
+  const progress: ActiveProgress = { ...newProgress(), plan, budget };
+  try {
+    const history = openLocalHistory(ports.history);
+    const prepared = preparedPolicyCandidate(
+      history.read(),
+      { requirement, plan, planRef, milestone: codeMilestone(plan) },
+      ports.history.sha256,
+    );
+    if (prepared.kind === "refused") stopHistory(prepared.reason);
+    const { baseline, candidate } = prepared;
+    const files = snapshotFiles(baseline);
+    const scope = localJavaScope(Object.keys(files));
+    if (!validatePlan(validateResponse(planSchema, plan), files, scope))
+      stopHistory("The planner returned an invalid plan.");
+    const allowed = new Set(plan.tasks.flatMap((t) => t.files));
+    if (
+      inventoryChanges(baseline, candidate).files.some(
+        (f) => !allowed.has(f.path),
+      )
+    )
+      stopHistory("unauthorized-path-change");
+    history.current(candidate);
+    progress.journal = policyJournal(
+      ports.history,
+      history,
+      baseline,
+      candidate,
+    );
+    const baselineRef = await filesRef(files);
+    return await reviewCode(
+      requirement,
+      plan,
+      files,
+      scope,
+      observeAttempts(ports, budget, progress.journal),
+      progress,
+      [],
+      baselineRef,
+    );
+  } catch (error) {
+    if (error instanceof BudgetStop)
+      return finish(progress, "stopped", budgetSummary(budget));
+    clearCurrentCandidate(progress);
+    budget.stop(["technical-uncertainty"]);
+    return finish(progress, "stopped", localHistoryReason(error));
   }
 }

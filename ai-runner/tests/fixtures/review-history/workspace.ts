@@ -12,7 +12,11 @@ export const runId = "fixture-run";
 export const utc = "2026-03-01T10:00:00.000Z";
 export const source = "class Counter {\n  int value() { return 1; }\n}\n";
 
-export function historyFixture(context: TestContext, layout = "flat") {
+export function historyFixture(
+  context: TestContext,
+  layout = "flat",
+  options: { image?: string; testSource?: string } = {},
+) {
   const fixture = createWorkspace("runner-review-history-", (root) => {
     const repo = join(root, "repo");
     const report = join(root, "report");
@@ -46,12 +50,12 @@ export function historyFixture(context: TestContext, layout = "flat") {
     git("config", "user.name", "Review History Fixture");
     git("config", "user.email", "fixture@example.test");
     write(production, source);
-    write(checks, "class Checks {}\n");
+    write(checks, options.testSource ?? "class Checks {}\n");
     write("README.md", "Counter demonstration\n");
     write(".gitignore", "ignored.txt\n");
     git("add", ".");
     git("commit", "-m", "Fixture baseline");
-    const workspace = localWorkspace(repo, javaImage);
+    const workspace = localWorkspace(repo, options.image ?? javaImage);
     return { repo, workspace, git, write, report, production, checks };
   });
   context.onTestFinished(fixture.dispose);

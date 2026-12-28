@@ -231,7 +231,7 @@ export function verifySnapshot(
     : refuse("snapshot-reference-mismatch");
 }
 
-function changes(from: Snapshot, to: Snapshot) {
+export function inventoryChanges(from: Snapshot, to: Snapshot) {
   const before = new Map(from.files.map((file) => [file.path, file]));
   const after = new Map(to.files.map((file) => [file.path, file]));
   const files = new Array<FileChange>();
@@ -299,7 +299,7 @@ export function compareSnapshots({
     return refuse("snapshot-ancestry-mismatch");
   return freeze({
     kind: "compared" as const,
-    delta: changes(previous ?? baseline, current),
-    cumulative: changes(baseline, current),
+    delta: inventoryChanges(previous ?? baseline, current),
+    cumulative: inventoryChanges(baseline, current),
   });
 }

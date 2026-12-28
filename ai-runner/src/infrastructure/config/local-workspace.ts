@@ -51,7 +51,7 @@ type File = Readonly<{ content: string; mode: number }>;
 type Files = ReadonlyMap<string, File>;
 type Scope = ReturnType<typeof localJavaScope>;
 
-class WorkspaceError extends Error {}
+export class WorkspaceError extends Error {}
 
 function requireWorkspace(
   condition: unknown,
