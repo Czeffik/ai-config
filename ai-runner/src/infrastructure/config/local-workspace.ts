@@ -19,9 +19,22 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { localJavaScope, walletSubmissionTests } from "../../domain/local.js";
+import {
+  containsHistoryCredential,
+  safePath,
+} from "../../domain/review/history/bounds.js";
+import type {
+  WorkspaceHistoryObservation,
+  WorkspaceHistoryStatus,
+} from "../../domain/review/history/checkpoints.js";
 import { containerPolicy } from "../checks/docker.js";
 import { directory, parents, safeInventory, stat } from "../git/files.js";
 import { GitSession, records, text } from "../git/repository.js";
+import { sha256 } from "../review-history/diff.js";
+import {
+  observedStatuses,
+  readHistoryStatus,
+} from "../review-history/git-observation.js";
 import { systemGit } from "./system-git.js";
 
 const testPath = /^test\/.*Test\.java$/u;
@@ -99,7 +112,7 @@ function withGit<T>(root: string, operation: (git: GitSession) => T): T {
 }
 
 type WorkspaceGit = Pick<GitSession, "operate">;
-function gitState(git: WorkspaceGit) {
+function gitState(git: WorkspaceGit, readStatus = records) {
   const head = text(
     git.operate(["rev-parse", "--verify", "HEAD^{commit}"]).bytes,
   );
@@ -107,7 +120,7 @@ function gitState(git: WorkspaceGit) {
     git.operate(["symbolic-ref", "-q", "HEAD"], { statuses: [0, 1] }).bytes,
   );
   const index = git.operate(["ls-files", "-v", "--stage", "-z"]).bytes;
-  const status = records(
+  const status = readStatus(
     git.operate([
       "-c",
       "core.fileMode=true",
@@ -606,23 +619,31 @@ export function localWorkspace(
     const original = capture(root, context, directories.verifyParent);
     let expected = original;
 
-    function verify(git: WorkspaceGit, files: Files) {
-      directories.verify();
-      const current = gitState(git);
-      directories.verify();
-      const statuses = new Set(
+    function expectedStatuses(files: Files) {
+      return new Set(
         difference(original, files).map(
           (path) => `${original.has(path) ? " M" : "??"} ${path}`,
         ),
       );
-      requireWorkspace(
+    }
+    function samePin(current: ReturnType<typeof gitState>) {
+      return (
         current.head === baseline.head &&
-          current.branch === baseline.branch &&
-          current.index.equals(baseline.index) &&
-          current.status.length === statuses.size &&
-          current.status.every((status) => statuses.has(status)),
-        "The local checkout changed outside this run.",
+        current.branch === baseline.branch &&
+        current.index.equals(baseline.index)
       );
+    }
+    function sameStatus(
+      current: readonly string[],
+      statuses: ReadonlySet<string>,
+    ) {
+      return (
+        current.length === statuses.size &&
+        new Set(current).size === current.length &&
+        current.every((status) => statuses.has(status))
+      );
+    }
+    function verifyContents(files: Files) {
       for (const [path, file] of files) {
         const absolute = join(root, path);
         directories.verifyParent(absolute);
@@ -632,6 +653,76 @@ export function localWorkspace(
           observed.content === file.content && observed.mode === file.mode,
           "The local checkout changed outside this run.",
         );
+      }
+    }
+
+    function verify(git: WorkspaceGit, files: Files) {
+      directories.verify();
+      const current = gitState(git);
+      directories.verify();
+      requireWorkspace(
+        samePin(current) && sameStatus(current.status, expectedStatuses(files)),
+        "The local checkout changed outside this run.",
+      );
+      verifyContents(files);
+    }
+
+    function historyObservation(): WorkspaceHistoryObservation {
+      let status: readonly WorkspaceHistoryStatus[] = Object.freeze([]);
+      try {
+        return session((git) => {
+          const statuses = expectedStatuses(expected);
+          function observeGit() {
+            directories.verify();
+            const current = gitState(git, readHistoryStatus);
+            directories.verify();
+            status = observedStatuses(current.status, statuses);
+            if (!samePin(current)) return "checkout-pin-mismatch" as const;
+            if (!sameStatus(current.status, statuses))
+              return "checkout-changed" as const;
+            return null;
+          }
+          const before = observeGit();
+          if (before)
+            return Object.freeze({ kind: "refused", reason: before, status });
+          verifyContents(expected);
+          const after = observeGit();
+          if (after)
+            return Object.freeze({ kind: "refused", reason: after, status });
+          const files = [...expected.keys()].sort().map((path) =>
+            Object.freeze({
+              path,
+              ...expected.get(path)!,
+              tracked: original.has(path),
+            }),
+          );
+          const pin = Object.freeze({
+            head: baseline.head.replace(/\n$/u, ""),
+            branch: baseline.branch.replace(/\n$/u, ""),
+            index: sha256(baseline.index),
+          });
+          if (
+            containsHistoryCredential({ files, pin }) ||
+            files.some(({ path }) => !safePath(path))
+          )
+            return Object.freeze({
+              kind: "refused",
+              reason: "unsafe-evidence",
+              status,
+            });
+          return Object.freeze({
+            kind: "observed",
+            pin,
+            files: Object.freeze(files),
+            status,
+          });
+        });
+      } catch {
+        return Object.freeze({
+          kind: "refused",
+          reason: "checkout-unverified",
+          status,
+        });
       }
     }
 
@@ -646,6 +737,7 @@ export function localWorkspace(
     }
 
     return {
+      historyObservation,
       read: (): Readonly<Record<string, string>> =>
         observe(() =>
           Object.freeze(
