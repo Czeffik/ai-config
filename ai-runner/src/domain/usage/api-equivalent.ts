@@ -115,7 +115,29 @@ function validateEstimateInput(command: ApiEquivalentSegment) {
   return parsed.success ? parsed.data : null;
 }
 
-function calculateEstimate(segment: ApiEquivalentSegment): EstimateOutcome {
+const localEvidence = segmentEvidence.extend({
+  segment: segmentEvidence.shape.segment.omit({ identity: true }),
+});
+type PriceInput = Readonly<z.infer<typeof localEvidence>>;
+
+/** Local turns have no production identity. Use the same dated rates and decimal arithmetic. */
+export function estimateLocalUsage(
+  call: Omit<PriceInput, "rateSnapshot">,
+  rates: readonly RateSnapshot[],
+): EstimateOutcome {
+  const day = utcPriceDate(call.attemptStartedAt);
+  const model = call.observedModel ?? call.requestedModel;
+  const rateSnapshot =
+    rates.find((row) => row.priceDate === day && row.model === model) ?? null;
+  const parsed = validateLocalEvidence({ ...call, rateSnapshot });
+  return parsed.success ? calculateEstimate(parsed.data) : rejected;
+}
+
+function validateLocalEvidence(input: PriceInput) {
+  return localEvidence.safeParse(input);
+}
+
+function calculateEstimate(segment: PriceInput): EstimateOutcome {
   const { input, cachedInput, output } = segment.segment;
   const { attemptStartedAt, observedModel, requestedModel, rateSnapshot } =
     segment;

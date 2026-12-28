@@ -6,6 +6,7 @@ import {
 import {
   aggregateApiEquivalents,
   estimateApiEquivalent,
+  estimateLocalUsage,
   RATE_SOURCE,
   RATE_TIER,
   utcPriceDate,
@@ -442,4 +443,28 @@ describe("API-equivalent estimates", () => {
       }),
     ).toEqual({ kind: "rejected" });
   });
+});
+
+it("prices local counters without constructing a production usage identity", () => {
+  // given: a local CLI call on the catalog date
+  const bundledRates = [rate];
+  const call = {
+    requestedModel: "gpt-6.2-sol",
+    attemptStartedAt: "2026-12-27T23:00:00.000Z",
+    observedModel: null,
+    segment: { input: 100, cachedInput: 20, output: 10 },
+  };
+  // when: selecting rates by UTC day
+  const priced = estimateLocalUsage(call, bundledRates);
+  // then: avoid double-counting cache and don't carry rates across dates
+  expect(priced).toMatchObject({
+    modelBasis: "requested",
+    amountUsd: "0.000262",
+  });
+  expect(
+    estimateLocalUsage(
+      { ...call, attemptStartedAt: "2026-12-28T00:00:00.000Z" },
+      bundledRates,
+    ).kind,
+  ).toBe("unavailable");
 });
