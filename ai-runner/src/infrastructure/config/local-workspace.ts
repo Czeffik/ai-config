@@ -98,7 +98,8 @@ function withGit<T>(root: string, operation: (git: GitSession) => T): T {
   });
 }
 
-function gitState(git: GitSession) {
+type WorkspaceGit = Pick<GitSession, "operate">;
+function gitState(git: WorkspaceGit) {
   const head = text(
     git.operate(["rev-parse", "--verify", "HEAD^{commit}"]).bytes,
   );
@@ -135,7 +136,7 @@ function absoluteAncestors(path: string) {
   return chain.reverse();
 }
 
-function pinDirectories(root: string) {
+function pinDirectories(root: string, linked: boolean) {
   const pinned = new Map<string, string>();
 
   function verify(paths: Iterable<string> = pinned.keys()) {
@@ -153,7 +154,7 @@ function pinDirectories(root: string) {
     }
   }
 
-  pin(join(root, ".git"));
+  pin(linked ? root : join(root, ".git"));
   return {
     pin,
     verify,
@@ -277,7 +278,7 @@ function initialFiles(index: Buffer) {
 
 function editFiles(
   root: string,
-  git: GitSession,
+  git: WorkspaceGit,
   tracked: readonly string[],
   previous: Files,
   edits: readonly Edit[],
@@ -575,7 +576,11 @@ function javaCheckInCopy(
   });
 }
 
-export function localWorkspace(repo: string, image: string) {
+export function localWorkspace(
+  repo: string,
+  image: string,
+  linked?: { open: () => WorkspaceGit; candidate: boolean },
+) {
   return guarded(() => {
     requireWorkspace(
       imageId.test(image),
@@ -587,8 +592,11 @@ export function localWorkspace(repo: string, image: string) {
       "Supply the primary checkout root of a local Git repository.",
     );
     const root = realpathSync(selected);
-    const directories = pinDirectories(root);
-    const baseline = withGit(root, gitState);
+    const directories = pinDirectories(root, !!linked);
+    function session<T>(operation: (git: WorkspaceGit) => T) {
+      return linked ? operation(linked.open()) : withGit(root, operation);
+    }
+    const baseline = session(gitState);
     requireWorkspace(
       baseline.status.length === 0,
       "Start from a clean Git checkout without untracked or ignored files.",
@@ -598,7 +606,7 @@ export function localWorkspace(repo: string, image: string) {
     const original = capture(root, context, directories.verifyParent);
     let expected = original;
 
-    function verify(git: GitSession, files: Files) {
+    function verify(git: WorkspaceGit, files: Files) {
       directories.verify();
       const current = gitState(git);
       directories.verify();
@@ -627,10 +635,10 @@ export function localWorkspace(repo: string, image: string) {
       }
     }
 
-    function observe<T>(operation: (git: GitSession) => T) {
+    function observe<T>(operation: (git: WorkspaceGit) => T) {
       return guarded(() => {
         directories.verify();
-        return withGit(root, (git) => {
+        return session((git) => {
           verify(git, expected);
           return operation(git);
         });
@@ -673,7 +681,7 @@ export function localWorkspace(repo: string, image: string) {
             expected,
             image,
             scope,
-            difference(original, expected).length > 0,
+            linked?.candidate || difference(original, expected).length > 0,
           );
           verify(git, expected);
           return result;

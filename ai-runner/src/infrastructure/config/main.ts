@@ -247,6 +247,10 @@ async function execute(request: Request) {
   );
   if (operation === "start") confirmation(request);
   const { home, exists } = storeHome(path, operation === "start");
+  if (operation === "local-status") {
+    const { localStatus } = await import("./local-feature-state.js");
+    return localStatus(home, args[0]);
+  }
   if (operation === "local") {
     const { localExperiment } = await import("./local.js");
     return localExperiment(request, home, exists);

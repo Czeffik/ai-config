@@ -4,7 +4,8 @@ const help = `ai-runner local CLI v2
 Usage: bin/ai-runner [--home PATH] [--json] COMMAND
 
 Run a local Java experiment (interactive, ChatGPT credits may apply)
-  local --repo PATH --task TEXT --accept-credit-risk [--settings FILE] [--image sha256:ID]
+  local --repo PATH --task TEXT --accept-credit-risk [--settings FILE] [--image sha256:ID] [--branch TYPE/DESCRIPTION]
+  local-status [ID]
 
 Read planning and execution checkpoints
   models SKILL --provider openai|anthropic
@@ -47,7 +48,17 @@ See documentation/ai-runner.md for the walkthrough and command matrix.
 
 const synopsis = {
   help: [0, 0],
-  local: [0, 0, "repo", "task", "settings", "image", "accept-credit-risk"],
+  "local-status": [0, 1],
+  local: [
+    0,
+    0,
+    "branch",
+    "repo",
+    "task",
+    "settings",
+    "image",
+    "accept-credit-risk",
+  ],
   identity: [0, 0],
   list: [0, 0],
   models: [1, 1, "provider"],

@@ -30,3 +30,7 @@ For JVM coverage, [verify the build context](jvm-build-context.ts) from independ
 ## Verify installed runtime assets
 
 [Runtime preview and verification](runtime-install.ts) compare the authenticated release catalog and the canonical v1 manifest with independent observations of the installation root, full inventory and dependency closure. Keep the package digest and the authority digest separate. For example, a matching entry point cannot establish trust when another local import has changed. A preview grants no installation or launch authority. Before staging, authenticate the exact preview, reserve it and record a durable claim. Recheck that authority, current custody and the complete inventory under the write guard immediately before atomic publication. Verify the complete installed release before loading code. Exercise the [release identity cases](../../tests/unit/runtime-install.test.ts) with fresh observations and explicit unknowns.
+
+## Local Java task decisions
+
+[Branch admission](local-feature.ts) uses owner-supplied names and observed local refs. A name never proves ownership. [Increment verification](local-feature-increment.ts) binds a check and independent review to the same parent, candidate tree, attempt and approved scope. Keep these observations separate from registered delivery evidence. Run the local feature unit cases under [unit tests](../../tests/unit).

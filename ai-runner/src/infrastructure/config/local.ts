@@ -11,6 +11,7 @@ import {
   localText,
   terminalText,
 } from "../../interfaces/cli/local.js";
+import { branchOption } from "../../interfaces/cli/local-feature.js";
 import { bundledRates } from "./api-pricing.js";
 import { reportPrices } from "./comparison-prices.js";
 import { localCalls, localTotals } from "./local-calls.js";
@@ -35,7 +36,13 @@ export async function localExperiment(
 ) {
   const started = performance.now();
   const start = new Date().toISOString();
+  const branch = branchOption(request);
   const { repo, task, settings, image } = localOptions(request);
+  if (branch)
+    throw new CliError(
+      "unsupported",
+      "Interactive branch execution is not yet available.",
+    );
   const repository = repositoryPath(repo);
   if (isInside(realpathSync(homedir()), repository))
     throw new CliError(
