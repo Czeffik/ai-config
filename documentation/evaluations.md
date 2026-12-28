@@ -117,6 +117,8 @@ Before starting another attempt, the runner verifies the observed model and reas
 
 ## Publish and inspect results
 
+The [Wallet reviewer comparison](../tests/evals/wallet-reviewers-2026-12-28.md) varies both local reviewer roles across five new attempts and three earlier controls. It reports review time, cost, code outcomes and separate file-damage diagnostics.
+
 The [Java Wallet workflow comparison](../tests/evals/wallet-workflows-2026-12-28.md) measures standalone skills and the local runner at three model settings, alongside two solo baselines. It uses the Java grader and separates tested patches, review stops and release acceptance. This eight-attempt experiment has its own comparison series.
 
 The [Orders pilot](../tests/evals/orders-p1-2026-12-28.md) compares plain Codex, shared rules, standalone skills and the local TypeScript runner on the same Java task. It uses a separate product rubric and reports costs by role. Its results are outside the generated delivery and workflow series.
