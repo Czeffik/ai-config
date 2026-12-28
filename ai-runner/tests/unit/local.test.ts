@@ -19,6 +19,185 @@ import {
 
 const planned = [analysis, plan, cleanReview];
 const implemented = [...planned, implementation, tests];
+const wallet = "src/main/java/desk/domain/Wallet.java";
+const submission = "src/test/java/SubmissionTests.java";
+const publicChecks = "src/test/java/PublicChecks.java";
+const walletFiles = {
+  [wallet]: "record Wallet(int balance) {}",
+  "src/main/java/desk/Main.java": "class Main {}",
+  "src/main/java/desk/interfaces/Cli.java": "class Cli {}",
+  [publicChecks]: "class PublicChecks {}",
+  "README.md": "Prepaid desk operator instructions",
+  "TASK.md": "Charge and refund prepaid purchases",
+};
+const walletTask = {
+  ...plan.tasks[0]!,
+  files: [wallet, submission, "README.md"],
+  contextFiles: [
+    "src/main/java/desk/interfaces/Cli.java",
+    publicChecks,
+    "TASK.md",
+  ],
+};
+
+describe("nested Java delivery", () => {
+  it("plans and independently reviews with complete Wallet context and uncommitted delivery", async () => {
+    // Given a plan spanning the existing Wallet packages, submission and operator guide
+    const candidate = { ...plan, tasks: [walletTask] };
+    const fixture = localFixture(
+      [
+        analysis,
+        candidate,
+        cleanReview,
+        {
+          summary: "Implement and test Wallet payments",
+          edits: [
+            { path: wallet, content: "record Wallet(long balance) {}" },
+            { path: submission, content: "class SubmissionTests {}" },
+            { path: "README.md", content: "Updated operator instructions" },
+          ],
+        },
+        cleanReview,
+      ],
+      { files: walletFiles },
+    );
+
+    // When the runner plans, implements and reviews the Java changes
+    const result = await deliverLocal(requirement, fixture.ports);
+
+    // Then reviewers see all paths and current contents, including unchanged classes
+    expect(result.kind).toBe("ready");
+    const [, planner, planReviewer, implementer, reviewer] = fixture.requests;
+    for (const request of [planner, planReviewer, reviewer]) {
+      expect(request?.prompt).toContain("class Cli {}");
+      expect(request?.prompt).toContain("class PublicChecks {}");
+      expect(request?.prompt).toContain("Charge and refund prepaid purchases");
+      expect(request?.prompt).toContain("src/main/java/desk/domain");
+      expect(request?.prompt).toContain("uncommitted");
+    }
+    expect(planner?.prompt).toContain("javac --release 21 -proc:none");
+    expect(planner?.prompt).toContain("operator instructions");
+    expect(implementer?.prompt).toContain("uncommitted");
+    expect(reviewer?.prompt).toContain("record Wallet(long balance)");
+    expect(reviewer?.prompt).toContain(passing.output);
+  });
+
+  it.each([
+    ["src/main/java/desk/domain/Child/Payment.java", true],
+    ["src/main/java/desk/domain/Bad-Name.java", true],
+    ["src/main/java/desk/ExtraComposition.java", true],
+    ["src/test/java/publicchecks.java", true],
+    [publicChecks, true],
+    ["TASK.md", true],
+    ["README.md", false],
+  ])(
+    "rejects a Wallet plan to edit %j outside its scope",
+    async (path, readme) => {
+      // Given a plan claiming a protected, missing or out-of-package file
+      const files = Object.fromEntries(
+        Object.entries(walletFiles).filter(
+          ([key]) => readme || key !== "README.md",
+        ),
+      );
+      const candidate = {
+        ...plan,
+        tasks: [{ ...walletTask, files: [wallet, submission, path] }],
+      };
+      const fixture = localFixture([analysis, candidate], { files });
+
+      // When the plan is validated
+      expect(await deliverLocal(requirement, fixture.ports)).toMatchObject({
+        summary: "The planner returned an invalid plan.",
+      });
+
+      // Then an invalid assignment reaches neither review nor approval
+      expect(fixture.effects).toEqual(["analyst", "planner"]);
+    },
+  );
+
+  it.each([
+    ["no submission", [], false],
+    ["a different filename", ["src/test/java/SubmissionTest.java"], false],
+    ["an existing submission", [], true],
+  ] as const)(
+    "requires the exact missing submission path when there is %s",
+    async (description, tests, existing) => {
+      // Given the starter or a project with an existing submission main
+      const files = existing
+        ? { ...walletFiles, [submission]: "class SubmissionTests {}" }
+        : walletFiles;
+      const candidate = {
+        ...plan,
+        tasks: [{ ...walletTask, files: [wallet, ...tests] }],
+      };
+      const fixture = localFixture([analysis, candidate, cleanReview], {
+        files,
+        approve: false,
+      });
+
+      // When the plan omits edits to the exact submission path
+      const result = await deliverLocal(requirement, fixture.ports);
+
+      // Then approval is available only if the main already exists
+      expect(result.summary, description).toBe(
+        existing
+          ? "The reviewed plan was declined."
+          : "The planner returned an invalid plan.",
+      );
+      expect(fixture.effects.includes("approve")).toBe(existing);
+    },
+  );
+
+  it.each([
+    [16, 12, 4, true],
+    [17, 12, 4, false],
+    [16, 13, 4, false],
+    [16, 12, 5, false],
+  ])(
+    "bounds Wallet plans with %i editable paths, %i context paths and %i tasks",
+    async (editCount, contextCount, taskCount, accepted) => {
+      // Given the requested number of distinct existing context and new Java paths
+      const contextFiles = Array.from(
+        { length: contextCount },
+        (_, index) => `src/main/java/desk/domain/Contract${index}.java`,
+      );
+      const files = {
+        ...walletFiles,
+        ...Object.fromEntries(
+          contextFiles.map((path) => [path, "class Contract {}"]),
+        ),
+      };
+      const allEdits = Array.from({ length: editCount }, (_, index) =>
+        index === 0
+          ? submission
+          : `src/main/java/desk/domain/Payment${index}.java`,
+      );
+      const candidate = {
+        ...plan,
+        tasks: Array.from({ length: taskCount }, (_, index) => ({
+          ...walletTask,
+          id: `task-${index}`,
+          files: allEdits.filter(
+            (_, position) => position % taskCount === index,
+          ),
+          contextFiles: contextFiles.filter(
+            (_, position) => position % taskCount === index,
+          ),
+        })),
+      };
+      const fixture = localFixture([analysis, candidate, cleanReview], {
+        files,
+        approve: false,
+      });
+
+      // When the local workflow validates the plan
+      await deliverLocal(requirement, fixture.ports);
+
+      // Then only plans within each bound reach the approval prompt
+      expect(fixture.effects.includes("approve")).toBe(accepted);
+    },
+  );
+});
 
 describe("local delivery", () => {
   it("approves the reviewed plan, limits assignment context, and reviews the tested diff", async () => {

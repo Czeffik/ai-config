@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
-  chmodSync,
   closeSync,
   constants,
+  fchmodSync,
   fstatSync,
   linkSync,
   mkdirSync,
@@ -18,13 +18,14 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { localJavaScope, walletSubmissionTests } from "../../domain/local.js";
 import { containerPolicy } from "../checks/docker.js";
-import { directory, safeInventory, stat } from "../git/files.js";
+import { directory, parents, safeInventory, stat } from "../git/files.js";
 import { GitSession, records, text } from "../git/repository.js";
 import { systemGit } from "./system-git.js";
 
-const javaPath = /^(src|test)\/[A-Za-z][A-Za-z0-9_]*\.java$/u;
 const testPath = /^test\/.*Test\.java$/u;
+const publicChecks = "src/test/java/PublicChecks.java";
 const imageId = /^sha256:[a-f0-9]{64}$/u;
 const maxFileBytes = 32 * 1024;
 const maxContextBytes = 256 * 1024;
@@ -35,6 +36,7 @@ const docker = "/usr/local/bin/docker";
 type Edit = Readonly<{ path: string; content: string }>;
 type File = Readonly<{ content: string; mode: number }>;
 type Files = ReadonlyMap<string, File>;
+type Scope = ReturnType<typeof localJavaScope>;
 
 class WorkspaceError extends Error {}
 
@@ -124,6 +126,41 @@ function directoryIdentity(path: string) {
   return `${dev}:${ino}:${birthtimeMs}`;
 }
 
+function absoluteAncestors(path: string) {
+  const chain = [path];
+  while (dirname(path) !== path) {
+    path = dirname(path);
+    chain.push(path);
+  }
+  return chain.reverse();
+}
+
+function pinDirectories(root: string) {
+  const pinned = new Map<string, string>();
+
+  function verify(paths: Iterable<string> = pinned.keys()) {
+    for (const path of paths) {
+      requireWorkspace(
+        pinned.has(path) && directoryIdentity(path) === pinned.get(path),
+        "The local checkout directory changed.",
+      );
+    }
+  }
+  function pin(path: string) {
+    for (const ancestor of absoluteAncestors(path)) {
+      if (pinned.has(ancestor)) verify([ancestor]);
+      else pinned.set(ancestor, directoryIdentity(ancestor));
+    }
+  }
+
+  pin(join(root, ".git"));
+  return {
+    pin,
+    verify,
+    verifyParent: (path: string) => verify(absoluteAncestors(dirname(path))),
+  };
+}
+
 function readFile(path: string): File {
   const entry = stat(path);
   requireWorkspace(
@@ -167,9 +204,18 @@ function readFile(path: string): File {
   }
 }
 
-function capture(root: string, paths: Iterable<string>): Files {
+function capture(
+  root: string,
+  paths: Iterable<string>,
+  verifyParent: (path: string) => void,
+): Files {
   const files = new Map<string, File>();
-  for (const path of paths) files.set(path, readFile(join(root, path)));
+  for (const path of paths) {
+    const absolute = join(root, path);
+    verifyParent(absolute);
+    files.set(path, readFile(absolute));
+    verifyParent(absolute);
+  }
   enforceLimits(files);
   return files;
 }
@@ -215,18 +261,18 @@ function initialFiles(index: Buffer) {
   const java = paths.filter(
     (path) => /^(src|test)\//u.test(path) && /\.java$/iu.test(path),
   );
+  const scope = localJavaScope(paths);
   requireWorkspace(
-    java.every((path) => javaPath.test(path)) &&
-      java.some((path) => path.startsWith("src/")) &&
-      java.some((path) => testPath.test(path)),
-    "Use src/*.java and test/*Test.java with simple file names.",
+    java.every(scope.java) &&
+      java.some(scope.production) &&
+      (scope.nested
+        ? java.includes(publicChecks)
+        : java.some((path) => testPath.test(path))),
+    scope.nested
+      ? "Use src/main/java and src/test/java with simple Java names and a tracked PublicChecks.java."
+      : "Use src/*.java and test/*Test.java with simple file names.",
   );
-  return {
-    paths,
-    context: paths.filter(
-      (path) => javaPath.test(path) || path === "README.md",
-    ),
-  };
+  return { paths, context: paths.filter(scope.context), scope };
 }
 
 function editFiles(
@@ -235,6 +281,8 @@ function editFiles(
   tracked: readonly string[],
   previous: Files,
   edits: readonly Edit[],
+  scope: Scope,
+  verifyParent: (path: string) => void,
 ) {
   requireWorkspace(
     edits.length <= maxFiles,
@@ -247,9 +295,10 @@ function editFiles(
   const targets = new Set<string>();
   for (const { path, content } of edits) {
     requireWorkspace(
-      javaPath.test(path),
+      scope.editable(path),
       "An edit is outside the local Java workspace scope.",
     );
+    verifyParent(join(root, path));
     const spelling = names.get(path.toLowerCase());
     requireWorkspace(
       !spelling || spelling === path,
@@ -293,8 +342,9 @@ function replaceFile(
   path: string,
   previous: File | undefined,
   next: File | undefined,
+  verifyParent: (path: string) => void,
 ) {
-  directory(dirname(path));
+  verifyParent(path);
   if (previous) {
     const current = readFile(path);
     requireWorkspace(
@@ -303,20 +353,33 @@ function replaceFile(
     );
   }
   if (!next) {
+    verifyParent(path);
     unlinkSync(path);
     return;
   }
-  const scratch = mkdtempDisposableSync(
-    join(dirname(path), ".ai-runner-local-"),
-  );
+  const candidate = join(dirname(path), `.ai-runner-local-${randomUUID()}`);
+  const fd = openSync(candidate, "wx", next.mode);
   try {
-    const candidate = join(scratch.path, "candidate");
-    writeFileSync(candidate, next.content, { mode: next.mode, flag: "wx" });
-    chmodSync(candidate, next.mode);
+    writeFileSync(fd, next.content);
+    fchmodSync(fd, next.mode);
+    verifyParent(path);
+    const observed = stat(candidate);
+    const prepared = fstatSync(fd);
+    requireWorkspace(
+      observed?.dev === prepared.dev &&
+        observed.ino === prepared.ino &&
+        observed.nlink === 1,
+      "The prepared Java edit changed before it could be written.",
+    );
     if (previous) renameSync(candidate, path);
     else linkSync(candidate, path);
   } finally {
-    scratch.remove();
+    const prepared = fstatSync(fd);
+    closeSync(fd);
+    verifyParent(path);
+    const entry = stat(candidate);
+    if (entry?.dev === prepared.dev && entry.ino === prepared.ino)
+      unlinkSync(candidate);
   }
 }
 
@@ -326,27 +389,41 @@ function saveEdits(
   next: Files,
   targets: Iterable<string>,
   verify: () => void,
+  verifyParent: (path: string) => void,
 ) {
   const written: string[] = [];
   try {
     for (const path of targets) {
       if (previous.get(path)?.content === next.get(path)?.content) continue;
-      replaceFile(join(root, path), previous.get(path), next.get(path));
+      replaceFile(
+        join(root, path),
+        previous.get(path),
+        next.get(path),
+        verifyParent,
+      );
       written.push(path);
     }
     verify();
   } catch (error) {
     for (const path of written.reverse()) {
-      replaceFile(join(root, path), next.get(path), previous.get(path));
+      replaceFile(
+        join(root, path),
+        next.get(path),
+        previous.get(path),
+        verifyParent,
+      );
     }
     throw error;
   }
 }
 
-const javaCheck = `
+const unpackJava = `
 set -eu
 /bin/tar --no-same-owner --no-overwrite-dir -xf - -C /candidate
 cd /candidate
+`;
+
+const flatCheck = `${unpackJava}
 mkdir /tmp/classes
 javac -proc:none -d /tmp/classes src/*.java test/*.java
 failed=0
@@ -365,7 +442,33 @@ done
 exit "$failed"
 `;
 
-function javaCheckInCopy(files: Files, image: string) {
+const nestedCheck = `${unpackJava}
+mkdir /tmp/product /tmp/public /tmp/submitted
+find src/main/java -name '*.java' -type f > /tmp/production-sources
+javac --release 21 -encoding UTF-8 -proc:none -cp /tmp/product -d /tmp/product @/tmp/production-sources
+javac --release 21 -encoding UTF-8 -proc:none -cp /tmp/public -d /tmp/public "${publicChecks}"
+failed=0
+printf 'Running PublicChecks\n'
+java -ea -Dproduct=/tmp/product -cp /tmp/public PublicChecks || failed=1
+if [ "$1" = candidate ]; then
+  if [ ! -f "${walletSubmissionTests}" ]; then
+    printf 'Missing %s\n' "${walletSubmissionTests}" >&2
+    exit 1
+  fi
+  find src/test/java -name '*.java' -type f ! -path "${publicChecks}" > /tmp/submission-sources
+  javac --release 21 -encoding UTF-8 -proc:none -cp /tmp/product:/tmp/public -d /tmp/submitted @/tmp/submission-sources
+  printf 'Running SubmissionTests\n'
+  java -ea -Dproduct=/tmp/product -cp /tmp/public:/tmp/submitted:/tmp/product SubmissionTests || failed=1
+fi
+exit "$failed"
+`;
+
+function javaCheckInCopy(
+  files: Files,
+  image: string,
+  scope: Scope,
+  candidate: boolean,
+) {
   const socket = [
     join(homedir(), ".docker/run/docker.sock"),
     "/var/run/docker.sock",
@@ -403,15 +506,17 @@ function javaCheckInCopy(files: Files, image: string) {
         ),
       "The approved local Java image is unavailable or declares volumes.",
     );
-    for (const folder of ["src", "test"]) mkdirSync(join(root, folder));
+    const archiveRoots = scope.nested ? ["src"] : ["src", "test"];
     for (const [path, file] of files) {
-      if (javaPath.test(path))
-        writeFileSync(join(root, path), file.content, { flag: "wx" });
+      if (!scope.java(path)) continue;
+      const target = join(root, path);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, file.content, { flag: "wx" });
     }
     const tarOptions = process.platform === "darwin" ? ["--no-xattrs"] : [];
     const archive = spawnSync(
       "/usr/bin/tar",
-      [...tarOptions, "-cf", "-", "src", "test"],
+      [...tarOptions, "-cf", "-", ...archiveRoots],
       {
         cwd: root,
         env: { ...env, COPYFILE_DISABLE: "1" },
@@ -433,7 +538,9 @@ function javaCheckInCopy(files: Files, image: string) {
         ...containerPolicy,
         image,
         "-c",
-        javaCheck,
+        scope.nested ? nestedCheck : flatCheck,
+        "ai-runner-local",
+        candidate ? "candidate" : "baseline",
       ],
       45_000,
       archive.stdout,
@@ -480,33 +587,21 @@ export function localWorkspace(repo: string, image: string) {
       "Supply the primary checkout root of a local Git repository.",
     );
     const root = realpathSync(selected);
-    const directories = new Map(
-      ["", ".git", "src", "test"].map((path) => [
-        path,
-        directoryIdentity(join(root, path)),
-      ]),
-    );
+    const directories = pinDirectories(root);
     const baseline = withGit(root, gitState);
     requireWorkspace(
       baseline.status.length === 0,
       "Start from a clean Git checkout without untracked or ignored files.",
     );
-    const { paths, context } = initialFiles(baseline.index);
-    const original = capture(root, context);
+    const { paths, context, scope } = initialFiles(baseline.index);
+    for (const path of parents(paths)) directories.pin(join(root, path));
+    const original = capture(root, context, directories.verifyParent);
     let expected = original;
 
-    function verifyDirectories() {
-      for (const [path, identity] of directories) {
-        requireWorkspace(
-          directoryIdentity(join(root, path)) === identity,
-          "The local checkout directory changed.",
-        );
-      }
-    }
-
     function verify(git: GitSession, files: Files) {
-      verifyDirectories();
+      directories.verify();
       const current = gitState(git);
+      directories.verify();
       const statuses = new Set(
         difference(original, files).map(
           (path) => `${original.has(path) ? " M" : "??"} ${path}`,
@@ -521,7 +616,10 @@ export function localWorkspace(repo: string, image: string) {
         "The local checkout changed outside this run.",
       );
       for (const [path, file] of files) {
-        const observed = readFile(join(root, path));
+        const absolute = join(root, path);
+        directories.verifyParent(absolute);
+        const observed = readFile(absolute);
+        directories.verifyParent(absolute);
         requireWorkspace(
           observed.content === file.content && observed.mode === file.mode,
           "The local checkout changed outside this run.",
@@ -531,7 +629,7 @@ export function localWorkspace(repo: string, image: string) {
 
     function observe<T>(operation: (git: GitSession) => T) {
       return guarded(() => {
-        verifyDirectories();
+        directories.verify();
         return withGit(root, (git) => {
           verify(git, expected);
           return operation(git);
@@ -550,15 +648,33 @@ export function localWorkspace(repo: string, image: string) {
         ),
       apply: (edits: readonly Edit[]) =>
         observe((git) => {
-          const next = editFiles(root, git, paths, expected, edits);
-          saveEdits(root, expected, next.files, next.targets, () =>
-            verify(git, next.files),
+          const next = editFiles(
+            root,
+            git,
+            paths,
+            expected,
+            edits,
+            scope,
+            directories.verifyParent,
+          );
+          saveEdits(
+            root,
+            expected,
+            next.files,
+            next.targets,
+            () => verify(git, next.files),
+            directories.verifyParent,
           );
           expected = next.files;
         }),
       check: () =>
         observe((git) => {
-          const result = javaCheckInCopy(expected, image);
+          const result = javaCheckInCopy(
+            expected,
+            image,
+            scope,
+            difference(original, expected).length > 0,
+          );
           verify(git, expected);
           return result;
         }),
@@ -595,6 +711,7 @@ export function localWorkspace(repo: string, image: string) {
             patch.reduce((sum, part) => sum + part.length, 0) <= maxOutputBytes,
             "The worktree diff exceeds the output limit.",
           );
+          directories.verify();
           return text(Buffer.concat(patch));
         }),
       changed: (): readonly string[] =>

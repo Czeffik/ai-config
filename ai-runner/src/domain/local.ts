@@ -88,15 +88,82 @@ export type Outcome = DeepReadonly<
 >;
 
 const maxTasks = 4;
-const maxPaths = 8;
-const maxTaskContextPaths = 4;
-const maxContextPaths = 8;
+const flatLimits = { edits: 8, taskContext: 4, context: 8 };
+const nestedLimits = { edits: 16, taskContext: 12, context: 12 };
 const maxCorrections = 2;
-const javaPath = /^(src|test)\/[A-Za-z][A-Za-z0-9_]*\.java(?![\s\S])/;
+const flatJava = /^(src|test)\/[A-Za-z][A-Za-z0-9_]*\.java(?![\s\S])/;
+const nestedJava =
+  /^src\/(main|test)\/java\/(?:[A-Za-z][A-Za-z0-9_]*\/)*[A-Za-z][A-Za-z0-9_]*\.java(?![\s\S])/;
+const nestedRoots = { production: "src/main/java", tests: "src/test/java" };
+const walletCompositionPackage = `${nestedRoots.production}/desk`;
+export const walletSubmissionTests = `${nestedRoots.tests}/SubmissionTests.java`;
 const taskId = /^[a-zA-Z0-9][a-zA-Z0-9_-]*(?![\s\S])/;
-const pathPolicy = `Use up to ${maxTasks} ordered tasks and ${maxPaths} distinct editable paths. Only src/*.java and test/*.java are editable, with simple ASCII Java filenames and no subdirectories. Keep existing test assertions and add relevant coverage using Java test mains.`;
-const contextPolicy = `For each task, list up to ${maxTaskContextPaths} existing Java files or README.md in contextFiles when their unchanged contents are necessary to implement it. Choose only from the provided paths and skip files already editable in that task. Use at most ${maxContextPaths} distinct context paths in the plan. Use an empty list when no extra context is needed.`;
 const reviewInstructions = `Report material issues as must-fix or should-fix, and advisory findings as nice-to-have. Give each finding a location, issue, and actionable fix. Return an empty findings array if there are no findings.`;
+const localDelivery =
+  "Local delivery leaves changes uncommitted for human inspection. The runner cannot make commits or report commit IDs. Evaluate the requested code, documentation and tests in this checkout.";
+
+export function localJavaScope(paths: readonly string[]) {
+  const nested = paths.some((path) => nestedJava.test(path));
+  const roots = nested ? nestedRoots : { production: "src", tests: "test" };
+  const java = (path: string) => (nested ? nestedJava : flatJava).test(path);
+  const parent = (path: string) => path.slice(0, path.lastIndexOf("/"));
+  const newFileDirectories = new Set(
+    paths
+      .filter(java)
+      .map(parent)
+      .filter((path) => path !== walletCompositionPackage),
+  );
+  const tracked = new Set(paths);
+  return {
+    nested,
+    roots,
+    newFileDirectories: [...newFileDirectories].sort(),
+    limits: nested ? nestedLimits : flatLimits,
+    java,
+    production: (path: string) =>
+      java(path) && path.startsWith(`${roots.production}/`),
+    context: (path: string) =>
+      java(path) || path === "README.md" || (nested && path === "TASK.md"),
+    editable: (path: string) => {
+      if (!nested) return java(path);
+      if (path === "README.md") return tracked.has(path);
+      return (
+        java(path) &&
+        (tracked.has(path) || newFileDirectories.has(parent(path))) &&
+        path.split("/").at(-1)?.toLowerCase() !== "publicchecks.java"
+      );
+    },
+  };
+}
+
+type JavaScope = ReturnType<typeof localJavaScope>;
+
+function planningPolicies(scope: JavaScope) {
+  const { limits } = scope;
+  const editable = scope.nested
+    ? "Edit existing Java files and add new Java files only in the directories listed in layout.newFileDirectories. Keep desk.Main as the sole composition root. Include edits to the operator instructions in README.md when it exists. Use simple ASCII Java names and preserve PublicChecks.java and TASK.md."
+    : "Only src/*.java and test/*.java are editable, with simple ASCII Java filenames and no subdirectories.";
+  const tests = scope.nested
+    ? `Preserve existing test assertions. The candidate must have a default-package main in ${walletSubmissionTests}. If the file is absent, include that exact path in the plan's editable files.`
+    : "Keep existing test assertions and add relevant coverage using Java test mains.";
+  const context = scope.nested
+    ? "Java files, README.md or TASK.md"
+    : "Java files or README.md";
+  return `Use up to ${maxTasks} ordered tasks and ${limits.edits} distinct editable paths. ${editable} ${tests} In each task, list up to ${limits.taskContext} existing ${context} in contextFiles when their unchanged contents are necessary to implement it. Choose only from the provided paths and skip files already editable in that task. Use at most ${limits.context} distinct context paths in the plan. Use an empty list when no extra context is needed.`;
+}
+
+function nestedContext(scope: JavaScope, files: Files) {
+  return scope.nested
+    ? {
+        layout: {
+          ...scope.roots,
+          newFileDirectories: scope.newFileDirectories,
+        },
+        repositoryFiles: files,
+        delivery: localDelivery,
+      }
+    : {};
+}
 
 function validateResponse<T extends z.ZodType>(schema: T, response: unknown) {
   if (containsCredential(response)) return null;
@@ -127,6 +194,7 @@ async function ask<T extends z.ZodType>(
 function validatePlan(
   candidate: z.infer<typeof planSchema> | null,
   files: Files,
+  scope: JavaScope,
 ): Plan | null {
   if (
     !candidate?.acceptanceCriteria.length ||
@@ -139,6 +207,9 @@ function validatePlan(
   const seen = new Set<string>();
   const paths = new Set<string>();
   const contextPaths = new Set<string>();
+  const spellings = new Map(
+    Object.keys(files).map((path) => [path.toLowerCase(), path]),
+  );
   for (const task of candidate.tasks) {
     if (
       !taskId.test(task.id) ||
@@ -147,19 +218,32 @@ function validatePlan(
       new Set(task.dependsOn).size !== task.dependsOn.length ||
       !task.files.length ||
       new Set(task.files).size !== task.files.length ||
-      task.files.some((path) => !javaPath.test(path)) ||
-      !validTaskContext(task.contextFiles, task.files, files)
+      task.files.some((path) => !scope.editable(path)) ||
+      !validTaskContext(task.contextFiles, task.files, files, scope)
     )
       return null;
 
     seen.add(task.id);
-    for (const path of task.files) paths.add(path);
+    for (const path of task.files) {
+      const folded = path.toLowerCase();
+      if (
+        scope.nested &&
+        spellings.has(folded) &&
+        spellings.get(folded) !== path
+      )
+        return null;
+      spellings.set(folded, path);
+      paths.add(path);
+    }
     for (const path of task.contextFiles) contextPaths.add(path);
   }
   if (
-    paths.size > maxPaths ||
-    contextPaths.size > maxContextPaths ||
-    ![...paths].some((path) => path.startsWith("src/"))
+    paths.size > scope.limits.edits ||
+    contextPaths.size > scope.limits.context ||
+    ![...paths].some(scope.production) ||
+    (scope.nested &&
+      !Object.hasOwn(files, walletSubmissionTests) &&
+      !paths.has(walletSubmissionTests))
   )
     return null;
 
@@ -170,13 +254,14 @@ function validTaskContext(
   context: readonly string[],
   editable: readonly string[],
   files: Files,
+  scope: JavaScope,
 ) {
   return (
-    context.length <= maxTaskContextPaths &&
+    context.length <= scope.limits.taskContext &&
     new Set(context).size === context.length &&
     context.every(
       (path) =>
-        (path === "README.md" || javaPath.test(path)) &&
+        scope.context(path) &&
         Object.hasOwn(files, path) &&
         !editable.includes(path),
     )
@@ -208,6 +293,7 @@ async function reviewPlan(
   requirement: string,
   context: string,
   files: Files,
+  scope: JavaScope,
   ports: Ports,
   progress: Progress,
 ) {
@@ -215,8 +301,10 @@ async function reviewPlan(
     requirement,
     repositoryContext: context,
     paths: Object.keys(files),
-    checkRecipe:
-      "Compile Java with javac -proc:none and run each *Test main with java -ea.",
+    checkRecipe: scope.nested
+      ? "Compile production and tests separately with javac --release 21 -proc:none. Run the existing PublicChecks independently on the baseline and candidate and require SubmissionTests on the candidate. Both use java -ea and -Dproduct pointing to the production classes."
+      : "Compile Java with javac -proc:none and run each *Test main with java -ea.",
+    ...nestedContext(scope, files),
   };
   for (const round of [1, 2]) {
     const id = `plan-${round}`;
@@ -226,7 +314,7 @@ async function reviewPlan(
         "planner",
         id,
         planSchema,
-        `Plan the smallest complete change. Prefer a single task combining code and tests for a small feature. Describe a goal, observable acceptance criteria, a solution, ordered tasks and required tests. Give each task a unique ID starting with a letter or digit and using only letters, digits, hyphens or underscores. Include a summary, exact editable paths and IDs for dependencies earlier in the plan. ${pathPolicy} ${contextPolicy}`,
+        `Plan the smallest complete change. Prefer a single task combining code and tests for a small feature. Describe a goal, observable acceptance criteria, a solution, ordered tasks and required tests. Give each task a unique ID starting with a letter or digit and using only letters, digits, hyphens or underscores. Include a summary, exact editable paths and IDs for dependencies earlier in the plan. ${planningPolicies(scope)}`,
         {
           ...planningContext,
           priorPlan: progress.plan,
@@ -234,6 +322,7 @@ async function reviewPlan(
         },
       ),
       files,
+      scope,
     );
     if (!plan)
       return { stopped: "The planner returned an invalid plan." } as const;
@@ -330,6 +419,7 @@ async function applyChange(
 async function implement(
   requirement: string,
   plan: Plan,
+  scope: JavaScope,
   ports: Ports,
   progress: Progress,
 ) {
@@ -357,6 +447,7 @@ async function implement(
         solution: plan.solution,
         task,
         tests: plan.tests,
+        ...(scope.nested ? { delivery: localDelivery } : {}),
         readOnlyFiles: selectFiles(files, readOnlyPaths),
       },
     );
@@ -370,6 +461,7 @@ async function verifyAndCorrect(
   requirement: string,
   plan: Plan,
   baseline: Files,
+  scope: JavaScope,
   ports: Ports,
   progress: Progress,
 ) {
@@ -381,7 +473,7 @@ async function verifyAndCorrect(
     const files = ports.read();
     if (
       !Object.keys(files).some(
-        (path) => path.startsWith("src/") && files[path] !== baseline[path],
+        (path) => scope.production(path) && files[path] !== baseline[path],
       )
     )
       return finish(
@@ -417,7 +509,7 @@ async function verifyAndCorrect(
       `candidate-${round + 1}`,
       reviewSchema,
       `Independently review this tested candidate against the requirement and acceptance criteria. Report concrete defects and test gaps. Check that existing test assertions retain their coverage. ${reviewInstructions}`,
-      evidence,
+      { ...evidence, ...nestedContext(scope, files) },
     );
     if (!output)
       return finish(
@@ -458,6 +550,7 @@ async function verifyAndCorrect(
       {
         ...evidence,
         findings,
+        ...(scope.nested ? { delivery: localDelivery } : {}),
         readOnlyFiles: selectFiles(files, readOnlyPaths),
       },
     );
@@ -475,6 +568,7 @@ async function runLocal(requirement: string, ports: Ports, progress: Progress) {
       "stopped",
       "The repository context contains a recognizable credential.",
     );
+  const scope = localJavaScope(Object.keys(baseline));
   const context = await ask(
     ports,
     "analyst",
@@ -494,6 +588,7 @@ async function runLocal(requirement: string, ports: Ports, progress: Progress) {
     requirement,
     context.summary,
     baseline,
+    scope,
     ports,
     progress,
   );
@@ -515,9 +610,9 @@ async function runLocal(requirement: string, ports: Ports, progress: Progress) {
       "The repository changed before implementation.",
     );
 
-  const stopped = await implement(requirement, plan, ports, progress);
+  const stopped = await implement(requirement, plan, scope, ports, progress);
   if (stopped) return finish(progress, "stopped", stopped);
-  return verifyAndCorrect(requirement, plan, baseline, ports, progress);
+  return verifyAndCorrect(requirement, plan, baseline, scope, ports, progress);
 }
 
 export async function deliverLocal(

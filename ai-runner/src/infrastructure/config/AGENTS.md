@@ -14,6 +14,10 @@ Read the [infrastructure guidance](../AGENTS.md) and [manual command matrix](../
 
 Pass an existing observation to an immediately adjacent synchronous decision when no intervening step can change it. For example, [review dispatch](composition.ts) selects a review using the same execution facts as its initial admission. Acquire fresh evidence after an await, a reservation, an external effect or a restart. Reusing an earlier worktree check after a writer exits can authorize a different commit.
 
+## Local Java workspace
+
+[The local workspace](local-workspace.ts) pins the physical checkout and tracked ancestors. Recheck that chain before writing or restoring a candidate file, including for a new file in an existing Java package. For example, a new `Payment.java` can go alongside the tracked `Wallet.java`. A package directory with identical contents at the same path still fails verification when its identity changes. Keep the immutable Wallet public checks on their own classpath and run submitted tests separately in offline Docker. Run the [workspace integration cases](../../../tests/integration/cli/local-workspace.test.ts).
+
 ## Runtime inventory
 
 [The runtime inventory reader](runtime-inventory.ts) measures a release tree under a canonical private anchor. The trusted caller supplies the authenticated catalog, the owner, a trusted clock, and independently established canonical paths and physical identities for the anchor, release and every excluded project root. Establish exclusive custody of the anchor, the excluded project roots and their ancestry on a stable local filesystem before the call and hold it through the observation. A missing, aliased or changed project boundary makes the inventory unavailable. The path-based checks cannot protect against an untrusted concurrent directory substitution.

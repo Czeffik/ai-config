@@ -73,9 +73,10 @@ export const analysis = { summary: "Java application using test mains." };
 
 export function localFixture(
   steps: readonly unknown[],
-  options: { approve?: boolean; checks?: readonly Check[] } = {},
+  options: { approve?: boolean; checks?: readonly Check[]; files?: Files } = {},
 ) {
-  let files = { ...initialFiles };
+  const baseline = options.files ?? initialFiles;
+  let files = { ...baseline };
   const requests: Request[] = [];
   const effects: string[] = [];
   const plans: Plan[] = [];
@@ -110,7 +111,7 @@ export function localFixture(
     },
     diff: () =>
       Object.entries(files)
-        .filter(([path, content]) => initialFiles[path] !== content)
+        .filter(([path, content]) => baseline[path] !== content)
         .map(([path, content]) => `diff --git a/${path} b/${path}\n+${content}`)
         .join("\n"),
   };
