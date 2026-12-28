@@ -51,9 +51,13 @@ export type FeatureInput = Readonly<{
 export type FeatureState = Readonly<{
   format: 1;
   version: number;
+  writerPid: number | null;
+  recorded: readonly LocalFeatureCommitIntent[];
   phase:
     | "reserved"
     | "linked"
+    | "resumable"
+    | "absent"
     | "planning"
     | "declined"
     | "implementing"
@@ -179,6 +183,7 @@ export function actions(
     reopened,
     reservation,
   } = state;
+  const running = writerStatus(state.writerPid) === "active";
   return localFeatureActions({
     version: state.version,
     observed,
@@ -190,7 +195,12 @@ export function actions(
       ? featureDigest(state, evidence.plan, evidence.review)
       : null,
     recovery:
-      !current || pending || active || !binding
+      !current ||
+      (!running &&
+        (pending ||
+          active ||
+          (!binding && phase !== "absent") ||
+          state.writerPid !== null))
         ? "required"
         : reservation.recovery,
     integration: reservation.integration,
@@ -199,6 +209,34 @@ export function actions(
       baselineCheck?.passed === true &&
       completeFeature(state),
   });
+}
+
+function remainingWork(state: FeatureState, pending: readonly string[]) {
+  if (state.phase === "absent")
+    return {
+      remaining: [],
+      next: "Start a new task if still needed. The missing allocation stays reserved.",
+    };
+  const done = new Set(
+    state.attempts.filter((a) => a.commit).map((a) => a.subject.taskId),
+  );
+  const remaining =
+    state.evidence?.plan.tasks.map((t) => t.id).filter((id) => !done.has(id)) ??
+    [];
+  const review = state.reviews.at(-1);
+  const next = pending.includes("recovery")
+    ? "Inspect local-status and request local-recover after the writer stops."
+    : state.phase === "resumable"
+      ? !state.evidence
+        ? "Authorize local-resume for planning."
+        : remaining.length
+          ? "Authorize local-resume for the remaining tasks."
+          : review?.head === tip(state) &&
+              blockingFindings(review.review).length
+            ? "Review required corrections before local-resume."
+            : "Authorize local-resume for cumulative review."
+      : null;
+  return { remaining, next };
 }
 
 export function summary(
@@ -210,7 +248,9 @@ export function summary(
   const result = actions(state, observed, current);
   const review = state.reviews.at(-1);
   return {
+    ...remainingWork(state, result.pending),
     active: state.active,
+    writer: writerStatus(state.writerPid),
     assignment: state.assignment,
     verified: result.kind === "verified",
     pending: result.pending,
@@ -448,6 +488,8 @@ export function allocate(input: FeatureInput, notice: (text: string) => void) {
     const initial: FeatureState = {
       format: 1,
       version: 1,
+      writerPid: process.pid,
+      recorded: [],
       phase: "reserved",
       input,
       reservation,
@@ -478,6 +520,39 @@ export function allocate(input: FeatureInput, notice: (text: string) => void) {
     task.save({ binding, phase: "linked" });
     task.open().adapter.observe(binding, baseline.head);
     notice(localTaskText(summary(task.state)));
+    return task;
+  } catch (error) {
+    lock[Symbol.dispose]();
+    throw error;
+  }
+}
+
+export function writerStatus(
+  pid: number | null,
+): "active" | "stopped" | "unknown" {
+  if (pid === null) return "stopped";
+  if (!Number.isSafeInteger(pid) || pid <= 0) return "unknown";
+  try {
+    process.kill(pid, 0);
+    return "active";
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH"
+      ? "stopped"
+      : "unknown";
+  }
+}
+
+export function reopenTask(home: string, id: string) {
+  const state = readTask(home, id);
+  requireOwnership(state);
+  const lock = guard(paths(home, id).directory);
+  try {
+    const task = writer(state, lock);
+    task.verify();
+    requireGit(
+      writerStatus(state.writerPid) === "stopped",
+      "Prior local writer has not verifiably stopped.",
+    );
     return task;
   } catch (error) {
     lock[Symbol.dispose]();

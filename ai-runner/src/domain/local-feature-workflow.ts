@@ -13,6 +13,12 @@ type EditResult =
   | Readonly<{ change: Change }>
   | Readonly<{ stopped: string; scopeChanged: boolean }>;
 
+export type BranchContinuation = Readonly<{
+  completedTasks: number;
+  corrections: number;
+  cumulative: Review | null;
+}>;
+
 type BranchDelivery = Readonly<{
   requirement: string;
   plan: Plan;
@@ -25,6 +31,7 @@ type BranchDelivery = Readonly<{
   sameFiles(expected: Files, actual: Files): boolean;
   blockingFindings(review: Review): Review["findings"];
   maxCorrections: number;
+  continuation: BranchContinuation;
   implement(task: Task, files: Files): Promise<EditResult>;
   correct(
     task: Task,
@@ -52,8 +59,8 @@ const replan =
   "The required changes exceed a single approved task. Replan before continuing.";
 
 export async function deliverBranch(delivery: BranchDelivery) {
-  const { plan, ports, progress, branch } = delivery;
-  for (const task of plan.tasks) {
+  const { plan, ports, progress, branch, continuation } = delivery;
+  for (const task of plan.tasks.slice(continuation.completedTasks)) {
     branch.begin(task.id, null);
     const parent = ports.read();
     const applied = await delivery.implement(task, parent);
@@ -69,6 +76,12 @@ export async function deliverBranch(delivery: BranchDelivery) {
   return reviewCumulativeBranch(delivery);
 }
 
+function usedCorrections(delivery: BranchDelivery) {
+  return (
+    delivery.continuation.corrections + delivery.progress.corrections.length
+  );
+}
+
 async function correctBranchTask(
   delivery: BranchDelivery,
   task: Task,
@@ -80,7 +93,7 @@ async function correctBranchTask(
   const correction = await delivery.correct(
     task,
     files,
-    `correction-${progress.corrections.length + 1}`,
+    `correction-${usedCorrections(delivery) + 1}`,
     {
       requirement,
       task,
@@ -201,7 +214,7 @@ async function verifyBranchTask(
     branch.reviewed(reviewed.review);
     if (check.passed && !delivery.blockingFindings(reviewed.review).length)
       return null;
-    if (progress.corrections.length >= delivery.maxCorrections)
+    if (usedCorrections(delivery) >= delivery.maxCorrections)
       return correctionLimit;
 
     const stopped = await correctBranchTask(
@@ -227,6 +240,8 @@ export function taskForCumulativeFix(plan: Plan, findings: Review["findings"]) {
 
 async function reviewCumulativeBranch(delivery: BranchDelivery) {
   const { requirement, plan, ports, progress, branch } = delivery;
+  let prior = delivery.continuation.cumulative;
+  if (prior && !delivery.blockingFindings(prior).length) return null;
   for (;;) {
     const files = ports.read();
     const evidence = branch.cumulative();
@@ -235,16 +250,21 @@ async function reviewCumulativeBranch(delivery: BranchDelivery) {
     if (!evidence.check.passed || !evidence.diff.trim())
       return "No checked cumulative Git diff is available for independent review.";
 
-    const reviewed = await reviewBranchCandidate(
-      delivery,
-      files,
-      `cumulative-${progress.codeReviews.length + 1}`,
-      "Independently review the cumulative committed changes against the full approved plan and acceptance criteria. Report concrete defects and test gaps across increments, and check that existing assertions retain their coverage.",
-      { ...evidence, requirement, plan },
-    );
-    if ("stopped" in reviewed) return reviewed.stopped;
-    const { review } = reviewed;
-    branch.final(review);
+    let review = prior;
+    if (review) {
+      prior = null;
+    } else {
+      const reviewed = await reviewBranchCandidate(
+        delivery,
+        files,
+        `cumulative-${progress.codeReviews.length + 1}`,
+        "Independently review the cumulative committed changes against the full approved plan and acceptance criteria. Report concrete defects and test gaps across increments, and check that existing assertions retain their coverage.",
+        { ...evidence, requirement, plan },
+      );
+      if ("stopped" in reviewed) return reviewed.stopped;
+      review = reviewed.review;
+      branch.final(review);
+    }
     const findings = delivery.blockingFindings(review);
     if (!findings.length) return null;
 
@@ -253,7 +273,7 @@ async function reviewCumulativeBranch(delivery: BranchDelivery) {
       branch.reopen();
       return replan;
     }
-    if (progress.corrections.length >= delivery.maxCorrections)
+    if (usedCorrections(delivery) >= delivery.maxCorrections)
       return correctionLimit;
 
     branch.begin(task.id, task.id);

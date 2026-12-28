@@ -49,6 +49,7 @@ export type LocalFeatureBinding = Readonly<{
   ref: string;
   path: string;
   physical: ReturnType<typeof linkedIdentity>;
+  directories: Ancestors;
 }>;
 
 function ancestors(path: string): Ancestors {
@@ -293,12 +294,18 @@ function linkedIdentity(link: Link) {
 export function bindLink(
   baseline: LocalFeatureBaseline,
   link: Link,
+  dirs: Iterable<string> = [],
 ): LocalFeatureBinding {
   return snapshot({
     baseline,
     ref: link.ref,
     path: link.workTree,
     physical: linkedIdentity(link),
+    directories: [...dirs].map((dir) => {
+      const path = join(link.workTree, dir);
+      directory(path);
+      return { path, physical: identity(path) };
+    }),
   });
 }
 
@@ -326,6 +333,13 @@ export function ownedLink(
     link.head === oid(expectedHead),
     "Feature worktree parent or ref changed",
   );
+  for (const entry of binding.directories) {
+    directory(entry.path);
+    requireGit(
+      same(identity(entry.path), entry.physical),
+      "Owned source directory was replaced",
+    );
+  }
   readRegular(join(link.gitDir, "index"));
   return link;
 }

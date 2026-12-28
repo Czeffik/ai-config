@@ -26,3 +26,20 @@ The branch option authorizes isolated Git work. Choose a shareable work type and
 The runner creates a private linked worktree before analysis. Check the displayed plan, digest and editable paths before typing the one-time approval code. Declining retains the checkout without starting implementation. Each task must include production code and a runnable test. The first Wallet task must supply any missing SubmissionTests. The runner checks the candidate in offline Docker, obtains an independent review and records a direct child only after success. The final review covers the cumulative change. A scoped correction to committed work adds a child commit. Two corrections are available across the run. Wider scope needs a new reviewed plan and owner approval.
 
 Inspect parent, commit, task, check, review and pending decisions in status. Inspect the worktree directly for unverified partial edits. The runner keeps the branch, worktree and journal indefinitely. With the default home it keeps task directories and a separate worktrees directory under `~/.ai-runner-v2-local`. A custom home uses the same `-local` suffix. The Git common directory retains private coordination files under `ai-runner-local`. Keep these files and the printed report private. Do not remove or edit custody records to retry a task. No local result grants authority over registered deliveries.
+
+## Recover an interrupted task
+
+Use the original account, host and private home. Stop the prior writer and check its linked checkout and task ID before reconciling.
+
+```sh
+bin/ai-runner local-status "$id"
+bin/ai-runner local-recover "$id"
+```
+
+Recovery compares the private journal with Git. It records a proven allocation or an exact checked child once. It never creates a missing branch, removes a partial worktree, launches a model or grants execution. An absent allocation retains its reservation. An uncertain writer, interrupted role, unbound link, staged change, replaced path or unexpected commit requires manual inspection. Keep the saved work intact. A declined plan stays declined.
+
+Only a resumable checkpoint can continue. Check the reported branch and remaining assignments first. The following command requires a terminal and a new authorization to spend credits. It uses the original settings and starts planning if the interruption preceded planning. Otherwise it continues the approved plan from the verified commits.
+
+```sh
+bin/ai-runner local-resume "$id" --authorize --accept-credit-risk
+```

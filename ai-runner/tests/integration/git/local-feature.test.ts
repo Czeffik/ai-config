@@ -318,3 +318,21 @@ it("reports cumulative additions and later changes relative to the original pare
   expect(delta.patch).toBe(candidate.diff);
   expect(fixture.git("rev-parse", fixture.ref)).toBe(fixture.head);
 });
+
+it("a restart refuses replacement of an owned source directory with identical bytes", async ({
+  onTestFinished,
+}) => {
+  // given: an independently reopened link with a durable binding
+  const { cpSync } = await import("node:fs");
+  const f = featureRepository();
+  onTestFinished(f.dispose);
+  const binding = f.create();
+  const src = join(f.path, "src");
+  // when: a source ancestor is replaced while the runner is stopped
+  const backup = join(f.root, "previous");
+  renameSync(src, backup);
+  cpSync(backup, src, { recursive: true });
+  // then: matching Git bytes do not establish custody
+  expect(() => f.adapter().observe(binding, f.head)).toThrow();
+  expect(f.git("rev-parse", f.ref)).toBe(f.head);
+});

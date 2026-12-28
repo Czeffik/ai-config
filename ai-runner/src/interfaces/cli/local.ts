@@ -2,7 +2,7 @@ import { createInterface } from "node:readline/promises";
 import type { Plan, deliverLocal } from "../../domain/local.js";
 import { CliError, required, type Request } from "./cli.js";
 
-export function localOptions(request: Request) {
+export function requireLocalExecution(request: Request) {
   if (request.flags["accept-credit-risk"] !== true)
     throw new CliError(
       "unauthorized",
@@ -13,6 +13,9 @@ export function localOptions(request: Request) {
       "unauthorized",
       "Use an interactive terminal for plan approval.",
     );
+}
+export function localOptions(request: Request) {
+  requireLocalExecution(request);
   return {
     repo: required(request, "repo"),
     task: required(request, "task"),

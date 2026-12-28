@@ -30,6 +30,9 @@ export type TaskSummary = Readonly<{
   worktree: string;
   phase: string;
   version: number;
+  remaining: readonly string[];
+  next: string | null;
+  writer: string;
   active: { role: string; taskId: string } | null;
   assignment: { taskId: string } | null;
   verified: boolean;
@@ -55,7 +58,9 @@ export function localTaskText(task: TaskSummary) {
       "Private state " + task.directory,
       task.verified ? "Verified branch" : "Unverified work",
       ...(task.active
-        ? [`Active: ${task.active.role} ${task.active.taskId}`]
+        ? [
+            `${task.writer === "active" ? "Active" : "Unresolved"}: ${task.active.role} ${task.active.taskId}`,
+          ]
         : task.assignment
           ? ["Task: " + task.assignment.taskId]
           : []),
@@ -65,6 +70,10 @@ export function localTaskText(task: TaskSummary) {
       ),
       "Cumulative review: " + task.cumulativeReview,
       "Pending: " + task.pending.join(", "),
+      ...(task.remaining.length
+        ? ["Remaining: " + task.remaining.join(", ")]
+        : []),
+      ...(task.next ? [task.next] : []),
       ...task.risks.map((risk) => "Risk: " + risk),
     ].join("\n") + "\n",
   );

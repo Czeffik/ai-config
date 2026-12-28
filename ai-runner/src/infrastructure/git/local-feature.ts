@@ -4,6 +4,7 @@ import {
   changed,
   directory,
   inScope,
+  parents,
   requireFiles,
   requireGit,
   safeInventory,
@@ -109,10 +110,17 @@ export class LocalFeatureGit {
       link.head === head,
       "New feature worktree has an unexpected head",
     );
-    const binding = bindLink(baseline, link);
+    const initial = bindLink(baseline, link);
     requireFiles(path, new Map(), true);
     applyFiles(path, new Map(), files);
-    stage(this.git, link, tree);
+    const current = this.git.linked(path, ref);
+    requireGit(
+      current.head === head && same(initial, bindLink(baseline, current)),
+      "Linked checkout changed during allocation",
+    );
+    const binding = bindLink(baseline, current, parents(files.keys()));
+    requireFiles(path, files, true);
+    stage(this.git, current, tree);
     this.observe(binding, head);
     return binding;
   }

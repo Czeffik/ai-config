@@ -1,3 +1,5 @@
+import { beginResume } from "./local-feature-recovery.js";
+import { resumeLocalBranch } from "../../domain/local-feature-recovery.js";
 import { containsCredential } from "../../domain/contract-values.js";
 import {
   approveLocalFeaturePlan,
@@ -20,6 +22,7 @@ import { requireGit } from "../git/files.js";
 import { featurePatch, type LocalFeatureGit } from "../git/local-feature.js";
 import {
   allocate,
+  reopenTask,
   featureDigest,
   summary,
   tip,
@@ -99,7 +102,7 @@ async function approve(
     check: { recipe: localFeatureCheckRecipe, image: input.image },
     rationale: reason(input.description, plan.tasks[0]!.files),
   };
-  task.save({ evidence });
+  task.save({ evidence, active: null });
   const accepted = await ports.approve(plan, digest);
   const decision = {
     ownerUid: reservation.ownerUid,
@@ -150,7 +153,7 @@ function record(
   );
   requireGit(decision.kind === "intent", "Cannot record a stale candidate.");
   const { intent } = decision;
-  task.save({ phase: "committing", pending: { intent, git } });
+  task.save({ phase: "committing", active: null, pending: { intent, git } });
   guard.verify();
   const observed = task.open().adapter.commit(git, edits, paths);
   guard.verify();
@@ -168,6 +171,7 @@ function record(
     phase: "implementing",
     assignment: null,
     pending: null,
+    recorded: [...task.state.recorded, intent],
     attempts: [...attempts.slice(0, -1), result.revision],
   });
 }
@@ -180,21 +184,48 @@ export async function runFeature(input: FeatureInput, ports: FeaturePorts) {
     "Review source files for credentials.",
   );
   using task = allocate(input, ports.notice);
-  const { reservation, binding } = task.state;
-  requireGit(binding, "Missing worktree binding.");
-  let workspace = linkedWorkspace(task, reservation.start);
-  const original = workspace.read();
+  return await executeFeature(task, ports);
+}
+
+export async function resumeFeature(
+  home: string,
+  id: string,
+  ports: FeaturePorts,
+  authorized: boolean,
+  expectedVersion?: number,
+) {
   requireGit(
-    !containsCredential(original),
-    "Review source files for credentials.",
+    authorized === true,
+    "Renew local execution and credit authorization.",
   );
-  const baselineCheck = workspace.check();
-  task.save({
-    original,
-    baselineCheck,
-    phase: baselineCheck.passed ? "planning" : "stopped",
-  });
-  requireGit(baselineCheck.passed, "Baseline Java checks failed.");
+  using task = reopenTask(home, id);
+  requireGit(
+    expectedVersion === undefined || task.state.version === expectedVersion,
+    "Local task changed.",
+  );
+  beginResume(task);
+  ports.notice(localTaskText(summary(task.state)));
+  return await executeFeature(task, ports);
+}
+
+async function executeFeature(task: FeatureWriter, ports: FeaturePorts) {
+  const { reservation, binding, input, evidence } = task.state;
+  requireGit(binding, "Missing worktree binding.");
+  let workspace = linkedWorkspace(task, tip(task.state));
+  if (!evidence) {
+    const original = workspace.read();
+    requireGit(
+      !containsCredential(original),
+      "Review source files for credentials.",
+    );
+    const baselineCheck = workspace.check();
+    task.save({
+      original,
+      baselineCheck,
+      phase: baselineCheck.passed ? "planning" : "stopped",
+    });
+    requireGit(baselineCheck.passed, "Baseline Java checks failed.");
+  }
   let tested:
     | {
         candidate: Candidate;
@@ -202,9 +233,12 @@ export async function runFeature(input: FeatureInput, ports: FeaturePorts) {
         edits: Record<string, string>;
       }
     | undefined;
-  const outcome = await deliverLocal(input.task, {
+  const operations: Ports & { branch: NonNullable<Ports["branch"]> } = {
     read: () => workspace.read(),
-    apply: (edits) => workspace.apply(edits),
+    apply: (edits) => {
+      workspace.apply(edits);
+      task.save({ active: null });
+    },
     branch: {
       begin(taskId, fixOf) {
         const prior = task.state.attempts
@@ -248,7 +282,7 @@ export async function runFeature(input: FeatureInput, ports: FeaturePorts) {
           digest: last.subject.planDigest,
           review,
         };
-        task.save({ reviews: [...task.state.reviews, entry] });
+        task.save({ active: null, reviews: [...task.state.reviews, entry] });
       },
       rationale: () => approval(task).task.rationale,
       reviewed(review) {
@@ -268,6 +302,7 @@ export async function runFeature(input: FeatureInput, ports: FeaturePorts) {
           ports.notice(localTaskText(summary(task.state)));
         } else
           task.save({
+            active: null,
             attempts: [...task.state.attempts.slice(0, -1), decision.revision],
           });
       },
@@ -276,9 +311,7 @@ export async function runFeature(input: FeatureInput, ports: FeaturePorts) {
     ask: async (request) => {
       const { role, taskId } = request;
       task.save({ active: { role, taskId } });
-      const answer = await ports.ask(request);
-      task.save({ active: null });
-      return answer;
+      return ports.ask(request);
     },
     check: () => {
       const plan = approval(task);
@@ -335,7 +368,14 @@ export async function runFeature(input: FeatureInput, ports: FeaturePorts) {
       return check;
     },
     diff: () => tested?.candidate.diff ?? "",
-  });
+  };
+  const outcome = evidence
+    ? await resumeLocalBranch(
+        input.task,
+        { ...task.state, executionAuthorized: true },
+        operations,
+      )
+    : await deliverLocal(input.task, operations);
   if (
     outcome.kind === "stopped" &&
     task.state.phase !== "declined" &&
@@ -352,6 +392,7 @@ export async function runFeature(input: FeatureInput, ports: FeaturePorts) {
     outcome.kind === "stopped" || task.state.phase === "ready",
     "No verified local commit.",
   );
+  task.save({ writerPid: null });
   return {
     ...outcome,
     feature: summary(task.state),

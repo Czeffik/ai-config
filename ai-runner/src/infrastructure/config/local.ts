@@ -7,6 +7,7 @@ import { deliverLocal } from "../../domain/local.js";
 import { CliError, type Request } from "../../interfaces/cli/cli.js";
 import {
   approveLocal,
+  requireLocalExecution,
   localOptions,
   localText,
   terminalText,
@@ -15,7 +16,8 @@ import {
   localTaskText,
   branchOption,
 } from "../../interfaces/cli/local-feature.js";
-import { runFeature } from "./local-feature.js";
+import { readTask } from "./local-feature-state.js";
+import { runFeature, resumeFeature } from "./local-feature.js";
 import { bundledRates } from "./api-pricing.js";
 import { reportPrices } from "./comparison-prices.js";
 import { localCalls, localTotals } from "./local-calls.js";
@@ -33,6 +35,34 @@ function localPrices(home: string, exists: boolean) {
     return bundledRates;
   }
 }
+function experimentInput(request: Request, home: string) {
+  if (request.operation === "local-resume") {
+    requireLocalExecution(request);
+    const saved = readTask(home, request.args[0]!);
+    const { repository, task, team, image, type, description } = saved.input;
+    if (!team)
+      throw new CliError("preflight", "Missing recorded role settings.");
+    return {
+      repository,
+      task,
+      team,
+      image,
+      branch: { type, description },
+      saved,
+    };
+  }
+  const branch = branchOption(request);
+  const { repo, task, settings, image } = localOptions(request);
+  return {
+    repository: repositoryPath(repo),
+    task,
+    team: localSettings(settings),
+    image,
+    branch,
+    saved: null,
+  };
+}
+
 export async function localExperiment(
   request: Request,
   home: string,
@@ -40,9 +70,10 @@ export async function localExperiment(
 ) {
   const started = performance.now();
   const start = new Date().toISOString();
-  const branch = branchOption(request);
-  const { repo, task, settings, image } = localOptions(request);
-  const repository = repositoryPath(repo);
+  const { repository, task, image, team, branch, saved } = experimentInput(
+    request,
+    home,
+  );
   if (isInside(realpathSync(homedir()), repository))
     throw new CliError(
       "git-state",
@@ -50,7 +81,7 @@ export async function localExperiment(
     );
   if (branch && containsCredential(task))
     throw new CliError("preflight", "Possible credential in the task.");
-  const team = localSettings(settings);
+
   const workspace = branch
     ? null
     : uncommittedWorkspace(repository, image, task);
@@ -63,7 +94,7 @@ export async function localExperiment(
       `Local ChatGPT experiment · account credits may apply\n${repository}\n${reportPath}\n`,
     ),
   );
-  let approved = false;
+  let approved = saved?.evidence?.decision?.kind === "accepted";
   let approvalMs = 0;
   let outcome;
   let feature;
@@ -95,10 +126,32 @@ export async function localExperiment(
       },
     };
     if (branch) {
-      const result = await runFeature(
-        { home, repository, task, image, ...branch, gitAuthorized: true, team },
-        { ...roles, notice: (text) => process.stderr.write(text) },
-      );
+      const execution = {
+        ...roles,
+        notice: (text: string) => {
+          process.stderr.write(text);
+        },
+      };
+      const result = saved
+        ? await resumeFeature(
+            home,
+            request.args[0]!,
+            execution,
+            true,
+            saved.version,
+          )
+        : await runFeature(
+            {
+              home,
+              repository,
+              task,
+              image,
+              ...branch,
+              gitAuthorized: true,
+              team,
+            },
+            execution,
+          );
       const {
         feature: progress,
         baseline: initial,

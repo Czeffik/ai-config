@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { containsCredential, freeze } from "./contract-values.js";
-import { deliverBranch } from "./local-feature-workflow.js";
+import {
+  deliverBranch,
+  type BranchContinuation,
+} from "./local-feature-workflow.js";
 
 import {
   planSchema,
@@ -635,56 +638,82 @@ async function runLocal(requirement: string, ports: Ports, progress: Progress) {
       "The repository changed before implementation.",
     );
 
-  if (ports.branch) {
-    const stopped = await deliverBranch({
+  if (ports.branch)
+    return await deliverApprovedLocalBranch(
       requirement,
       plan,
       baseline,
+      ports.branch,
       ports,
       progress,
-      branch: ports.branch,
-      production: scope.production,
-      test: (path) => localJavaTestPath(scope, path),
-      sameFiles,
-      blockingFindings,
-      maxCorrections,
-      implement: (task, files) =>
-        implementTask(requirement, plan, task, files, scope, ports),
-      correct: (task, files, id, evidence) =>
-        applyChange(
-          ports,
-          "corrector",
-          id,
-          task.files,
-          files,
-          "Resolve the actionable review findings and test failures for the assigned task. Preserve approved scope and existing test coverage.",
-          evidence,
-        ),
-      review: async (id, files, instructions, evidence) => {
-        const reviewed = await ask(
-          ports,
-          "codeReviewer",
-          id,
-          reviewSchema,
-          `${instructions} ${reviewInstructions}`,
-          { ...evidence, ...nestedContext(scope, files) },
-        );
-        return reviewed && freeze(reviewed);
-      },
-      taskContext: (task, files) => taskContext(plan, task, files),
-    });
-    return stopped
-      ? finish(progress, "stopped", stopped)
-      : finish(
-          progress,
-          "ready",
-          "The committed changes passed testing and cumulative independent review.",
-        );
-  }
+    );
 
   const stopped = await implement(requirement, plan, scope, ports, progress);
   if (stopped) return finish(progress, "stopped", stopped);
   return verifyAndCorrect(requirement, plan, baseline, scope, ports, progress);
+}
+
+export { finish as localOutcome };
+
+export async function deliverApprovedLocalBranch(
+  requirement: string,
+  plan: Plan,
+  baseline: Files,
+  branch: NonNullable<Ports["branch"]>,
+  ports: Ports,
+  progress: Progress,
+  continuation: BranchContinuation = {
+    completedTasks: 0,
+    corrections: 0,
+    cumulative: null,
+  },
+): Promise<Outcome> {
+  const scope = localJavaScope(Object.keys(baseline));
+  const stopped = await deliverBranch({
+    requirement,
+    plan,
+    baseline,
+    ports,
+    progress,
+    branch,
+    continuation,
+    production: scope.production,
+    test: (path) => localJavaTestPath(scope, path),
+    sameFiles,
+    blockingFindings,
+    maxCorrections,
+    implement: (task, files) =>
+      implementTask(requirement, plan, task, files, scope, ports),
+    correct: (task, files, id, evidence) =>
+      applyChange(
+        ports,
+        "corrector",
+        id,
+        task.files,
+        files,
+        "Resolve the actionable review findings and test failures for the assigned task. Preserve approved scope and existing test coverage.",
+        evidence,
+      ),
+    review: async (id, files, instructions, evidence) => {
+      const reviewed = await ask(
+        ports,
+        "codeReviewer",
+        id,
+        reviewSchema,
+        `${instructions} ${reviewInstructions}`,
+        { ...evidence, ...nestedContext(scope, files) },
+      );
+      return reviewed && freeze(reviewed);
+    },
+    taskContext: (task, files) => taskContext(plan, task, files),
+  });
+  return stopped
+    ? finish(progress, "stopped", stopped)
+    : finish(
+        progress,
+        "ready",
+        "The committed changes passed testing and cumulative independent review.",
+      );
 }
 
 export async function deliverLocal(

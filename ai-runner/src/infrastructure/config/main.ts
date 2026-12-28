@@ -251,7 +251,12 @@ async function execute(request: Request) {
     const { localStatus } = await import("./local-feature-state.js");
     return localStatus(home, args[0]);
   }
-  if (operation === "local") {
+  if (operation === "local-recover") {
+    const { recoverFeature } = await import("./local-feature-recovery.js");
+    return recoverFeature(home, args[0]!);
+  }
+  if (operation === "local-resume") confirmation(request);
+  if (operation === "local" || operation === "local-resume") {
     const { localExperiment } = await import("./local.js");
     return localExperiment(request, home, exists);
   }

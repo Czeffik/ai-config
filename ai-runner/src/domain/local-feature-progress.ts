@@ -6,7 +6,13 @@ import { freeze } from "./contract-values.js";
 import { same } from "./coordination/identity.js";
 import { taskForCumulativeFix } from "./local-feature-workflow.js";
 import { isLocalFeatureCommitId } from "./local-feature.js";
-import { maxCorrections, blockingFindings, type Review } from "./local.js";
+import {
+  maxCorrections,
+  blockingFindings,
+  type Check,
+  type Review,
+} from "./local.js";
+import { reviewSchema } from "./local-types.js";
 import type {
   LocalFeaturePlanEvidence,
   LocalFeatureRevision,
@@ -56,58 +62,56 @@ export type FinalReview = Readonly<{
   review: Review;
 }>;
 
-export function completeFeature(
-  state: Readonly<{
-    reservation: LocalFeatureReservation;
-    evidence: LocalFeaturePlanEvidence | null;
-    attempts: readonly LocalFeatureRevision[];
-    reviews: readonly FinalReview[];
-  }>,
-) {
+export type LocalFeatureProgress = Readonly<{
+  reservation: LocalFeatureReservation;
+  evidence: LocalFeaturePlanEvidence | null;
+  attempts: readonly LocalFeatureRevision[];
+  reviews: readonly FinalReview[];
+}>;
+
+function verifiedPrefix(state: LocalFeatureProgress) {
   const { evidence, attempts, reviews, reservation } = state;
-  const last = attempts.at(-1);
-  const final = reviews.at(-1);
   if (
-    !last?.commit ||
-    !final ||
     !evidence ||
-    !evidence.review ||
-    blockingFindings(evidence.review).length ||
-    final.digest !== evidence.digest ||
-    final.head !== last.commit ||
-    final.tree !== last.subject.tree ||
-    blockingFindings(final.review).length
+    !reviewSchema.safeParse(evidence.review).success ||
+    approveLocalFeaturePlan(reservation, evidence).kind !== "approved"
   )
-    return false;
+    return null;
+
+  const checks: Check[] = [];
+  const codeReviews: Review[] = [];
   const completed = new Map<string, string>();
-  let parent = reservation.start;
+  let head = reservation.start;
   let previous: LocalFeatureRevision | undefined;
   let corrections = 0;
   let fixed = 0;
-  const commits = new Set([parent]);
+  const commits = new Set([head]);
   for (const revision of attempts) {
     const { subject, check, review, fixOf, correctionOf, paths, rationale } =
       revision;
     const retry = previous?.commit === null ? previous : null;
     if (
-      subject.parent !== parent ||
+      subject.parent !== head ||
       !same(revision.reservation, reservation) ||
       !same(revision.approvedCheck, evidence.check) ||
       subject.attempt !== (retry ? retry.subject.attempt + 1 : 1) ||
       !check ||
       !review ||
-      !review.independent ||
+      review.independent !== true ||
       !same(check.subject, subject) ||
       !same(review.subject, subject) ||
       check.image !== evidence.check.image ||
       check.recipe !== evidence.check.recipe ||
-      typeof check.result.passed !== "boolean"
+      typeof check.result.passed !== "boolean" ||
+      typeof check.result.output !== "string" ||
+      !reviewSchema.safeParse(review.result).success
     )
-      return false;
+      return null;
+
     const original = completed.get(subject.taskId);
     if (retry) {
       if (subject.taskId !== retry.subject.taskId || fixOf !== retry.fixOf)
-        return false;
+        return null;
       corrections++;
     } else if (original) {
       const prior = reviews[fixed++];
@@ -115,33 +119,36 @@ export function completeFeature(
         fixOf !== original ||
         completed.size !== evidence.plan.tasks.length ||
         !prior ||
-        prior.head !== parent ||
+        prior.head !== head ||
         prior.tree !== previous?.subject.tree ||
-        prior.digest !== subject.planDigest
+        prior.digest !== evidence.digest ||
+        !reviewSchema.safeParse(prior.review).success
       )
-        return false;
+        return null;
       const required = blockingFindings(prior.review);
       if (
         !required.length ||
         taskForCumulativeFix(evidence.plan, required)?.id !== subject.taskId
       )
-        return false;
+        return null;
       corrections++;
+      codeReviews.push(prior.review);
     } else if (
       fixOf !== null ||
       subject.taskId !== evidence.plan.tasks[completed.size]?.id
     )
-      return false;
-    if (corrections > maxCorrections) return false;
+      return null;
+    if (corrections > maxCorrections) return null;
     previous = revision;
+
     const approved = approveLocalFeaturePlan(
       reservation,
       { ...evidence, rationale },
       subject.taskId,
-      parent,
+      head,
       fixOf,
     );
-    if (approved.kind !== "approved") return false;
+    if (approved.kind !== "approved") return null;
     const result = prepareLocalFeatureRevision(approved.plan, {
       subject,
       paths,
@@ -151,8 +158,15 @@ export function completeFeature(
       roleExited: true,
       exactSnapshot: true,
     });
+    checks.push(check.result);
+    codeReviews.push(review.result);
+    if (
+      result.kind === "rejected" ||
+      !same(result.revision, { ...revision, commit: null })
+    )
+      return null;
     if (revision.commit === null) {
-      if (result.kind !== "unverified") return false;
+      if (result.kind !== "unverified") return null;
       continue;
     }
     if (
@@ -160,13 +174,53 @@ export function completeFeature(
       !isLocalFeatureCommitId(revision.commit) ||
       commits.has(revision.commit)
     )
-      return false;
+      return null;
     commits.add(revision.commit);
     completed.set(subject.taskId, revision.commit);
-    parent = revision.commit;
+    head = revision.commit;
   }
-  return (
-    fixed + 1 === reviews.length &&
-    completed.size === evidence.plan.tasks.length
+
+  if (previous?.commit === null) return null;
+  const allTasks = completed.size === evidence.plan.tasks.length;
+  const cumulative = reviews[fixed] ?? null;
+  if (
+    reviews.length !== fixed + Number(cumulative !== null) ||
+    (cumulative &&
+      (!allTasks ||
+        !previous ||
+        cumulative.digest !== evidence.digest ||
+        cumulative.head !== head ||
+        cumulative.tree !== previous.subject.tree ||
+        !reviewSchema.safeParse(cumulative.review).success))
+  )
+    return null;
+  if (cumulative) codeReviews.push(cumulative.review);
+  return freeze(
+    structuredClone({
+      head,
+      tree: previous?.subject.tree ?? null,
+      parent: previous?.subject.parent ?? null,
+      completedTasks: completed.size,
+      corrections,
+      checks,
+      codeReviews,
+      cumulative: cumulative?.review ?? null,
+      complete:
+        cumulative !== null && !blockingFindings(cumulative.review).length,
+    }),
   );
+}
+
+export function inspectLocalFeaturePrefix(state: LocalFeatureProgress) {
+  // Durable journals are decoded by the adapter. Missing nested fields must
+  // still hold the task when a recorded revision is incomplete.
+  try {
+    return verifiedPrefix(state);
+  } catch {
+    return null;
+  }
+}
+
+export function completeFeature(state: LocalFeatureProgress) {
+  return inspectLocalFeaturePrefix(state)?.complete === true;
 }
