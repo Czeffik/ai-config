@@ -298,3 +298,23 @@ it("rechecks the linked files and index after intent before advancing the ref", 
     "src/added",
   );
 });
+
+it("reports cumulative additions and later changes relative to the original parent", async ({
+  onTestFinished,
+}) => {
+  // given: an isolated link with new and existing files
+  const fixture = featureRepository();
+  onTestFinished(fixture.dispose);
+  const binding = fixture.create();
+  const candidate = fixture
+    .adapter()
+    .prepare(binding, fixture.head, fixture.edit(), featureScope);
+  // when: reviewing the cumulative candidate before changing the ref
+  const { featurePatch } =
+    await import("../../../src/infrastructure/git/local-feature.js");
+  const delta = featurePatch(fixture.session(), fixture.head, candidate.tree);
+  // then: it includes additions and no empty or unrelated path
+  expect(delta.changed).toEqual(["src/added", "src/file"]);
+  expect(delta.patch).toBe(candidate.diff);
+  expect(fixture.git("rev-parse", fixture.ref)).toBe(fixture.head);
+});

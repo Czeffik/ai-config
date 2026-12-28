@@ -6,8 +6,9 @@ import {
 import {
   blockingFindings,
   localJavaScope,
+  localJavaTestPath,
   maxCorrections,
-  walletSubmissionTests,
+  validLocalBranchPlan,
   type Check,
   type Plan,
   type Review,
@@ -35,6 +36,8 @@ export type LocalFeaturePlanEvidence = Readonly<{
 export type LocalFeatureApprovedPlan = Readonly<{
   reservation: LocalFeatureReservation;
   digest: string;
+  parent: string;
+  fixOf: string | null;
   task: Readonly<{ id: string; paths: readonly string[]; rationale: string }>;
   check: CheckRecipe;
 }>;
@@ -70,6 +73,7 @@ export type LocalFeatureRevision = Readonly<{
   subject: Subject;
   paths: readonly string[];
   correctionOf: number | null;
+  fixOf: string | null;
   approvedCheck: CheckRecipe;
   rationale: string;
   check: CheckEvidence | null;
@@ -115,7 +119,6 @@ export type LocalFeatureCommitIntent = Readonly<{
 
 const digestPattern = /^[a-f0-9]{64}(?![\s\S])/u;
 const imagePattern = /^sha256:[a-f0-9]{64}(?![\s\S])/u;
-const taskIdPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]*(?![\s\S])/u;
 
 function immutable<T>(value: T) {
   return freeze(structuredClone(value));
@@ -123,49 +126,6 @@ function immutable<T>(value: T) {
 
 function reject<Reason extends string>(reason: Reason) {
   return freeze({ kind: "rejected", reason } as const);
-}
-
-function testPath(scope: ReturnType<typeof localJavaScope>, path: string) {
-  return (
-    scope.java(path) &&
-    path.startsWith(`${scope.roots.tests}/`) &&
-    (scope.nested || path.endsWith("Test.java"))
-  );
-}
-
-function validApprovedTask(evidence: LocalFeaturePlanEvidence) {
-  const [task] = evidence.plan.tasks;
-  if (
-    !task ||
-    evidence.plan.tasks.length !== 1 ||
-    !taskIdPattern.test(task.id) ||
-    task.dependsOn.length !== 0 ||
-    !evidence.plan.tests.length
-  ) {
-    return null;
-  }
-  const scope = localJavaScope(evidence.baselinePaths);
-  const known = new Set(evidence.baselinePaths);
-  const editable = new Set(task.files);
-  if (
-    task.files.length > scope.limits.edits ||
-    new Set(task.files.map((path) => path.toLowerCase())).size !==
-      task.files.length ||
-    !task.files.every(scope.editable) ||
-    !task.files.some(scope.production) ||
-    !task.files.some((path) => testPath(scope, path)) ||
-    (scope.nested &&
-      !known.has(walletSubmissionTests) &&
-      !editable.has(walletSubmissionTests)) ||
-    task.contextFiles.length > scope.limits.taskContext ||
-    new Set(task.contextFiles).size !== task.contextFiles.length ||
-    !task.contextFiles.every(
-      (path) => scope.context(path) && known.has(path) && !editable.has(path),
-    )
-  ) {
-    return null;
-  }
-  return task;
 }
 
 function safeRationale(rationale: string) {
@@ -179,6 +139,9 @@ function safeRationale(rationale: string) {
 export function approveLocalFeaturePlan(
   reservation: LocalFeatureReservation,
   evidence: LocalFeaturePlanEvidence,
+  taskId = evidence.plan.tasks[0]?.id,
+  parent = reservation.start,
+  fixOf: string | null = null,
 ) {
   const { review, decision, digest, currentDigest, check, rationale } =
     evidence;
@@ -197,8 +160,24 @@ export function approveLocalFeaturePlan(
   if (!review || blockingFindings(review).length)
     return reject("plan-review-required");
 
-  const task = validApprovedTask(evidence);
-  if (!task || !safeRationale(rationale)) return reject("invalid-task-scope");
+  const tasks = evidence.plan.tasks;
+  const task = tasks.find(({ id }) => id === taskId);
+  if (
+    !task ||
+    !validLocalBranchPlan(evidence.plan, evidence.baselinePaths) ||
+    !safeRationale(rationale)
+  )
+    return reject("invalid-task-scope");
+  if (
+    !isLocalFeatureCommitId(parent) ||
+    (fixOf === null &&
+      (parent === reservation.start) !== (task === tasks[0])) ||
+    (fixOf !== null &&
+      (!isLocalFeatureCommitId(fixOf) ||
+        fixOf === reservation.start ||
+        parent === reservation.start))
+  )
+    return reject("invalid-parent");
   if (
     check.recipe !== localFeatureCheckRecipe ||
     !imagePattern.test(check.image)
@@ -208,6 +187,8 @@ export function approveLocalFeaturePlan(
   const plan: LocalFeatureApprovedPlan = {
     reservation,
     digest,
+    parent,
+    fixOf,
     task: { id: task.id, paths: task.files, rationale: rationale.trim() },
     check,
   };
@@ -235,7 +216,7 @@ function validCandidate(
     candidate.exactSnapshot === true &&
     subject.planDigest === plan.digest &&
     subject.taskId === plan.task.id &&
-    subject.parent === plan.reservation.start &&
+    subject.parent === plan.parent &&
     isLocalFeatureCommitId(subject.tree) &&
     Number.isInteger(subject.attempt) &&
     subject.attempt >= 1 &&
@@ -243,9 +224,11 @@ function validCandidate(
     correctionOf === (subject.attempt === 1 ? null : subject.attempt - 1) &&
     new Set(paths).size === paths.length &&
     paths.every((path) => plan.task.paths.includes(path)) &&
-    (subject.attempt > 1 || paths.length === plan.task.paths.length) &&
-    paths.some(scope.production) &&
-    paths.some((path) => testPath(scope, path))
+    (plan.fixOf !== null
+      ? paths.length > 0
+      : (subject.attempt > 1 || paths.length === plan.task.paths.length) &&
+        paths.some(scope.production) &&
+        paths.some((path) => localJavaTestPath(scope, path)))
   );
 }
 
@@ -287,6 +270,7 @@ export function prepareLocalFeatureRevision(
     subject,
     paths: [...paths].sort(),
     correctionOf,
+    fixOf: plan.fixOf,
     approvedCheck: plan.check,
     rationale: plan.task.rationale,
     check,

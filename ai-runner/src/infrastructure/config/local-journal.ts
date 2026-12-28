@@ -62,7 +62,7 @@ function privateFile(path: string) {
 
 // A short SQLite exclusive transaction gives the guard process lifetime, even
 // after an abrupt exit. No task or tracked delivery data lives in this database.
-export function guard(root: string) {
+export function guard(root: string, timeout = 0) {
   privateDirectory(root);
   const path = join(root, "writer.sqlite");
   try {
@@ -72,7 +72,7 @@ export function guard(root: string) {
   }
   privateFile(path);
   const binding = JSON.stringify([identity(root), identity(path)]);
-  const db = new DatabaseSync(path, { timeout: 0 });
+  const db = new DatabaseSync(path, { timeout });
   function verify() {
     privateDirectory(root);
     privateFile(path);

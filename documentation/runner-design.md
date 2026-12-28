@@ -2,7 +2,7 @@
 
 The optional TypeScript application coordinates approved local deliveries. The [operator guide](ai-runner.md) covers the public launcher, profile setup and workflows. Existing legacy runs keep their original checkout, worktrees and storage. The rules installer publishes procedures and leaves the application build to the owner.
 
-The [local Java experiment](ai-runner.md#run-a-local-java-experiment) has a separate lifetime and authority. The operator permits ChatGPT usage for one interactive process and approves the reviewed paths before edits. The CLI supplies file content to fresh, read-only Codex sessions, applies structured edits locally and checks a copy in offline Docker. It leaves the working tree for inspection. Its private files provide observations only. An interrupted attempt requires human inspection and has no automatic retry. The registered delivery design below remains independent.
+The [local Java experiment](ai-runner.md#run-a-local-java-experiment) has a separate lifetime and authority. The operator permits ChatGPT usage for one interactive process and approves the reviewed paths before edits. The CLI supplies file content to fresh, read-only Codex sessions, applies structured edits locally and checks a copy in offline Docker. By default it leaves the working tree for inspection. In [branch mode](local-java-branches.md) a separate private journal binds each assignment, tested snapshot and independent review to an exact direct-child commit before releasing a dependent assignment. Its private files provide observations only. An interrupted attempt requires human inspection and has no automatic retry. The registered delivery design below remains independent.
 
 ## Profile and CLI
 

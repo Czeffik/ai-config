@@ -17,14 +17,18 @@ import {
   type Review,
 } from "../../domain/local.js";
 import { requireGit } from "../git/files.js";
-import type { LocalFeatureGit } from "../git/local-feature.js";
+import { featurePatch, type LocalFeatureGit } from "../git/local-feature.js";
 import {
   allocate,
+  featureDigest,
+  summary,
+  tip,
   type FeatureInput,
   type FeatureWriter,
 } from "./local-feature-state.js";
 import { localWorkspace } from "./local-workspace.js";
-import { hash } from "./repository.js";
+import { localTaskText } from "../../interfaces/cli/local-feature.js";
+import { completeFeature } from "../../domain/local-feature-progress.js";
 
 type FeaturePorts = Readonly<{
   ask: Ports["ask"];
@@ -49,12 +53,23 @@ export function linkedWorkspace(task: FeatureWriter, parent: string) {
 }
 
 function approval(task: FeatureWriter) {
-  const { evidence, reservation } = task.state;
-  requireGit(evidence, "Missing plan evidence.");
-  const result = approveLocalFeaturePlan(reservation, {
-    ...evidence,
-    currentDigest: planDigest(task, evidence.plan, evidence.review),
-  });
+  const { evidence, reservation, assignment, input, reopened } = task.state;
+  requireGit(evidence && !reopened, "Missing plan evidence.");
+  const assigned =
+    evidence.plan.tasks.find((t) => t.id === assignment?.taskId) ??
+    evidence.plan.tasks[0]!;
+  const rationale = reason(input.description, assigned.files);
+  const result = approveLocalFeaturePlan(
+    reservation,
+    {
+      ...evidence,
+      rationale,
+      currentDigest: featureDigest(task.state, evidence.plan, evidence.review),
+    },
+    assignment?.taskId,
+    tip(task.state),
+    assignment?.fixOf ?? null,
+  );
   requireGit(
     result.kind === "approved",
     "Missing approval for this exact plan.",
@@ -62,9 +77,8 @@ function approval(task: FeatureWriter) {
   return result.plan;
 }
 
-function planDigest(task: FeatureWriter, plan: Plan, review: Review | null) {
-  const { reservation, input, original } = task.state;
-  return hash(JSON.stringify({ reservation, input, original, plan, review }));
+function reason(description: string, files: readonly string[]) {
+  return `To ${description.replaceAll("-", " ")}, keep ${files.map((path) => path.split("/").at(-1)).join(" and ")} together so regressions can be checked in isolation.`;
 }
 
 async function approve(
@@ -74,7 +88,7 @@ async function approve(
   review: Review,
 ) {
   const { reservation, input, original } = task.state;
-  const digest = planDigest(task, plan, review);
+  const digest = featureDigest(task.state, plan, review);
   const evidence: LocalFeaturePlanEvidence = {
     plan,
     review,
@@ -83,10 +97,7 @@ async function approve(
     decision: null,
     baselinePaths: Object.keys(original),
     check: { recipe: localFeatureCheckRecipe, image: input.image },
-    rationale: `To ${input.description.replaceAll("-", " ")}, keep ${plan.tasks
-      .flatMap((t) => t.files)
-      .map((path) => path.split("/").at(-1))
-      .join(" and ")} together so regressions can be checked in isolation.`,
+    rationale: reason(input.description, plan.tasks[0]!.files),
   };
   task.save({ evidence });
   const accepted = await ports.approve(plan, digest);
@@ -154,7 +165,8 @@ function record(
     "Could not confirm the intended child.",
   );
   task.save({
-    phase: "ready",
+    phase: "implementing",
+    assignment: null,
     pending: null,
     attempts: [...attempts.slice(0, -1), result.revision],
   });
@@ -170,7 +182,7 @@ export async function runFeature(input: FeatureInput, ports: FeaturePorts) {
   using task = allocate(input, ports.notice);
   const { reservation, binding } = task.state;
   requireGit(binding, "Missing worktree binding.");
-  const workspace = linkedWorkspace(task, reservation.start);
+  let workspace = linkedWorkspace(task, reservation.start);
   const original = workspace.read();
   requireGit(
     !containsCredential(original),
@@ -191,8 +203,53 @@ export async function runFeature(input: FeatureInput, ports: FeaturePorts) {
       }
     | undefined;
   const outcome = await deliverLocal(input.task, {
-    ...workspace,
+    read: () => workspace.read(),
+    apply: (edits) => workspace.apply(edits),
     branch: {
+      begin(taskId, fixOf) {
+        const prior = task.state.attempts
+          .filter((a) => a.commit && a.subject.taskId === fixOf)
+          .at(-1);
+        requireGit(!fixOf || prior?.commit, "Missing original commit.");
+        task.save({
+          assignment: { taskId, fixOf: prior?.commit ?? null },
+          phase: "implementing",
+        });
+        approval(task);
+        tested = undefined;
+      },
+      reopen() {
+        task.save({ reopened: true, phase: "stopped" });
+      },
+      cumulative() {
+        const last = task.state.attempts.at(-1);
+        requireGit(
+          last?.commit && last.check?.result.passed,
+          "Missing committed check.",
+        );
+        const { adapter, git } = task.open();
+        const observed = adapter.observe(binding, last.commit);
+        const { patch } = featurePatch(git, reservation.start, last.commit);
+        requireGit(
+          observed.tree === last.subject.tree &&
+            patch === task.state.patch &&
+            patch.trim(),
+          "Stale or empty cumulative patch.",
+        );
+        return { diff: patch, check: last.check.result };
+      },
+      final(review) {
+        const last = task.state.attempts.at(-1);
+        requireGit(last?.commit, "Missing final commit.");
+        const { tree } = task.open().adapter.observe(binding, last.commit);
+        const entry = {
+          head: last.commit,
+          tree,
+          digest: last.subject.planDigest,
+          review,
+        };
+        task.save({ reviews: [...task.state.reviews, entry] });
+      },
       rationale: () => approval(task).task.rationale,
       reviewed(review) {
         requireGit(tested, "No checked candidate.");
@@ -205,9 +262,11 @@ export async function runFeature(input: FeatureInput, ports: FeaturePorts) {
           decision.kind !== "rejected",
           "Unverified candidate identity.",
         );
-        if (decision.kind === "verified")
+        if (decision.kind === "verified") {
           record(task, decision.revision, edits);
-        else
+          workspace = linkedWorkspace(task, tip(task.state));
+          ports.notice(localTaskText(summary(task.state)));
+        } else
           task.save({
             attempts: [...task.state.attempts.slice(0, -1), decision.revision],
           });
@@ -230,12 +289,20 @@ export async function runFeature(input: FeatureInput, ports: FeaturePorts) {
       task.save({ phase: "checking" });
       const candidate = task
         .open()
-        .adapter.prepare(binding, reservation.start, edits, plan.task.paths);
+        .adapter.prepare(binding, plan.parent, edits, plan.task.paths);
       requireGit(
         Buffer.byteLength(candidate.diff) <= 64 * 1024,
         "Candidate patch exceeds the local limit.",
       );
-      const attempt = task.state.attempts.length + 1;
+      const cumulative = featurePatch(
+        task.open().git,
+        reservation.start,
+        candidate.tree,
+      );
+      task.save(cumulative);
+      const attempt =
+        task.state.attempts.filter((a) => a.subject.parent === candidate.parent)
+          .length + 1;
       const subject = {
         planDigest: plan.digest,
         taskId: plan.task.id,
@@ -275,9 +342,21 @@ export async function runFeature(input: FeatureInput, ports: FeaturePorts) {
     !task.state.pending
   )
     task.save({ phase: "stopped" });
+  if (
+    outcome.kind === "ready" &&
+    completeFeature(task.state) &&
+    !task.state.reopened
+  )
+    task.save({ phase: "ready" });
   requireGit(
     outcome.kind === "stopped" || task.state.phase === "ready",
     "No verified local commit.",
   );
-  return outcome;
+  return {
+    ...outcome,
+    feature: summary(task.state),
+    baseline: task.state.baselineCheck,
+    diff: task.state.patch,
+    changed: task.state.changed,
+  };
 }

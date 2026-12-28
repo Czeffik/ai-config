@@ -427,3 +427,167 @@ describe("commit intent and observation", () => {
     },
   );
 });
+
+const nextTask = {
+  id: "minimum",
+  summary: "Compare against a minimum and test it",
+  files: ["src/Minimum.java", "test/MinimumTest.java"],
+  contextFiles: [],
+  dependsOn: ["counter"],
+};
+const orderedEvidence = {
+  ...evidence,
+  plan: { ...evidence.plan, tasks: [...evidence.plan.tasks, nextTask] },
+};
+
+describe("approval of ordered increments and recorded fixes", () => {
+  it("selects a later task and binds its candidate to the supplied recorded parent", () => {
+    // given: an approved sequence and a recorded first commit
+    const result = approveLocalFeaturePlan(
+      reservation,
+      orderedEvidence,
+      "minimum",
+      commit,
+    );
+    expect(result).toMatchObject({
+      kind: "approved",
+      plan: {
+        parent: commit,
+        fixOf: null,
+        task: { id: "minimum", paths: nextTask.files },
+      },
+    });
+    if (result.kind !== "approved") throw new Error("Expected approval");
+    const next = { ...subject, taskId: "minimum", parent: commit };
+    const proposed = {
+      ...candidate,
+      subject: next,
+      paths: nextTask.files,
+      check: { ...candidate.check!, subject: next },
+      review: { ...candidate.review!, subject: next },
+    };
+
+    // when: supplying fresh evidence for the next scoped candidate
+    expect(prepareLocalFeatureRevision(result.plan, proposed)).toMatchObject({
+      kind: "verified",
+    });
+
+    // then: a candidate claiming the original parent is refused
+    expect(
+      prepareLocalFeatureRevision(result.plan, {
+        ...proposed,
+        subject: { ...next, parent: start },
+      }),
+    ).toMatchObject({ kind: "rejected", reason: "invalid-candidate" });
+  });
+
+  it("validates all tasks even when the selected task is coherent", () => {
+    // given: a first assignment separated from its test and a valid second assignment
+    const first = { ...evidence.plan.tasks[0]!, files: [paths[0]!] };
+    const changed = {
+      ...orderedEvidence,
+      plan: { ...orderedEvidence.plan, tasks: [first, nextTask] },
+    };
+
+    // when: selecting the second task
+    const result = approveLocalFeaturePlan(
+      reservation,
+      changed,
+      "minimum",
+      commit,
+    );
+
+    // then: no task from that plan is authorized
+    expect(result).toMatchObject({
+      kind: "rejected",
+      reason: "invalid-task-scope",
+    });
+  });
+
+  it("requires SubmissionTests in the first Wallet increment when absent", () => {
+    // given: each task includes tests but the required submission main is deferred
+    const walletSource = "src/main/java/example/Wallet.java";
+    const publicChecks = "src/test/java/PublicChecks.java";
+    const walletEvidence = {
+      ...evidence,
+      baselinePaths: [walletSource, publicChecks],
+      plan: {
+        ...evidence.plan,
+        tasks: [
+          {
+            ...evidence.plan.tasks[0]!,
+            files: [walletSource, "src/test/java/WalletTest.java"],
+          },
+          {
+            ...nextTask,
+            files: [walletSource, "src/test/java/SubmissionTests.java"],
+          },
+        ],
+      },
+    };
+
+    // when: selecting the first increment
+    const deferred = approveLocalFeaturePlan(reservation, walletEvidence);
+
+    // then: only a complete first candidate can be approved
+    expect(deferred).toMatchObject({
+      kind: "rejected",
+      reason: "invalid-task-scope",
+    });
+    const [first, second] = walletEvidence.plan.tasks;
+    expect(
+      approveLocalFeaturePlan(reservation, {
+        ...walletEvidence,
+        plan: {
+          ...walletEvidence.plan,
+          tasks: [
+            {
+              ...first!,
+              files: [...first!.files, "src/test/java/SubmissionTests.java"],
+            },
+            second!,
+          ],
+        },
+      }),
+    ).toMatchObject({ kind: "approved" });
+  });
+
+  it("binds a test-only fix of recorded work to the original commit and current parent", () => {
+    // given: the recorded first task and a later recorded tip
+    const parent = "e".repeat(40);
+    const result = approveLocalFeaturePlan(
+      reservation,
+      orderedEvidence,
+      "counter",
+      parent,
+      commit,
+    );
+    expect(result).toMatchObject({
+      kind: "approved",
+      plan: { parent, fixOf: commit },
+    });
+    if (result.kind !== "approved") throw new Error("Expected approval");
+    const subjectForFix = { ...subject, parent };
+    const proposed = {
+      ...candidate,
+      subject: subjectForFix,
+      paths: [paths[1]!],
+      check: { ...candidate.check!, subject: subjectForFix },
+      review: { ...candidate.review!, subject: subjectForFix },
+    };
+
+    // when: checking and reviewing a fresh child candidate in the recorded scope
+    expect(prepareLocalFeatureRevision(result.plan, proposed)).toMatchObject({
+      kind: "verified",
+      revision: { subject: subjectForFix, fixOf: commit, paths: [paths[1]!] },
+    });
+
+    // then: a path belonging only to another assignment is refused
+    expect(
+      prepareLocalFeatureRevision(result.plan, {
+        ...proposed,
+        paths: [nextTask.files[0]!],
+      }),
+    ).toMatchObject({ kind: "rejected", reason: "invalid-candidate" });
+  });
+});

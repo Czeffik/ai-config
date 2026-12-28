@@ -1,92 +1,38 @@
 import { z } from "zod";
+import { containsCredential, freeze } from "./contract-values.js";
+import { deliverBranch } from "./local-feature-workflow.js";
+
 import {
-  containsCredential,
-  type DeepReadonly,
-  freeze,
-} from "./contract-values.js";
+  planSchema,
+  reviewSchema,
+  text,
+  type Files,
+  type Outcome,
+  type Plan,
+  type Ports,
+  type Progress,
+  type Review,
+  type Role,
+} from "./local-types.js";
 
-export type Role =
-  | "analyst"
-  | "planner"
-  | "planReviewer"
-  | "implementer"
-  | "codeReviewer"
-  | "corrector";
-export type Files = Readonly<Record<string, string>>;
-export type Check = Readonly<{ passed: boolean; output: string }>;
-export type Edit = Readonly<{ path: string; content: string }>;
-export type Request = Readonly<{
-  role: Role;
-  taskId: string;
-  prompt: string;
-  schema: Record<string, unknown>;
-}>;
+export type {
+  Check,
+  Edit,
+  Files,
+  Outcome,
+  Plan,
+  Ports,
+  Request,
+  Review,
+  Role,
+} from "./local-types.js";
 
-export type Plan = DeepReadonly<z.infer<typeof planSchema>>;
-export type Ports = Readonly<{
-  read(): Files;
-  ask(request: Request): Promise<unknown>;
-  approve(plan: Plan, review: Review): Promise<boolean>;
-  branch?: Readonly<{ rationale(): string; reviewed(review: Review): void }>;
-  apply(edits: readonly Edit[]): void;
-  check(): Check;
-  diff(): string;
-}>;
-
-// Keep constraints that Codex structured output cannot express in local validation.
-const text = z.string().refine((value) => value.trim().length > 0);
+type Task = Plan["tasks"][number];
 const analysisSchema = z.strictObject({ summary: text });
-const planSchema = z.strictObject({
-  goal: text,
-  acceptanceCriteria: z.array(text),
-  solution: text,
-  tasks: z.array(
-    z.strictObject({
-      id: text,
-      summary: text,
-      files: z.array(text),
-      contextFiles: z.array(text),
-      dependsOn: z.array(text),
-    }),
-  ),
-  tests: z.array(text),
-});
-const findingSchema = z.strictObject({
-  priority: z.enum(["must-fix", "should-fix", "nice-to-have"]),
-  location: text,
-  issue: text,
-  fix: text,
-});
-const reviewSchema = z.strictObject({
-  findings: z.array(findingSchema),
-  risks: z.array(text),
-});
 const editSchema = z.strictObject({
   summary: text,
   edits: z.array(z.strictObject({ path: text, content: text })),
 });
-
-export type Review = DeepReadonly<z.infer<typeof reviewSchema>>;
-type Change = Readonly<{
-  taskId: string;
-  summary: string;
-  files: readonly string[];
-}>;
-type Progress = {
-  plan: Plan | null;
-  planReviews: Review[];
-  implementations: Change[];
-  checks: Check[];
-  codeReviews: Review[];
-  corrections: Change[];
-};
-export type Outcome = DeepReadonly<
-  Progress & {
-    kind: "ready" | "stopped";
-    summary: string;
-    remainingRisks: readonly string[];
-  }
->;
 
 const maxTasks = 4;
 const flatLimits = { edits: 8, taskContext: 4, context: 8 };
@@ -200,7 +146,7 @@ async function ask<T extends z.ZodType>(
 }
 
 function validatePlan(
-  candidate: z.infer<typeof planSchema> | null,
+  candidate: Plan | null,
   files: Files,
   scope: JavaScope,
 ): Plan | null {
@@ -255,7 +201,46 @@ function validatePlan(
   )
     return null;
 
-  return freeze(candidate);
+  return candidate;
+}
+
+export function localJavaTestPath(scope: JavaScope, path: string) {
+  return (
+    scope.java(path) &&
+    path.startsWith(`${scope.roots.tests}/`) &&
+    (scope.nested || path.endsWith("Test.java"))
+  );
+}
+
+export function validLocalBranchPlan(
+  plan: Plan,
+  baselinePaths: readonly string[],
+) {
+  const files = Object.fromEntries(baselinePaths.map((path) => [path, ""]));
+  const scope = localJavaScope(baselinePaths);
+  if (!validatePlan(validateResponse(planSchema, plan), files, scope))
+    return false;
+
+  const spelling = new Map(
+    baselinePaths.map((path) => [path.toLowerCase(), path]),
+  );
+  for (const task of plan.tasks) {
+    if (
+      !task.files.some(scope.production) ||
+      !task.files.some((path) => localJavaTestPath(scope, path))
+    )
+      return false;
+    for (const path of task.files) {
+      const lower = path.toLowerCase();
+      if (spelling.has(lower) && spelling.get(lower) !== path) return false;
+      spelling.set(lower, path);
+    }
+  }
+  return (
+    !scope.nested ||
+    Object.hasOwn(files, walletSubmissionTests) ||
+    plan.tasks[0]!.files.includes(walletSubmissionTests)
+  );
 }
 
 function validTaskContext(
@@ -334,6 +319,7 @@ async function reviewPlan(
     );
     if (!plan)
       return { stopped: "The planner returned an invalid plan." } as const;
+    freeze(plan);
     progress.plan = plan;
 
     const result = await ask(
@@ -350,7 +336,14 @@ async function reviewPlan(
       } as const;
     const review = freeze(result);
     progress.planReviews.push(review);
-    if (!blockingFindings(review).length) return { plan } as const;
+    if (!blockingFindings(review).length) {
+      if (ports.branch && !validLocalBranchPlan(plan, Object.keys(files)))
+        return {
+          stopped:
+            "The branch plan does not contain independently checkable tasks with dependent tests.",
+        } as const;
+      return { plan } as const;
+    }
   }
   return { stopped: "The revised plan still has blocking findings." } as const;
 }
@@ -408,10 +401,13 @@ async function applyChange(
   if (!change)
     return {
       stopped: `The ${role} returned an invalid or out-of-scope edit batch for ${id}.`,
+      scopeChanged:
+        output?.edits.some(({ path }) => !allowed.includes(path)) === true,
     } as const;
   if (!sameFiles(files, ports.read()))
     return {
       stopped: "The repository changed while edits were being prepared.",
+      scopeChanged: false,
     } as const;
 
   ports.apply(change.edits);
@@ -424,6 +420,46 @@ async function applyChange(
   } as const;
 }
 
+function taskContext(plan: Plan, task: Task, files: Files) {
+  const dependencies = plan.tasks.filter(({ id }) =>
+    task.dependsOn.includes(id),
+  );
+  const paths = [
+    ...new Set([
+      ...task.contextFiles,
+      ...dependencies.flatMap((dependency) => dependency.files),
+    ]),
+  ].filter((path) => !task.files.includes(path));
+  return selectFiles(files, paths);
+}
+
+function implementTask(
+  requirement: string,
+  plan: Plan,
+  task: Task,
+  files: Files,
+  scope: JavaScope,
+  ports: Ports,
+) {
+  return applyChange(
+    ports,
+    "implementer",
+    task.id,
+    task.files,
+    files,
+    "Implement only the assigned task within the approved plan. Files whose value is null do not exist yet. Read-only files provide the contracts this task uses.",
+    {
+      requirement,
+      acceptanceCriteria: plan.acceptanceCriteria,
+      solution: plan.solution,
+      task,
+      tests: plan.tests,
+      ...(scope.nested ? { delivery: localDelivery } : {}),
+      readOnlyFiles: taskContext(plan, task, files),
+    },
+  );
+}
+
 async function implement(
   requirement: string,
   plan: Plan,
@@ -432,32 +468,13 @@ async function implement(
   progress: Progress,
 ) {
   for (const task of plan.tasks) {
-    const files = ports.read();
-    const dependencies = plan.tasks.filter(({ id }) =>
-      task.dependsOn.includes(id),
-    );
-    const readOnlyPaths = [
-      ...new Set([
-        ...task.contextFiles,
-        ...dependencies.flatMap(({ files }) => files),
-      ]),
-    ].filter((path) => !task.files.includes(path));
-    const result = await applyChange(
+    const result = await implementTask(
+      requirement,
+      plan,
+      task,
+      ports.read(),
+      scope,
       ports,
-      "implementer",
-      task.id,
-      task.files,
-      files,
-      "Implement only the assigned task within the approved plan. Files whose value is null do not exist yet. Read-only files provide the contracts this task uses.",
-      {
-        requirement,
-        acceptanceCriteria: plan.acceptanceCriteria,
-        solution: plan.solution,
-        task,
-        tests: plan.tests,
-        ...(scope.nested ? { delivery: localDelivery } : {}),
-        readOnlyFiles: selectFiles(files, readOnlyPaths),
-      },
     );
     if ("stopped" in result) return result.stopped;
     progress.implementations.push(result.change);
@@ -510,13 +527,6 @@ async function verifyAndCorrect(
       acceptanceCriteria: plan.acceptanceCriteria,
       check,
       diff,
-      ...(ports.branch
-        ? {
-            rationale: ports.branch.rationale(),
-            tasks: plan.tasks,
-            tests: plan.tests,
-          }
-        : {}),
     };
     const output = await ask(
       ports,
@@ -541,7 +551,6 @@ async function verifyAndCorrect(
         "The repository changed during review.",
       );
 
-    ports.branch?.reviewed(review);
     const findings = blockingFindings(review);
     if (check.passed && !findings.length)
       return finish(
@@ -625,6 +634,53 @@ async function runLocal(requirement: string, ports: Ports, progress: Progress) {
       "stopped",
       "The repository changed before implementation.",
     );
+
+  if (ports.branch) {
+    const stopped = await deliverBranch({
+      requirement,
+      plan,
+      baseline,
+      ports,
+      progress,
+      branch: ports.branch,
+      production: scope.production,
+      test: (path) => localJavaTestPath(scope, path),
+      sameFiles,
+      blockingFindings,
+      maxCorrections,
+      implement: (task, files) =>
+        implementTask(requirement, plan, task, files, scope, ports),
+      correct: (task, files, id, evidence) =>
+        applyChange(
+          ports,
+          "corrector",
+          id,
+          task.files,
+          files,
+          "Resolve the actionable review findings and test failures for the assigned task. Preserve approved scope and existing test coverage.",
+          evidence,
+        ),
+      review: async (id, files, instructions, evidence) => {
+        const reviewed = await ask(
+          ports,
+          "codeReviewer",
+          id,
+          reviewSchema,
+          `${instructions} ${reviewInstructions}`,
+          { ...evidence, ...nestedContext(scope, files) },
+        );
+        return reviewed && freeze(reviewed);
+      },
+      taskContext: (task, files) => taskContext(plan, task, files),
+    });
+    return stopped
+      ? finish(progress, "stopped", stopped)
+      : finish(
+          progress,
+          "ready",
+          "The committed changes passed testing and cumulative independent review.",
+        );
+  }
 
   const stopped = await implement(requirement, plan, scope, ports, progress);
   if (stopped) return finish(progress, "stopped", stopped);

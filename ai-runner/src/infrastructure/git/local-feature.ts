@@ -347,3 +347,30 @@ export class LocalFeatureGit {
     return observed;
   }
 }
+
+export function featurePatch(git: GitSession, start: string, head: string) {
+  const trees = [treeOf(git, start), treeOf(git, head)];
+  const options = [
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-renames",
+    ...trees,
+    "--",
+  ];
+  const patch = git.operate([
+    "diff",
+    "--binary",
+    "--full-index",
+    ...options,
+  ]).bytes;
+  requireGit(
+    patch.length <= 64 * 1024,
+    "Cumulative patch exceeds the local limit.",
+  );
+  return {
+    patch: text(patch),
+    changed: records(
+      git.operate(["diff", "--name-only", "-z", ...options]).bytes,
+    ),
+  };
+}

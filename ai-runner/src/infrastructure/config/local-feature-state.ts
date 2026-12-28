@@ -12,6 +12,12 @@ import type {
   LocalFeatureRevision,
   LocalFeatureCommitIntent,
 } from "../../domain/local-feature-increment.js";
+import {
+  completeFeature,
+  localFeatureActions,
+  type FinalReview,
+} from "../../domain/local-feature-progress.js";
+import { blockingFindings } from "../../domain/local.js";
 import type { Check, Files, Request } from "../../domain/local.js";
 import { CliError } from "../../interfaces/cli/cli.js";
 import { localTaskText } from "../../interfaces/cli/local-feature.js";
@@ -27,7 +33,8 @@ import {
   reserveFile,
   saveSnapshot,
 } from "./local-journal.js";
-import { isInside } from "./repository.js";
+import { hash, isInside } from "./repository.js";
+import type { localSettings } from "./local-settings.js";
 import { systemGit } from "./system-git.js";
 import { localOperator } from "./store.js";
 
@@ -39,6 +46,7 @@ export type FeatureInput = Readonly<{
   type: string;
   description: string;
   gitAuthorized: boolean;
+  team?: ReturnType<typeof localSettings>;
 }>;
 export type FeatureState = Readonly<{
   format: 1;
@@ -63,6 +71,11 @@ export type FeatureState = Readonly<{
   evidence: LocalFeaturePlanEvidence | null;
   active: Pick<Request, "role" | "taskId"> | null;
   attempts: readonly LocalFeatureRevision[];
+  reviews: readonly FinalReview[];
+  assignment: { taskId: string; fixOf: string | null } | null;
+  reopened: boolean;
+  patch: string;
+  changed: readonly string[];
   pending: {
     intent: LocalFeatureCommitIntent;
     git: ReturnType<LocalFeatureGit["intent"]>;
@@ -135,9 +148,99 @@ export function featureGit(input: FeatureInput, id: string) {
   };
 }
 
-function summary(state: FeatureState) {
+export function featureDigest(
+  state: FeatureState,
+  plan: LocalFeaturePlanEvidence["plan"],
+  review: LocalFeaturePlanEvidence["review"],
+) {
+  const { reservation, input, original } = state;
+  return hash(JSON.stringify({ reservation, input, original, plan, review }));
+}
+
+export function tip(state: FeatureState) {
+  return (
+    state.attempts.filter((a) => a.commit).at(-1)?.commit ??
+    state.reservation.start
+  );
+}
+
+export function actions(
+  state: FeatureState,
+  observed: number,
+  current: boolean,
+) {
+  const {
+    evidence,
+    baselineCheck,
+    binding,
+    active,
+    pending,
+    phase,
+    reopened,
+    reservation,
+  } = state;
+  return localFeatureActions({
+    version: state.version,
+    observed,
+    plan: reopened
+      ? "reopened"
+      : (evidence?.decision?.kind ?? reservation.plan),
+    approved: evidence?.decision?.digest ?? null,
+    digest: evidence
+      ? featureDigest(state, evidence.plan, evidence.review)
+      : null,
+    recovery:
+      !current || pending || active || !binding
+        ? "required"
+        : reservation.recovery,
+    integration: reservation.integration,
+    verified:
+      phase === "ready" &&
+      baselineCheck?.passed === true &&
+      completeFeature(state),
+  });
+}
+
+export function summary(
+  state: FeatureState,
+  observed = state.version,
+  current = true,
+) {
   const { reservation: r, input, phase, version } = state;
+  const result = actions(state, observed, current);
+  const review = state.reviews.at(-1);
   return {
+    active: state.active,
+    assignment: state.assignment,
+    verified: result.kind === "verified",
+    pending: result.pending,
+    revisions: state.attempts.map(
+      ({ subject, paths, commit, check, review, correctionOf, fixOf }) => ({
+        ...subject,
+        paths,
+        commit,
+        correctionOf,
+        fixOf,
+        check: check ? (check.result.passed ? "pass" : "fail") : "unknown",
+        review: review
+          ? blockingFindings(review.result).length
+            ? "blocked"
+            : "pass"
+          : "unknown",
+      }),
+    ),
+    cumulativeReview: review
+      ? blockingFindings(review.review).length
+        ? "blocked"
+        : "pass"
+      : "unknown",
+    risks: [
+      ...new Set([
+        ...(state.evidence?.review?.risks ?? []),
+        ...state.attempts.flatMap((a) => a.review?.result.risks ?? []),
+        ...(review?.review.risks ?? []),
+      ]),
+    ],
     taskId: r.taskId,
     directory: paths(input.home, r.taskId).directory,
     repository: r.repository.root,
@@ -184,7 +287,23 @@ export function localStatus(home: string, id?: string) {
     const tasks = ids.flatMap((taskId) => {
       const path = paths(home, taskId).directory;
       if (!id && !stat(join(path, "journal.json"))) return [];
-      return [summary(readTask(home, taskId))];
+      const state = readTask(home, taskId);
+      let current = true;
+      try {
+        requireOwnership(state);
+        if (state.binding) {
+          const { adapter } = featureGit(state.input, taskId);
+          if (state.phase === "ready")
+            adapter.observe(state.binding, tip(state));
+          else adapter.linked(state.binding, tip(state));
+        }
+      } catch {
+        current = false;
+      }
+      const observed = readTask(home, taskId).version;
+      if (observed !== state.version)
+        throw new CliError("conflict", "Task changed during inspection.");
+      return [summary(state, observed, current)];
     });
     return {
       data: { kind: "local-tasks", tasks },
@@ -218,7 +337,7 @@ export function writer(initial: FeatureState, lock: ReturnType<typeof guard>) {
   }
   function repositoryGuard() {
     verify();
-    return guard(reservationRoot(reservation.repository.commonDirectory));
+    return guard(reservationRoot(reservation.repository.commonDirectory), 5000);
   }
   return {
     get state() {
@@ -267,7 +386,7 @@ export function allocate(input: FeatureInput, notice: (text: string) => void) {
     const baseline = adapter.observePrimary();
     const common = baseline.common;
     const resources = reservationRoot(common, true);
-    using repo = guard(resources);
+    using repo = guard(resources, 5000);
     const namespace = adapter.namespace();
     const reserved = readdirSync(resources)
       .filter((name) => name.endsWith(".json"))
@@ -340,6 +459,11 @@ export function allocate(input: FeatureInput, notice: (text: string) => void) {
       evidence: null,
       active: null,
       attempts: [],
+      reviews: [],
+      assignment: null,
+      reopened: false,
+      patch: "",
+      changed: [],
       pending: null,
     };
     saveSnapshot(directory, initial);

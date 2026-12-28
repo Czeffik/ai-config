@@ -11,7 +11,11 @@ import {
   localText,
   terminalText,
 } from "../../interfaces/cli/local.js";
-import { branchOption } from "../../interfaces/cli/local-feature.js";
+import {
+  localTaskText,
+  branchOption,
+} from "../../interfaces/cli/local-feature.js";
+import { runFeature } from "./local-feature.js";
 import { bundledRates } from "./api-pricing.js";
 import { reportPrices } from "./comparison-prices.js";
 import { localCalls, localTotals } from "./local-calls.js";
@@ -38,41 +42,19 @@ export async function localExperiment(
   const start = new Date().toISOString();
   const branch = branchOption(request);
   const { repo, task, settings, image } = localOptions(request);
-  if (branch)
-    throw new CliError(
-      "unsupported",
-      "Interactive branch execution is not yet available.",
-    );
   const repository = repositoryPath(repo);
   if (isInside(realpathSync(homedir()), repository))
     throw new CliError(
       "git-state",
       "Keep the home directory outside the experiment checkout.",
     );
+  if (branch && containsCredential(task))
+    throw new CliError("preflight", "Possible credential in the task.");
   const team = localSettings(settings);
-  let workspace;
-  let baseline;
-  try {
-    workspace = localWorkspace(repository, image);
-    if (containsCredential(task) || containsCredential(workspace.read()))
-      throw Error(
-        "Possible credential in the task or source files. Review the selected inputs before running.",
-      );
-    baseline = workspace.check();
-    if (!baseline.passed)
-      throw Error(
-        "Baseline Java checks failed before model launch.\n" + baseline.output,
-      );
-  } catch (error) {
-    throw new CliError(
-      "preflight",
-      terminalText(
-        error instanceof Error
-          ? error.message
-          : "Cannot open this Java checkout.",
-      ),
-    );
-  }
+  const workspace = branch
+    ? null
+    : uncommittedWorkspace(repository, image, task);
+  let baseline = workspace?.baseline;
   const directory = mkdtempSync(join(homedir(), ".ai-runner-local-"));
   const reportPath = join(directory, "report.json");
   const { calls, ask } = localCalls(directory, team, localPrices(home, exists));
@@ -84,13 +66,13 @@ export async function localExperiment(
   let approved = false;
   let approvalMs = 0;
   let outcome;
+  let feature;
   let failure: string | null = null;
   let diff = "";
   let changed: readonly string[] = [];
   try {
-    outcome = await deliverLocal(task, {
-      ...workspace,
-      ask: async (request) => {
+    const roles = {
+      ask: async (request: Parameters<typeof ask>[0]) => {
         try {
           return await ask(request);
         } catch (error) {
@@ -101,27 +83,57 @@ export async function localExperiment(
           throw error;
         }
       },
-      approve: async (plan) => {
+      approve: async (
+        plan: Parameters<typeof approveLocal>[0],
+        digest?: string,
+      ) => {
+        if (digest) process.stderr.write("Plan SHA-256 " + digest + "\n");
         const waiting = performance.now();
         approved = await approveLocal(plan, randomBytes(3).toString("hex"));
         approvalMs = Math.round(performance.now() - waiting);
         return approved;
       },
-    });
+    };
+    if (branch) {
+      const result = await runFeature(
+        { home, repository, task, image, ...branch, gitAuthorized: true, team },
+        { ...roles, notice: (text) => process.stderr.write(text) },
+      );
+      const {
+        feature: progress,
+        baseline: initial,
+        diff: patch,
+        changed: paths,
+        ...delivery
+      } = result;
+      outcome = delivery;
+      feature = progress;
+      baseline = initial ?? undefined;
+      diff = patch;
+      changed = paths;
+    } else if (workspace) {
+      outcome = await deliverLocal(task, {
+        ...workspace.current,
+        ask: roles.ask,
+        approve: (plan) => roles.approve(plan),
+      });
+    }
   } catch (error) {
     failure =
       error instanceof Error ? error.message : "Local delivery interrupted.";
   }
-  try {
-    diff = workspace.diff();
-    changed = workspace.changed();
-  } catch {
-    failure =
-      "Repository changed or could not be verified. Inspect the worktree manually.";
-  }
+  if (workspace)
+    try {
+      diff = workspace.current.diff();
+      changed = workspace.current.changed();
+    } catch {
+      failure =
+        "Repository changed or could not be verified. Inspect the worktree manually.";
+    }
   const ready = !failure && outcome?.kind === "ready";
   const data = {
     kind: "local-experiment",
+    ...(feature ? { feature } : {}),
     ready,
     repository,
     task,
@@ -141,9 +153,34 @@ export async function localExperiment(
     totals: localTotals(calls),
     reportPath,
   };
-  const text = localText(data);
+  const text = (feature ? localTaskText(feature) : "") + localText(data);
   writeFileSync(reportPath, JSON.stringify(data, null, 2), { mode: 0o600 });
   writeFileSync(join(directory, "summary.txt"), text, { mode: 0o600 });
   writeFileSync(join(directory, "changes.patch"), diff, { mode: 0o600 });
   return { data, text, exit: ready ? 0 : 1 };
+}
+
+function uncommittedWorkspace(repository: string, image: string, task: string) {
+  try {
+    const current = localWorkspace(repository, image);
+    if (containsCredential(task) || containsCredential(current.read()))
+      throw Error(
+        "Possible credential in the task or source files. Review the selected inputs before running.",
+      );
+    const baseline = current.check();
+    if (!baseline.passed)
+      throw Error(
+        "Baseline Java checks failed before model launch.\n" + baseline.output,
+      );
+    return { current, baseline };
+  } catch (error) {
+    throw new CliError(
+      "preflight",
+      terminalText(
+        error instanceof Error
+          ? error.message
+          : "Cannot open this Java checkout.",
+      ),
+    );
+  }
 }

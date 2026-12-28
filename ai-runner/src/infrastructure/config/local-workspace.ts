@@ -665,6 +665,11 @@ export function localWorkspace(
             scope,
             directories.verifyParent,
           );
+          if (linked)
+            requireWorkspace(
+              new Set([...paths, ...next.files.keys()]).size <= maxFiles,
+              "The linked checkout exceeds the tracked file limit.",
+            );
           saveEdits(
             root,
             expected,
