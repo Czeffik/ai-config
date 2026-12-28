@@ -1,5 +1,14 @@
+import type {
+  Plan as BranchPlan,
+  Outcome as BranchOutcome,
+} from "../../domain/local-types.js";
 import { createInterface } from "node:readline/promises";
-import type { Plan, Outcome } from "../../domain/local-types.js";
+import type {
+  ApprovalChoice,
+  ApprovalPresentation,
+  Outcome,
+  Plan,
+} from "../../domain/local.js";
 import { CliError, required, type Request } from "./cli.js";
 
 export function requireLocalExecution(request: Request) {
@@ -38,7 +47,7 @@ export function terminalText(value: string) {
       : `\\u{${char.codePointAt(0)!.toString(16)}}`,
   );
 }
-export async function approveLocal(plan: Plan, code: string) {
+export async function approveBranch(plan: BranchPlan, code: string) {
   const terminal = createInterface({
     input: process.stdin,
     output: process.stderr,
@@ -58,7 +67,84 @@ export async function approveLocal(plan: Plan, code: string) {
   }
 }
 
-type Result = Outcome | import("../../domain/local.js").Outcome;
+export async function presentLocalApproval(
+  plan: Plan,
+  presentation: ApprovalPresentation,
+  code: string,
+  question: (prompt: string) => Promise<string>,
+): Promise<ApprovalChoice | false> {
+  const { baselineRef, planRef, releaseOnly, demonstration, optionalComments } =
+    presentation;
+  const demoCode = code + "-demo";
+  const canDemonstrate = Boolean(demonstration && releaseOnly.length);
+  const optional = optionalComments.map(({ id, priority, reports }) => ({
+    id,
+    priority,
+    issue: reports.at(-1)?.finding.issue,
+  }));
+  const lines = [
+    "",
+    "Independently reviewed plan",
+    JSON.stringify(plan, null, 2),
+    `Plan ${planRef} · baseline ${baselineRef}`,
+    canDemonstrate
+      ? `Type ${demoCode} to authorize edits and offline checks for the stated demonstration and release exclusions.`
+      : `Type ${code} to authorize the listed edits and offline checks for inspection.`,
+  ];
+  if (optional.length)
+    lines.push(
+      "Optional review comments",
+      JSON.stringify(optional, null, 2),
+      "To respond, append a space and a JSON array of responses on the same line. The code alone approves the chosen scope.",
+    );
+  lines.push("Press Enter to stop. ");
+  const answer = await question(terminalText(lines.join("\n")));
+  const separator = answer.indexOf(" ");
+  const token = separator < 0 ? answer : answer.slice(0, separator);
+  const selectedDemo = canDemonstrate && token === demoCode;
+  if (!selectedDemo && token !== code) return false;
+  let responses: unknown = [];
+  if (separator >= 0) {
+    try {
+      responses = JSON.parse(answer.slice(separator + 1));
+    } catch {
+      return false;
+    }
+  }
+  if (!Array.isArray(responses)) return false;
+  // The domain validates each response and binds it to the presented comments.
+  return {
+    choice: selectedDemo ? "demonstration" : "ordinary",
+    planRef,
+    baselineRef,
+    exclusions: selectedDemo ? releaseOnly : [],
+    responses,
+  };
+}
+
+export async function approveLocal(
+  plan: Plan,
+  presentation: ApprovalPresentation,
+  code: string,
+) {
+  const terminal = createInterface({
+    input: process.stdin,
+    output: process.stderr,
+  });
+  const closed = new AbortController();
+  terminal.once("close", () => closed.abort());
+  try {
+    return await presentLocalApproval(plan, presentation, code, (prompt) =>
+      terminal.question(prompt, { signal: closed.signal }),
+    );
+  } catch (error) {
+    if (closed.signal.aborted) return false;
+    throw error;
+  } finally {
+    terminal.close();
+  }
+}
+
 type Totals = {
   inputTokens: number | null;
   cachedInputTokens: number | null;
@@ -68,11 +154,11 @@ type Totals = {
   knownUsd: string | null;
 };
 export function localText(report: {
-  outcome: Result | undefined;
+  outcome: Outcome | BranchOutcome | undefined;
+  patchComplete?: boolean;
   failure: string | null;
   durationMs: number;
   changed: readonly string[];
-  patchComplete?: boolean;
   diff: string;
   reportPath: string;
   totals: Totals;
@@ -92,6 +178,31 @@ export function localText(report: {
       : `Files: ${changed.join(", ") || "none"}`,
   ];
   if (outcome) {
+    if ("inspectionReady" in outcome) {
+      lines.push(
+        `Inspection readiness: ${outcome.inspectionReady ? "ready" : "stopped"}`,
+        `Current candidate: ${outcome.currentCandidateRef ?? "unverified"}`,
+        `Last independently verified candidate: ${outcome.lastVerifiedCandidateRef ?? "none"}`,
+        `Demonstrated flow: ${outcome.demonstratedFlow?.evidence ?? "unverified"}`,
+        `Release requirements: ${outcome.releaseRequirements.status}`,
+      );
+      for (const { rule, reason } of outcome.releaseRequirements.explicit)
+        lines.push(`  Release exclusion · ${rule} ${reason}`);
+      if (outcome.demonstrationDecision)
+        lines.push(
+          `Authorized demonstration: ${outcome.demonstrationDecision.scope}`,
+        );
+      for (const comment of outcome.outstandingDecisions) {
+        const response = comment.responses.at(-1)?.response;
+        const decision =
+          response?.decision === "decision-requested"
+            ? `${response.question} ${response.impact}`
+            : comment.pending;
+        lines.push(
+          `Owner decision · ${comment.id} · ${decision ?? "Clarify the review finding."}`,
+        );
+      }
+    }
     for (const implementation of outcome.implementations)
       lines.push(implementation.summary);
     for (const [index, check] of outcome.checks.entries())

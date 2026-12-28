@@ -1,12 +1,19 @@
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, writeFileSync, realpathSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { containsCredential } from "../../domain/contract-values.js";
-import { deliverLocal } from "../../domain/local.js";
+import {
+  deliverLocal,
+  type Check,
+  type Outcome,
+  type Ports,
+} from "../../domain/local.js";
 import { CliError, type Request } from "../../interfaces/cli/cli.js";
 import {
   approveLocal,
+  approveBranch,
   requireLocalExecution,
   localOptions,
   localText,
@@ -81,11 +88,9 @@ export async function localExperiment(
     );
   if (branch && containsCredential(task))
     throw new CliError("preflight", "Possible credential in the task.");
-
   const workspace = branch
     ? null
     : uncommittedWorkspace(repository, image, task);
-  let baseline = workspace?.baseline;
   const directory = mkdtempSync(join(homedir(), ".ai-runner-local-"));
   const reportPath = join(directory, "report.json");
   const { calls, ask } = localCalls(directory, team, localPrices(home, exists));
@@ -94,12 +99,35 @@ export async function localExperiment(
       `Local ChatGPT experiment · account credits may apply\n${repository}\n${reportPath}\n`,
     ),
   );
+  if (!branch && workspace)
+    return executeLocalExperiment(
+      {
+        repository,
+        task,
+        image,
+        team,
+        baseline: workspace.baseline,
+        start,
+        started,
+        directory,
+      },
+      workspace.current,
+      {
+        ask,
+        approve: (plan, presentation) =>
+          approveLocal(plan, presentation, randomBytes(3).toString("hex")),
+      },
+      calls,
+    );
+
+  if (!branch) throw Error("Missing local workspace.");
   let approved = saved?.evidence?.decision?.kind === "accepted";
   let approvalMs = 0;
   let outcome;
   let feature;
   let failure: string | null = null;
-  let patchComplete = !branch;
+  let patchComplete = false;
+  let baseline;
   let diff = "";
   let changed: readonly string[] = [];
   try {
@@ -116,76 +144,61 @@ export async function localExperiment(
         }
       },
       approve: async (
-        plan: import("../../domain/local-types.js").Plan,
+        plan: Parameters<typeof approveBranch>[0],
         digest?: string,
       ) => {
         if (digest) process.stderr.write("Plan SHA-256 " + digest + "\n");
         const waiting = performance.now();
-        approved = await approveLocal(plan, randomBytes(3).toString("hex"));
+        approved = await approveBranch(plan, randomBytes(3).toString("hex"));
         approvalMs = Math.round(performance.now() - waiting);
         return approved;
       },
     };
-    if (branch) {
-      const execution = {
-        ...roles,
-        notice: (text: string) => {
-          process.stderr.write(text);
-        },
-      };
-      const result = saved
-        ? await resumeFeature(
+
+    const execution = {
+      ...roles,
+      notice: (text: string) => {
+        process.stderr.write(text);
+      },
+    };
+    const result = saved
+      ? await resumeFeature(
+          home,
+          request.args[0]!,
+          execution,
+          true,
+          saved.version,
+        )
+      : await runFeature(
+          {
             home,
-            request.args[0]!,
-            execution,
-            true,
-            saved.version,
-          )
-        : await runFeature(
-            {
-              home,
-              repository,
-              task,
-              image,
-              ...branch,
-              gitAuthorized: true,
-              team,
-            },
-            execution,
-          );
-      const {
-        feature: progress,
-        baseline: initial,
-        patchComplete: complete,
-        diff: patch,
-        changed: paths,
-        ...delivery
-      } = result;
-      outcome = delivery;
-      feature = progress;
-      baseline = initial ?? undefined;
-      patchComplete = complete;
-      diff = patch;
-      changed = paths;
-    } else if (workspace) {
-      outcome = await deliverLocal(task, {
-        ...workspace.current,
-        ask: roles.ask,
-        approve: (plan) => roles.approve(plan),
-      });
-    }
+            repository,
+            task,
+            image,
+            ...branch,
+            gitAuthorized: true,
+            team,
+          },
+          execution,
+        );
+    const {
+      feature: progress,
+      baseline: initial,
+      patchComplete: complete,
+      diff: patch,
+      changed: paths,
+      ...delivery
+    } = result;
+    outcome = delivery;
+    feature = progress;
+    baseline = initial ?? undefined;
+    patchComplete = complete;
+    diff = patch;
+    changed = paths;
   } catch (error) {
     failure =
       error instanceof Error ? error.message : "Local delivery interrupted.";
   }
-  if (workspace)
-    try {
-      diff = workspace.current.diff();
-      changed = workspace.current.changed();
-    } catch {
-      failure =
-        "Repository changed or could not be verified. Inspect the worktree manually.";
-    }
   const ready = !failure && outcome?.kind === "ready";
   const data = {
     kind: "local-experiment",
@@ -204,7 +217,7 @@ export async function localExperiment(
     outcome,
     failure,
     changed,
-    ...(branch ? { patchComplete } : {}),
+    patchComplete,
     diff,
     calls,
     totals: localTotals(calls),
@@ -240,4 +253,114 @@ function uncommittedWorkspace(repository: string, image: string, task: string) {
       ),
     );
   }
+}
+
+function stoppedReport(outcome: Outcome, failure: string): Outcome {
+  return {
+    ...outcome,
+    kind: "stopped",
+    summary: failure,
+    inspectionReady: false,
+    currentCandidateRef: null,
+    demonstratedFlow: null,
+    releaseRequirements: {
+      ...outcome.releaseRequirements,
+      status:
+        outcome.releaseRequirements.status === "blocked"
+          ? "blocked"
+          : "unverified",
+    },
+  };
+}
+
+export async function executeLocalExperiment(
+  {
+    directory,
+    started,
+    ...context
+  }: {
+    directory: string;
+    started: number;
+    repository: string;
+    task: string;
+    image: string;
+    team: ReturnType<typeof localSettings>;
+    baseline: Check;
+    start: string;
+  },
+  workspace: ReturnType<typeof localWorkspace>,
+  { ask, approve }: Pick<Ports, "ask" | "approve">,
+  calls: readonly ReturnType<typeof localCalls>["calls"][number][],
+) {
+  let approved = false;
+  let approvalMs = 0;
+  let failure: string | null = null;
+  let changes: { diff: string; changed: readonly string[] } = {
+    diff: "",
+    changed: [],
+  };
+  const outcome = await deliverLocal(context.task, {
+    ...workspace,
+    ask: async (request) => {
+      try {
+        return await ask(request);
+      } catch (error) {
+        failure =
+          error instanceof Error && !containsCredential(error.message)
+            ? error.message
+            : "The Codex call failed.";
+        throw error;
+      }
+    },
+    approve: async (plan, presentation) => {
+      const waiting = performance.now();
+      try {
+        const selected = await approve(plan, presentation);
+        approved = selected !== false;
+        return selected;
+      } finally {
+        approvalMs = Math.round(performance.now() - waiting);
+      }
+    },
+    recordDemonstration: async (decision) => {
+      try {
+        await writeFile(
+          join(directory, "demonstration.json"),
+          JSON.stringify(decision, null, 2),
+          { mode: 0o600, flag: "wx", flush: true },
+        );
+      } catch (error) {
+        failure = "The demonstration decision could not be recorded.";
+        throw error;
+      }
+    },
+  });
+  try {
+    changes = { diff: workspace.diff(), changed: workspace.changed() };
+  } catch {
+    failure =
+      "Repository changed or could not be verified. Inspect the worktree manually.";
+  }
+  const ready = failure === null && outcome.kind === "ready";
+  const reportPath = join(directory, "report.json");
+  const data = {
+    kind: "local-experiment",
+    ready,
+    ...context,
+    end: new Date().toISOString(),
+    durationMs: Math.round(performance.now() - started),
+    approvalMs,
+    approved,
+    outcome: failure === null ? outcome : stoppedReport(outcome, failure),
+    failure,
+    ...changes,
+    calls,
+    totals: localTotals(calls),
+    reportPath,
+  };
+  const text = localText(data);
+  writeFileSync(join(directory, "summary.txt"), text, { mode: 0o600 });
+  writeFileSync(join(directory, "changes.patch"), data.diff, { mode: 0o600 });
+  writeFileSync(reportPath, JSON.stringify(data, null, 2), { mode: 0o600 });
+  return { data, text, exit: ready ? 0 : 1 };
 }
