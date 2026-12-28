@@ -248,7 +248,7 @@ async function execute(request: Request) {
   if (operation === "start") confirmation(request);
   const { home, exists } = storeHome(path, operation === "start");
   if (operation === "local-status") {
-    const { localStatus } = await import("./local-feature-state.js");
+    const { localStatus } = await import("./local-feature-inspection.js");
     return localStatus(home, args[0]);
   }
   if (operation === "local-integrate") {

@@ -4,4 +4,6 @@ Follow the [interface rules](../AGENTS.md). Add verbs and flags in [cli.ts](cli.
 
 For example, decode an exact receipt ID for acceptance and let the trusted operation verify it. Never treat `--authorize` or printed success as receipt evidence. Plain `resume` reads a checkpoint without launching a model.
 
+Keep [Java task branch commands](../../../../documentation/local-java-branches.md) separate from tracked delivery. `local-recover` reconciles observed effects without model calls. `local-resume` checks both authorization flags and the terminal. `local-integrate` accepts a task ID and asks for separate confirmation of the maintenance window and exact revisions. For example, reject `local-integrate ID --authorize` during decoding. Run the [built CLI smoke cases](../../../tests/integration/cli/local-feature-commands.test.ts) to check help and refused effects.
+
 Check arguments, duplicate flags, exit codes and error categories in [CLI contracts](../../../tests/contracts/cli.test.ts). Check JSON, text and denied effects through the [local launcher tests](../../../tests/integration/cli/).

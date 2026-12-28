@@ -72,6 +72,7 @@ export function localText(report: {
   failure: string | null;
   durationMs: number;
   changed: readonly string[];
+  patchComplete?: boolean;
   diff: string;
   reportPath: string;
   totals: Totals;
@@ -86,7 +87,9 @@ export function localText(report: {
   const { outcome, totals, changed } = report;
   const lines = [
     report.failure ?? outcome?.summary ?? "Stopped",
-    `Files: ${changed.join(", ") || "none"}`,
+    report.patchComplete === false
+      ? "Files: unknown. Inspect the retained checkout manually."
+      : `Files: ${changed.join(", ") || "none"}`,
   ];
   if (outcome) {
     for (const implementation of outcome.implementations)

@@ -8,6 +8,8 @@ Keep interfaces responsible for triggers and responses, domain decisions and req
 
 Keep the [interactive experiment](../documentation/ai-runner.md#run-a-local-java-experiment) separate from production authority. [Local wiring](src/infrastructure/config/local.ts) supplies selected files and the approval prompt to [the workflow](src/domain/local.ts). Only the workspace adapter may apply approved edits. For example, return a new test file in an edit batch and include its unstaged diff in review. Never convert CLI output or a local check to a delivery receipt. Run the [workflow tests](tests/unit/local.test.ts) and [workspace tests](tests/integration/cli/local-workspace.test.ts) offline. A live demonstration needs explicit user authorization and a disposable checkout.
 
+For [task branches](../documentation/local-java-branches.md), use the [local branch workflow](src/infrastructure/config/local-feature.ts) to keep candidate edits in the reserved linked worktree. Match the private journal to Git before recovering an interrupted effect. Only a separate, freshly authorized resume may start another model call. Integration requires the owner’s maintenance window and terminal confirmation of the exact revisions. Follow the [built CLI test guide](tests/integration/cli/AGENTS.md) for admission and recovery proof and use disposable repositories for all fast-forward cases.
+
 ## Where changes belong
 
 Read the [source guide](src/AGENTS.md) before changing an operation, the [test guide](tests/AGENTS.md) for proof at the affected boundary and the [script guide](scripts/AGENTS.md) when changing dependency checks. Use the local guide in the directory you edit. Read both sides when a port or its evidence changes.

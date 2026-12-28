@@ -691,7 +691,7 @@ export function localWorkspace(
           verify(git, expected);
           return result;
         }),
-      diff: () =>
+      diff: (base = "HEAD") =>
         observe((git) => {
           const options = [
             "--no-ext-diff",
@@ -701,7 +701,7 @@ export function localWorkspace(
             "--src-prefix=a/",
             "--dst-prefix=b/",
           ];
-          const patch = [git.operate(["diff", ...options, "HEAD", "--"]).bytes];
+          const patch = [git.operate(["diff", ...options, base, "--"]).bytes];
           for (const path of difference(original, expected)) {
             if (!original.has(path))
               patch.push(

@@ -1,13 +1,23 @@
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import { CliError } from "../../interfaces/cli/cli.js";
+import { localTaskText } from "../../interfaces/cli/local-feature.js";
+import { privateDirectory } from "./local-journal.js";
 import { same } from "../../domain/coordination/identity.js";
 import {
   localFeatureSignature,
   type LocalFeatureCommitIntent,
 } from "../../domain/local-feature-increment.js";
-import { requireGit } from "../git/files.js";
+import { requireGit, stat } from "../git/files.js";
 import { featurePatch } from "../git/local-feature.js";
 import { commitId, inspectCommit, treeOf } from "../git/objects.js";
 import type { GitSession } from "../git/repository.js";
 import {
+  paths,
+  readTask,
+  requireOwnership,
+  featureGit,
+  summary,
   featureDigest,
   tip,
   type FeatureWriter,
@@ -31,7 +41,7 @@ function inspectIntent(git: GitSession, intent: LocalFeatureCommitIntent) {
   return actual;
 }
 
-export function inspectFeature(task: FeatureWriter) {
+export function inspectFeature(task: Pick<FeatureWriter, "state" | "open">) {
   const state = task.state;
   const {
     binding,
@@ -126,4 +136,58 @@ export function inspectFeature(task: FeatureWriter) {
     clean: true,
     signatureMatches: true,
   };
+}
+
+export function localStatus(home: string, id?: string) {
+  const root = home + "-local";
+  if (!stat(root) && !id)
+    return {
+      data: { kind: "local-tasks", tasks: [] },
+      text: "No local tasks.\n",
+    };
+  try {
+    const ids = id
+      ? [id]
+      : readdirSync(privateDirectory(root)).filter((name) =>
+          name.startsWith("task-"),
+        );
+    const tasks = ids.flatMap((taskId) => {
+      const path = paths(home, taskId).directory;
+      if (!id && !stat(join(path, "journal.json"))) return [];
+      const state = readTask(home, taskId);
+      let current = true;
+      try {
+        requireOwnership(state);
+        const open = () => featureGit(state.input, taskId);
+        if (state.phase === "ready" || state.phase === "integrated") {
+          requireGit(
+            state.active === null &&
+              state.assignment === null &&
+              state.pending === null &&
+              state.reopened === false &&
+              state.writerPid === null &&
+              !!state.binding &&
+              !!inspectFeature({ state, open }),
+            "Inconsistent terminal state.",
+          );
+        } else if (state.binding)
+          open().adapter.linked(state.binding, tip(state));
+      } catch {
+        current = false;
+      }
+      const observed = readTask(home, taskId).version;
+      if (observed !== state.version)
+        throw new CliError("conflict", "Task changed during inspection.");
+      return [summary(state, observed, current)];
+    });
+    return {
+      data: { kind: "local-tasks", tasks },
+      text: tasks.map(localTaskText).join("") || "No local tasks.\n",
+    };
+  } catch {
+    throw new CliError(
+      "store",
+      "Cannot verify the local task journal and owner. Inspect private state.",
+    );
+  }
 }

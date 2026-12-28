@@ -40,7 +40,9 @@ test("numbered reservations remain distinct across homes and lost custody preven
   // given: an existing owner branch
   const f = cliWorkspace();
   onTestFinished(f.dispose);
-  const { allocate, localStatus } =
+  const { localStatus } =
+    await import("../../../src/infrastructure/config/local-feature-inspection.js");
+  const { allocate } =
     await import("../../../src/infrastructure/config/local-feature-state.js");
   const { renameSync } = await import("node:fs");
   const { join } = await import("node:path");

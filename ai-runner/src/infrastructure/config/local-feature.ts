@@ -393,11 +393,40 @@ async function executeFeature(task: FeatureWriter, ports: FeaturePorts) {
     "No verified local commit.",
   );
   task.save({ writerPid: null });
+  const retained =
+    outcome.kind === "stopped"
+      ? retainedEdits(task, workspace)
+      : {
+          diff: task.state.patch,
+          changed: task.state.changed,
+          patchComplete: true,
+        };
   return {
     ...outcome,
     feature: summary(task.state),
     baseline: task.state.baselineCheck,
-    diff: task.state.patch,
-    changed: task.state.changed,
+    ...retained,
   };
+}
+
+// A rejected edit batch may stop before its first check. Keep the report
+// separate from the last durable checked snapshot and never promote it.
+function retainedEdits(
+  task: FeatureWriter,
+  workspace: ReturnType<typeof linkedWorkspace>,
+) {
+  try {
+    const { reservation, original } = task.state;
+    const files = workspace.read();
+    const changed = Object.keys(files)
+      .filter((path) => files[path] !== original[path])
+      .sort();
+    return {
+      changed,
+      diff: workspace.diff(reservation.start),
+      patchComplete: true,
+    };
+  } catch {
+    return { changed: [], diff: "", patchComplete: false };
+  }
 }

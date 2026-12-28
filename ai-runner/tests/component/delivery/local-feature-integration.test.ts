@@ -137,6 +137,20 @@ scenario(
     const { hash } =
       await import("../../../src/infrastructure/config/repository.js");
     const { state } = JSON.parse(settled);
+    const missing = structuredClone(state);
+    missing.recorded = [];
+    const file = join(f.store + "-local", f.id, "journal.json");
+    const bytes = JSON.stringify({
+      state: missing,
+      digest: hash(JSON.stringify(missing)),
+    });
+    writeFileSync(file, bytes);
+    expect(f.cli(["local-status", f.id]).data.tasks[0]).toMatchObject({
+      integrated: false,
+      verified: false,
+      pending: expect.arrayContaining(["recovery"]),
+    });
+    expect(readFileSync(file, "utf8")).toBe(bytes);
     state.integration.consent.exclusive = false;
     writeFileSync(
       join(f.store + "-local", f.id, "journal.json"),
@@ -332,6 +346,8 @@ scenario(
       "missing-check",
       "null-reopened",
       "missing-reopened",
+      "stale-assignment",
+      "missing-recorded",
     ]) {
       const { state } = JSON.parse(initial);
       if (problem === "finding")
@@ -343,12 +359,16 @@ scenario(
         });
       else if (problem === "missing-check") state.attempts[0].check = null;
       else if (problem === "null-reopened") state.reopened = null;
+      else if (problem === "stale-assignment")
+        state.assignment = { taskId: "amount", fixOf: null };
+      else if (problem === "missing-recorded") state.recorded = [];
       else delete state.reopened;
       const changed = JSON.stringify({
         state,
         digest: hash(JSON.stringify(state)),
       });
       writeFileSync(journal, changed);
+      expect(f.cli(["local-status", f.id]).data.tasks[0].verified).toBe(false);
       // when: requesting an interactive integration
       let prompts = 0;
       const result = f.run(

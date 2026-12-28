@@ -99,6 +99,7 @@ export async function localExperiment(
   let outcome;
   let feature;
   let failure: string | null = null;
+  let patchComplete = !branch;
   let diff = "";
   let changed: readonly string[] = [];
   try {
@@ -155,6 +156,7 @@ export async function localExperiment(
       const {
         feature: progress,
         baseline: initial,
+        patchComplete: complete,
         diff: patch,
         changed: paths,
         ...delivery
@@ -162,6 +164,7 @@ export async function localExperiment(
       outcome = delivery;
       feature = progress;
       baseline = initial ?? undefined;
+      patchComplete = complete;
       diff = patch;
       changed = paths;
     } else if (workspace) {
@@ -201,6 +204,7 @@ export async function localExperiment(
     outcome,
     failure,
     changed,
+    ...(branch ? { patchComplete } : {}),
     diff,
     calls,
     totals: localTotals(calls),

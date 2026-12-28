@@ -106,6 +106,10 @@ test
     expect(outcome.kind).toBe("stopped");
     expect(state.phase).toBe("stopped");
     if (problem === "missing test") {
+      expect(outcome.changed).toEqual(["src/Counter.java"]);
+      expect(outcome.diff).toContain("add(int n)");
+      expect(state.attempts).toEqual([]);
+      expect(state.patch).toBe("");
       expect(roles).not.toContain("codeReviewer");
       expect(outcome.checks).toHaveLength(0);
     } else {
