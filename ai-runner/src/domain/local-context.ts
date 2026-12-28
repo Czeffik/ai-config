@@ -3,112 +3,165 @@ import {
   freeze,
   type DeepReadonly,
 } from "./contract-values.js";
-import type { Request } from "./local.js";
+import {
+  canonicalContext,
+  contextDigest,
+  LocalContextRefusal,
+  localContextRoles,
+  localContextVersions,
+  localGuidanceLimits,
+  refuse,
+  utf8Bytes,
+  type LocalContextCommand,
+  type LocalContextRequestFacts,
+  type LocalGuidanceDocument,
+  type LocalProjectContext,
+  type LocalSha256,
+} from "./local-context-facts.js";
+import {
+  baselineGuidance,
+  distributionGuidance,
+  narrowedPaths,
+  publishGuidanceSources,
+  teamGuidance,
+  validateProject,
+  verifyDistribution,
+} from "./local-context-guidance.js";
+import { localProfileDecisions } from "./local-context-map.js";
+import { localContextSettings } from "./local-context-settings.js";
+import type { Request, Role } from "./local.js";
 
-export type LocalContextMode = "baseline" | "team";
-type RequestedSettings = Readonly<{ model: string; effort?: string }>;
-type Command = Readonly<{
-  explicit?: LocalContextMode;
-  preference?: LocalContextMode;
-  settings: RequestedSettings;
-  architecture?: string;
-}>;
-type Sha256 = (text: string) => string;
+export {
+  localContextRoles,
+  localContextVersions,
+  localGuidanceLimits,
+} from "./local-context-facts.js";
+export type {
+  LocalContextCommand,
+  LocalContextMode,
+  LocalContextRejection,
+  LocalContextRequestFacts,
+  LocalGuidanceDirective,
+  LocalGuidanceDocument,
+  LocalProjectContext,
+  LocalRequestedSettings,
+  LocalScopeObligation,
+  LocalSha256,
+  LocalTeamSelection,
+} from "./local-context-facts.js";
+export { localDistributionSources } from "./local-context-map.js";
 
-type Source = Readonly<{ path: string; section: string }>;
-type Instructions =
-  | Readonly<{
-      kind: "selected";
-      prefix: string;
-      sources: readonly Source[];
-    }>
-  | Rejection<
-      | "missing-architecture"
-      | "unsupported-architecture"
-      | "unsafe-architecture"
-    >;
-type Rejection<Reason extends string> = Readonly<{
-  kind: "rejected";
-  reason: Reason;
-}>;
+const policy = freeze({
+  version: localContextVersions.policy,
+  collaboration: "direct",
+  provider: "openai",
+  client: "codex",
+  login: "chatgpt",
+  sandbox: "read-only",
+  approval: "never",
+  web: "disabled",
+  automaticProjectDocuments: 0,
+  userConfig: "ignored",
+  ephemeral: true,
+  workingDirectory: "temporary",
+  gitRepositoryCheck: "skipped",
+  response: "existing-role-schema",
+  disabledFeatures: [
+    "shell_tool",
+    "apps",
+    "plugins",
+    "multi_agent",
+    "multi_agent_v2",
+    "image_generation",
+  ],
+  commitsAvailable: false,
+  owners: {
+    runner: [
+      "scope-and-schema-validation",
+      "input-separation",
+      "independent-review",
+      "approved-edits",
+      "java-check",
+      "review-priorities",
+      "test-and-integrity-evidence",
+    ],
+    operator: ["mode-and-team-selection", "edit-approval"],
+  },
+  excludedSettings: [
+    "user-settings",
+    "project-execution-settings",
+    "session-history",
+    "account-and-environment",
+    "other-providers-and-specialists",
+  ],
+});
 
-type Preview = Readonly<{
-  version: 1;
-  mode: LocalContextMode;
-  selectionSource: "explicit" | "preference" | "default";
-  role: "planner";
-  sources: readonly Source[];
-  instructionBytes: number;
-  projectionDigest: string;
-  requested: RequestedSettings;
-  actualModel: null;
-  actualEffort: null;
-}>;
+const strategies = { baseline: baselineGuidance, team: teamGuidance } as const;
+const scopeByRole = {
+  analyst: "all-permitted",
+  planner: "all-permitted",
+  planReviewer: "all-permitted",
+  implementer: "assignment",
+  codeReviewer: "candidate",
+  corrector: "correction",
+} as const satisfies Record<Role, string>;
 
-type PreparedContext = Readonly<{
-  kind: "prepared";
-  preview: Preview;
-  prefix: string;
-}>;
-
-const architectureSource = {
-  path: "rules/architecture.md",
-  section: "Application and component architecture",
-} as const;
-
-function reject<Reason extends string>(reason: Reason): Rejection<Reason> {
-  return Object.freeze({ kind: "rejected", reason });
-}
-
-function teamInstructions({ architecture }: Command): Instructions {
-  if (architecture === undefined || !architecture.trim())
-    return reject("missing-architecture");
-  if (containsCredential(architecture)) return reject("unsafe-architecture");
-
-  const heading = `## ${architectureSource.section}`;
-  const sections = architecture.split(/(?=^#{1,2} )/m);
-  const matches = sections.filter(
-    (section) => section.split(/\r?\n/, 1)[0] === heading,
-  );
-  const section = matches[0]?.trimEnd();
-  if (matches.length !== 1 || !section?.includes("\n"))
-    return reject("unsupported-architecture");
-
-  return {
-    kind: "selected",
-    prefix: `Planner guidance from ${architectureSource.path}\n\n${section}\n\n`,
-    sources: [architectureSource],
-  };
-}
-
-const strategies: Readonly<
-  Record<LocalContextMode, (command: Command) => Instructions>
-> = {
-  baseline: () => ({ kind: "selected", prefix: "", sources: [] }),
-  team: teamInstructions,
-};
-
-function requestedSettings({ model, effort }: RequestedSettings) {
+function validateContextCommand(command: LocalContextCommand) {
+  const {
+    explicit,
+    preference,
+    expectedDigest,
+    selection,
+    recommendationScope,
+    project,
+    task,
+    image,
+    limits,
+    maxTemplateBytes = {},
+  } = command;
   if (
-    !/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/.test(model) ||
-    containsCredential(model) ||
-    (effort !== undefined && !["low", "medium", "high"].includes(effort))
+    (explicit !== undefined && !Object.hasOwn(strategies, explicit)) ||
+    (preference !== undefined && !Object.hasOwn(strategies, preference)) ||
+    (selection !== undefined &&
+      selection !== "configured" &&
+      selection !== "recommended") ||
+    (recommendationScope !== undefined &&
+      (selection === "configured" ||
+        !recommendationScope.trim() ||
+        utf8Bytes(recommendationScope) > 1024)) ||
+    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(project.head) ||
+    (expectedDigest !== undefined &&
+      !/^sha256:[a-f0-9]{64}$/.test(expectedDigest)) ||
+    !task.trim() ||
+    !image.trim() ||
+    utf8Bytes(image) > 512 ||
+    Object.entries(limits).some(
+      ([key, value]) =>
+        !/^[A-Za-z][A-Za-z0-9_-]{0,40}$/.test(key) ||
+        !Number.isSafeInteger(value) ||
+        value < 0,
+    ) ||
+    Object.entries(maxTemplateBytes).some(
+      ([role, value]) =>
+        !localContextRoles.some((known) => role === known) ||
+        !Number.isSafeInteger(value) ||
+        value < 0,
+    )
   )
-    return undefined;
-  return { model, ...(effort === undefined ? {} : { effort }) };
+    refuse("invalid-context");
+  if (containsCredential({ task, image, limits })) refuse("unsafe-context");
+  return validateProject(project);
 }
 
-export function prepareLocalContext(
-  command: Command,
-  sha256: Sha256,
-):
-  | PreparedContext
-  | Extract<Instructions, { kind: "rejected" }>
-  | Rejection<"invalid-settings" | "invalid-digest"> {
-  const requested = requestedSettings(command.settings);
-  if (!requested) return reject("invalid-settings");
-
-  const { explicit, preference } = command;
+function prepare(command: LocalContextCommand, sha256: LocalSha256) {
+  const layout = validateContextCommand(command);
+  const {
+    explicit,
+    preference,
+    project,
+    expectedDigest,
+    maxTemplateBytes = {},
+  } = command;
   const mode = explicit ?? preference ?? "baseline";
   const selectionSource =
     explicit !== undefined
@@ -116,56 +169,216 @@ export function prepareLocalContext(
       : preference !== undefined
         ? "preference"
         : "default";
-  const instructions = strategies[mode](command);
-  if (instructions.kind === "rejected") return instructions;
+  const models = localContextSettings(command);
+  const inventory =
+    mode === "team" ? distributionGuidance(command.distribution) : [];
+  const allPaths = [...project.paths].sort();
+  const guidance = localContextRoles.map((role) => {
+    const templateBytes = maxTemplateBytes[role] ?? 0;
+    if (templateBytes > localGuidanceLimits.instructionBytes)
+      refuse("instruction-limit");
+    return [
+      role,
+      strategies[mode](role, inventory, project, allPaths, templateBytes, true),
+    ] as const;
+  });
 
-  const { prefix, sources } = instructions;
-  const digest = sha256(prefix);
-  if (!/^[a-f0-9]{64}$/.test(digest)) return reject("invalid-digest");
+  // Hash only after the inputs to every role have passed validation, including
+  // roles that the workflow may never reach after a declined plan.
+  const mappedPackage =
+    mode === "team" ? verifyDistribution(inventory, sha256) : null;
+  const sourceMapDigest = mappedPackage?.digest ?? null;
+  const modelsDigest = contextDigest(canonicalContext(command.models), sha256);
+  const distributionDigest = contextDigest(
+    canonicalContext({ sourceMapDigest, modelsDigest }),
+    sha256,
+  );
+  const policyDigest = contextDigest(canonicalContext(policy), sha256);
+  const rolePreviews = guidance.map(
+    ([role, { prefix, sources, skipped, ...metadata }]) =>
+      [
+        role,
+        {
+          ...metadata,
+          sources: publishGuidanceSources(sources, sha256),
+          skipped: publishGuidanceSources(skipped, sha256),
+          ...models.byRole[role],
+          scope: scopeByRole[role],
+          maxTemplateBytes: maxTemplateBytes[role] ?? 0,
+          projectionDigest: contextDigest(prefix, sha256),
+          actualModel: null,
+          actualEffort: null,
+        },
+      ] as const,
+  );
+  const roles = Object.fromEntries(rolePreviews) as Record<
+    Role,
+    (typeof rolePreviews)[number][1]
+  >;
+  const release = {
+    commitsAvailable: policy.commitsAvailable,
+    required: project.taskRequirements?.commits === true,
+    walletIntegrityRequirementAvailable:
+      project.taskRequirements?.retainPreviousFileOnWriteFailure === true,
+    walletIntegrityVerified: null,
+  };
+  const limits = {
+    guidance: localGuidanceLimits,
+    experiment: { ...command.limits },
+  };
+  const identity = {
+    version: localContextVersions.manifest,
+    sourceMapVersion: localContextVersions.sourceMap,
+    templateVersion: localContextVersions.templates,
+    mode,
+    layout,
+    distributionDigest,
+    policyDigest,
+    projectHead: project.head,
+    modelSelection: models.modelSelection,
+    roles,
+    release,
+    limits,
+  };
+  const variantDigest = contextDigest(
+    canonicalContext({
+      ...identity,
+      task: command.task,
+      image: command.image,
+      paths: allPaths,
+      obligations: [...(project.obligations ?? [])].sort((a, b) => {
+        const x = `${a.path}:${a.kind}`,
+          y = `${b.path}:${b.kind}`;
+        return x < y ? -1 : x > y ? 1 : 0;
+      }),
+    }),
+    sha256,
+  );
+  if (expectedDigest !== undefined && expectedDigest !== variantDigest)
+    refuse("variant-mismatch");
 
   return freeze({
     kind: "prepared" as const,
     preview: {
-      version: 1 as const,
-      mode,
+      ...identity,
       selectionSource,
-      role: "planner" as const,
-      sources,
-      instructionBytes: new TextEncoder().encode(prefix).byteLength,
-      projectionDigest: `sha256:${digest}`,
-      requested,
-      actualModel: null,
-      actualEffort: null,
+      variantDigest,
+      policy,
+      distributionSources: mappedPackage?.sources ?? [],
+      coverage:
+        mode === "team"
+          ? ("project-and-package-guidance" as const)
+          : ("original-workflow" as const),
+      profiles: mode === "team" ? localProfileDecisions : null,
     },
-    prefix,
+    snapshot: structuredClone({
+      inventory,
+      project:
+        mode === "team"
+          ? project
+          : { head: project.head, paths: project.paths },
+      prefixes: Object.fromEntries(
+        guidance.map(([role, { prefix }]) => [role, prefix]),
+      ) as Record<Role, string>,
+    }),
   });
 }
 
-export function prepareLocalContextRequest(
-  { preview, prefix }: PreparedContext,
-  request: Request,
-):
-  | DeepReadonly<{
-      kind: "ready";
-      request: Request;
-      requested: RequestedSettings;
-      projectionDigest: string;
-    }>
-  | Rejection<"role-not-prepared" | "unsafe-request"> {
-  if (request.role !== preview.role) return reject("role-not-prepared");
+export type PreparedLocalContext = ReturnType<typeof prepare>;
+export type LocalContextPreview = PreparedLocalContext["preview"];
 
+export function prepareLocalContext(
+  command: LocalContextCommand,
+  sha256: LocalSha256,
+) {
+  try {
+    return prepare(command, sha256);
+  } catch (error) {
+    if (error instanceof LocalContextRefusal) return error.outcome;
+    throw error;
+  }
+}
+
+function applyProjection(
+  { preview, snapshot }: PreparedLocalContext,
+  request: Request,
+  facts: LocalContextRequestFacts,
+  sha256: LocalSha256,
+) {
+  const role = request.role;
+  if (!Object.hasOwn(preview.roles, role)) refuse("role-not-prepared");
+  if (facts.observedHead !== preview.projectHead) refuse("stale-project");
+  if (!Number.isSafeInteger(facts.attempt) || facts.attempt < 1)
+    refuse("invalid-context");
+
+  const full = preview.roles[role];
+  const paths =
+    facts.paths === undefined
+      ? undefined
+      : narrowedPaths(snapshot.project, facts.paths);
+  if ((full.scope === "all-permitted") !== (paths === undefined))
+    refuse("invalid-scope");
+  const templateBytes = facts.templateBytes ?? full.maxTemplateBytes;
+  if (!Number.isSafeInteger(templateBytes) || templateBytes < 0)
+    refuse("invalid-context");
+  if (templateBytes > localGuidanceLimits.instructionBytes)
+    refuse("instruction-limit");
+  if (full.maxTemplateBytes > 0 && templateBytes > full.maxTemplateBytes)
+    refuse("instruction-limit");
+
+  const narrowed =
+    preview.mode === "team" && paths !== undefined
+      ? teamGuidance(
+          role,
+          snapshot.inventory as readonly LocalGuidanceDocument[],
+          snapshot.project as LocalProjectContext,
+          paths,
+          templateBytes,
+        )
+      : undefined;
+  const prefix = narrowed?.prefix ?? snapshot.prefixes[role];
+  const instructionBytes = narrowed?.instructionBytes ?? full.instructionBytes;
+  if (instructionBytes + templateBytes > localGuidanceLimits.instructionBytes)
+    refuse("instruction-limit");
   const projected = {
-    role: request.role,
+    role,
     taskId: request.taskId,
     schema: request.schema,
     prompt: prefix + request.prompt,
   };
-  if (containsCredential(projected)) return reject("unsafe-request");
+  if (containsCredential(projected)) refuse("unsafe-request");
 
   return freeze({
     kind: "ready" as const,
     request: structuredClone(projected),
-    requested: preview.requested,
-    projectionDigest: preview.projectionDigest,
+    attempt: facts.attempt,
+    requested: full.requested,
+    policyDigest: preview.policyDigest,
+    variantDigest: preview.variantDigest,
+    projectionDigest: narrowed
+      ? contextDigest(prefix, sha256)
+      : full.projectionDigest,
+    sources: narrowed
+      ? publishGuidanceSources(narrowed.sources, sha256)
+      : full.sources,
+    requirements: narrowed?.requirements ?? full.requirements,
+    instructionBytes,
+    promptBytes: utf8Bytes(projected.prompt),
   });
+}
+
+export function prepareLocalContextRequest(
+  prepared: PreparedLocalContext,
+  request: Request,
+  facts: LocalContextRequestFacts,
+  sha256: LocalSha256,
+):
+  | ReturnType<typeof applyProjection>
+  | DeepReadonly<LocalContextRefusal["outcome"]> {
+  try {
+    return applyProjection(prepared, request, facts, sha256);
+  } catch (error) {
+    if (error instanceof LocalContextRefusal) return error.outcome;
+    throw error;
+  }
 }

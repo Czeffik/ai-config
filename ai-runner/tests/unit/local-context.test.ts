@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
@@ -8,6 +7,12 @@ import {
 import { deliverLocal, type Request } from "../../src/domain/local.js";
 import acceptance from "../fixtures/local-context-acceptance.json" with { type: "json" };
 import {
+  fixtureHead,
+  localContextFixture,
+  localGuidance,
+  sha256,
+} from "../fixtures/local-context.js";
+import {
   analysis,
   cleanReview,
   draft,
@@ -16,21 +21,17 @@ import {
   requirement,
 } from "./local-fixture.js";
 
-const section = "Application and component architecture";
+const architecturePath = "rules/architecture.md";
+const architectureSection = "application-and-component-architecture";
 const architectureEvidence = acceptance.team.everyLayout.required.find(
-  ({ source }) =>
-    source === "rules/architecture.md#application-and-component-architecture",
-);
-if (!architectureEvidence)
-  throw new Error("Missing frozen architecture expectation");
-
+  ({ source }) => source === `${architecturePath}#${architectureSection}`,
+)!;
 const architecture = readFileSync(
   new URL("../fixtures/local-context-architecture.md", import.meta.url),
   "utf8",
 );
-const settings = { model: "gpt-6.2-sol", effort: "high" };
-const sha256 = (text: string) =>
-  createHash("sha256").update(text).digest("hex");
+const settings = { model: "gpt-6.2-sol", effort: "high" } as const;
+const facts = { observedHead: fixtureHead, attempt: 1 };
 
 async function captureOrdersPlanner(): Promise<Request> {
   const fixture = localFixture([analysis, draft(plan), cleanReview], {
@@ -49,61 +50,86 @@ async function captureOrdersPlanner(): Promise<Request> {
   return planner;
 }
 
+function prepareOrders(explicit: "baseline" | "team") {
+  const result = prepareLocalContext(
+    { ...localContextFixture(), explicit, task: requirement },
+    sha256,
+  );
+  if (result.kind !== "prepared") throw Error(result.reason);
+  return result;
+}
+
+function changeArchitecture(
+  update: (
+    doc: ReturnType<typeof localGuidance>,
+  ) => ReturnType<typeof localGuidance>,
+) {
+  const command = localContextFixture();
+  const distribution = command.distribution!;
+  return {
+    ...command,
+    distribution: {
+      ...distribution,
+      documents: distribution.documents.map((doc) =>
+        doc.path === architecturePath ? update(doc) : doc,
+      ),
+    },
+  };
+}
+
 describe("Orders planner context", () => {
   it("reproduces the missing rule in the existing workflow", async () => {
     // given: the existing Orders case and its synthetic planning responses
     // when: the workflow constructs the planner request
     const planner = await captureOrdersPlanner();
-
     // then: the measured baseline omits the domain responsibility guidance
     expect(Buffer.byteLength(planner.prompt)).toBe(3169);
     expect(planner.prompt).toContain(requirement);
-    for (const fragment of architectureEvidence.fragments) {
+    for (const fragment of architectureEvidence.fragments)
       expect(planner.prompt).not.toContain(fragment);
-    }
   });
-});
 
-describe("planner projection boundary", () => {
   it.each(["baseline", "team"] as const)(
     "previews and prepares the same Orders request through %s",
     async (explicit) => {
       // given: the measured Orders request and an overridden context preference
       const original = await captureOrdersPlanner();
-      const opposite = explicit === "team" ? "baseline" : "team";
-
-      // when: the planner projection is prepared
+      const preference = explicit === "team" ? "baseline" : "team";
+      // when: the full role projection prepares the actual Orders planner request
       const outcome = prepareLocalContext(
-        { explicit, preference: opposite, settings, architecture },
+        { ...localContextFixture(), explicit, preference, task: requirement },
         sha256,
       );
-      // then: the preview contains frozen metadata and the requested settings
       expect(outcome.kind).toBe("prepared");
-      if (outcome.kind !== "prepared") throw new Error(outcome.reason);
+      if (outcome.kind !== "prepared") throw Error(outcome.reason);
       const { preview } = outcome;
+      const planner = preview.roles.planner;
+      const prepared = prepareLocalContextRequest(
+        outcome,
+        original,
+        facts,
+        sha256,
+      );
+      expect(prepared.kind).toBe("ready");
+      if (prepared.kind !== "ready") throw Error(prepared.reason);
+      // then: the safe preview and request agree on original text, model and digest
       expect(preview).toMatchObject({
         version: 1,
         mode: explicit,
         selectionSource: "explicit",
-        role: "planner",
+      });
+      expect(planner).toMatchObject({
         requested: settings,
         actualModel: null,
         actualEffort: null,
       });
+      expect(Object.isFrozen(outcome)).toBe(true);
+      expect(Object.isFrozen(planner.requested)).toBe(true);
+      expect(Object.isFrozen(planner.sources)).toBe(true);
       expect(JSON.stringify(preview)).not.toContain(requirement);
       expect(JSON.stringify(preview)).not.toContain(
         architectureEvidence.fragments[0],
       );
-      expect(Object.isFrozen(outcome)).toBe(true);
-      expect(Object.isFrozen(preview.requested)).toBe(true);
-      expect(Object.isFrozen(preview.sources)).toBe(true);
-
-      // when: that projection prepares the existing request
-      const prepared = prepareLocalContextRequest(outcome, original);
-
-      // then: the added prefix, preserved schema and byte counts match the preview
-      expect(prepared.kind).toBe("ready");
-      if (prepared.kind !== "ready") throw new Error(prepared.reason);
       expect(prepared.request).toMatchObject({
         role: "planner",
         taskId: original.taskId,
@@ -111,58 +137,50 @@ describe("planner projection boundary", () => {
       });
       expect(prepared.request.prompt.endsWith(original.prompt)).toBe(true);
       expect(prepared.requested).toEqual(settings);
-
       const prefix = prepared.request.prompt.slice(0, -original.prompt.length);
-      expect(preview.instructionBytes).toBe(Buffer.byteLength(prefix));
-      expect(preview.projectionDigest).toBe(`sha256:${sha256(prefix)}`);
-      expect(prepared.projectionDigest).toBe(preview.projectionDigest);
+      expect(planner.instructionBytes).toBe(Buffer.byteLength(prefix));
+      expect(planner.projectionDigest).toBe(`sha256:${sha256(prefix)}`);
+      expect(prepared.projectionDigest).toBe(planner.projectionDigest);
       if (explicit === "baseline") {
-        expect(preview.sources).toEqual([]);
+        expect(planner.sources).toEqual([]);
         expect(prepared.request).toEqual(original);
       } else {
-        expect(preview.sources).toEqual([
-          { path: "rules/architecture.md", section },
-        ]);
-        for (const fragment of architectureEvidence.fragments) {
+        expect(planner.sources).toContainEqual({
+          root: "distribution",
+          path: architecturePath,
+          section: architectureSection,
+          reason: "role-guidance",
+        });
+        const originalIntroduction = architecture
+          .split("\n### ", 1)[0]!
+          .trimEnd();
+        expect(prefix).toContain(originalIntroduction);
+        for (const fragment of architectureEvidence.fragments)
           expect(prefix).toContain(fragment);
-        }
-        expect(prefix).toContain(architecture.trimEnd());
       }
     },
   );
 
-  it("uses the supplied preference when the explicit choice is absent", () => {
-    // given: verified inputs and a team preference without an explicit mode
-    const command = { preference: "team", settings, architecture } as const;
-
-    // when: the planner projection is prepared
-    const outcome = prepareLocalContext(command, sha256);
-
-    // then: the preview attributes team to the preference
-    expect(outcome).toMatchObject({
-      kind: "prepared",
-      preview: { mode: "team", selectionSource: "preference" },
-    });
-  });
-
-  it("defaults to baseline without any additional sources", () => {
-    // given: only the requested model settings
-    const command = { settings };
-
-    // when: the planner projection is prepared
-    const outcome = prepareLocalContext(command, sha256);
-
-    // then: baseline adds no source or instruction bytes
-    expect(outcome).toMatchObject({
-      kind: "prepared",
-      preview: {
-        mode: "baseline",
-        selectionSource: "default",
-        sources: [],
-        instructionBytes: 0,
-      },
-    });
-  });
+  it.each([
+    ["team", "team", "preference"],
+    [undefined, "baseline", "default"],
+  ] as const)(
+    "resolves mode with preference %s",
+    (preference, mode, selectionSource) => {
+      // given: no explicit mode and an optional preference
+      const { explicit: _explicit, ...fixture } = localContextFixture();
+      const command = { ...fixture, ...(preference ? { preference } : {}) };
+      // when: the context is prepared
+      const result = prepareLocalContext(command, sha256);
+      // then: the winning choice and its source are reported
+      expect(result).toMatchObject({
+        kind: "prepared",
+        preview: { mode, selectionSource },
+      });
+      if (result.kind === "prepared" && mode === "baseline")
+        expect(result.preview.roles.planner.instructionBytes).toBe(0);
+    },
+  );
 
   it.each([
     [
@@ -174,138 +192,137 @@ describe("planner projection boundary", () => {
       { ...settings, model: "sk-synthetic_test_credential" },
     ],
     ["an unsupported effort", { ...settings, effort: "maximum" }],
-  ])("rejects settings containing %s", (_description, invalidSettings) => {
-    // given: one invalid field in otherwise valid planner settings
+  ])("rejects settings containing %s", (_description, invalid) => {
+    // given: a syntactically supplied but invalid role override
     const command = {
-      explicit: "team",
-      settings: invalidSettings,
-      architecture,
-    } as const;
-
-    // when: the planner projection is prepared
+      ...localContextFixture(),
+      overrides: { planner: invalid as typeof settings },
+    };
+    // when: the context is prepared
     const outcome = prepareLocalContext(command, sha256);
-
-    // then: preflight returns only the safe settings refusal
+    // then: the preflight returns only its safe failure code
     expect(outcome).toEqual({ kind: "rejected", reason: "invalid-settings" });
   });
 
   it("rejects a malformed digest from the hashing port", () => {
     // given: verified baseline settings and a hash with a 64-character non-hex value
     const digest = () => "g".repeat(64);
-
-    // when: the planner projection is prepared
-    const outcome = prepareLocalContext({ settings }, digest);
-
-    // then: a preview cannot be formed from the invalid digest
+    // when: the context is prepared
+    const outcome = prepareLocalContext(
+      { ...localContextFixture(), explicit: "baseline" },
+      digest,
+    );
+    // then: the malformed value cannot form a preview identity
     expect(outcome).toEqual({ kind: "rejected", reason: "invalid-digest" });
   });
 
-  it("rejects team without its source before a request can be sent", async () => {
-    // given: an Orders request, an in-memory receiver and a missing team source
+  it.each([
+    architecturePath,
+    "skills/implement-change/references/implement-one-assignment.md",
+  ])("does not send any request when %s is missing", async (path) => {
+    // given: an Orders request and a distribution missing an early or late role source
     const fixture = localFixture([plan]);
     const original = await captureOrdersPlanner();
-    const command = { explicit: "team", settings } as const;
-
-    // when: a request is attempted after preflight
-    const outcome = prepareLocalContext(command, sha256);
+    const command = localContextFixture();
+    const distribution = command.distribution!;
+    // when: the operator preflights and only sends a successful projection
+    const outcome = prepareLocalContext(
+      {
+        ...command,
+        distribution: {
+          ...distribution,
+          documents: distribution.documents.filter((doc) => doc.path !== path),
+        },
+      },
+      sha256,
+    );
     if (outcome.kind === "prepared") {
-      const prepared = prepareLocalContextRequest(outcome, original);
+      const prepared = prepareLocalContextRequest(
+        outcome,
+        original,
+        facts,
+        sha256,
+      );
       if (prepared.kind === "ready") await fixture.ports.ask(prepared.request);
     }
-    // then: preflight refuses and the receiver observes no requests
-    expect(outcome).toEqual({
-      kind: "rejected",
-      reason: "missing-architecture",
-    });
+    // then: the early receiver observes no requests, including when the missing source serves late roles
+    expect(outcome).toEqual({ kind: "rejected", reason: "missing-source" });
     expect(fixture.effects).toEqual([]);
   });
 
   it.each([
-    ["an absent heading", "## Unrelated guidance\n\nSome text."],
-    ["an empty section", `## ${section}\n\n`],
+    [
+      "an absent heading",
+      "## Unrelated guidance\n\nSome text.",
+      "missing-section",
+    ],
+    [
+      "an empty section",
+      "## Application and component architecture\n\n",
+      "missing-section",
+    ],
     [
       "a repeated heading",
-      `## ${section}\n\nFirst.\n\n## ${section}\n\nSecond.`,
+      "## Application and component architecture\n\nFirst.\n\n## Application and component architecture\n\nSecond.",
+      "source-conflict",
     ],
-  ])("rejects a team source with %s", (_description, architecture) => {
-    // given: a supplied source without one populated instance of the required section
-    const command = { explicit: "team", settings, architecture } as const;
-
-    // when: the team instructions are selected
-    const outcome = prepareLocalContext(command, sha256);
-
-    // then: the source cannot yield a projection
-    expect(outcome).toEqual({
-      kind: "rejected",
-      reason: "unsupported-architecture",
-    });
+  ])("rejects a team source with %s", (_description, text, reason) => {
+    // given: the architecture source cannot yield one supported section
+    const outcome = prepareLocalContext(
+      changeArchitecture(() => localGuidance(architecturePath, text)),
+      sha256,
+    );
+    // then: the preflight reports a closed reason
+    expect(outcome).toEqual({ kind: "rejected", reason });
   });
 
   it("rejects a recognizable credential before hashing a team source", () => {
-    // given: a source containing a synthetic credential and a digest trap
-    const command = {
-      explicit: "team",
-      settings,
-      architecture:
-        architecture + "\nAuthorization: Bearer synthetic_test_secret",
-    } as const;
+    // given: a modified source with a synthetic credential and a digest trap
+    const command = changeArchitecture((doc) => ({
+      ...doc,
+      text: doc.text + "\nAuthorization: Bearer synthetic_test_secret",
+    }));
     const digest = () => {
-      throw new Error("A rejected source must never be hashed");
+      throw Error("A rejected source must never be hashed");
     };
-
-    // when: the team instructions are selected
+    // when: preflight checks the source
     const outcome = prepareLocalContext(command, digest);
-
-    // then: the refusal carries only the safe reason
-    expect(outcome).toEqual({
-      kind: "rejected",
-      reason: "unsafe-architecture",
-    });
+    // then: only a closed refusal reaches the caller
+    expect(outcome).toEqual({ kind: "rejected", reason: "unsafe-source" });
   });
 
-  it("rejects a credential in the request prompt before reaching the receiver", async () => {
-    // given: a valid team projection and an Orders request with a synthetic credential
+  it("rejects a credential in the actual request before reaching the receiver", async () => {
+    // given: a valid context and an Orders request with a synthetic credential
     const fixture = localFixture([plan]);
     const original = await captureOrdersPlanner();
-    const outcome = prepareLocalContext(
-      { explicit: "team", settings, architecture },
-      sha256,
-    );
-    if (outcome.kind !== "prepared") throw new Error(outcome.reason);
+    const context = prepareOrders("team");
+    // when: request preparation sees the credential
     const prompt =
       original.prompt + "\nAuthorization: Bearer synthetic_test_secret";
-
-    // when: a request is attempted after applying the projection
-    const prepared = prepareLocalContextRequest(outcome, {
-      ...original,
-      prompt,
-    });
+    const prepared = prepareLocalContextRequest(
+      context,
+      { ...original, prompt },
+      facts,
+      sha256,
+    );
     if (prepared.kind === "ready") await fixture.ports.ask(prepared.request);
-
-    // then: the refusal carries only the safe reason and the receiver sees no request
+    // then: the receiver sees no request and the error contains no secret
     expect(prepared).toEqual({ kind: "rejected", reason: "unsafe-request" });
     expect(fixture.requests).toEqual([]);
   });
 
-  it("rejects a mismatched request role at the planner boundary", async () => {
-    // given: a planner projection and a request naming another role
+  it("refuses a role outside the preflight role set", async () => {
+    // given: a valid context and a request naming a foreign role
     const original = await captureOrdersPlanner();
-    const outcome = prepareLocalContext(
-      { explicit: "team", settings, architecture },
+    const context = prepareOrders("team");
+    // when: the attempt asks for a role outside the six supported roles
+    const prepared = prepareLocalContextRequest(
+      context,
+      { ...original, role: "researcher" as Request["role"] },
+      facts,
       sha256,
     );
-    if (outcome.kind !== "prepared") throw new Error(outcome.reason);
-
-    // when: the prepared planner context is applied to an analyst request
-    const request = prepareLocalContextRequest(outcome, {
-      ...original,
-      role: "analyst",
-    });
-
-    // then: the planner projection cannot be reused for another role
-    expect(request).toEqual({
-      kind: "rejected",
-      reason: "role-not-prepared",
-    });
+    // then: workspace settings cannot add call authority
+    expect(prepared).toEqual({ kind: "rejected", reason: "role-not-prepared" });
   });
 });
