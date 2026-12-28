@@ -238,6 +238,23 @@ it("requires a distinct local experiment verb and refuses repeated settings", ()
   expect(() => decode(["execute", "one", "--accept-credit-risk"])).toThrow();
 });
 
+it("advertises context selection for interactive execution in CLI help", async () => {
+  // given: an operator inspecting the available arguments
+  const service = vi.fn();
+  const io = { output: vi.fn(), error: vi.fn() };
+  // when: requesting help without invoking an operation
+  const exit = await runCli(["--help"], service, io);
+  // then: show both strategy options alongside the required consent flag
+  expect(exit).toBe(0);
+  expect(service).not.toHaveBeenCalled();
+  expect(io.error).not.toHaveBeenCalled();
+  expect(io.output).toHaveBeenCalledWith(
+    expect.stringContaining(
+      "local --repo PATH --task TEXT --accept-credit-risk [--context baseline|team] [--context-config FILE]",
+    ),
+  );
+});
+
 it("exposes a separate offline context preview and rejects contradictory or repeated flags", () => {
   // given: a preview with an explicit strategy and operator preference
   const args = [

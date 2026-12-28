@@ -3,11 +3,12 @@ import { parseArgs } from "node:util";
 const help = `ai-runner local CLI v2
 Usage: bin/ai-runner [--home PATH] [--json] COMMAND
 
-Preview local Java role context without starting an experiment
+Preview local Java role context or the iteration budget without starting an experiment
   local --preview --repo PATH --task TEXT [--context baseline|team] [--context-config FILE] [--settings FILE] [--image sha256:ID]
+  local --preview [--settings FILE]
 
 Run a local Java experiment (interactive, ChatGPT credits may apply)
-  local --preview [--settings FILE]
+  local --repo PATH --task TEXT --accept-credit-risk [--context baseline|team] [--context-config FILE] [--settings FILE] [--image sha256:ID]
   local --repo PATH --task TEXT --accept-credit-risk [--settings FILE] [--image sha256:ID] [--branch TYPE/DESCRIPTION]
   local-status [ID]
   local-integrate ID

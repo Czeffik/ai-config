@@ -17,3 +17,5 @@ Check arguments, duplicate flags, exit codes and error categories in [CLI contra
 The [local history view](local-history.ts) quotes untrusted observations. Show the cursor, pending effects, actual deltas, alternative drafts and decisions without exposing unrelated source. Verify the [decline and inspection paths](../../../tests/integration/cli/local-history.test.ts) through the built CLI modules.
 
 For [local context preview](../../../../documentation/ai-runner.md#preview-local-role-context), decode strategy flags in [cli.ts](cli.ts) and format the safe manifest in [local.ts](local.ts). Route preview before the operator and store checks. A preview combined with `--accept-credit-risk` fails syntax validation. Keep the built-launcher [preview cases](../../../tests/integration/cli/local-context-preview.test.ts) separate from the interactive authorization checks.
+
+Advertise `--context` and `--context-config` for preview and execution. [Interactive options](local.ts) require explicit credit consent and a TTY before preparing the selected context. Check the execution syntax in the [CLI contracts](../../../tests/contracts/cli.test.ts).

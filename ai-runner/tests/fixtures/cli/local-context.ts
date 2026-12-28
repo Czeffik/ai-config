@@ -23,7 +23,15 @@ const requestProbe = fileURLToPath(
   new URL("./local-context-request.mjs", import.meta.url),
 );
 
-export function localContextWorkspace(layout: "orders" | "wallet" = "orders") {
+const dispatchProbe = fileURLToPath(
+  new URL("./local-context-dispatch.mjs", import.meta.url),
+);
+
+export function localContextWorkspace(
+  layout: "orders" | "wallet" = "orders",
+  requirement?: string,
+  initialFiles: Readonly<Record<string, string>> = {},
+) {
   return createWorkspace("runner-preview-", (root) => {
     const repository = join(root, "java");
     const home = join(root, "home");
@@ -70,9 +78,10 @@ export function localContextWorkspace(layout: "orders" | "wallet" = "orders") {
       return git("rev-parse", "HEAD");
     };
     const task =
-      layout === "orders"
+      requirement ??
+      (layout === "orders"
         ? "Find an order by number."
-        : "Charge and refund purchases.";
+        : "Charge and refund purchases.");
     if (layout === "orders") {
       write("src/Orders.java", "class Orders {}\n");
       write("test/OrdersTest.java", "class OrdersTest {}\n");
@@ -83,6 +92,8 @@ export function localContextWorkspace(layout: "orders" | "wallet" = "orders") {
         { recursive: true },
       );
     }
+    for (const [file, content] of Object.entries(initialFiles))
+      write(file, content);
     init(repository);
     const head = commit();
     const config = (content: string) => {
@@ -91,8 +102,7 @@ export function localContextWorkspace(layout: "orders" | "wallet" = "orders") {
       return file;
     };
     const state = () => ({
-      head: git("rev-parse", "HEAD"),
-      refs: git("show-ref"),
+      refs: git("show-ref", "--head"),
       status: git(
         "status",
         "--porcelain=v1",
@@ -155,6 +165,33 @@ export function localContextWorkspace(layout: "orders" | "wallet" = "orders") {
         true,
       );
 
+    const dispatch = (
+      mode: "baseline" | "team",
+      scenario = "measurement",
+      options: {
+        distribution?: string;
+        config?: string;
+        settings?: string;
+        recording?: string;
+      } = {},
+    ) =>
+      launch(
+        process.execPath,
+        [
+          dispatchProbe,
+          options.distribution ?? distribution,
+          repository,
+          task,
+          layout,
+          mode,
+          scenario,
+          options.config ?? "",
+          options.settings ?? "",
+          options.recording ?? "",
+        ],
+        true,
+      );
+
     const copyDistribution = () => {
       const primary = join(root, "distribution");
       const linked = join(root, "distribution worktree");
@@ -198,6 +235,7 @@ export function localContextWorkspace(layout: "orders" | "wallet" = "orders") {
       state,
       cli,
       request,
+      dispatch,
       copyDistribution,
     };
   });

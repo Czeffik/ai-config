@@ -10,21 +10,55 @@ it("restricts the local process to the selected ChatGPT model and prompt", () =>
   // when: building a local invocation
   const args = localArgs(choice);
   // then: disable user overrides and tools
-  expect(args).toEqual(
-    expect.arrayContaining([
-      "--ignore-user-config",
-      'forced_login_method="chatgpt"',
-      "--model",
-      choice.model,
-      'model_reasoning_effort="medium"',
-      "read-only",
-      "shell_tool",
-      "plugins",
-      "apps",
-      "--ephemeral",
-      "--json",
-    ]),
-  );
+  expect(args).toEqual([
+    "exec",
+    "--ignore-user-config",
+    "--ephemeral",
+    "--skip-git-repo-check",
+    "--json",
+    "--sandbox",
+    "read-only",
+    "--model",
+    choice.model,
+    "-c",
+    'model_reasoning_effort="medium"',
+    "-c",
+    'model_provider="openai"',
+    "-c",
+    'forced_login_method="chatgpt"',
+    "-c",
+    'web_search="disabled"',
+    "-c",
+    "project_doc_max_bytes=0",
+    "-c",
+    'approval_policy="never"',
+    "--disable",
+    "shell_tool",
+    "--disable",
+    "apps",
+    "--disable",
+    "plugins",
+    "--disable",
+    "multi_agent",
+    "--disable",
+    "multi_agent_v2",
+    "--disable",
+    "image_generation",
+    "--output-schema",
+    "answer.json",
+    "-",
+  ]);
+});
+
+it("omits a client-default reasoning effort while retaining isolation", () => {
+  // given: a requested model using the client default
+  const choice = { model: "gpt-6.2-sol" };
+  // when: building the local invocation
+  const args = localArgs(choice);
+  // then: only the explicit effort option differs
+  const withEffort = localArgs({ ...choice, effort: "medium" });
+  expect(args).toEqual([...withEffort.slice(0, 9), ...withEffort.slice(11)]);
+  expect(args.join(" ")).not.toContain("model_reasoning_effort");
 });
 it("keeps measured usage when a stopped process supplied no usable answer", () => {
   // given: a completed stream without a final message

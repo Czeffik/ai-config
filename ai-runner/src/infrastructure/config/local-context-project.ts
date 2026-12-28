@@ -15,6 +15,7 @@ import {
   type LocalScopeObligation,
 } from "../../domain/local-context.js";
 import { LocalContextRefusal } from "../../domain/local-context-facts.js";
+import { scopeConditions } from "../../domain/local-context-guidance.js";
 import { projectCondition } from "../../domain/local-context-map.js";
 import { localJavaScope, walletSubmissionTests } from "../../domain/local.js";
 import { CliError } from "../../interfaces/cli/cli.js";
@@ -194,7 +195,7 @@ function readPinnedText(
 
 function scopeFacts(
   paths: readonly string[],
-  nested: boolean,
+  { nested, newFileDirectories }: ReturnType<typeof localJavaScope>,
   task: string | undefined,
 ) {
   const taskRequirements =
@@ -206,20 +207,36 @@ function scopeFacts(
             /\bMake small coherent Git commits with their tests\./iu.test(task),
         }
       : undefined;
-  const obligations: { path: string; kind: LocalScopeObligation }[] = [];
-  for (const path of paths) {
-    const adapter =
-      /(?:^|\/)(?:interfaces|infrastructure)\//u.test(path) ||
-      path === "src/main/java/desk/Main.java";
-    const completeFlow = nested && path.startsWith("src/test/java/");
-    if (adapter || completeFlow)
-      obligations.push({ path, kind: "entry-point-or-adapter" });
-    if (completeFlow) obligations.push({ path, kind: "complete-flow" });
+  const obligations: {
+    path: string;
+    kind: LocalScopeObligation;
+    directory?: true;
+  }[] = [];
+  const targets = [
+    ...paths.map((path) => ({ path, directory: false as const })),
+    ...newFileDirectories.map((path) => ({ path, directory: true as const })),
+  ];
+  for (const { path, directory } of targets) {
+    const location = directory ? path + "/" : path;
+    const target = { path, ...(directory ? { directory } : {}) };
+    const entryPoint =
+      path === "src/main/java/desk/Main.java" ||
+      /(?:^|\/)interfaces\//u.test(location);
+    const adapter = /(?:^|\/)infrastructure\//u.test(location);
+    const completeFlow = nested && location.startsWith("src/test/java/");
+    if (entryPoint) obligations.push({ ...target, kind: "entry-point" });
+    if (adapter)
+      obligations.push({ ...target, kind: "infrastructure-adapter" });
+    if (completeFlow)
+      obligations.push(
+        { ...target, kind: "entry-point-or-adapter" },
+        { ...target, kind: "complete-flow" },
+      );
     if (
       taskRequirements?.retainPreviousFileOnWriteFailure &&
-      (adapter || completeFlow || path === "TASK.md")
+      (entryPoint || adapter || completeFlow || path === "TASK.md")
     )
-      obligations.push({ path, kind: "durability" });
+      obligations.push({ ...target, kind: "durability" });
   }
   return { obligations, ...(taskRequirements ? { taskRequirements } : {}) };
 }
@@ -246,18 +263,13 @@ function linkedProjectRule(from: string, target: string) {
 }
 
 function projectGuidance(
-  paths: readonly string[],
-  facts: ReturnType<typeof scopeFacts>,
-  nested: boolean,
+  project: LocalProjectContext,
   tracked: (path: string) => boolean,
   read: (path: string) => string | undefined,
 ) {
   const documents = new Map<string, LocalGuidanceDocument>();
   const visited = new Set<string>();
-  const scope = {
-    obligations: new Set(facts.obligations.map(({ kind }) => kind)),
-    readme: nested && paths.includes("README.md"),
-  };
+  const scope = scopeConditions(project, project.paths);
   function capture(path: string) {
     const existing = documents.get(path);
     if (existing) return existing;
@@ -288,7 +300,7 @@ function projectGuidance(
       if (supplied) discover(supplied, linked.section);
     }
   }
-  for (const parent of ["", ...parents(paths)]) {
+  for (const parent of ["", ...parents(project.paths)]) {
     for (const name of guidanceNames) {
       const document = capture(posix.join(parent, name));
       if (!document?.text.trim()) continue;
@@ -385,23 +397,24 @@ export function readLocalContextProject(root: string, team: boolean) {
         scope.editable(walletSubmissionTests)
           ? [...paths, walletSubmissionTests]
           : paths;
-      const facts = scopeFacts(fullPaths, scope.nested, task);
+      const project: LocalProjectContext = {
+        head: observed.head,
+        paths: fullPaths,
+        ...scopeFacts(fullPaths, scope, task),
+      };
       const documents = team
         ? projectGuidance(
-            fullPaths,
-            facts,
-            scope.nested,
+            project,
             (path) => entries.has(path),
             (path) => read(path, localGuidanceLimits.fileBytes),
           )
         : undefined;
-      const project: LocalProjectContext = {
-        head: observed.head,
-        paths: fullPaths,
-        ...facts,
-        ...(documents ? { documents } : {}),
+      return {
+        observed,
+        project: { ...project, ...(documents ? { documents } : {}) },
+        scope,
+        files,
       };
-      return { observed, project, scope, files };
     });
     function verify(initial: boolean) {
       return guardProject(() => {

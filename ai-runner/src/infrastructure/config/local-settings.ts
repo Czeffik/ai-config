@@ -5,6 +5,7 @@ import {
   previewLocalBudget,
   type LocalBudgetSnapshot,
 } from "../../domain/local-budget.js";
+import { historyLimits } from "../../domain/review/history/bounds.js";
 import type { LocalContextPreview } from "../../domain/local-context.js";
 import type { Role, localJavaScope } from "../../domain/local.js";
 import { CliError } from "../../interfaces/cli/cli.js";
@@ -131,6 +132,7 @@ export function localContextLimits(
     ...(maxCalls === null ? {} : { configuredMaxCalls: maxCalls }),
     ...(maxElapsedSeconds === null ? {} : { maxElapsedSeconds }),
     // These are observations of the fixed local workflow and adapter limits.
+    historyPacketBytes: historyLimits.packet,
     tasks: maxLocalTasks,
     loginSeconds: 10,
     sessionSeconds: 240,

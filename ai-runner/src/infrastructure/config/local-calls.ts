@@ -1,11 +1,21 @@
 import { renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { containsCredential } from "../../domain/contract-values.js";
+import {
+  prepareLocalContextRequest,
+  type LocalRequestedSettings,
+} from "../../domain/local-context.js";
+import type { Request as BranchRequest } from "../../domain/local-types.js";
 import type {
   LocalLaunchBoundary,
   LocalLaunchResult,
 } from "../../domain/local-budget.js";
-import { containsHistoryCredential } from "../../domain/review/history/bounds.js";
+import {
+  containsHistoryCredential,
+  byteLength,
+  historyLimits,
+} from "../../domain/review/history/bounds.js";
+import type { PrivateReportWriter } from "../review-history/store.js";
 import { localUsageFields } from "../../domain/local-review-history.js";
 import type { Ports, Request, Role } from "../../domain/local.js";
 import {
@@ -16,16 +26,27 @@ import { addAmounts } from "../../domain/usage/decimal.js";
 import { localBudgetText } from "../../interfaces/cli/local.js";
 import { runLocalCodex } from "../codex/local.js";
 import type { TokenUsage } from "../codex/protocol.js";
-import type { PrivateReportWriter } from "../review-history/store.js";
-import type { localSettings } from "./local-settings.js";
+import type { prepareLocalExperimentContext } from "./local-context.js";
+import { hash } from "./repository.js";
 
-type Choice = { model: string; effort: string };
-type Call = {
+type LocalContext = ReturnType<typeof prepareLocalExperimentContext>;
+export type LocalTeam = Readonly<Record<Role, LocalRequestedSettings>>;
+type Projection = Pick<
+  Extract<ReturnType<typeof prepareLocalContextRequest>, { kind: "ready" }>,
+  | "attempt"
+  | "projectionDigest"
+  | "policyDigest"
+  | "variantDigest"
+  | "instructionBytes"
+  | "templateBytes"
+  | "promptBytes"
+>;
+type Call = Partial<Projection> & {
   attemptId: string;
   role: Role;
   taskId: string;
   provider: "codex";
-  requested: Choice;
+  requested: LocalRequestedSettings;
   actualModel: null;
   actualEffort: null;
   sessionId: string | null;
@@ -79,17 +100,48 @@ export function localTotals(
   };
 }
 
+export function localContextRequests(
+  context: Pick<LocalContext, "prepared" | "verifyInitial" | "verifyHead">,
+) {
+  let first = true;
+  return (request: Request) => {
+    const observedHead = first ? context.verifyInitial() : context.verifyHead();
+    const submission = prepareLocalContextRequest(
+      context.prepared,
+      request,
+      {
+        observedHead,
+        attempt: request.attempt,
+        ...(request.scopePaths === undefined
+          ? {}
+          : { paths: request.scopePaths }),
+        templateBytes: request.templateBytes,
+      },
+      hash,
+    );
+    if (submission.kind === "rejected")
+      throw Error(`Local context refused (${submission.reason}).`);
+    first = false;
+    return submission;
+  };
+}
+
 export function localCalls(
   directory: string,
-  team: ReturnType<typeof localSettings>,
+  team: LocalTeam,
   rates: readonly RateSnapshot[],
   run = runLocalCodex,
-  write?: PrivateReportWriter,
+  inspection?: {
+    context: LocalContext;
+    verifyWorkspace: () => void;
+    write: PrivateReportWriter;
+  },
 ) {
+  const project = inspection && localContextRequests(inspection.context);
   const calls: Call[] = [];
   const save = () => {
     const contents = JSON.stringify(calls, null, 2);
-    if (write) return write("calls.json", contents);
+    if (inspection) return inspection.write("calls.json", contents);
     const next = join(directory, "calls.next.json");
     writeFileSync(next, contents, {
       mode: 0o600,
@@ -99,17 +151,18 @@ export function localCalls(
   };
 
   function attempt(
-    { role, taskId, prompt, schema }: Request,
+    request: Request | BranchRequest,
     boundary: LocalLaunchBoundary | null,
   ): LocalLaunchResult {
-    const unsafe = write ? containsHistoryCredential : containsCredential;
-    const requested = team[role];
+    const unsafe = inspection ? containsHistoryCredential : containsCredential;
+    const { role, taskId } = request;
+
     const call: Call = {
       attemptId: boundary?.attemptId ?? `branch.${calls.length + 1}`,
       role,
       taskId,
       provider: "codex",
-      requested,
+      requested: team[role],
       actualModel: null,
       actualEffort: null,
       sessionId: null,
@@ -129,16 +182,47 @@ export function localCalls(
     let output: unknown;
     let started: number | null = null;
     try {
+      let { prompt, schema } = request;
+      if (project && boundary) {
+        if (!("attempt" in request)) throw Error("Missing role context.");
+        inspection.verifyWorkspace();
+        const submission = project(request);
+        ({ prompt, schema } = submission.request);
+        if (
+          submission.promptBytes + byteLength(JSON.stringify(schema)) >
+          historyLimits.packet
+        )
+          throw Error("packet-bound-exceeded");
+        call.requested = submission.requested;
+        const {
+          attempt,
+          projectionDigest,
+          policyDigest,
+          variantDigest,
+          instructionBytes,
+          templateBytes,
+          promptBytes,
+        } = submission;
+        Object.assign(call, {
+          attempt,
+          projectionDigest,
+          policyDigest,
+          variantDigest,
+          instructionBytes,
+          templateBytes,
+          promptBytes,
+        });
+      }
       const totals = localTotals(calls);
       process.stderr.write(
-        `\n${boundary ? localBudgetText(boundary.budget) : "Local task branch"}\nInput tokens ${totals.inputTokens ?? "unknown"} · output tokens ${totals.outputTokens ?? "unknown"} · API-equivalent USD ${totals.totalUsd ?? "unknown"}\n${role} · ${requested.model} / ${requested.effort}\n`,
+        `\n${boundary ? localBudgetText(boundary.budget) : "Local task branch"}\nInput tokens ${totals.inputTokens ?? "unknown"} · output tokens ${totals.outputTokens ?? "unknown"} · API-equivalent USD ${totals.totalUsd ?? "unknown"}\n${role} · ${call.requested.model} / ${call.requested.effort ?? "client default"}\n`,
       );
       save();
       if (unsafe(prompt))
         throw Error(
           "Possible credential in the role input. Inspect the selected files.",
         );
-      const result = run(requested, prompt, schema, () => {
+      const result = run(call.requested, prompt, schema, () => {
         const start = new Date().toISOString();
         const monotonicStart = performance.now();
         const admission = boundary?.admit();
@@ -157,10 +241,9 @@ export function localCalls(
       } else if (result?.kind === "observed") {
         const sessionId = result.sessionId;
         call.sessionId =
-          !write ||
-          (typeof sessionId === "string" &&
-            /^[A-Za-z0-9._-]{1,256}$/u.test(sessionId) &&
-            !unsafe(sessionId))
+          typeof sessionId === "string" &&
+          !unsafe(sessionId) &&
+          (!inspection || /^[A-Za-z0-9._-]{1,256}$/u.test(sessionId))
             ? sessionId
             : null;
         call.usage = result.usage;
@@ -196,7 +279,7 @@ export function localCalls(
           },
           attemptStartedAt: call.start,
           observedModel: call.actualModel,
-          requestedModel: requested.model,
+          requestedModel: call.requested.model,
         },
         rates,
       );
@@ -221,7 +304,7 @@ export function localCalls(
     boundary,
   ) => attempt(request, boundary);
   // Branch starts are authorized and recorded by the task writer, including on resume.
-  const askBranch = async (request: Request) => {
+  const askBranch = async (request: BranchRequest) => {
     const result = attempt(request, null);
     if (result.kind !== "completed") {
       const call = calls.at(-1)!;

@@ -143,7 +143,12 @@ describe("Orders planner context", () => {
       expect(prepared.projectionDigest).toBe(planner.projectionDigest);
       if (explicit === "baseline") {
         expect(planner.sources).toEqual([]);
-        expect(prepared.request).toEqual(original);
+        expect(prepared.request).toEqual({
+          role: original.role,
+          taskId: original.taskId,
+          schema: original.schema,
+          prompt: original.prompt,
+        });
       } else {
         expect(planner.sources).toContainEqual({
           root: "distribution",
@@ -243,7 +248,8 @@ describe("Orders planner context", () => {
         facts,
         sha256,
       );
-      if (prepared.kind === "ready") await fixture.ports.ask(prepared.request);
+      if (prepared.kind === "ready")
+        await fixture.ports.ask({ ...original, ...prepared.request });
     }
     // then: the early receiver observes no requests, including when the missing source serves late roles
     expect(outcome).toEqual({ kind: "rejected", reason: "missing-source" });
@@ -305,7 +311,8 @@ describe("Orders planner context", () => {
       facts,
       sha256,
     );
-    if (prepared.kind === "ready") await fixture.ports.ask(prepared.request);
+    if (prepared.kind === "ready")
+      await fixture.ports.ask({ ...original, ...prepared.request });
     // then: the receiver sees no request and the error contains no secret
     expect(prepared).toEqual({ kind: "rejected", reason: "unsafe-request" });
     expect(fixture.requests).toEqual([]);

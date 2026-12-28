@@ -17,7 +17,7 @@ export const localGuidanceLimits = {
 export const localContextVersions = {
   manifest: 1,
   sourceMap: 1,
-  templates: 1,
+  templates: 3,
   policy: 1,
 } as const;
 
@@ -41,8 +41,14 @@ export type LocalGuidanceDocument = Readonly<{
   sections: readonly Readonly<{ id: string; text: string }>[];
   directives?: readonly LocalGuidanceDirective[];
 }>;
-export type LocalScopeObligation =
-  "entry-point-or-adapter" | "complete-flow" | "durability";
+export const localScopeObligations = [
+  "entry-point",
+  "infrastructure-adapter",
+  "entry-point-or-adapter",
+  "complete-flow",
+  "durability",
+] as const;
+export type LocalScopeObligation = (typeof localScopeObligations)[number];
 export type LocalProjectContext = Readonly<{
   head: string;
   paths: readonly string[];
@@ -50,6 +56,7 @@ export type LocalProjectContext = Readonly<{
   obligations?: readonly Readonly<{
     path: string;
     kind: LocalScopeObligation;
+    directory?: true;
   }>[];
   taskRequirements?: Readonly<{
     retainPreviousFileOnWriteFailure: boolean;

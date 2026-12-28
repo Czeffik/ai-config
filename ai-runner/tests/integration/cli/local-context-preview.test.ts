@@ -1,3 +1,4 @@
+import { historyLimits } from "../../../src/domain/review/history/bounds.js";
 import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { expect, it, onTestFinished } from "vitest";
 import {
@@ -29,6 +30,11 @@ it("previews both strategies through the launcher from a foreign directory witho
     coverage: "project-and-package-guidance",
     projectHead: fixture.head,
   });
+  for (const result of [baseline, team])
+    expect(result.data).toMatchObject({
+      templateVersion: 3,
+      limits: { experiment: { historyPacketBytes: historyLimits.packet } },
+    });
   expect(team.data.policyDigest).toBe(baseline.data.policyDigest);
   expect(team.data.variantDigest).not.toBe(baseline.data.variantDigest);
   expect(Object.keys(team.data.roles)).toEqual([

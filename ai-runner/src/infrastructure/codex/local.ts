@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseUsage, type TokenUsage } from "./protocol.js";
 
-type Choice = Readonly<{ model: string; effort: string }>;
+type Choice = Readonly<{ model: string; effort?: string }>;
 
 export function localArgs(choice: Choice) {
   return [
@@ -17,8 +17,9 @@ export function localArgs(choice: Choice) {
     "read-only",
     "--model",
     choice.model,
-    "-c",
-    `model_reasoning_effort="${choice.effort}"`,
+    ...(choice.effort === undefined
+      ? []
+      : ["-c", `model_reasoning_effort="${choice.effort}"`]),
     "-c",
     'model_provider="openai"',
     "-c",

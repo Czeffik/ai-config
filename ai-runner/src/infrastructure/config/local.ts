@@ -1,4 +1,3 @@
-import { prepareLocalExperimentContext } from "./local-context.js";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, writeFileSync, realpathSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -31,9 +30,10 @@ import { runFeature, resumeFeature } from "./local-feature.js";
 import { bundledRates } from "./api-pricing.js";
 import { reportPrices } from "./comparison-prices.js";
 import { privateReports } from "../review-history/store.js";
-import { localCalls, localTotals } from "./local-calls.js";
 import { captureLocalHistory, runLocalWorkflow } from "./local-history.js";
-import { localConfiguration, type localSettings } from "./local-settings.js";
+import { localCalls, localTotals, type LocalTeam } from "./local-calls.js";
+import { prepareLocalExperimentContext } from "./local-context.js";
+import { localConfiguration } from "./local-settings.js";
 import { localWorkspace } from "./local-workspace.js";
 import { isInside, repositoryPath } from "./repository.js";
 import { openCliStore } from "./store.js";
@@ -47,14 +47,21 @@ function localPrices(home: string, exists: boolean) {
     return bundledRates;
   }
 }
+type ExperimentContext = ReturnType<typeof prepareLocalExperimentContext>;
+
+function localManifest({ prepared, budget }: ExperimentContext) {
+  return { ...prepared.preview, budget };
+}
+
 export function previewLocalExperiment(request: Request) {
   if (request.flags.repo !== undefined) {
-    const { prepared, budget } = prepareLocalExperimentContext(
-      localContextOptions(request),
-    );
+    const context = prepareLocalExperimentContext(localContextOptions(request));
     return {
-      data: { ...prepared.preview, budget },
-      text: localContextText(prepared.preview) + localBudgetText(budget) + "\n",
+      data: localManifest(context),
+      text:
+        localContextText(context.prepared.preview) +
+        localBudgetText(context.budget) +
+        "\n",
     };
   }
   const { team, budget } = localConfiguration(localSettingsPath(request));
@@ -83,30 +90,58 @@ function experimentInput(request: Request, home: string) {
       image,
       branch: { type, description },
       saved,
-      limits: undefined,
+      context: null,
     };
   }
   const branch = branchOption(request);
-  const { repo, task, settings, image, explicit, contextConfig } =
-    localOptions(request);
-  if (explicit !== undefined || contextConfig !== undefined)
-    throw new CliError(
-      "unsupported",
-      "Context selection is available in local preview.",
-    );
-  const { team, limits } = localConfiguration(
-    settings,
-    branch ? "branch" : "inspection",
-  );
+  const options = localOptions(request);
+  const { repo, task, settings, image } = options;
+  if (!branch) {
+    const context = prepareLocalExperimentContext(options, "inspection");
+    return {
+      repository: context.repository,
+      task,
+      image,
+      team: context.settings,
+      context,
+      branch: null,
+      saved: null,
+    };
+  }
+  const { team } = localConfiguration(settings, "branch");
   return {
     repository: repositoryPath(repo),
     task,
     team,
-    limits,
     image,
     branch,
     saved: null,
+    context: null,
   };
+}
+
+export function startLocalExperimentRecording(
+  directory: string,
+  context: ExperimentContext,
+  rates: ReturnType<typeof localPrices>,
+  verifyWorkspace: () => void,
+  run?: Parameters<typeof localCalls>[3],
+) {
+  const write = localPreflight(() => privateReports(directory));
+  const contextManifestPath = join(directory, "context.json");
+  writeFileSync(
+    contextManifestPath,
+    JSON.stringify(localManifest(context), null, 2),
+    { mode: 0o600, flag: "wx", flush: true },
+  );
+  const { calls, launchRole } = localCalls(
+    directory,
+    context.settings,
+    rates,
+    run,
+    { context, verifyWorkspace, write },
+  );
+  return { contextManifestPath, calls, launchRole };
 }
 
 export async function localExperiment(
@@ -117,7 +152,7 @@ export async function localExperiment(
   // Node’s monotonic clock starts before CLI decoding and workspace preflight.
   const started = 0;
   const start = new Date(performance.timeOrigin).toISOString();
-  const { repository, task, image, team, branch, saved, limits } =
+  const { repository, task, image, team, branch, saved, context } =
     experimentInput(request, home);
   if (isInside(realpathSync(homedir()), repository))
     throw new CliError(
@@ -126,24 +161,20 @@ export async function localExperiment(
     );
   if (branch && containsCredential(task))
     throw new CliError("preflight", "Possible credential in the task.");
-  const workspace = branch
-    ? null
-    : uncommittedWorkspace(repository, image, task, team);
+  const workspace =
+    context && uncommittedWorkspace(repository, image, task, team);
   const directory = mkdtempSync(join(homedir(), ".ai-runner-local-"));
   const reportPath = join(directory, "report.json");
-  const { calls, launchRole, askBranch } = localCalls(
-    directory,
-    team,
-    localPrices(home, exists),
-    undefined,
-    workspace ? localPreflight(() => privateReports(directory)) : undefined,
-  );
+  const rates = localPrices(home, exists);
   process.stderr.write(
     terminalText(
       `Local ChatGPT experiment · account credits may apply\n${repository}\n${reportPath}\n`,
     ),
   );
-  if (!branch && workspace)
+  if (context && workspace) {
+    context.verifyInitial();
+    const { calls, launchRole, contextManifestPath } =
+      startLocalExperimentRecording(directory, context, rates, workspace.read);
     return executeLocalExperiment(
       {
         repository,
@@ -153,7 +184,8 @@ export async function localExperiment(
         start,
         started,
         directory,
-        limits,
+        limits: context.limits,
+        contextManifestPath,
       },
       workspace,
       {
@@ -168,8 +200,9 @@ export async function localExperiment(
       },
       calls,
     );
-
+  }
   if (!branch) throw Error("Missing local workspace.");
+  const { calls, askBranch } = localCalls(directory, team, rates);
   let approved = saved?.evidence?.decision?.kind === "accepted";
   let approvalMs = 0;
   let outcome;
@@ -298,7 +331,7 @@ function uncommittedWorkspace(
   repository: string,
   image: string,
   task: string,
-  team: ReturnType<typeof localSettings>,
+  team: LocalTeam,
 ) {
   return localPreflight(() => {
     const workspace = localWorkspace(repository, image);
@@ -352,7 +385,8 @@ export async function executeLocalExperiment(
     repository: string;
     task: string;
     image: string;
-    team: ReturnType<typeof localSettings>;
+    team: LocalTeam;
+    contextManifestPath?: string;
     baseline?: Check;
     start: string;
   },
@@ -371,7 +405,10 @@ export async function executeLocalExperiment(
       workspace,
       context.image,
       {
-        requested: (role) => context.team[role],
+        requested: (role) => ({
+          model: context.team[role].model,
+          effort: context.team[role].effort ?? null,
+        }),
         usageKnown: (attemptId) =>
           calls.find(({ attemptId: id }) => id === attemptId)?.usageKnown ??
           null,

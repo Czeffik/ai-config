@@ -5,6 +5,7 @@ import { z } from "zod";
 import { containsCredential } from "../../domain/contract-values.js";
 import { prepareLocalContext } from "../../domain/local-context.js";
 import { LocalContextRefusal } from "../../domain/local-context-facts.js";
+import { localTemplateBytes } from "../../domain/local.js";
 import { CliError } from "../../interfaces/cli/cli.js";
 import type { localContextOptions } from "../../interfaces/cli/local.js";
 import { readLocalContextDistribution } from "./local-context-distribution.js";
@@ -18,7 +19,7 @@ import {
   projectedLocalSettings,
   readLocalSettings,
 } from "./local-settings.js";
-import { hash, isInside } from "./repository.js";
+import { hash, isInside, repositoryPath } from "./repository.js";
 
 const preferenceSchema = z.strictObject({
   version: z.literal(1),
@@ -67,19 +68,9 @@ function preferences(
   }
 }
 
-// Conservative UTF-8 upper bounds for the fixed workflow instructions in
-// local.ts, including the longer nested planning policy and common suffix.
-const maxTemplateBytes = {
-  analyst: 512,
-  planner: 3200,
-  planReviewer: 1800,
-  implementer: 1800,
-  codeReviewer: 1600,
-  corrector: 1800,
-};
-
 export function prepareLocalExperimentContext(
   options: ReturnType<typeof localContextOptions>,
+  mode: "inspection" | "preview" = "preview",
 ) {
   const { repo, task, image, explicit, contextConfig, settings } = options;
   if (!/^sha256:[a-f0-9]{64}$/u.test(image))
@@ -89,8 +80,9 @@ export function prepareLocalExperimentContext(
       "preflight",
       "The task contains a recognizable credential (unsafe-context).",
     );
-  const { overrides, limits, budget } = readLocalSettings(settings, "preview");
-  const repository = localContextRepository(repo);
+  const { overrides, limits, budget } = readLocalSettings(settings, mode);
+  const repository =
+    mode === "inspection" ? repositoryPath(repo) : localContextRepository(repo);
   if (isInside(realpathSync(homedir()), repository))
     throw new CliError(
       "git-state",
@@ -123,7 +115,7 @@ export function prepareLocalExperimentContext(
         task,
         image,
         limits: localContextLimits(scope, budget),
-        maxTemplateBytes,
+        maxTemplateBytes: localTemplateBytes(scope),
       },
       hash,
     );

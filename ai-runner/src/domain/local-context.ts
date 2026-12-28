@@ -299,9 +299,11 @@ export function prepareLocalContext(
   }
 }
 
+type RoleInput = Pick<Request, "role" | "taskId" | "schema" | "prompt">;
+
 function applyProjection(
   { preview, snapshot }: PreparedLocalContext,
-  request: Request,
+  request: RoleInput,
   facts: LocalContextRequestFacts,
   sha256: LocalSha256,
 ) {
@@ -353,6 +355,8 @@ function applyProjection(
     request: structuredClone(projected),
     attempt: facts.attempt,
     requested: full.requested,
+    actualModel: null,
+    actualEffort: null,
     policyDigest: preview.policyDigest,
     variantDigest: preview.variantDigest,
     projectionDigest: narrowed
@@ -363,13 +367,14 @@ function applyProjection(
       : full.sources,
     requirements: narrowed?.requirements ?? full.requirements,
     instructionBytes,
+    templateBytes,
     promptBytes: utf8Bytes(projected.prompt),
   });
 }
 
 export function prepareLocalContextRequest(
   prepared: PreparedLocalContext,
-  request: Request,
+  request: RoleInput,
   facts: LocalContextRequestFacts,
   sha256: LocalSha256,
 ):

@@ -4,6 +4,7 @@ import {
   contextDigest,
   localContextVersions,
   localGuidanceLimits,
+  localScopeObligations,
   refuse,
   safeSection,
   safeSourcePath,
@@ -172,6 +173,7 @@ export function verifyDistribution(
 export function validateProject(project: LocalProjectContext) {
   const work = localJavaScope(project.paths);
   const inputs = new Set(project.paths);
+  const editableDirectories = new Set(work.newFileDirectories);
   if (
     !project.paths.length ||
     inputs.size !== project.paths.length ||
@@ -180,11 +182,9 @@ export function validateProject(project: LocalProjectContext) {
     ) ||
     !project.paths.some(work.java) ||
     project.obligations?.some(
-      ({ path, kind }) =>
-        !inputs.has(path) ||
-        !["entry-point-or-adapter", "complete-flow", "durability"].includes(
-          kind,
-        ),
+      ({ path, kind, directory }) =>
+        !(directory ? editableDirectories : inputs).has(path) ||
+        !localScopeObligations.includes(kind),
     )
   )
     refuse("invalid-scope");
@@ -259,16 +259,23 @@ function resolveProjectLink(from: string, target: string) {
   return { root: "project", path, section: section ?? null } as const;
 }
 
-function scopeConditions(
+export function scopeConditions(
   project: LocalProjectContext,
   paths: readonly string[],
 ) {
   const selected = new Set(paths);
+  const parents = new Set(
+    paths.map((path) => path.slice(0, path.lastIndexOf("/"))),
+  );
   const obligations = new Set(
-    (project.obligations ?? []).flatMap(({ path, kind }) =>
-      selected.has(path) ? [kind] : [],
+    (project.obligations ?? []).flatMap(({ path, kind, directory }) =>
+      (directory ? parents : selected).has(path) ? [kind] : [],
     ),
   );
+  const entryPoint = obligations.has("entry-point");
+  const adapter = obligations.has("infrastructure-adapter");
+  if (entryPoint || adapter) obligations.add("entry-point-or-adapter");
+  if (entryPoint && adapter) obligations.add("complete-flow");
   if (
     selected.has("TASK.md") &&
     project.taskRequirements?.retainPreviousFileOnWriteFailure

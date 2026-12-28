@@ -4,7 +4,7 @@ import {
   prepareLocalContextRequest,
   type LocalContextCommand,
 } from "../../src/domain/local-context.js";
-import type { Request, Role } from "../../src/domain/local.js";
+import type { Role } from "../../src/domain/local.js";
 import acceptance from "../fixtures/local-context-acceptance.json" with { type: "json" };
 import {
   fixtureHead,
@@ -42,7 +42,7 @@ const scopeFor = (role: Role, paths: readonly string[], attempt = 1) => ({
     ? { paths }
     : {}),
 });
-const request = (role: Role): Request => ({
+const request = (role: Role) => ({
   role,
   prompt: "[role input from the local workflow]",
   taskId: "fixture",
@@ -381,6 +381,79 @@ it("uses frozen facts across attempts and refuses an expanded scope or new HEAD"
       sha256,
     ),
   ).toEqual({ kind: "rejected", reason: "stale-project" });
+});
+
+it("applies pinned directory facts to admissible new files and binds them to the variant", () => {
+  // given: two Wallet directories with distinct obligations
+  const command = localContextFixture("wallet");
+  const storage = "src/main/java/desk/infrastructure";
+  const directoryFacts = [
+    { path: storage, kind: "entry-point-or-adapter", directory: true },
+    { path: storage, kind: "durability", directory: true },
+  ] as const;
+  const withDirectoryFacts = {
+    ...command,
+    project: {
+      ...command.project,
+      obligations: [...command.project.obligations!, ...directoryFacts],
+    },
+  };
+  // when: requesting scopes for admissible new files in the two directories
+  const projection = prepared(withDirectoryFacts);
+  const adapter = selected(projection, "implementer", [
+    storage + "/NewStore.java",
+  ]);
+  const domain = selected(projection, "implementer", [
+    "src/main/java/desk/domain/NewWallet.java",
+  ]);
+  // then: only the selected directory's obligations apply
+  expect(adapter.request.prompt).toContain(
+    "Exercise real adapters and protocol clients",
+  );
+  expect(adapter.request.prompt).toContain("Delivery and recovery");
+  expect(adapter.request.prompt).not.toContain(
+    "Component: complete business flows",
+  );
+  expect(domain.request.prompt).not.toContain(
+    "Exercise real adapters and protocol clients",
+  );
+  expect(domain.request.prompt).not.toContain("Delivery and recovery");
+  expect(projection.preview.variantDigest).not.toBe(
+    prepared(command).preview.variantDigest,
+  );
+});
+
+it("rejects directory facts for a directory outside the pinned new-file scope", () => {
+  // given: the composition-root directory and a directory with no tracked Java
+  const command = localContextFixture("wallet");
+  for (const path of ["src/main/java/desk", "src/main/java/desk/foreign"]) {
+    // when: the caller claims directory obligations there
+    const result = prepareLocalContext(
+      {
+        ...command,
+        project: {
+          ...command.project,
+          obligations: [{ path, kind: "durability", directory: true }],
+        },
+      },
+      sha256,
+    );
+    // then: give no usable preview or request snapshot
+    expect(result).toEqual({ kind: "rejected", reason: "invalid-scope" });
+  }
+});
+
+it("refuses a comparison pinned before history entered the reviewer prompts", () => {
+  // given: the Orders fixture digest measured with template version 2
+  const expectedDigest =
+    "sha256:f00cb9054d2b95afb06e465546a9164791bb912e85982f9b09c6bd25a964ec4b";
+  // when: only the workflow format has changed
+  const result = prepareLocalContext(
+    { ...localContextFixture(), expectedDigest },
+    sha256,
+  );
+  // then: request a fresh preview before any dispatch
+  expect(result).toEqual({ kind: "rejected", reason: "variant-mismatch" });
 });
 
 it("binds the comparison to all effective inputs but keeps isolation policy stable", () => {

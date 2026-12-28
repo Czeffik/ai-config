@@ -122,12 +122,20 @@ test.runIf(jdk)(
       ask: async (request: Request) => {
         requests.push(request);
         expect(Object.keys(request).sort()).toEqual([
+          "attempt",
           "prompt",
           "role",
           "schema",
+          "scopePaths",
           "startedAt",
           "taskId",
+          "templateBytes",
         ]);
+        expect(request.scopePaths).toEqual([production]);
+        expect(request.attempt).toBe(request.taskId === "candidate-2" ? 2 : 1);
+        expect(request.templateBytes).toBe(
+          Buffer.byteLength(request.prompt.split("\n\n")[0]!),
+        );
         if (request.taskId === "candidate-1")
           return { ...clean, findings: [finding] };
         if (request.role === "corrector")

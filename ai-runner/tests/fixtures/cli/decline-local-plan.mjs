@@ -33,7 +33,10 @@ const report = await executeLocalExperiment(
     async ask(request) {
       if (
         Object.keys(request).sort().join(",") !==
-        "prompt,role,schema,startedAt,taskId"
+          "attempt,prompt,role,schema,startedAt,taskId,templateBytes" ||
+        request.attempt !== 1 ||
+        request.templateBytes !==
+          Buffer.byteLength(request.prompt.split("\n\n")[0])
       )
         throw Error("Unexpected role input");
       const { role } = request;
