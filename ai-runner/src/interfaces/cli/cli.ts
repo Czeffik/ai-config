@@ -3,6 +3,9 @@ import { parseArgs } from "node:util";
 const help = `ai-runner local CLI v2
 Usage: bin/ai-runner [--home PATH] [--json] COMMAND
 
+Run a local Java experiment (interactive, ChatGPT credits may apply)
+  local --repo PATH --task TEXT --accept-credit-risk [--settings FILE] [--image sha256:ID]
+
 Read planning and execution checkpoints
   models SKILL --provider openai|anthropic
   identity
@@ -44,6 +47,7 @@ See documentation/ai-runner.md for the walkthrough and command matrix.
 
 const synopsis = {
   help: [0, 0],
+  local: [0, 0, "repo", "task", "settings", "image", "accept-credit-risk"],
   identity: [0, 0],
   list: [0, 0],
   models: [1, 1, "provider"],
@@ -119,6 +123,7 @@ const evidenceCommands = new Set([
   "approve",
 ]);
 const booleans = new Set([
+  "accept-credit-risk",
   "authorize",
   "json",
   "preview",
@@ -269,7 +274,7 @@ export function confirmation(request: Request) {
     );
 }
 
-type Output = Readonly<{ data: unknown; text?: string }>;
+type Output = Readonly<{ data: unknown; text?: string; exit?: number }>;
 export type Execute = (request: Request) => Promise<Output>;
 
 export async function runCli(
@@ -291,7 +296,7 @@ export async function runCli(
         ? `${JSON.stringify(result.data, null, 2)}\n`
         : (result.text ?? `${JSON.stringify(result.data, null, 2)}\n`),
     );
-    return 0;
+    return result.exit ?? 0;
   } catch (error) {
     if (error instanceof CliError) {
       io.error(`ai-runner [${error.category}] ${error.message}\n`);

@@ -16,6 +16,7 @@ Edit the [Mermaid source](documentation/diagrams/delivery-workflow.mmd) and [reg
 
 - [Install, update or remove](documentation/installation.md) and [troubleshoot installation](documentation/installation.md#troubleshooting).
 - [Choose a skill](documentation/contributing.md#skills), [configure models and effort](config/README.md) or [set up optional Codex roles and profiles](clients/README.md).
+- [Run a real Codex experiment](documentation/ai-runner.md#run-a-local-java-experiment) on a small Java repository and inspect the diff, tests and usage.
 - [Use the delivery CLI](documentation/ai-runner.md) or [recover a run](documentation/runner-recovery.md).
 - [Run evaluations and read the results](documentation/evaluations.md).
 - [Contribute and run checks](documentation/contributing.md) or read the [shared collaboration rules](rules/collaboration.md).

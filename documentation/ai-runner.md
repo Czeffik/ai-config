@@ -2,6 +2,8 @@
 
 The optional runner coordinates approved delivery tasks in local Git repositories. It keeps one foreground supervisor per run, persists work and evidence in private SQLite and launches model sessions for bounded roles only. Standalone [skills and rules](installation.md) work independently of the application.
 
+To measure actual sessions on a small Java checkout, [run a local Java experiment](#run-a-local-java-experiment).
+
 After installing or updating the skills, you can [rehearse a delivery offline](#rehearse-a-delivery-offline) or [try a draft](#try-a-disposable-draft) with the built CLI. For live delivery, [check the two external prerequisites](#prepare-for-live-delivery) before planning a real run. Neither comes with the skills update or the application build.
 
 ## Build and preview models
@@ -18,6 +20,31 @@ bin/ai-runner --json models deliver-task --provider anthropic
 ```
 
 The preview shows configured assignments, effort and selection sources for both providers. It starts zero sessions and needs Node only after the locked build. Use the launcher by absolute path from another working directory. To use `ai-runner` by name in your current shell, run `export PATH="$PWD/bin:$PATH"` from the checkout root and check `command -v ai-runner`. Use the explicit original launcher path for legacy runs. See [the legacy rollback route](runner-recovery.md#keep-legacy-runs-on-the-pinned-launcher).
+
+## Run a local Java experiment
+
+Use this opt-in experiment to measure Codex sessions, elapsed time and token use on a small change. It runs separately from recorded production deliveries and creates no trusted receipts. Start with a clean, trusted, single-writer primary Git checkout that you can share with OpenAI. Only direct `src/*.java`, `test/*.java` and an optional root `README.md` provide repository context. Use dependency-free Java with executable `*Test.java` mains and assertions. Maven, Gradle and Spring builds are outside this first version.
+
+Use a standard SHA-1 Git index, default attributes and no active hooks, untracked or ignored files. The [Git adapter](../ai-runner/src/infrastructure/git/repository.ts) rejects unsupported local configuration. The experiment accepts up to 64 tracked files, 32 KiB per selected file, 256 KiB of selected context and a 64 KiB patch. A plan may assign up to four sequential tasks across eight distinct Java paths. Keep the checkout exclusively available until the command exits.
+
+[Build the package](#build-and-preview-models), then check the following from the ai-config root. The tested host uses macOS, the standalone Codex CLI 0.177.4 at `~/.local/bin/codex`, Docker Desktop at `/usr/local/bin/docker` and an already approved local Eclipse Temurin 25 JDK image. If the installed image matches the [default ID](../ai-runner/src/interfaces/cli/local.ts), you can omit `--image`. Replace the example checkout and requirement. Use only a trusted local image with the required JDK tools.
+
+```sh
+export PATH="$PWD/bin:$PATH"
+~/.local/bin/codex login status
+image=$(docker image inspect eclipse-temurin:25 --format '{{.Id}}')
+cd /path/to/clean-java-repo
+ai-runner local --repo . --image "$image" --accept-credit-risk \
+  --task 'Add lookup by order ID. Return Optional.empty for missing IDs and test both cases.'
+```
+
+The flag authorizes real sessions for this invocation. [ChatGPT login](https://developers.openai.com/codex/auth/) is required. The CLI uses the default login, ignores user configuration for execution and receives no API key environment. [Usage limits and credits](https://developers.openai.com/codex/pricing/) depend on the account. Paid credits may apply. There is no verified no-overage guarantee. Omit the flag if you need that protection. The production subscription gate remains closed.
+
+The runner checks the baseline in offline Docker, then starts fresh Codex sessions for analysis, planning and independent review. Inspect the displayed plan and paths. Type the displayed code to authorize edits or press Enter to decline. One plan revision is possible. Each task receives its editable files, selected read-only context and files from required earlier tasks. The plan lists read-only paths in `contextFiles`. Review the `files` list for write permission. The runner applies only approved paths, compiles a copy with `javac -proc:none`, runs tests with `java -ea` and sends the actual diff and results for independent review. Up to two correction rounds repeat tests and review. A failed or interrupted run may leave partial edits. Inspect Git and the private output before restarting. The runner never stages, commits, pushes or merges. There is no run-level rollback or resume.
+
+The terminal prints the private report location. Inspect `report.json`, `summary.txt` and `changes.patch` there. `calls.json` records attempts during execution. Treat all four files as sensitive and remove them when finished. A zero exit means the tested change reached human inspection. Use `--json` for JSON stdout. Approval still requires a terminal. Elapsed time includes approval. Subtract `approvalMs` when comparing automated time. Input includes cached input and output includes reasoning. Missing observations stay unknown. The [dated API comparison](#token-usage-and-api-equivalents) uses bundled rates or the local price catalog for the call's UTC day. The CLI stream does not attest effective model or effort. Estimates use requested models and cannot establish actual charges.
+
+By default, analysis and planning use the shared `deliver-task` planner, both reviews use its reviewer and both coding roles use its implementer. To change only selected roles, add `--settings /absolute/path/to/settings.json`. Use a JSON object with keys `analyst`, `planner`, `planReviewer`, `implementer`, `codeReviewer` or `corrector`. Each override needs a model available on your account and `low`, `medium` or `high` effort. For example, `{"analyst":{"model":"gpt-6.2-sol","effort":"medium"}}` changes the analyst alone. Failed calls stop the run without a model substitution.
 
 ## Rehearse a delivery offline
 
@@ -164,6 +191,7 @@ Run each command with `bin/ai-runner --home "$store"` from the runner checkout, 
 
 | Phase | Current CLI | Legacy differences |
 | --- | --- | --- |
+| Local experiment | [`local --repo PATH --task TEXT --accept-credit-risk`](#run-a-local-java-experiment) | Separate interactive workflow without a registered production run. |
 | Register | `identity`, then `start ID --repo PATH --authorize` | `start ID BRIEF`, `init` and `--codex` belong to v1. The goal is part of the v2 plan. Start records a baseline and keeps Git unchanged. |
 | Inspect | `list`, `status ID`, `resume ID`, `compare ID OTHER_ID`, `plan ID [CARD]`, `evidence ID RECEIPT`, `execute ID --preview` | Plain `resume` reads state. Comparisons require distinct v2 runs from the selected store. |
 | Save a draft | `save-plan ID --authorize < plan.json` | A fresh install can save and inspect the draft. Continue to approval only after the [trusted integration](#independent-plan-review-prerequisite) records the exact passing receipt. |

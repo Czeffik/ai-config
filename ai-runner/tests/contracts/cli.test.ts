@@ -216,3 +216,24 @@ it("displays the exact task hold and incomplete subscriber outcomes in a plain c
   expect(text).not.toContain("Delivery usage");
   expect(text).not.toContain("Open question");
 });
+
+it("requires a distinct local experiment verb and refuses repeated settings", () => {
+  // given: an explicit local run
+  const args = [
+    "local",
+    "--repo",
+    ".",
+    "--task",
+    "Add lookup",
+    "--accept-credit-risk",
+  ];
+  // when: decoding
+  const request = decode(args);
+  // then: keep the exception out of production
+  expect(request).toMatchObject({
+    operation: "local",
+    flags: { repo: ".", task: "Add lookup", "accept-credit-risk": true },
+  });
+  expect(() => decode([...args, "--task", "overwrite"])).toThrow();
+  expect(() => decode(["execute", "one", "--accept-credit-risk"])).toThrow();
+});

@@ -247,6 +247,10 @@ async function execute(request: Request) {
   );
   if (operation === "start") confirmation(request);
   const { home, exists } = storeHome(path, operation === "start");
+  if (operation === "local") {
+    const { localExperiment } = await import("./local.js");
+    return localExperiment(request, home, exists);
+  }
   if (operation === "start") {
     const id = runId(args[0]!);
     const repository = repositoryPath(required(request, "repo"));

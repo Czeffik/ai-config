@@ -4,6 +4,10 @@ Read the root [project instructions](../AGENTS.md), [collaboration](../rules/col
 
 Keep interfaces responsible for triggers and responses, domain decisions and required ports independent of I/O, and infrastructure responsible for external effects. Domain commands return immutable outcomes, including rejection. Test behavior before implementing it; use doubles for domain ports and preserve the architecture checks for cycles, adapter bypass and forbidden domain dependencies. Extend the relevant suite and fixtures before making it a gate.
 
+## Local Java experiment
+
+Keep the [interactive experiment](../documentation/ai-runner.md#run-a-local-java-experiment) separate from production authority. [Local wiring](src/infrastructure/config/local.ts) supplies selected files and the approval prompt to [the workflow](src/domain/local.ts). Only the workspace adapter may apply approved edits. For example, return a new test file in an edit batch and include its unstaged diff in review. Never convert CLI output or a local check to a delivery receipt. Run the [workflow tests](tests/unit/local.test.ts) and [workspace tests](tests/integration/cli/local-workspace.test.ts) offline. A live demonstration needs explicit user authorization and a disposable checkout.
+
 ## Where changes belong
 
 Read the [source guide](src/AGENTS.md) before changing an operation, the [test guide](tests/AGENTS.md) for proof at the affected boundary and the [script guide](scripts/AGENTS.md) when changing dependency checks. Use the local guide in the directory you edit. Read both sides when a port or its evidence changes.
