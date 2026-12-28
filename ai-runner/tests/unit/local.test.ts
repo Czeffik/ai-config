@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { deliverLocal } from "../../src/domain/local.js";
 import {
   analysis,
+  author,
+  draft,
+  fixedMissingOrder,
+  resolvedMissingOrder,
   blockingReview,
   cleanReview,
   contract,
@@ -17,7 +21,7 @@ import {
   tests,
 } from "./local-fixture.js";
 
-const planned = [analysis, plan, cleanReview];
+const planned = [analysis, draft(plan), cleanReview];
 const implemented = [...planned, implementation, tests];
 const wallet = "src/main/java/desk/domain/Wallet.java";
 const submission = "src/test/java/SubmissionTests.java";
@@ -47,9 +51,10 @@ describe("nested Java delivery", () => {
     const fixture = localFixture(
       [
         analysis,
-        candidate,
+        draft(candidate),
         cleanReview,
         {
+          ...author,
           summary: "Implement and test Wallet payments",
           edits: [
             { path: wallet, content: "record Wallet(long balance) {}" },
@@ -103,7 +108,7 @@ describe("nested Java delivery", () => {
         ...plan,
         tasks: [{ ...walletTask, files: [wallet, submission, path] }],
       };
-      const fixture = localFixture([analysis, candidate], { files });
+      const fixture = localFixture([analysis, draft(candidate)], { files });
 
       // When the plan is validated
       expect(await deliverLocal(requirement, fixture.ports)).toMatchObject({
@@ -130,7 +135,7 @@ describe("nested Java delivery", () => {
         ...plan,
         tasks: [{ ...walletTask, files: [wallet, ...tests] }],
       };
-      const fixture = localFixture([analysis, candidate, cleanReview], {
+      const fixture = localFixture([analysis, draft(candidate), cleanReview], {
         files,
         approve: false,
       });
@@ -185,7 +190,7 @@ describe("nested Java delivery", () => {
           ),
         })),
       };
-      const fixture = localFixture([analysis, candidate, cleanReview], {
+      const fixture = localFixture([analysis, draft(candidate), cleanReview], {
         files,
         approve: false,
       });
@@ -248,9 +253,18 @@ describe("local delivery", () => {
     // given: both plan reviews report a blocking concern
     const fixture = localFixture([
       analysis,
-      plan,
+      draft(plan),
       blockingReview,
-      plan,
+      draft(plan, {
+        responses: [
+          {
+            id: "missing-order",
+            decision: "declined",
+            evidence: "The existing contract defines lookup.",
+            verification: "Recheck the missing-order requirement.",
+          },
+        ],
+      }),
       blockingReview,
     ]);
 
@@ -279,7 +293,13 @@ describe("local delivery", () => {
       solution: "Use an index and check missing orders.",
     };
     const fixture = localFixture(
-      [analysis, plan, blockingReview, revised, cleanReview],
+      [
+        analysis,
+        draft(plan),
+        blockingReview,
+        draft(revised, { responses: [fixedMissingOrder] }),
+        resolvedMissingOrder,
+      ],
       { approve: false },
     );
 
@@ -300,7 +320,7 @@ describe("local delivery", () => {
   ])("rejects a plan containing %j before its review", async (path) => {
     // given: a plan that includes a path outside the allowed Java locations
     const invalid = { ...plan, tasks: [{ ...plan.tasks[0], files: [path] }] };
-    const fixture = localFixture([analysis, invalid]);
+    const fixture = localFixture([analysis, draft(invalid)]);
 
     // when: evaluating the plan
     const result = await deliverLocal(requirement, fixture.ports);
@@ -319,7 +339,7 @@ describe("local delivery", () => {
     { ...plan.tasks[0]!, contextFiles: [source] },
   ])("stops before review for an invalid task graph or shape", async (task) => {
     // given: the planner returns an invalid task
-    const fixture = localFixture([analysis, { ...plan, tasks: [task] }]);
+    const fixture = localFixture([analysis, draft({ ...plan, tasks: [task] })]);
 
     // when: evaluating the plan
     const result = await deliverLocal(requirement, fixture.ports);
@@ -346,7 +366,7 @@ describe("local delivery", () => {
         start += count;
         return { ...plan.tasks[0], id: `task-${index}`, contextFiles };
       });
-      const fixture = localFixture([analysis, { ...plan, tasks }]);
+      const fixture = localFixture([analysis, draft({ ...plan, tasks })]);
 
       // when: evaluating the plan
       const result = await deliverLocal(requirement, {
@@ -403,6 +423,8 @@ describe("local delivery", () => {
   it("sends check failure and review findings for correction and reruns both", async () => {
     // given: one failed check and blocking review, followed by a corrected implementation
     const fix = {
+      ...author,
+      responses: [fixedMissingOrder],
       summary: "Handle absent orders and extend the existing test main.",
       edits: [
         {
@@ -416,7 +438,7 @@ describe("local delivery", () => {
       ],
     };
     const fixture = localFixture(
-      [...implemented, blockingReview, fix, cleanReview],
+      [...implemented, blockingReview, fix, resolvedMissingOrder],
       { checks: [failing, passing] },
     );
 
@@ -426,7 +448,7 @@ describe("local delivery", () => {
     // then: the tests and reviewer both observe a fresh candidate
     expect(result.kind).toBe("ready");
     expect(result.checks).toEqual([failing, passing]);
-    expect(result.codeReviews).toEqual([blockingReview, cleanReview]);
+    expect(result.codeReviews).toEqual([blockingReview, resolvedMissingOrder]);
     expect(result.corrections).toMatchObject([
       { summary: fix.summary, files: [source, existingTest] },
     ]);
@@ -451,6 +473,7 @@ describe("local delivery", () => {
   it("stops on failing tests after two corrections even when review finds no issue", async () => {
     // given: checks keep failing despite the two available corrections
     const fix = {
+      ...author,
       summary: "Revise lookup.",
       edits: [
         {
@@ -477,6 +500,9 @@ describe("local delivery", () => {
     const result = await deliverLocal(requirement, fixture.ports);
 
     // then: the unresolved check and previous attempts remain visible
+    expect(result.summary).toBe(
+      "The required check failed after two corrections.",
+    );
     expect(result.kind).toBe("stopped");
     expect(result.checks).toEqual([failing, failing, failing]);
     expect(result.corrections).toHaveLength(2);
@@ -489,7 +515,13 @@ describe("local delivery", () => {
     // given: a passing check and advisory review
     const advisory = {
       ...blockingReview,
-      findings: [{ ...blockingReview.findings[0], priority: "nice-to-have" }],
+      findings: [
+        {
+          ...blockingReview.findings[0],
+          priority: "nice-to-have",
+          basis: "optional-value",
+        },
+      ],
     };
     const fixture = localFixture([...implemented, advisory]);
 
@@ -499,7 +531,10 @@ describe("local delivery", () => {
     // then: no correction starts and the advisory remains visible
     expect(result.kind).toBe("ready");
     expect(result.codeReviews).toEqual([advisory]);
-    expect(result.remainingRisks).toEqual(advisory.risks);
+    expect(result.remainingRisks).toEqual(
+      expect.arrayContaining(advisory.risks),
+    );
+    expect(result.codeComments[0]?.status).toBe("open");
     expect(fixture.effects.at(-1)).toBe("codeReviewer");
   });
 
@@ -594,7 +629,12 @@ describe("local delivery", () => {
         },
       ],
     };
-    const fixture = localFixture([analysis, combined, cleanReview, tests]);
+    const fixture = localFixture([
+      analysis,
+      draft(combined),
+      cleanReview,
+      tests,
+    ]);
 
     // when: checking the resulting candidate
     const result = await deliverLocal(requirement, fixture.ports);

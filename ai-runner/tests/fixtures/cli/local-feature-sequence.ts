@@ -1,7 +1,12 @@
 import { cpSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { TestContext } from "vitest";
-import type { Edit, Plan, Request, Review } from "../../../src/domain/local.js";
+import type {
+  Edit,
+  Plan,
+  Request,
+  Review,
+} from "../../../src/domain/local-feature-delivery.js";
 import { counterFeature } from "./local-feature.js";
 import { cliWorkspace } from "./workspace.js";
 

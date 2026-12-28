@@ -59,7 +59,7 @@ export type Ports = Readonly<{
   read(): Files;
   ask(request: Request): Promise<unknown>;
   approve(plan: Plan, review: Review): Promise<boolean>;
-  branch?: Branch;
+  branch: Branch;
   apply(edits: readonly Edit[]): void;
   check(): Check;
   diff(): string;

@@ -26,8 +26,12 @@ import {
   localFeatureActions,
   type FinalReview,
 } from "../../domain/local-feature-progress.js";
-import { blockingFindings } from "../../domain/local.js";
-import type { Check, Files, Request } from "../../domain/local.js";
+import { blockingFindings } from "../../domain/local-feature-delivery.js";
+import type {
+  Check,
+  Files,
+  Request,
+} from "../../domain/local-feature-delivery.js";
 import { CliError } from "../../interfaces/cli/cli.js";
 import { localTaskText } from "../../interfaces/cli/local-feature.js";
 import { identity, requireGit } from "../git/files.js";

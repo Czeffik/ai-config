@@ -1,7 +1,10 @@
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cliWorkspace } from "./workspace.js";
-import type { Plan, Request } from "../../../src/domain/local.js";
+import type {
+  Plan,
+  Request,
+} from "../../../src/domain/local-feature-delivery.js";
 import type { TestContext } from "vitest";
 
 const paths = ["src/Counter.java", "test/CounterTest.java"];

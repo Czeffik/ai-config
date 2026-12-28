@@ -9,7 +9,7 @@ import {
   localFeatureSignature,
   type LocalFeatureVerifiedRevision,
 } from "../../src/domain/local-feature-increment.js";
-import type { Review } from "../../src/domain/local.js";
+import type { Review } from "../../src/domain/local-feature-delivery.js";
 import {
   blockingReview,
   cleanReview,
@@ -22,7 +22,7 @@ import {
   plan,
   requirement,
   source,
-} from "./local-fixture.js";
+} from "./local-branch-fixture.js";
 
 const start = "a".repeat(40);
 const first = "b".repeat(40);

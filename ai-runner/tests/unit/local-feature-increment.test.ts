@@ -10,7 +10,7 @@ import {
   type LocalFeaturePlanEvidence,
 } from "../../src/domain/local-feature-increment.js";
 import type { LocalFeatureReservation } from "../../src/domain/local-feature.js";
-import type { Review } from "../../src/domain/local.js";
+import type { Review } from "../../src/domain/local-feature-delivery.js";
 
 const start = "a".repeat(40);
 const tree = "b".repeat(40);

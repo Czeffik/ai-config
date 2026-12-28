@@ -17,7 +17,7 @@ import {
   type Files,
   type Outcome,
   type Ports,
-} from "./local.js";
+} from "./local-feature-delivery.js";
 import type { Progress } from "./local-types.js";
 
 export type LocalFeatureRecoveryState = LocalFeatureProgress &

@@ -13,11 +13,11 @@ import {
   type LocalFeatureVerifiedRevision,
 } from "../../domain/local-feature-increment.js";
 import {
-  deliverLocal,
+  deliverLocalFeature,
   type Plan,
   type Ports,
   type Review,
-} from "../../domain/local.js";
+} from "../../domain/local-feature-delivery.js";
 import { requireGit } from "../git/files.js";
 import { featurePatch, type LocalFeatureGit } from "../git/local-feature.js";
 import {
@@ -375,7 +375,7 @@ async function executeFeature(task: FeatureWriter, ports: FeaturePorts) {
         { ...task.state, executionAuthorized: true },
         operations,
       )
-    : await deliverLocal(input.task, operations);
+    : await deliverLocalFeature(input.task, operations);
   if (
     outcome.kind === "stopped" &&
     task.state.phase !== "declined" &&

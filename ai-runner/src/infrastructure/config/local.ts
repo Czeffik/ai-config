@@ -116,7 +116,7 @@ export async function localExperiment(
         }
       },
       approve: async (
-        plan: Parameters<typeof approveLocal>[0],
+        plan: import("../../domain/local-types.js").Plan,
         digest?: string,
       ) => {
         if (digest) process.stderr.write("Plan SHA-256 " + digest + "\n");

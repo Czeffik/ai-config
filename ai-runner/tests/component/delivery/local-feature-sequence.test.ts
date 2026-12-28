@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import type { Plan } from "../../../src/domain/local.js";
+import type { Plan } from "../../../src/domain/local-feature-delivery.js";
 import { runFeature } from "../../../src/infrastructure/config/local-feature.js";
 import { readTask } from "../../../src/infrastructure/config/local-feature-state.js";
 import {

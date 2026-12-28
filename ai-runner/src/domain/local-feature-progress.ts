@@ -11,7 +11,7 @@ import {
   blockingFindings,
   type Check,
   type Review,
-} from "./local.js";
+} from "./local-feature-delivery.js";
 import { reviewSchema } from "./local-types.js";
 import type {
   LocalFeaturePlanEvidence,

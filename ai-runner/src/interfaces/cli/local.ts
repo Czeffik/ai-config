@@ -1,5 +1,5 @@
 import { createInterface } from "node:readline/promises";
-import type { Plan, deliverLocal } from "../../domain/local.js";
+import type { Plan, Outcome } from "../../domain/local-types.js";
 import { CliError, required, type Request } from "./cli.js";
 
 export function requireLocalExecution(request: Request) {
@@ -58,7 +58,7 @@ export async function approveLocal(plan: Plan, code: string) {
   }
 }
 
-type Result = Awaited<ReturnType<typeof deliverLocal>>;
+type Result = Outcome | import("../../domain/local.js").Outcome;
 type Totals = {
   inputTokens: number | null;
   cachedInputTokens: number | null;

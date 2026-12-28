@@ -1,9 +1,9 @@
 import { expect, test } from "vitest";
 import {
-  deliverLocal,
+  deliverLocalFeature,
   type Plan,
   type Review,
-} from "../../src/domain/local.js";
+} from "../../src/domain/local-feature-delivery.js";
 import {
   analysis,
   cleanReview,
@@ -17,7 +17,7 @@ import {
   requirement,
   source,
   tests,
-} from "./local-fixture.js";
+} from "./local-branch-fixture.js";
 
 const nextSource = "src/LookupResult.java";
 const nextTest = "test/LookupResultTest.java";
@@ -119,7 +119,7 @@ test("branch tasks are checked and independently reviewed before dependants star
   ]);
 
   // when: the owner approves the reviewed scope
-  const result = await deliverLocal(requirement, f.ports);
+  const result = await deliverLocalFeature(requirement, f.ports);
 
   // then: each task is accepted before the next and a separate review covers the committed changes
   expect(result.kind).toBe("ready");
@@ -161,7 +161,7 @@ test("a declined plan leaves branch assignments and checks untouched", async () 
   const f = branchFixture([], [passing], false);
 
   // when: the branch workflow requests approval
-  const result = await deliverLocal(requirement, f.ports);
+  const result = await deliverLocalFeature(requirement, f.ports);
 
   // then: no task starts
   expect(result).toMatchObject({
@@ -176,7 +176,7 @@ test("a failed check can only be corrected inside the active assignment", async 
   const f = branchFixture([firstChange, cleanReview, secondChange], [failing]);
 
   // when: the runner requests correction
-  const result = await deliverLocal(requirement, f.ports);
+  const result = await deliverLocalFeature(requirement, f.ports);
 
   // then: the later edit batch is rejected and no dependant is released
   expect(result).toMatchObject({ kind: "stopped", corrections: [] });
@@ -199,7 +199,7 @@ test("one cumulative finding in an approved task gets a bounded child fix and a 
   ]);
 
   // when: the workflow corrects the accepted lookup task
-  const result = await deliverLocal(requirement, f.ports);
+  const result = await deliverLocalFeature(requirement, f.ports);
 
   // then: the fix is independently checked and reviewed before reviewing the new cumulative diff
   expect(result).toMatchObject({
@@ -243,7 +243,7 @@ test.each([
     ]);
 
     // when: the cumulative reviewer reports the finding
-    const result = await deliverLocal(requirement, f.ports);
+    const result = await deliverLocalFeature(requirement, f.ports);
 
     // then: the blocked result is retained and no fix starts
     expect(result).toMatchObject({ kind: "stopped", corrections: [] });
@@ -273,7 +273,7 @@ test("pre-commit corrections and child fixes use the same remaining allowance", 
   ]);
 
   // when: one further correction is attempted against the recorded tree
-  const result = await deliverLocal(requirement, f.ports);
+  const result = await deliverLocalFeature(requirement, f.ports);
 
   // then: a second child fix is disallowed and the latest blocked review is recorded
   expect(result.kind).toBe("stopped");
@@ -292,7 +292,7 @@ test("an incomplete scoped edit batch stops before testing or releasing a depend
   const f = branchFixture([implementation]);
 
   // when: the first candidate is checked for completeness
-  const result = await deliverLocal(requirement, f.ports);
+  const result = await deliverLocalFeature(requirement, f.ports);
 
   // then: missing dependent tests cannot advance the assignment
   expect(result).toMatchObject({ kind: "stopped", checks: [] });
@@ -316,7 +316,7 @@ test("a cumulative correction cannot revert the last production change since the
   );
 
   // when: the runner compares the child candidate with the original baseline
-  const result = await deliverLocal(requirement, f.ports);
+  const result = await deliverLocalFeature(requirement, f.ports);
 
   // then: the child is not checked or recorded and the blocking review stays visible
   expect(result).toMatchObject({

@@ -12,7 +12,7 @@ import {
   type Check,
   type Plan,
   type Review,
-} from "./local.js";
+} from "./local-feature-delivery.js";
 
 export const localFeatureCheckRecipe = "local-java";
 
