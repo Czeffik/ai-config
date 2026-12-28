@@ -1,7 +1,10 @@
 import { z } from "zod";
 import type { DeepReadonly } from "../../contract-values.js";
+import { safeText } from "./bounds.js";
 
-const text = z.string().refine((value) => value.trim().length > 0);
+const text = z
+  .string()
+  .refine((value) => value.trim().length > 0 && safeText(value));
 const settings = z.strictObject({
   model: text.nullable(),
   effort: text.nullable(),
@@ -9,7 +12,8 @@ const settings = z.strictObject({
 const attempt = z.strictObject({
   id: text,
   role: z.enum(["planner", "planReviewer", "corrector", "codeReviewer"]),
-  usageKnown: z.boolean(),
+  usageKnown: z.boolean().nullable(),
+  status: text.nullable().optional(),
   requested: settings.nullable().optional(),
   observed: settings.nullable().optional(),
   utc: text.optional(),
@@ -35,13 +39,25 @@ const response = z.strictObject({
   decision: z.enum(["fixed", "declined", "deferred", "decision-requested"]),
   evidence: text,
   disputed: z.boolean().optional(),
+  legacyDecision: z.literal("disputed").optional(),
+  sourceId: text.optional(),
   risk: text.optional(),
   trigger: text.optional(),
 });
+const responseInput = z.union([
+  response,
+  response.extend({ decision: z.literal("disputed") }).transform((reply) => ({
+    ...reply,
+    decision: "declined" as const,
+    disputed: true,
+    legacyDecision: "disputed" as const,
+  })),
+]);
 const recheck = z.strictObject({
   id: text,
   decision: z.enum(["resolved", "reopened", "decision-requested"]),
   reason: text,
+  sourceId: text.optional(),
   evidence: z.strictObject({ path: text, excerpt: text }).optional(),
 });
 const review = z.strictObject({
@@ -54,10 +70,26 @@ const review = z.strictObject({
 const author = z.strictObject({
   candidateRef: text,
   attempt,
-  responses: z.array(response),
+  summary: text.optional(),
+  responses: z.array(responseInput),
 });
 
-export const parseReview = review.safeParse;
+const reviewInput = review
+  .extend({
+    rechecks: z.array(
+      recheck.extend({
+        evidence: recheck.shape.evidence.unwrap().nullable().optional(),
+      }),
+    ),
+  })
+  .transform(({ rechecks, ...value }) => ({
+    ...value,
+    rechecks: rechecks.map(({ evidence, ...entry }) =>
+      evidence ? { ...entry, evidence } : entry,
+    ),
+  }));
+
+export const parseReview = reviewInput.safeParse;
 export const parseAuthor = author.safeParse;
 export type ReviewObservation = DeepReadonly<z.infer<typeof review>>;
 export type AuthorObservation = DeepReadonly<z.infer<typeof author>>;

@@ -3,6 +3,7 @@ import {
   prepareReview,
   recordReview,
 } from "../../../../src/domain/review/history/rounds.js";
+import { sha256 } from "./snapshot-fixture.js";
 import {
   balanceAssertion,
   boundary,
@@ -21,7 +22,10 @@ function prepareWalletCorrection(
   countLocation = initialFindings[1].location,
 ) {
   const { first, second } = walletCandidates({ regression });
-  const initial = prepareReview({ scope, rounds: [], candidate: first });
+  const initial = prepareReview(
+    { scope, rounds: [], candidate: first },
+    sha256,
+  );
   expect(initial.kind).toBe("prepared");
   if (initial.kind !== "prepared") throw Error(initial.reason);
   expect(initial.packet.files).toEqual(first.files);
@@ -62,12 +66,15 @@ function prepareWalletCorrection(
       },
     ] as const,
   };
-  const followup = prepareReview({
-    scope,
-    rounds: [observed.round],
-    candidate: second,
-    author,
-  });
+  const followup = prepareReview(
+    {
+      scope,
+      rounds: [observed.round],
+      candidate: second,
+      author,
+    },
+    sha256,
+  );
   expect(followup.kind).toBe("prepared");
   if (followup.kind !== "prepared") throw Error(followup.reason);
   return {
@@ -443,12 +450,15 @@ describe("Wallet review history", () => {
     // given: a fixed reply alongside an unchanged Wallet candidate
     const { first, firstRound, missingBoundary, saveCount, author } =
       prepareWalletCorrection();
-    const followup = prepareReview({
-      scope,
-      rounds: [firstRound],
-      candidate: { ...first, parentRef: first.ref },
-      author: { ...author, candidateRef: first.ref },
-    });
+    const followup = prepareReview(
+      {
+        scope,
+        rounds: [firstRound],
+        candidate: { ...first, parentRef: first.ref },
+        author: { ...author, candidateRef: first.ref },
+      },
+      sha256,
+    );
     if (followup.kind !== "prepared") throw Error(followup.reason);
 
     // when: a reviewer attempts to discharge the guard finding with unchanged source

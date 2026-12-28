@@ -1,6 +1,21 @@
-import { containsCredential, freeze } from "../../contract-values.js";
+import { freeze } from "../../contract-values.js";
 import {
-  type AuthorObservation,
+  containsHistoryCredential,
+  boundedEvidence,
+  byteLength,
+  encode,
+  historyLimits,
+  safeText,
+  sha256Digest,
+  type Sha256,
+} from "./bounds.js";
+import {
+  assignFindings,
+  indexAliases,
+  type Origin,
+  reportKey,
+} from "./findings.js";
+import {
   parseAuthor,
   parseReview,
   type Recheck,
@@ -17,7 +32,7 @@ export type HistoryScope = Readonly<{
   requirement: string;
   criteria: readonly string[];
 }>;
-type CheckEvidence = Readonly<{
+export type CheckEvidence = Readonly<{
   candidateRef: string;
   passed: boolean;
   output: string;
@@ -26,6 +41,7 @@ type Change = Readonly<{
   path: string;
   before: string | null;
   after: string | null;
+  metadataOnly?: boolean;
 }>;
 export type CandidateEvidence = Readonly<{
   scope: HistoryScope;
@@ -35,13 +51,6 @@ export type CandidateEvidence = Readonly<{
   delta: readonly Change[];
   check: CheckEvidence | null;
 }>;
-type Origin = Readonly<{
-  id: string;
-  reportId: string;
-  round: number;
-  ordinal: number;
-  finding: ReviewObservation["findings"][number];
-}>;
 export type ReviewRound = Readonly<{
   phase: HistoryScope["artifact"];
   scope: HistoryScope;
@@ -49,23 +58,29 @@ export type ReviewRound = Readonly<{
   candidateRef: string;
   parentRef: string | null;
   findings: readonly Origin[];
+  sourceDigest: string;
   responses: readonly Response[];
   rechecks: readonly Recheck[];
   risks: readonly string[];
   check: CheckEvidence | null;
   attempts: readonly ReviewObservation["attempt"][];
+  authorSummary?: string;
 }>;
-type Thread = Readonly<{
+export type Thread = Readonly<{
   origin: Origin;
+  originSourceDigest: string;
+  latestReport: Readonly<{ origin: Origin; candidateRef: string }> | null;
   response: Response | null;
   previousResponse: Response | null;
   previousRecheck: Recheck | null;
+  previousResponseCandidateRef: string | null;
+  previousRecheckCandidateRef: string | null;
 }>;
 type PrepareInput = Readonly<{
   scope: HistoryScope;
   rounds: readonly ReviewRound[];
   candidate: CandidateEvidence;
-  author?: AuthorObservation;
+  author?: unknown;
 }>;
 
 type RefusalReason =
@@ -74,6 +89,9 @@ type RefusalReason =
   | "check-candidate-mismatch"
   | "invalid-delta"
   | "unsafe-evidence"
+  | "history-bound-exceeded"
+  | "invalid-history"
+  | "conflicting-finding-alias"
   | "invalid-author-observation"
   | "foreign-response"
   | "duplicate-response"
@@ -88,16 +106,23 @@ function refuse(reason: RefusalReason) {
   return Object.freeze({ kind: "refused" as const, reason });
 }
 
-function sameScope(left: HistoryScope, right: HistoryScope) {
+export function sameScopeIdentity(left: HistoryScope, right: HistoryScope) {
   return (
     left.runId === right.runId &&
     left.milestone === right.milestone &&
     left.artifact === right.artifact &&
-    left.requirement === right.requirement &&
-    left.criteria.length === right.criteria.length &&
-    left.criteria.every(
-      (criterion, index) => criterion === right.criteria[index],
-    )
+    left.requirement === right.requirement
+  );
+}
+
+function sameScope(left: HistoryScope, right: HistoryScope) {
+  return (
+    sameScopeIdentity(left, right) &&
+    (left.artifact === "plan" ||
+      (left.criteria.length === right.criteria.length &&
+        left.criteria.every(
+          (criterion, index) => criterion === right.criteria[index],
+        )))
   );
 }
 
@@ -129,25 +154,42 @@ function validateCandidate({ scope, rounds, candidate }: PrepareInput) {
     new Set(candidate.delta.map(({ path }) => path)).size !==
       candidate.delta.length ||
     candidate.delta.some(
-      ({ path, before, after }) =>
-        before === after ||
+      ({ path, before, after, metadataOnly }) =>
+        (before === after) !== (metadataOnly === true) ||
         after !==
           (Object.hasOwn(candidate.files, path) ? candidate.files[path] : null),
     )
   )
     return refuse("invalid-delta");
-  if (containsCredential({ scope, rounds, candidate }))
+  if (containsHistoryCredential({ scope, rounds, candidate }))
     return refuse("unsafe-evidence");
+  if (
+    rounds.some((round) => !boundedRound(round)) ||
+    !boundedCheck(candidate.check)
+  )
+    return refuse("history-bound-exceeded");
   return { kind: "validated" as const };
 }
 
+function boundedCheck(check: CheckEvidence | null) {
+  return (
+    !check ||
+    (safeText(check.output) && byteLength(check.output) <= historyLimits.output)
+  );
+}
+
+function boundedRound(round: ReviewRound) {
+  const { check, ...exchange } = round;
+  return boundedCheck(check) && boundedEvidence(exchange);
+}
+
 function prepareAuthor(
-  author: AuthorObservation | undefined,
+  author: unknown,
   candidate: CandidateEvidence,
   rounds: readonly ReviewRound[],
-  priorIds: ReadonlySet<string>,
+  aliases: ReadonlyMap<string, Origin>,
 ) {
-  if (!author) return { kind: "validated" as const, author: null };
+  if (author === undefined) return { kind: "validated" as const, author: null };
   const parsed = parseAuthor(author);
   const expectedRole =
     candidate.scope.artifact === "plan" ? "planner" : "corrector";
@@ -161,43 +203,101 @@ function prepareAuthor(
     )
   )
     return refuse("invalid-author-observation");
-  if (containsCredential(parsed.data)) return refuse("unsafe-evidence");
+  if (containsHistoryCredential(parsed.data)) return refuse("unsafe-evidence");
 
+  if (!boundedEvidence(parsed.data)) return refuse("history-bound-exceeded");
+  const responses: Response[] = [];
   const ids = new Set<string>();
   for (const response of parsed.data.responses) {
-    if (!priorIds.has(response.id)) return refuse("foreign-response");
-    if (ids.has(response.id)) return refuse("duplicate-response");
-    ids.add(response.id);
+    const id = aliases.get(response.id)?.id;
+    if (!id) return refuse("foreign-response");
+    if (ids.has(id)) return refuse("duplicate-response");
+    ids.add(id);
+    responses.push({
+      ...response,
+      id,
+      ...(response.id === id ? {} : { sourceId: response.id }),
+    });
   }
-  return { kind: "validated" as const, author: parsed.data };
+  return { kind: "validated" as const, author: { ...parsed.data, responses } };
 }
 
 function latestById<T extends { readonly id: string }>(entries: readonly T[]) {
   return new Map(entries.map((entry) => [entry.id, entry]));
 }
 
-export function prepareReview(input: PrepareInput) {
+export function reviewThreads(
+  rounds: readonly ReviewRound[],
+  responses: readonly Response[] = [],
+): readonly Thread[] {
+  const origins = new Map<
+    string,
+    Readonly<{ origin: Origin; sourceDigest: string }>
+  >();
+  const latestReports = new Map<
+    string,
+    Readonly<{ origin: Origin; candidateRef: string }>
+  >();
+  for (const { findings, sourceDigest, candidateRef } of rounds) {
+    for (const finding of findings) {
+      if (!origins.has(finding.id))
+        origins.set(finding.id, { origin: finding, sourceDigest });
+      latestReports.set(finding.id, { origin: finding, candidateRef });
+    }
+  }
+  const recentResponses = latestById(responses);
+  const previousResponses = latestById(
+    rounds.flatMap(({ responses, candidateRef }) =>
+      responses.map((response) => ({
+        id: response.id,
+        response,
+        candidateRef,
+      })),
+    ),
+  );
+  const previousRechecks = latestById(
+    rounds.flatMap(({ rechecks, candidateRef }) =>
+      rechecks.map((recheck) => ({ id: recheck.id, recheck, candidateRef })),
+    ),
+  );
+  return [...origins.values()].map(({ origin, sourceDigest }) => {
+    const latest = latestReports.get(origin.id);
+    return {
+      origin,
+      originSourceDigest: sourceDigest,
+      latestReport:
+        latest && reportKey(latest.origin.finding) !== reportKey(origin.finding)
+          ? latest
+          : null,
+      response: recentResponses.get(origin.id) ?? null,
+      previousResponse: previousResponses.get(origin.id)?.response ?? null,
+      previousResponseCandidateRef:
+        previousResponses.get(origin.id)?.candidateRef ?? null,
+      previousRecheck: previousRechecks.get(origin.id)?.recheck ?? null,
+      previousRecheckCandidateRef:
+        previousRechecks.get(origin.id)?.candidateRef ?? null,
+    };
+  });
+}
+
+function sourceDigest(files: CandidateEvidence["files"], sha256: Sha256) {
+  const entries = Object.keys(files)
+    .sort()
+    .map((path) => [path, files[path]]);
+  return sha256(encode(JSON.stringify(entries)));
+}
+
+export function prepareReview(input: PrepareInput, sha256: Sha256) {
   const validated = validateCandidate(input);
   if (validated.kind === "refused") return validated;
   const { scope, candidate, rounds } = input;
-  const origins = rounds.flatMap(({ findings }) => findings);
-  const priorIds = new Set(origins.map(({ id }) => id));
-  const reply = prepareAuthor(input.author, candidate, rounds, priorIds);
+  const history = validateHistory(rounds);
+  if (history.kind === "refused") return history;
+  const reply = prepareAuthor(input.author, candidate, rounds, history.aliases);
   if (reply.kind === "refused") return reply;
-
-  const responses = latestById(reply.author?.responses ?? []);
-  const previousResponses = latestById(
-    rounds.flatMap(({ responses }) => responses),
-  );
-  const previousRechecks = latestById(
-    rounds.flatMap(({ rechecks }) => rechecks),
-  );
-  const threads: Thread[] = origins.map((origin) => ({
-    origin,
-    response: responses.get(origin.id) ?? null,
-    previousResponse: previousResponses.get(origin.id) ?? null,
-    previousRecheck: previousRechecks.get(origin.id) ?? null,
-  }));
+  const threads = reviewThreads(rounds, reply.author?.responses);
+  const digest = sourceDigest(candidate.files, sha256);
+  if (!sha256Digest.test(digest)) return refuse("invalid-delta");
   return freeze(
     structuredClone({
       kind: "prepared" as const,
@@ -208,17 +308,19 @@ export function prepareReview(input: PrepareInput) {
         parentRef: candidate.parentRef,
         files: candidate.files,
         delta: candidate.delta,
+        sourceDigest: digest,
         check: candidate.check,
         threads,
       },
       author: reply.author,
+      earlierOrigins: rounds.flatMap(({ findings }) => findings),
       previousAttemptIds: rounds.flatMap(({ attempts }) =>
         attempts.map(({ id }) => id),
       ),
     }),
   );
 }
-type PreparedReview = Extract<
+export type PreparedReview = Extract<
   ReturnType<typeof prepareReview>,
   { kind: "prepared" }
 >;
@@ -238,46 +340,73 @@ function citesPath(text: string, path: string) {
     );
 }
 
+function completeLines(content: string, excerpt: string) {
+  const candidate = content.replaceAll("\r\n", "\n");
+  const lines = excerpt.replaceAll("\r\n", "\n").replace(/\n$/, "");
+  return `\n${candidate}\n`.includes(`\n${lines}\n`);
+}
+
 function supportsContest(
   response: Response,
   evidence: NonNullable<Recheck["evidence"]>,
   reason: string,
-  content: string,
 ) {
   const { path, excerpt } = evidence;
-  const lines = excerpt.replaceAll("\r\n", "\n");
-  const quote = lines.trim();
+  const quote = excerpt.replaceAll("\r\n", "\n").trim();
   const citation = response.evidence.replaceAll("\r\n", "\n");
-  if (!citesPath(citation, path) || !citation.includes(quote)) return false;
-
-  const candidate = content.replaceAll("\r\n", "\n");
   return (
-    `\n${candidate}\n`.includes(`\n${lines}\n`) &&
+    citesPath(citation, path) &&
+    citation.includes(quote) &&
     reason.replaceAll("\r\n", "\n").trim() !== quote
   );
 }
 
-function supportsResolution(
-  packet: PreparedReview["packet"],
-  thread: Thread,
+function citesCurrentEvidence(
+  files: CandidateEvidence["files"],
   recheck: Recheck,
 ) {
   const evidence = recheck.evidence;
-  if (!evidence || !Object.hasOwn(packet.files, evidence.path)) return false;
-  const content = packet.files[evidence.path];
-  if (content === undefined) return false;
+  if (!evidence || !Object.hasOwn(files, evidence.path)) return false;
+  const content = files[evidence.path];
+  return content !== undefined && completeLines(content, evidence.excerpt);
+}
 
+function supportsResolution(
+  subject: Pick<PreparedReview["packet"], "scope" | "check" | "sourceDigest">,
+  thread: Thread,
+  recheck: Recheck,
+) {
+  if (!recheck.evidence) return false;
   const response = thread.response ?? thread.previousResponse;
   if (response?.decision === "declined" && response.disputed)
-    return supportsContest(response, evidence, recheck.reason, content);
-  if (!content.includes(evidence.excerpt)) return false;
-  if (
-    isMaterial(thread.origin) &&
-    thread.previousRecheck?.decision !== "resolved" &&
-    packet.delta.length === 0
-  )
-    return false;
-  return packet.scope.artifact === "plan" || packet.check?.passed === true;
+    return supportsContest(response, recheck.evidence, recheck.reason);
+  return (
+    (!isMaterial(thread.origin) ||
+      subject.sourceDigest !== thread.originSourceDigest) &&
+    (subject.scope.artifact === "plan" || subject.check?.passed === true)
+  );
+}
+
+export function matchesRecordedSource(
+  round: ReviewRound,
+  files: CandidateEvidence["files"],
+  sha256: Sha256,
+) {
+  return (
+    round.sourceDigest === sourceDigest(files, sha256) &&
+    round.rechecks.every(
+      (recheck) =>
+        recheck.decision !== "resolved" || citesCurrentEvidence(files, recheck),
+    )
+  );
+}
+
+function contradictsResolution(
+  origins: readonly Origin[],
+  rechecks: readonly Recheck[],
+) {
+  const decisions = latestById(rechecks);
+  return origins.some(({ id }) => decisions.get(id)?.decision === "resolved");
 }
 
 function validateRechecks(
@@ -294,7 +423,8 @@ function validateRechecks(
     if (covered.has(recheck.id)) return refuse("duplicate-recheck");
     if (
       recheck.decision === "resolved" &&
-      !supportsResolution(packet, thread, recheck)
+      (!citesCurrentEvidence(packet.files, recheck) ||
+        !supportsResolution(packet, thread, recheck))
     )
       return refuse("unverified-resolution");
     covered.add(recheck.id);
@@ -308,34 +438,121 @@ function validateRechecks(
   return { kind: "validated" as const };
 }
 
-function findingOrigin(
-  { scope, round }: PreparedReview["packet"],
-  finding: ReviewObservation["findings"][number],
-  index: number,
-): Origin {
-  const ordinal = index + 1;
-  const source = JSON.stringify([
-    scope.runId,
-    scope.milestone,
-    scope.artifact,
-    round,
-    ordinal,
-  ]);
-  return {
-    id: `finding:${source}`,
-    reportId: `report:${source}`,
-    round,
-    ordinal,
-    finding,
-  };
+function validateHistory(rounds: readonly ReviewRound[]) {
+  let prior: Origin[] = [];
+  const attemptIds = new Set<string>();
+  const checkedRounds: ReviewRound[] = [];
+  for (const round of rounds) {
+    const phase = round.phase;
+    const previous = checkedRounds.at(-1);
+    const reviewer = round.attempts.at(-1);
+    const author = round.attempts.length === 2 ? round.attempts[0] : undefined;
+    if (!boundedRound(round)) return refuse("history-bound-exceeded");
+    if (
+      round.round !== checkedRounds.length + 1 ||
+      round.parentRef !== (previous?.candidateRef ?? null) ||
+      phase !== round.scope.artifact ||
+      (previous && !sameScope(previous.scope, round.scope)) ||
+      !sha256Digest.test(round.sourceDigest) ||
+      !reviewer ||
+      reviewer.role !== (phase === "plan" ? "planReviewer" : "codeReviewer") ||
+      round.attempts.length > 2 ||
+      (author &&
+        author.role !== (phase === "plan" ? "planner" : "corrector")) ||
+      (!author &&
+        (round.responses.length || round.authorSummary !== undefined)) ||
+      (author && round.round === 1) ||
+      (phase === "code" && !round.check) ||
+      (round.check && round.check.candidateRef !== round.candidateRef) ||
+      !parseReview({
+        candidateRef: round.candidateRef,
+        attempt: reviewer,
+        findings: round.findings.map(({ finding }) => finding),
+        rechecks: round.rechecks,
+        risks: round.risks,
+      }).success ||
+      (author &&
+        !parseAuthor({
+          candidateRef: round.candidateRef,
+          attempt: author,
+          responses: round.responses,
+          ...(round.authorSummary === undefined
+            ? {}
+            : { summary: round.authorSummary }),
+        }).success)
+    )
+      return refuse("invalid-history");
+    for (const { id } of round.attempts) {
+      if (attemptIds.has(id)) return refuse("invalid-history");
+      attemptIds.add(id);
+    }
+    const priorIds = new Set(prior.map(({ id }) => id));
+    const checked = new Set(round.rechecks.map(({ id }) => id));
+    const responded = new Set(round.responses.map(({ id }) => id));
+    if (
+      checked.size !== round.rechecks.length ||
+      responded.size !== round.responses.length ||
+      [...checked, ...responded].some((id) => !priorIds.has(id)) ||
+      prior.some((origin) => isMaterial(origin) && !checked.has(origin.id))
+    )
+      return refuse("invalid-history");
+    const rebuilt = assignFindings(
+      round,
+      prior,
+      round.findings.map(({ finding }) => finding),
+    );
+    if (rebuilt.kind === "refused") return rebuilt;
+    const threads = new Map(
+      reviewThreads(checkedRounds, round.responses).map((thread) => [
+        thread.origin.id,
+        thread,
+      ]),
+    );
+    const unsupported = round.rechecks.some((recheck) => {
+      if (recheck.decision !== "resolved") return false;
+      const thread = threads.get(recheck.id);
+      return !thread || !supportsResolution(round, thread, recheck);
+    });
+    if (
+      unsupported ||
+      contradictsResolution(rebuilt.origins, round.rechecks) ||
+      rebuilt.origins.some(({ id, reportId, ordinal }, index) => {
+        const saved = round.findings[index];
+        return (
+          !saved ||
+          saved.id !== id ||
+          saved.reportId !== reportId ||
+          saved.ordinal !== ordinal ||
+          saved.round !== round.round
+        );
+      })
+    )
+      return refuse("invalid-history");
+    prior = [...prior, ...rebuilt.origins];
+    checkedRounds.push(round);
+  }
+  return indexAliases(prior);
+}
+
+export function validateRecordedHistory(rounds: readonly ReviewRound[]) {
+  const validated = validateHistory(rounds);
+  return validated.kind === "refused"
+    ? validated
+    : Object.freeze({ kind: "validated" as const });
 }
 
 export function recordReview(prepared: PreparedReview, observation: unknown) {
   const parsed = parseReview(observation);
   if (!parsed.success) return refuse("invalid-review-observation");
-  if (containsCredential(parsed.data)) return refuse("unsafe-evidence");
-  const { packet, author, previousAttemptIds } = prepared;
-  const { attempt, findings, rechecks, risks = [] } = parsed.data;
+  if (containsHistoryCredential(parsed.data)) return refuse("unsafe-evidence");
+  if (!boundedEvidence(parsed.data)) return refuse("history-bound-exceeded");
+  const { packet, author, previousAttemptIds, earlierOrigins } = prepared;
+  const {
+    attempt,
+    findings,
+    rechecks: suppliedRechecks,
+    risks = [],
+  } = parsed.data;
   if (parsed.data.candidateRef !== packet.candidateRef)
     return refuse("review-candidate-mismatch");
   const expectedRole =
@@ -347,34 +564,89 @@ export function recordReview(prepared: PreparedReview, observation: unknown) {
   )
     return refuse("review-attempt-not-independent");
 
+  const indexed = indexAliases(earlierOrigins);
+  if (indexed.kind === "refused") return indexed;
+  const rechecks = suppliedRechecks.map((recheck) => {
+    const id = indexed.aliases.get(recheck.id)?.id ?? recheck.id;
+    return {
+      ...recheck,
+      id,
+      ...(id === recheck.id ? {} : { sourceId: recheck.id }),
+    };
+  });
   const coverage = validateRechecks(packet, rechecks);
   if (coverage.kind === "refused") return coverage;
-  const origins = findings.map((finding, index) =>
-    findingOrigin(packet, finding, index),
-  );
+  const assigned = assignFindings(packet, earlierOrigins, findings);
+  if (assigned.kind === "refused") return assigned;
   const decisions = latestById(rechecks);
-  const blocking = [
-    ...packet.threads
-      .map(({ origin }) => origin)
-      .filter(
-        (origin) =>
-          isMaterial(origin) &&
-          decisions.get(origin.id)?.decision !== "resolved",
-      ),
-    ...origins.filter(isMaterial),
-  ];
+  if (contradictsResolution(assigned.origins, rechecks))
+    return refuse("conflicting-finding-alias");
+  const unique = new Map<string, Origin>();
+  for (const origin of [
+    ...packet.threads.map(({ origin }) => origin),
+    ...assigned.origins,
+  ])
+    if (!unique.has(origin.id)) unique.set(origin.id, origin);
+  const blocking = [...unique.values()].filter(
+    (origin) =>
+      isMaterial(origin) && decisions.get(origin.id)?.decision !== "resolved",
+  );
   const round: ReviewRound = {
     phase: packet.scope.artifact,
     scope: packet.scope,
     round: packet.round,
     candidateRef: packet.candidateRef,
     parentRef: packet.parentRef,
-    findings: origins,
+    findings: assigned.origins,
+    sourceDigest: packet.sourceDigest,
     responses: author?.responses ?? [],
     rechecks,
     risks,
     check: packet.check,
     attempts: [...(author ? [author.attempt] : []), attempt],
+    ...(author?.summary === undefined ? {} : { authorSummary: author.summary }),
   };
+  if (!boundedRound(round)) return refuse("history-bound-exceeded");
   return freeze({ kind: "recorded" as const, round, blocking });
+}
+
+export function projectPolicyRound(round: ReviewRound) {
+  return freeze({
+    version: 1 as const,
+    phase: round.phase,
+    round: round.round,
+    candidateRef: round.candidateRef,
+    findings: round.findings.map(({ id, reportId, finding }) => ({
+      ...finding,
+      id: finding.id ?? id,
+      historyId: id,
+      reportId,
+      severity: finding.severity ?? null,
+      kind: finding.kind ?? null,
+      milestone: finding.milestone ?? null,
+      rule: finding.rule ?? null,
+      trigger: finding.trigger ?? null,
+      impact: finding.impact ?? null,
+      evidence: finding.evidence ?? null,
+      verification: finding.verification ?? null,
+    })),
+    responses: round.responses.map((response) => ({ ...response })),
+    rechecks: structuredClone(round.rechecks),
+    check: round.check ? { ...round.check } : null,
+    attempts: Object.fromEntries(
+      round.attempts.map(
+        ({ id, role, status, usageKnown, requested, observed, utc }) => [
+          id,
+          {
+            role,
+            status: status ?? null,
+            usageKnown,
+            requested: requested ? { ...requested } : null,
+            observed: observed ? { ...observed } : null,
+            utc: utc ?? null,
+          },
+        ],
+      ),
+    ),
+  });
 }
