@@ -22,6 +22,14 @@ Pass an existing observation to an immediately adjacent synchronous decision whe
 
 [Local settings](local-settings.ts) preserve the six-role team projection and decode the optional budget once per invocation. Resolve it before checkout preflight. Pass the same immutable settings and invocation clock to the domain. [Local calls](local-calls.ts) record a flushed provisional attempt before preparation. Match its `attemptId` to the domain observation. For example, expiry during preparation records `not-started` with no usage. Interrupted exec keeps its start and any observed counters. Run the [budget CLI and report cases](../../../tests/integration/cli/local-budget.test.ts).
 
+## Local context preview
+
+[Local context composition](local-context.ts) sends only bounded, verified facts to the [domain projection](../../domain/local-context.ts). The [distribution reader](local-context-distribution.ts) resolves the physical launcher distribution and reads its fixed inventory. The [project reader](local-context-project.ts) captures approved Git blobs and verifies the exclusive, clean checkout. For example, resolve a rule from a nested source's own directory and retain the original link for domain validation. A suppressed `AGENTS.md` and an inactive rule must stay unread.
+
+Use [local settings](local-settings.ts) for the limit evidence and the prepared role choices. Keep admission limits in step with the existing Java workspace and workflow. Treat the observed login, execution and Java check limits as fixed runtime policy. If the owner changes a limit or a template, update its preview and the corresponding versioned evidence. Assemble a snapshot before a session and check its pinned project HEAD after opening the workspace and at dispatch. Pass the safe manifest to CLI presentation. Keep the raw guidance snapshot inside the composition and request boundary.
+
+Run `node_modules/.bin/vitest run tests/integration/cli/local-context*` from `ai-runner/`. The actual launcher checks source isolation, both layouts and the no-effect path. A preview digest identifies selected inputs and does not provide authorization.
+
 ## Runtime inventory
 
 [The runtime inventory reader](runtime-inventory.ts) measures a release tree under a canonical private anchor. The trusted caller supplies the authenticated catalog, the owner, a trusted clock, and independently established canonical paths and physical identities for the anchor, release and every excluded project root. Establish exclusive custody of the anchor, the excluded project roots and their ancestry on a stable local filesystem before the call and hold it through the observation. A missing, aliased or changed project boundary makes the inventory unavailable. The path-based checks cannot protect against an untrusted concurrent directory substitution.

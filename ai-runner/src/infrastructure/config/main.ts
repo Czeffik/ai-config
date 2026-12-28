@@ -235,6 +235,8 @@ async function execute(request: Request) {
   if (operation === "models")
     return modelPreview(args[0]!, required(request, "provider"));
   if (operation === "local" && flags.preview === true) {
+    if (flags.repo !== undefined && typeof flags.home === "string")
+      normalizedHome(flags.home);
     const { previewLocalExperiment } = await import("./local.js");
     return previewLocalExperiment(request);
   }

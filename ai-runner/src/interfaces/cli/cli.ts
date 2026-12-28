@@ -3,6 +3,9 @@ import { parseArgs } from "node:util";
 const help = `ai-runner local CLI v2
 Usage: bin/ai-runner [--home PATH] [--json] COMMAND
 
+Preview local Java role context without starting an experiment
+  local --preview --repo PATH --task TEXT [--context baseline|team] [--context-config FILE] [--settings FILE] [--image sha256:ID]
+
 Run a local Java experiment (interactive, ChatGPT credits may apply)
   local --preview [--settings FILE]
   local --repo PATH --task TEXT --accept-credit-risk [--settings FILE] [--image sha256:ID] [--branch TYPE/DESCRIPTION]
@@ -61,6 +64,8 @@ const synopsis = {
     0,
     "branch",
     "preview",
+    "context",
+    "context-config",
     "repo",
     "task",
     "settings",
@@ -256,14 +261,23 @@ export function decode(argv: readonly string[]): Request {
       "Wrong number of arguments. Run --help for the local CLI syntax.",
     );
   }
-  if (
-    operation === "local" &&
-    parsed.values.preview === true &&
-    ["branch", "repo", "task", "image", "accept-credit-risk"].some((key) =>
-      seen.has(key),
-    )
-  )
-    throw usage("Local preview accepts --settings without execution options.");
+  if (operation === "local") {
+    const mode = parsed.values.context;
+    if (mode !== undefined && mode !== "baseline" && mode !== "team")
+      throw usage("Choose baseline or team for --context.");
+    const selection = seen.has("context") || seen.has("context-config");
+    if (seen.has("branch") && (selection || parsed.values.preview))
+      throw usage("Task branches do not accept context options or preview.");
+    if (parsed.values.preview) {
+      if (parsed.values["accept-credit-risk"])
+        throw usage("Local preview conflicts with --accept-credit-risk.");
+      if (
+        seen.has("repo") !== seen.has("task") ||
+        (!seen.has("repo") && (selection || seen.has("image")))
+      )
+        throw usage("Local context preview requires both --repo and --task.");
+    }
+  }
   return {
     operation: operation as Operation,
     args: parsed.positionals,

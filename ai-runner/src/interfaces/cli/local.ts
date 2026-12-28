@@ -1,4 +1,8 @@
 import type {
+  LocalContextMode,
+  LocalContextPreview,
+} from "../../domain/local-context.js";
+import type {
   Plan as BranchPlan,
   Outcome as BranchOutcome,
 } from "../../domain/local-types.js";
@@ -35,15 +39,24 @@ export function requireLocalExecution(request: Request) {
 }
 export function localOptions(request: Request) {
   requireLocalExecution(request);
+  return localContextOptions(request);
+}
+
+export function localContextOptions(request: Request) {
   return {
     repo: required(request, "repo"),
     task: required(request, "task"),
     settings: localSettingsPath(request),
     image:
-      request.flags.image === undefined
-        ? "sha256:5be2de72020e933ab2be18918bcfaaa644d162dd370ea556dc2270c235c5ed77"
-        : required(request, "image"),
+      optional(request, "image") ??
+      "sha256:5be2de72020e933ab2be18918bcfaaa644d162dd370ea556dc2270c235c5ed77",
+    explicit: request.flags.context as LocalContextMode | undefined,
+    contextConfig: optional(request, "context-config"),
   };
+}
+
+function optional(request: Request, key: string) {
+  return request.flags[key] === undefined ? undefined : required(request, key);
 }
 
 // Never let model text or test output move the cursor or disguise approval scope.
@@ -284,4 +297,31 @@ export function localText(report: {
     `Elapsed ${(report.durationMs / 1000).toFixed(1)} s including approval · ${report.reportPath}\n`,
   );
   return terminalText(lines.join("\n"));
+}
+
+export function localContextText(preview: LocalContextPreview) {
+  return terminalText(
+    [
+      `Local Java context preview · ${preview.mode} (${preview.selectionSource})`,
+      `Coverage ${preview.coverage} · project HEAD ${preview.projectHead}`,
+      `Variant ${preview.variantDigest}`,
+      `Distribution ${preview.distributionDigest} · policy ${preview.policyDigest}`,
+      `Model selection ${preview.modelSelection.selected} (${preview.modelSelection.status}) · actual model and effort unknown`,
+      `Guidance limits ${preview.limits.guidance.files} files per role, ${preview.limits.guidance.fileBytes} bytes per file, ${preview.limits.guidance.instructionBytes} bytes per instruction`,
+      ...Object.entries(preview.roles).flatMap(([role, details]) => [
+        `${role} · ${details.requested.model} / ${details.requested.effort ?? "client default"} · ${details.scope}`,
+        `  ${details.instructionBytes} guidance bytes, at most ${details.maxTemplateBytes} template bytes`,
+        `  Model source ${details.settings.modelSource} · effort source ${details.settings.effortSource}`,
+        ...details.sources.map((source) =>
+          source.root === "distribution"
+            ? `  ${source.root} ${source.path}${source.section ? `#${source.section}` : ""} (${source.reason})`
+            : `  ${source.root} ${source.sourceId}${source.sectionId ? ` ${source.sectionId}` : ""} (${source.reason})`,
+        ),
+      ]),
+      ...(preview.release.required
+        ? ["Project commit requirement remains unmet by this experiment."]
+        : []),
+      "",
+    ].join("\n"),
+  );
 }

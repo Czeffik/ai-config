@@ -1,3 +1,4 @@
+import { prepareLocalExperimentContext } from "./local-context.js";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, writeFileSync, realpathSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -14,6 +15,8 @@ import {
   approveBranch,
   requireLocalExecution,
   localBudgetText,
+  localContextOptions,
+  localContextText,
   localOptions,
   localSettingsPath,
   localText,
@@ -45,6 +48,15 @@ function localPrices(home: string, exists: boolean) {
   }
 }
 export function previewLocalExperiment(request: Request) {
+  if (request.flags.repo !== undefined) {
+    const { prepared, budget } = prepareLocalExperimentContext(
+      localContextOptions(request),
+    );
+    return {
+      data: { ...prepared.preview, budget },
+      text: localContextText(prepared.preview) + localBudgetText(budget) + "\n",
+    };
+  }
   const { team, budget } = localConfiguration(localSettingsPath(request));
   return {
     data: {
@@ -75,7 +87,13 @@ function experimentInput(request: Request, home: string) {
     };
   }
   const branch = branchOption(request);
-  const { repo, task, settings, image } = localOptions(request);
+  const { repo, task, settings, image, explicit, contextConfig } =
+    localOptions(request);
+  if (explicit !== undefined || contextConfig !== undefined)
+    throw new CliError(
+      "unsupported",
+      "Context selection is available in local preview.",
+    );
   const { team, limits } = localConfiguration(
     settings,
     branch ? "branch" : "inspection",

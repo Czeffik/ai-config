@@ -237,3 +237,46 @@ it("requires a distinct local experiment verb and refuses repeated settings", ()
   expect(() => decode([...args, "--task", "overwrite"])).toThrow();
   expect(() => decode(["execute", "one", "--accept-credit-risk"])).toThrow();
 });
+
+it("exposes a separate offline context preview and rejects contradictory or repeated flags", () => {
+  // given: a preview with an explicit strategy and operator preference
+  const args = [
+    "local",
+    "--preview",
+    "--repo",
+    ".",
+    "--task",
+    "Find orders",
+    "--context",
+    "team",
+    "--context-config",
+    "operator.json",
+  ];
+  // when: decoding the command and conflicting variants
+  const request = decode(args);
+  // then: only local accepts context options and preview cannot authorize cost
+  expect(request.flags).toMatchObject({
+    preview: true,
+    context: "team",
+    "context-config": "operator.json",
+  });
+  expect(() => decode([...args, "--accept-credit-risk"])).toThrow("preview");
+  expect(() => decode([...args, "--context", "baseline"])).toThrow("Repeated");
+  expect(() => decode([...args, "--context-config", "other.json"])).toThrow(
+    "Repeated",
+  );
+  expect(() => decode(["execute", "order", "--context", "team"])).toThrow();
+  expect(() => decode(["local", "--preview", "--context", "team"])).toThrow();
+  for (const flags of [
+    ["--context", "team"],
+    ["--context-config", "config.json"],
+    ["--preview"],
+  ]) {
+    expect(() =>
+      decode(["local", "--branch", "feature/order", ...flags]),
+    ).toThrow();
+  }
+  expect(() =>
+    decode(["local", "--preview", "--context", "arbitrary-module"]),
+  ).toThrow("baseline or team");
+});
