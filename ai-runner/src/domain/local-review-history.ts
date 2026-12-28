@@ -8,11 +8,22 @@ export type LocalRole =
   | "implementer"
   | "codeReviewer"
   | "corrector";
+export const localUsageFields = [
+  "inputTokens",
+  "cachedInputTokens",
+  "cacheWriteInputTokens",
+  "outputTokens",
+  "reasoningOutputTokens",
+] as const;
+export type LocalUsage = Readonly<
+  Partial<Record<(typeof localUsageFields)[number], number | null>>
+>;
 export type ReviewAttempt = Readonly<{
   attemptId: string;
   role: LocalRole;
-  status: "completed" | "failed";
+  status: "completed" | "failed" | "not-started";
   usageKnown: boolean | null;
+  usage?: LocalUsage | null;
 }>;
 
 type Check = Readonly<{ passed: boolean; output: string }>;

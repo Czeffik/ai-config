@@ -423,18 +423,16 @@ describe("classification and dispositions on the checked candidate", () => {
     expect(result.codeComments[0]?.status).toBe("resolved");
   });
 
-  it("carries an omitted material obligation and merges aliases across subsequent reviews", async () => {
-    // given: a decline, an omitted recheck and a repeated finding under a new ID
+  it("merges a repeated alias and keeps the material obligation open without a fresh recheck", async () => {
+    // given: a decline and a repeated finding under a new ID with an omitted recheck
     const fixture = localFixture([
       ...written,
       report([integrity]),
       zeroEdit([reply(integrity.id, "declined")]),
-      review,
-      zeroEdit([reply(integrity.id, "declined")]),
       report([{ ...integrity, id: "same-risk" }]),
     ]);
 
-    // when: exhausting the existing response allowance
+    // when: the independent recheck supplies no evidence of improvement
     const result = await deliverLocal(requirement, fixture.ports);
 
     // then: an empty review never closes the original obligation or resets its ID
@@ -445,8 +443,10 @@ describe("classification and dispositions on the checked candidate", () => {
       status: "open",
     });
     expect(result.codeComments[0]?.reports).toHaveLength(2);
-    expect(result.codeComments[0]?.responses).toHaveLength(2);
+    expect(result.codeComments[0]?.responses).toHaveLength(1);
+    expect(result.budget?.unchanged).toEqual([integrity.id]);
     expect(result.history.at(-2)?.comments[0]?.aliases).toEqual([integrity.id]);
+    expect(fixture.effects.at(-1)).toBe("codeReviewer");
   });
 
   it.each([
@@ -560,13 +560,25 @@ describe("author provenance and current review evidence", () => {
     "rechecks an already resolved material ID on a changed candidate (regression %s)",
     async (regression) => {
       // given: the first correction addresses one of two material issues
-      const other = { ...integrity, id: "other", duplicateKey: "other" };
+      const other = {
+        ...integrity,
+        id: "other",
+        duplicateKey: "other",
+        location: source,
+      };
+      const firstImprovement = "class Orders { int lookup() { return 7; } }";
       const fixture = localFixture([
         ...written,
         report([integrity, other]),
-        editTurn([reply(integrity.id), reply(other.id, "declined")]),
+        editTurn(
+          [reply(integrity.id), reply(other.id, "declined")],
+          firstImprovement,
+        ),
         report([], {
-          rechecks: [reviewed(integrity.id), reviewed(other.id, "open")],
+          rechecks: [
+            reviewed(integrity.id),
+            { ...reviewed(other.id, "open"), verification: firstImprovement },
+          ],
         }),
         editTurn(
           [reply(other.id)],
@@ -590,6 +602,11 @@ describe("author provenance and current review evidence", () => {
         "resolved",
       ]);
       expect(result.codeComments[0]?.rechecks).toHaveLength(2);
+      if (regression)
+        expect(result.budget).toMatchObject({
+          regressions: [integrity.id],
+          reasons: expect.arrayContaining(["regression", "code-limit"]),
+        });
     },
   );
 });
@@ -1262,7 +1279,6 @@ describe("correction evidence custody", () => {
           report([], {
             rechecks: [reviewed(integrity.id), reviewed(other.id)],
           }),
-          zeroEdit([]),
         ],
         { checks: [failing, failing] },
       );
@@ -1286,7 +1302,6 @@ describe("correction evidence custody", () => {
         "corrector",
         ...(wrote ? ["apply", "check"] : []),
         "codeReviewer",
-        "corrector",
       ]);
     },
   );

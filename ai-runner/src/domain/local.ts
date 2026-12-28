@@ -6,6 +6,14 @@ import {
 } from "./contract-values.js";
 
 import {
+  LocalBudget,
+  type LocalBudgetOptions,
+  type LocalBudgetSnapshot,
+  type LocalLaunchBoundary,
+  type LocalLaunchResult,
+  resolveLocalLimits,
+} from "./local-budget.js";
+import {
   contentRefs,
   evidenceRef,
   filesRef,
@@ -31,6 +39,7 @@ import {
   localReview,
   needsResponse,
   outstanding,
+  type ProgressEvidence,
   recordResponses,
   releaseExclusion,
   type ReleaseExclusion,
@@ -39,6 +48,7 @@ import {
   type Review,
   reviewOutcomeFacts,
   reviewPolicyInstructions,
+  reviewProgress,
   type ReviewRound,
   reviewText as text,
 } from "./local-review-policy.js";
@@ -75,6 +85,10 @@ export type DemonstrationDecision = DeepReadonly<{
 export type Ports = Readonly<{
   read(): Files;
   ask(request: Request): Promise<unknown>;
+  launchRole?(
+    request: Request,
+    boundary: LocalLaunchBoundary,
+  ): Promise<LocalLaunchResult>;
   approve(
     plan: Plan,
     presentation: ApprovalPresentation,
@@ -142,7 +156,6 @@ type Progress = {
   checks: Check[];
   codeReviews: Review[];
   corrections: Change[];
-  attempts: ReviewAttempt[];
   history: ReviewRound[];
   planComments: readonly Comment[];
   codeComments: readonly Comment[];
@@ -151,8 +164,11 @@ type Progress = {
   lastVerifiedCandidateRef: string | null;
   demonstratedFlow: { candidateRef: string; evidence: string } | null;
 };
+type ActiveProgress = Progress & { budget: LocalBudget };
 export type Outcome = DeepReadonly<
   Progress & {
+    attempts: readonly ReviewAttempt[];
+    budget: LocalBudgetSnapshot | null;
     kind: "ready" | "stopped";
     summary: string;
     remainingRisks: readonly string[];
@@ -175,7 +191,6 @@ import {
   validateJavaPlan,
 } from "./local-java.js";
 export { localJavaScope, walletSubmissionTests } from "./local-java.js";
-const maxCorrections = 2;
 const objectiveInstructions =
   "Use the task and supplied agreement to state user, hypothesis, observable success, failure cost, minimum evidence, mandatory constraints and authorized milestone. Mark unknown facts explicitly. Assess correctness, relevant performance, readability, maintainability and diagnosis together. Only propose releaseOnly exclusions allowed by the business agreement with a stable obligation key, rule and reason. State the proposed safe demonstration scope or null. No plan grants an exception.";
 const localDelivery =
@@ -237,33 +252,60 @@ function validatePlan(
   return freeze(candidate);
 }
 
-function latestAttempt(progress: Progress) {
-  return progress.attempts.at(-1)!;
-}
+class BudgetStop extends Error {}
 
-function observeAttempts(ports: Ports, progress: Progress): Ports {
+function observeAttempts(ports: Ports, budget: LocalBudget): Ports {
   return {
     ...ports,
     ask: async (request) => {
-      const attempt = {
-        attemptId: `${request.role}.${request.taskId}`,
-        role: request.role,
-        usageKnown: null,
-      };
+      const boundary = budget.reserve(
+        request.role,
+        `${request.role}.${request.taskId}`,
+      );
+      if (!boundary) throw new BudgetStop();
+      let result: LocalLaunchResult;
       try {
-        const output = await ports.ask(request);
-        progress.attempts.push(freeze({ ...attempt, status: "completed" }));
-        return output;
-      } catch (error) {
-        progress.attempts.push(freeze({ ...attempt, status: "failed" }));
-        throw error;
+        if (ports.launchRole)
+          result = await ports.launchRole(request, boundary);
+        else if (boundary.admit().kind === "admitted")
+          result = { kind: "completed", output: await ports.ask(request) };
+        else throw new BudgetStop();
+      } catch {
+        budget.settle();
+        throw new BudgetStop();
       }
+      if (!budget.settle(result) || result.kind !== "completed")
+        throw new BudgetStop();
+      return result.output;
     },
   };
 }
 
+function budgetSummary(budget: LocalBudget) {
+  const { reasons } = budget.snapshot();
+  if (reasons.includes("invalid-clock"))
+    return "The invocation clock returned invalid evidence.";
+  if (reasons.includes("technical-uncertainty"))
+    return "A local operation failed. Reconcile the attempts and working tree before trying again.";
+  if (reasons.includes("pre-launch-failure"))
+    return "A role could not launch after preparation.";
+  if (reasons.includes("attempt-conflict"))
+    return "The role attempt conflicts with the invocation history.";
+  if (reasons.includes("unchanged-finding"))
+    return reasons.includes("check-failure")
+      ? "The required check failed and independent recheck showed no improvement."
+      : "Required evidence did not improve after independent recheck.";
+  if (reasons.includes("elapsed-limit"))
+    return "The invocation reached its role launch deadline.";
+  if (reasons.includes("plan-limit"))
+    return "The reviewed plan still has blocking findings and no plan revisions remain.";
+  if (reasons.includes("code-limit"))
+    return "Required code evidence is still outstanding and no corrections remain.";
+  return "The remaining call budget cannot fund the required roles.";
+}
+
 function finish(
-  progress: Progress,
+  progress: Progress & { budget?: LocalBudget },
   kind: Outcome["kind"],
   summary: string,
 ): Outcome {
@@ -276,8 +318,16 @@ function finish(
     ...progress.planReviews,
     ...progress.codeReviews,
   ].flatMap(({ risks }) => risks);
+  const { budget, ...details } = progress;
+  budget?.observeElapsed();
+  const snapshot = budget?.snapshot() ?? null;
   return freeze({
-    ...progress,
+    ...details,
+    attempts: budget?.attempts ?? [],
+    budget:
+      kind === "ready" && snapshot
+        ? { ...snapshot, outstandingRole: null, nextAuthorization: null }
+        : snapshot,
     ...facts,
     kind,
     summary,
@@ -291,7 +341,7 @@ function finish(
 }
 
 async function acceptReview(
-  progress: Progress,
+  progress: ActiveProgress,
   phase: ReviewPhase,
   round: number,
   baselineRef: string,
@@ -304,6 +354,7 @@ async function acceptReview(
   mandatoryRules: readonly string[],
   responseAuthor: Author | null,
   exclusions: readonly ReleaseExclusion[],
+  evidence: ProgressEvidence,
 ) {
   const subject = await reviewSubject(
     phase,
@@ -311,7 +362,7 @@ async function acceptReview(
     baselineRef,
     candidateRef,
     check,
-    latestAttempt(progress),
+    progress.budget.latest,
   );
   const citedPaths = [
     ...new Set(
@@ -321,9 +372,12 @@ async function acceptReview(
     ),
   ];
   const currentEvidence = await contentRefs(files, citedPaths);
+  const history = progress.history.filter(
+    ({ subject }) => subject.phase === phase,
+  );
   const evaluated = assessReview({
     prior,
-    history: progress.history.filter(({ subject }) => subject.phase === phase),
+    history,
     subject,
     review,
     authors,
@@ -334,6 +388,10 @@ async function acceptReview(
   });
   if (!evaluated) return null;
   progress.history.push(evaluated);
+  progress.budget.reviewed(
+    reviewProgress(history.at(-1), evaluated, exclusions, evidence),
+  );
+  if (subject.check) progress.budget.checked(subject.check);
   return evaluated.comments;
 }
 
@@ -346,15 +404,26 @@ function requiredRules(requirement: string, plan: Plan) {
   ];
 }
 
+function planVerification(plan: Plan | null) {
+  return plan
+    ? [
+        ...plan.acceptanceCriteria,
+        ...plan.tests,
+        ...plan.objective.mandatoryConstraints,
+      ]
+    : [];
+}
+
 async function reviewPlan(
   requirement: string,
   context: string,
   files: Files,
   scope: JavaScope,
   ports: Ports,
-  progress: Progress,
+  progress: ActiveProgress,
   baselineRef: string,
 ) {
+  const { budget } = progress;
   const planningContext = {
     requirement,
     repositoryContext: context,
@@ -364,9 +433,10 @@ async function reviewPlan(
       : "Compile Java with javac -proc:none and run each *Test main with java -ea.",
     ...nestedContext(scope, files),
   };
-  for (const round of [1, 2]) {
+  for (let round = 1; ; round++) {
     const id = `plan-${round}`;
     const pending = outstanding(progress.planComments);
+    const priorPlan = progress.plan;
     const output = await ask(
       ports,
       "planner",
@@ -386,7 +456,7 @@ async function reviewPlan(
       !progress.plan || planRef !== (await evidenceRef("plan", progress.plan));
     const author = await bindAuthor(
       output,
-      latestAttempt(progress),
+      progress.budget.latest,
       id,
       planRef,
       files,
@@ -414,8 +484,10 @@ async function reviewPlan(
       progress.planComments.some(
         ({ material, status }) => material && status === "decision",
       )
-    )
+    ) {
+      budget.stop(budget.roundStop("plan", true));
       return { stopped: "The planner identified an owner decision." } as const;
+    }
     if (!changed && pending.every(({ material }) => !material))
       return { plan, planRef } as const;
     const mandatoryRules = requiredRules(requirement, plan);
@@ -454,6 +526,12 @@ async function reviewPlan(
       mandatoryRules,
       round === 1 ? null : author,
       plan.releaseOnly,
+      {
+        plan: {
+          before: planVerification(priorPlan),
+          after: planVerification(plan),
+        },
+      },
     );
     if (!comments)
       return {
@@ -463,20 +541,28 @@ async function reviewPlan(
     progress.planComments = comments;
     if (!sameFiles(files, ports.read()))
       return { stopped: "The repository changed during planning." } as const;
-    if (
-      comments.some(({ status, material }) => material && status === "decision")
-    )
-      return { stopped: "The plan requires an owner decision." } as const;
+    const ownerChoice = comments.some(
+      ({ status, material }) => material && status === "decision",
+    );
     const blockers = comments
       .filter(needsResponse)
       .filter((comment) => !releaseExclusion(comment, plan.releaseOnly));
+    if (!ownerChoice && !blockers.length) return { plan, planRef } as const;
+    const reasons = budget.roundStop("plan", ownerChoice);
     if (
-      !blockers.length ||
-      (round === 2 && blockers.every(({ material }) => !material))
+      !ownerChoice &&
+      blockers.every(({ material }) => !material) &&
+      (reasons.length || budget.barriers(2 + plan.tasks.length + 1).length)
     )
       return { plan, planRef } as const;
+    if (!reasons.length) continue;
+    budget.stop(reasons, ownerChoice ? null : "planner");
+    return {
+      stopped: ownerChoice
+        ? "The plan requires an owner decision."
+        : budgetSummary(budget),
+    } as const;
   }
-  return { stopped: "The revised plan still has blocking findings." } as const;
 }
 
 function candidateMatches(ports: Ports, files: Files, diff?: string) {
@@ -484,6 +570,14 @@ function candidateMatches(ports: Ports, files: Files, diff?: string) {
     sameFiles(files, ports.read()) &&
     (diff === undefined || diff === ports.diff())
   );
+}
+
+async function candidateIdentity(
+  baselineRef: string,
+  files: Files,
+  diff: string,
+) {
+  return evidenceRef("candidate", [baselineRef, await filesRef(files), diff]);
 }
 
 function clearCurrentCandidate(progress: Progress) {
@@ -520,7 +614,7 @@ async function applyChange(
   files: Files,
   instructions: string,
   data: object,
-  progress: Progress,
+  progress: ActiveProgress,
   readOnlyPaths: readonly string[],
   pending: readonly Comment[],
   expectedDiff?: string,
@@ -556,7 +650,7 @@ async function applyChange(
   };
   const author = await bindAuthor(
     change,
-    latestAttempt(progress),
+    progress.budget.latest,
     id,
     null,
     expectedFiles,
@@ -618,7 +712,7 @@ async function implement(
   plan: Plan,
   scope: JavaScope,
   ports: Ports,
-  progress: Progress,
+  progress: ActiveProgress,
 ) {
   const authors: Author[] = [];
   for (const task of plan.tasks) {
@@ -676,7 +770,7 @@ async function implement(
   return { authors } as const;
 }
 
-function afterCodeReview(progress: Progress, candidateRef: string) {
+function afterCodeReview(progress: ActiveProgress, candidateRef: string) {
   progress.lastVerifiedCandidateRef = candidateRef;
   return finish(
     progress,
@@ -691,10 +785,11 @@ async function verifyAndCorrect(
   baseline: Files,
   scope: JavaScope,
   ports: Ports,
-  progress: Progress,
+  progress: ActiveProgress,
   authors: Author[],
   baselineRef: string,
 ) {
+  const { budget } = progress;
   const allowed = [...new Set(plan.tasks.flatMap(({ files }) => files))];
   const readOnlyPaths = [
     ...new Set(plan.tasks.flatMap(({ contextFiles }) => contextFiles)),
@@ -743,6 +838,7 @@ async function verifyAndCorrect(
         "The required check returned invalid evidence.",
       );
     if (!reuse) progress.checks.push(freeze(check));
+    budget.checked(check);
     if (!sameFiles(files, ports.read())) {
       clearCurrentCandidate(progress);
       return finish(
@@ -758,12 +854,9 @@ async function verifyAndCorrect(
         "stopped",
         "No Git diff is available for independent review.",
       );
-    const candidateRef = await evidenceRef("candidate", [
-      baselineRef,
-      await filesRef(files),
-      diff,
-    ]);
+    const candidateRef = await candidateIdentity(baselineRef, files, diff);
     progress.currentCandidateRef = candidateRef;
+    const priorFiles = previous?.files ?? files;
     previous = { check, files, diff };
     if (
       check.passed &&
@@ -781,7 +874,7 @@ async function verifyAndCorrect(
         exclusions,
       );
 
-    const evidence = {
+    const evidence: Record<string, unknown> = {
       requirement,
       mandatoryRules,
       approvedPlan: plan,
@@ -837,6 +930,7 @@ async function verifyAndCorrect(
       mandatoryRules,
       response?.author ?? null,
       exclusions,
+      { files: { before: priorFiles, after: files } },
     );
     if (!comments)
       return finish(
@@ -853,54 +947,69 @@ async function verifyAndCorrect(
         "The repository changed during review.",
       );
     }
-    if (
-      comments.some(({ status, material }) => material && status === "decision")
-    )
-      return finish(
-        progress,
-        "stopped",
-        "The candidate requires an owner decision.",
-      );
+    const ownerChoice = comments.some(
+      ({ status, material }) => material && status === "decision",
+    );
     const actionable = comments
       .filter(needsResponse)
       .filter((comment) => !releaseExclusion(comment, exclusions));
-    if (check.passed && actionable.every(({ material }) => !material))
-      progress.lastVerifiedCandidateRef = candidateRef;
     if (
+      !ownerChoice &&
       check.passed &&
-      (!actionable.length ||
-        (round > maxCorrections &&
-          actionable.every(({ material }) => !material)))
+      actionable.every(({ material }) => !material)
     )
+      progress.lastVerifiedCandidateRef = candidateRef;
+    if (!ownerChoice && check.passed && !actionable.length)
       return afterCodeReview(progress, candidateRef);
-    if (round > maxCorrections)
+    const reasons = budget.roundStop("code", ownerChoice);
+    if (reasons.length) {
+      if (
+        !ownerChoice &&
+        check.passed &&
+        actionable.every(({ material }) => !material)
+      )
+        return afterCodeReview(progress, candidateRef);
+      budget.stop(reasons, ownerChoice ? null : "corrector");
       return finish(
         progress,
         "stopped",
-        check.passed
-          ? "Blocking review findings remain unresolved after two corrections."
-          : "The required check failed after two corrections.",
+        ownerChoice
+          ? "The candidate requires an owner decision."
+          : budgetSummary(budget),
       );
+    }
 
     const pending = outstanding(comments);
-    const correction = await applyChange(
-      ports,
-      "corrector",
-      `correction-${round}`,
-      allowed,
-      files,
-      "Resolve the actionable review findings and test failures while preserving the approved scope and existing test coverage. Return an empty edit list for an evidence-based response when no edit is needed.",
-      {
-        ...evidence,
-        planObligations: progress.planComments,
-        ...(scope.nested ? { delivery: localDelivery } : {}),
-        readOnlyFiles: selectFiles(files, readOnlyPaths),
-      },
-      progress,
-      readOnlyPaths,
-      pending,
-      diff,
-    );
+    const correction: Awaited<ReturnType<typeof applyChange>> | null =
+      await applyChange(
+        ports,
+        "corrector",
+        `correction-${round}`,
+        allowed,
+        files,
+        "Resolve the actionable review findings and test failures while preserving the approved scope and existing test coverage. Return an empty edit list for an evidence-based response when no edit is needed.",
+        {
+          ...evidence,
+          planObligations: progress.planComments,
+          ...(scope.nested ? { delivery: localDelivery } : {}),
+          readOnlyFiles: selectFiles(files, readOnlyPaths),
+        },
+        progress,
+        readOnlyPaths,
+        pending,
+        diff,
+      ).catch((error: unknown) => {
+        if (
+          error instanceof BudgetStop &&
+          budget.deadlineDenied &&
+          check.passed &&
+          actionable.every(({ material }) => !material) &&
+          candidateMatches(ports, files, diff)
+        )
+          return null;
+        throw error;
+      });
+    if (!correction) return afterCodeReview(progress, candidateRef);
     if ("stopped" in correction)
       return finish(progress, "stopped", correction.stopped);
     progress.corrections.push(correction.change);
@@ -927,12 +1036,16 @@ async function verifyAndCorrect(
         false,
         exclusions,
       );
-      if (correction.decision)
+      if (correction.decision) {
+        budget.stop(budget.roundStop("code", true));
         return finish(
           progress,
           "stopped",
           "The corrector identified an owner decision.",
         );
+      }
+      if (!check.passed)
+        budget.stop(budget.roundStop("code", false, true), "corrector");
       return check.passed
         ? afterCodeReview(progress, candidateRef)
         : finish(
@@ -947,7 +1060,7 @@ async function verifyAndCorrect(
 
 async function approveReviewedPlan(
   ports: Ports,
-  progress: Progress,
+  progress: ActiveProgress,
   plan: Plan,
   planRef: string,
   baseline: Files,
@@ -964,7 +1077,13 @@ async function approveReviewedPlan(
     demonstration: plan.demonstration,
     optionalComments,
   });
-  const selected = await ports.approve(plan, presentation);
+  const started = progress.budget.approvalStarted();
+  let selected: boolean | ApprovalChoice;
+  try {
+    selected = await ports.approve(plan, presentation);
+  } finally {
+    progress.budget.approvalEnded(started);
+  }
   const approval = decideLocalApproval(
     presentation,
     selected,
@@ -999,7 +1118,52 @@ async function approveReviewedPlan(
   return null;
 }
 
-async function runLocal(requirement: string, ports: Ports, progress: Progress) {
+async function checkPartialImplementation(
+  ports: Ports,
+  progress: ActiveProgress,
+  baselineRef: string,
+) {
+  if (!progress.implementations.length) return;
+  const files = ports.read();
+  const check = validateResponse(checkSchema, ports.check());
+  if (!check) return;
+  progress.checks.push(freeze(check));
+  progress.budget.checked(check);
+  const diff = ports.diff();
+  if (!diff.trim()) return;
+  const candidateRef = await candidateIdentity(baselineRef, files, diff);
+  if (candidateMatches(ports, files, diff))
+    progress.currentCandidateRef = candidateRef;
+}
+
+async function checkStoppedCandidate(
+  ports: Ports,
+  progress: ActiveProgress,
+  baselineRef: string,
+) {
+  const expected = progress.currentCandidateRef;
+  if (!expected) return;
+  try {
+    const files = ports.read();
+    const diff = ports.diff();
+    if (
+      expected === (await candidateIdentity(baselineRef, files, diff)) &&
+      candidateMatches(ports, files, diff)
+    )
+      return;
+  } catch {
+    progress.budget.stop(["technical-uncertainty"]);
+  }
+  clearCurrentCandidate(progress);
+}
+
+async function runLocal(
+  requirement: string,
+  ports: Ports,
+  progress: ActiveProgress,
+) {
+  const { budget } = progress;
+  if (!budget.requireStarts(3, "analyst")) throw new BudgetStop();
   const baseline = freeze({ ...ports.read() });
   const baselineRef = await filesRef(baseline);
   if (containsCredential(baseline))
@@ -1047,6 +1211,9 @@ async function runLocal(requirement: string, ports: Ports, progress: Progress) {
       "stopped",
       "The repository changed during planning.",
     );
+  budget.setReviewedTasks(plan.tasks.length);
+  if (!budget.requireStarts(plan.tasks.length + 1, "implementer"))
+    throw new BudgetStop();
   const approvalStop = await approveReviewedPlan(
     ports,
     progress,
@@ -1062,30 +1229,42 @@ async function runLocal(requirement: string, ports: Ports, progress: Progress) {
       "stopped",
       "The repository changed before implementation.",
     );
-  const implementation = await implement(
-    requirement,
-    plan,
-    scope,
-    ports,
-    progress,
-  );
-  if (implementation.stopped)
+  if (!budget.requireStarts(plan.tasks.length + 1, "implementer"))
+    throw new BudgetStop();
+  let implementation: Awaited<ReturnType<typeof implement>>;
+  try {
+    implementation = await implement(requirement, plan, scope, ports, progress);
+  } catch (error) {
+    if (error instanceof BudgetStop)
+      await checkPartialImplementation(ports, progress, baselineRef);
+    throw error;
+  }
+  if (implementation.stopped) {
+    await checkPartialImplementation(ports, progress, baselineRef);
     return finish(progress, "stopped", implementation.stopped);
-  return verifyAndCorrect(
-    requirement,
-    plan,
-    baseline,
-    scope,
-    ports,
-    progress,
-    implementation.authors,
-    baselineRef,
-  );
+  }
+  try {
+    return await verifyAndCorrect(
+      requirement,
+      plan,
+      baseline,
+      scope,
+      ports,
+      progress,
+      implementation.authors,
+      baselineRef,
+    );
+  } catch (error) {
+    if (error instanceof BudgetStop)
+      await checkStoppedCandidate(ports, progress, baselineRef);
+    throw error;
+  }
 }
 
 export async function deliverLocal(
   task: string,
   ports: Ports,
+  options: LocalBudgetOptions = {},
 ): Promise<Outcome> {
   const progress: Progress = {
     plan: null,
@@ -1094,7 +1273,6 @@ export async function deliverLocal(
     checks: [],
     codeReviews: [],
     corrections: [],
-    attempts: [],
     history: [],
     planComments: [],
     codeComments: [],
@@ -1113,15 +1291,19 @@ export async function deliverLocal(
       "stopped",
       "The task contains a recognizable credential.",
     );
+  const settings = resolveLocalLimits(options.limits);
+  if (!settings)
+    return finish(progress, "stopped", "The local limits are invalid.");
+  const budget = new LocalBudget(settings, options.nowMs, options.startedAtMs);
+  const active = { ...progress, budget };
   try {
-    return await runLocal(
-      requirement,
-      observeAttempts(ports, progress),
-      progress,
-    );
-  } catch {
-    clearCurrentCandidate(progress);
+    return await runLocal(requirement, observeAttempts(ports, budget), active);
+  } catch (error) {
+    if (error instanceof BudgetStop)
+      return finish(active, "stopped", budgetSummary(budget));
+    clearCurrentCandidate(active);
+    budget.stop(["technical-uncertainty"]);
     // Ports record technical details in the local report. Errors may contain sensitive data.
-    return finish(progress, "stopped", "A local operation failed.");
+    return finish(active, "stopped", "A local operation failed.");
   }
 }

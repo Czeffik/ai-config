@@ -182,7 +182,7 @@ export type ApprovalPresentation = DeepReadonly<{
 type Files = Readonly<Record<string, string>>;
 
 const reviewDefinitions = `Priorities are must-fix for demonstrated mandatory failures or credible material risks, should-fix for concrete value with bounded harm, nice-to-have for optional value, and nitpick for cosmetics. State an observed failure, credible risk, or question and its severity independently. Use a stable ID and duplicateKey, and cite the governing rule, trigger, consequence, evidence, minimal fix, verification and affected milestone with reason. Use evidence null for a question with missing evidence. A portability gap names the supported environment and missing coverage.`;
-export const reviewPolicyInstructions = `${reviewDefinitions} Include every material prior ID with a fresh recheck and evidence, including regressions. Use the runner's exact supplied subject. Confirm only applicable standing criteria whose cited evidence matches the candidate. Keep applicable prior risks visible. Mark changed requirements, unresolved rules and material disputes for the owner.`;
+export const reviewPolicyInstructions = `${reviewDefinitions} Include every material prior ID with a fresh recheck and evidence, including regressions. For an open obligation with partial improvement, quote the new relevant plan criterion, test or changed source line exactly in verification and explain what remains in evidence. Use the repository-relative file path for location when the evidence comes from a selected file. Use the runner's exact supplied subject. Confirm only applicable standing criteria whose cited evidence matches the candidate. Keep applicable prior risks visible. Mark changed requirements, unresolved rules and material disputes for the owner.`;
 export const authorPolicyInstructions = `${reviewDefinitions} Give standing criteria for both nice-to-have and nitpick suggestions, with explicit deferral risk and trigger. A contrary criterion is allowed for a known claim with matching obligation key, location, evidence and verification. Cite exact evidence paths from the supplied data. Use the canonical IDs to respond to all supplied outstanding comments: fixed with evidence and verification, declined with contrary evidence and verification, deferred with risk and trigger, or decision-requested with question and impact. Initial authors return no responses when no comments have been supplied.`;
 
 function classification(
@@ -781,6 +781,179 @@ export function assessReview({
     invalidated,
   );
   return rechecked && freeze({ subject, review, comments: rechecked });
+}
+
+export type ReviewProgressFacts = DeepReadonly<{
+  newBlockers: string[];
+  unchanged: string[];
+  regressions: string[];
+  checkStalled: boolean;
+  checkRegression: boolean;
+}>;
+
+export type ProgressEvidence = Readonly<{
+  plan?: { before: readonly string[]; after: readonly string[] };
+  files?: {
+    before: Readonly<Record<string, string>>;
+    after: Readonly<Record<string, string>>;
+  };
+}>;
+
+function verifiedImprovement(
+  comment: Comment,
+  current: ReviewSubject,
+  evidence: ProgressEvidence,
+) {
+  const recheck = comment.rechecks.at(-1);
+  if (
+    recheck?.subject.round !== current.round ||
+    recheck.subject.candidateRef !== current.candidateRef ||
+    recheck.result.decision !== "open"
+  )
+    return false;
+  const observed = recheck.result.verification.trim();
+  if (evidence.plan)
+    return (
+      evidence.plan.after.includes(observed) &&
+      !evidence.plan.before.includes(observed)
+    );
+  if (!evidence.files) return false;
+  // Match a complete observed line within a file already relevant to this obligation.
+  return comment.reports.some(({ finding, subject }) => {
+    if (subject.round >= current.round) return false;
+    const { before, after } = evidence.files!;
+    const lines = (content?: string) =>
+      content?.split(/\r?\n/).map((line) => line.trim()) ?? [];
+    return (
+      lines(after[finding.location]).includes(observed) &&
+      !lines(before[finding.location]).includes(observed)
+    );
+  });
+}
+
+type CheckedFiles = NonNullable<ProgressEvidence["files"]>["before"];
+type JavaCheckDiagnostic = Readonly<{ id: string; assertion?: string }>;
+
+function stableJavaAssertion(
+  frame: RegExpMatchArray | null | undefined,
+  files: CheckedFiles | undefined,
+  otherFiles: CheckedFiles | undefined,
+) {
+  const { method, file, line } = frame?.groups ?? {};
+  if (!method || !file || !line || !files || !otherFiles) return undefined;
+  const packagePath = method
+    .slice(method.lastIndexOf("/") + 1)
+    .split(".")
+    .slice(0, -2);
+  const suffix = [...packagePath, file].join("/");
+  const paths = Object.keys(files).filter(
+    (path) => path === suffix || path.endsWith(`/${suffix}`),
+  );
+  if (paths.length !== 1) return undefined;
+  const path = paths[0]!;
+  const sourceLines = files[path]!.split(/\r?\n/u).map((text) => text.trim());
+  const assertion = sourceLines[Number(line) - 1];
+  if (!assertion || !/^assert(?:\s|\().*;$/u.test(assertion)) return undefined;
+  const otherLines =
+    otherFiles[path]?.split(/\r?\n/u).map((text) => text.trim()) ?? [];
+  if (
+    sourceLines.filter((text) => text === assertion).length !== 1 ||
+    otherLines.filter((text) => text === assertion).length !== 1
+  )
+    return undefined;
+  // Use the trace line to find the assertion text preserved in both files.
+  return JSON.stringify([path, assertion]);
+}
+
+function javaCheckDiagnostics(
+  output: string,
+  files?: CheckedFiles,
+  otherFiles?: CheckedFiles,
+): JavaCheckDiagnostic[] {
+  const lines = output.split(/\r?\n/);
+  return lines.flatMap((line, index) => {
+    const compiler = line.trim().match(/^(.+\.java):\d+:\s+error:\s+(.+)$/u);
+    if (compiler) return [{ id: `${compiler[1]}: ${compiler[2]}` }];
+    const thrown = line
+      .trim()
+      .match(
+        /^(?:Exception in thread "[^"]+"\s+|Caused by:\s+)?((?:[\w$]+\.)*[\w$]*(?:Exception|Error))(?::\s*(.+))?$/u,
+      );
+    if (!thrown) return [];
+    const frame = lines[index + 1]
+      ?.trim()
+      .match(
+        /^at\s+(?<method>[^\s(]+)\((?:(?<file>[\w$]+\.java):(?<line>[1-9]\d*)|[^)]*)\)/u,
+      );
+    const id = `${thrown[1]}: ${frame?.groups?.method ?? thrown[2] ?? ""}`;
+    const assertion = thrown[1]?.endsWith("AssertionError")
+      ? stableJavaAssertion(frame, files, otherFiles)
+      : undefined;
+    return [assertion ? { id, assertion } : { id }];
+  });
+}
+
+function changedCheckDiagnosis(
+  before: string,
+  after: string,
+  files: ProgressEvidence["files"],
+) {
+  const previous = javaCheckDiagnostics(before, files?.before, files?.after);
+  const current = javaCheckDiagnostics(after, files?.after, files?.before);
+  return (
+    previous.length > 0 &&
+    current.length > 0 &&
+    current.every(
+      (diagnostic) =>
+        !previous.some((earlier) =>
+          earlier.assertion && diagnostic.assertion
+            ? earlier.assertion === diagnostic.assertion
+            : earlier.id === diagnostic.id,
+        ),
+    )
+  );
+}
+
+export function reviewProgress(
+  previous: ReviewRound | undefined,
+  current: ReviewRound,
+  exclusions: readonly ReleaseExclusion[],
+  evidence: ProgressEvidence,
+): ReviewProgressFacts {
+  const newBlockers: string[] = [];
+  const unchanged: string[] = [];
+  const regressions: string[] = [];
+  if (previous) {
+    const prior = new Map(
+      previous.comments.map((comment) => [comment.duplicateKey, comment]),
+    );
+    for (const comment of current.comments) {
+      if (
+        !comment.material ||
+        comment.status === "resolved" ||
+        releaseExclusion(comment, exclusions)
+      )
+        continue;
+      const earlier = prior.get(comment.duplicateKey);
+      if (!earlier?.material || releaseExclusion(earlier, exclusions))
+        newBlockers.push(comment.id);
+      else if (earlier.status === "resolved") regressions.push(comment.id);
+      else if (!verifiedImprovement(comment, current.subject, evidence))
+        unchanged.push(comment.id);
+    }
+  }
+  const before = previous?.subject.check;
+  const after = current.subject.check;
+  return freeze({
+    newBlockers,
+    unchanged,
+    regressions,
+    checkRegression: before?.passed === true && after?.passed === false,
+    checkStalled:
+      before?.passed === false &&
+      after?.passed === false &&
+      !changedCheckDiagnosis(before.output, after.output, evidence.files),
+  });
 }
 
 export function releaseExclusion(

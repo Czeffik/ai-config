@@ -470,8 +470,8 @@ describe("local delivery", () => {
     expect(fixture.requests.at(-1)?.prompt).toContain("return 2");
   });
 
-  it("stops on failing tests after two corrections even when review finds no issue", async () => {
-    // given: checks keep failing despite the two available corrections
+  it("stops on the same failing check after a correction even when review finds no issue", async () => {
+    // given: the check failure persists after one correction
     const fix = {
       ...author,
       summary: "Revise lookup.",
@@ -482,33 +482,25 @@ describe("local delivery", () => {
         },
       ],
     };
-    const nextFix = {
-      ...fix,
-      edits: [
-        {
-          path: source,
-          content: "class Orders { int lookup() { return 4; } }",
-        },
-      ],
-    };
     const fixture = localFixture(
-      [...implemented, cleanReview, fix, cleanReview, nextFix, cleanReview],
-      { checks: [failing, failing, failing] },
+      [...implemented, cleanReview, fix, cleanReview],
+      { checks: [failing, failing] },
     );
 
-    // when: exhausting the correction allowance
+    // when: the first recheck confirms the same failing assertion
     const result = await deliverLocal(requirement, fixture.ports);
 
-    // then: the unresolved check and previous attempts remain visible
-    expect(result.summary).toBe(
-      "The required check failed after two corrections.",
-    );
+    // then: the unresolved check remains visible and the second correction is unused
+    expect(result.summary).toContain("The required check failed");
     expect(result.kind).toBe("stopped");
-    expect(result.checks).toEqual([failing, failing, failing]);
-    expect(result.corrections).toHaveLength(2);
-    expect(
-      fixture.effects.filter((effect) => effect === "corrector"),
-    ).toHaveLength(2);
+    expect(result.checks).toEqual([failing, failing]);
+    expect(result.corrections).toHaveLength(1);
+    expect(result.budget?.reasons).toEqual([
+      "unchanged-finding",
+      "check-failure",
+      "missing-usage",
+    ]);
+    expect(fixture.effects.at(-1)).toBe("codeReviewer");
   });
 
   it("retains the final advisory findings and risks without a correction", async () => {
