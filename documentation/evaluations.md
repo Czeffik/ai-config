@@ -117,6 +117,8 @@ Before starting another attempt, the runner verifies the observed model and reas
 
 ## Publish and inspect results
 
+The [Java Wallet workflow comparison](../tests/evals/wallet-workflows-2026-12-28.md) measures standalone skills and the local runner at three model settings, alongside two solo baselines. It uses the Java grader and separates tested patches, review stops and release acceptance. This eight-attempt experiment has its own comparison series.
+
 The [Orders pilot](../tests/evals/orders-p1-2026-12-28.md) compares plain Codex, shared rules, standalone skills and the local TypeScript runner on the same Java task. It uses a separate product rubric and reports costs by role. Its results are outside the generated delivery and workflow series.
 
 The [canonical JSON](../tests/evals/latest.json) contains the latest observations, partials and comparable deltas. Publication validates evidence, updates JSON under a lock and regenerates [workflow and implementation team results](../tests/evals/README.md) and [decision probes and research diagnostics](../tests/evals/skills.md). If publication stops while writing Markdown, rerender both pages from JSON before reviewing the diff.
