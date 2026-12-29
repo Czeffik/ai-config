@@ -1,13 +1,11 @@
 import {
-  mkdtempSync,
   mkdirSync,
   readFileSync,
-  rmSync,
   unlinkSync,
   writeFileSync,
   existsSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { createWorkspace } from "../../fixtures/workspace.js";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import {
@@ -19,28 +17,28 @@ import {
 } from "../../../src/infrastructure/git/private-view.js";
 
 function fixture() {
-  const parent = mkdtempSync(join(tmpdir(), "private-role-view-"));
-  const view = join(parent, "view");
-  mkdirSync(view, { mode: 0o700 });
-  mkdirSync(join(view, "nested"), { mode: 0o700 });
-  const first = join(view, "alpha.txt");
-  const remaining = join(view, "nested", "beta.txt");
-  const foreign = join(parent, "unrelated.txt");
-  for (const [path, content] of [
-    [first, "first"],
-    [remaining, "second"],
-    [foreign, "owner content"],
-  ] as const)
-    writeFileSync(path, content, { mode: 0o600 });
-  const seal = sealPrivateView(privateView(view, privateViewParent(parent)));
-  return {
-    view,
-    first,
-    remaining,
-    foreign,
-    seal,
-    dispose: () => rmSync(parent, { recursive: true }),
-  };
+  return createWorkspace("private-role-view-", (parent) => {
+    const view = join(parent, "view");
+    mkdirSync(view, { mode: 0o700 });
+    mkdirSync(join(view, "nested"), { mode: 0o700 });
+    const first = join(view, "alpha.txt");
+    const remaining = join(view, "nested", "beta.txt");
+    const foreign = join(parent, "unrelated.txt");
+    for (const [path, content] of [
+      [first, "first"],
+      [remaining, "second"],
+      [foreign, "owner content"],
+    ] as const)
+      writeFileSync(path, content, { mode: 0o600 });
+    const seal = sealPrivateView(privateView(view, privateViewParent(parent)));
+    return {
+      view,
+      first,
+      remaining,
+      foreign,
+      seal,
+    };
+  });
 }
 
 it("declines removal when an entry is replaced by a file with identical bytes", () => {
