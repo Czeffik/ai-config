@@ -1,0 +1,347 @@
+import { z } from "zod";
+import {
+  freeze,
+  containsCredential,
+  type DeepReadonly,
+} from "./contract-values.js";
+import { relativePath } from "./contracts.js";
+
+export type TaskChoice = Readonly<{
+  model: string;
+  effort: "low" | "medium" | "high";
+}>;
+export type TaskTurn = Readonly<{
+  sessionId: string | null;
+  usage: Readonly<{
+    inputTokens: number | null;
+    cachedInputTokens: number | null;
+    outputTokens: number | null;
+    reasoningOutputTokens: number | null;
+  }> | null;
+  answer: unknown;
+  error?: string;
+}>;
+export type TaskEdit = Readonly<{
+  path: string;
+  before: string;
+  after: string;
+}>;
+export type TaskTarget = Readonly<{
+  repo: string;
+  cwd: string;
+  branch: string;
+  head: string;
+  base: string;
+}>;
+export type TaskCheck = Readonly<{
+  argv: readonly string[];
+  passed: boolean;
+  output: string;
+  durationMs: number;
+}>;
+export type TaskCandidate = Readonly<{ tree: string; diff: string }>;
+
+const model = z.strictObject({
+  model: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/),
+  effort: z.enum(["low", "medium", "high"]),
+});
+const roles = z.strictObject({
+  planner: model,
+  planReviewer: model,
+  implementer: model,
+  corrector: model,
+  codeReviewer: model,
+});
+export type TaskTeam = DeepReadonly<z.infer<typeof roles>>;
+export type TaskRole = keyof TaskTeam;
+const argv = z
+  .array(
+    z
+      .string()
+      .max(4096)
+      .refine((a) => !a.includes("\0")),
+  )
+  .min(1)
+  .max(64)
+  .refine((args) => !!args[0]?.trim());
+const settings = z.strictObject({
+  setup: z.array(argv).max(8).default([]),
+  checks: z.array(argv).max(16).default([]),
+  models: roles.partial().default({}),
+  maxCalls: z.int().min(1).max(48).default(16),
+  planRevisions: z.int().min(0).max(3).default(1),
+  corrections: z.int().min(0).max(4).default(2),
+  parallel: z.int().min(1).max(4).default(2),
+  timeoutSeconds: z.int().min(1).max(1800).default(360),
+});
+export type Project = DeepReadonly<z.infer<typeof settings>>;
+export function validateProject(value: unknown): Project | null {
+  const result = settings.safeParse(value);
+  return result.success && !containsCredential(result.data)
+    ? freeze(result.data)
+    : null;
+}
+const text = z.string().trim().min(1).max(4000);
+const messages = z.array(text).max(20);
+const stepSchema = z.strictObject({
+  id: z.string().regex(/^[A-Za-z0-9_-]{1,32}$/),
+  title: text.max(140).regex(/^[^\r\n]+$/),
+  dependsOn: z.array(text).max(8),
+  files: z.array(relativePath).min(1).max(24),
+  approach: text,
+  tests: text,
+});
+export const draftSchema = z.strictObject({
+  summary: text,
+  criteria: messages,
+  questions: messages,
+  steps: z.array(stepSchema).max(8),
+});
+export const detailSchema = z.strictObject({ approach: text, tests: text });
+export const reviewSchema = z.strictObject({
+  summary: text,
+  blocking: messages,
+  risks: messages,
+});
+export const editSchema = z.strictObject({
+  summary: text,
+  edits: z
+    .array(
+      z.strictObject({
+        path: relativePath,
+        before: z.string().max(65536),
+        after: z.string().max(65536),
+      }),
+    )
+    .min(1)
+    .max(60),
+});
+export type TaskPlan = DeepReadonly<z.infer<typeof draftSchema>>;
+export type TaskStep = TaskPlan["steps"][number];
+export type TaskReview = DeepReadonly<z.infer<typeof reviewSchema>>;
+export type Proposal = DeepReadonly<z.infer<typeof editSchema>>;
+
+export function validateDraft(value: unknown): TaskPlan | null {
+  const parsed = draftSchema.safeParse(value);
+  if (!parsed.success || containsCredential(parsed.data)) return null;
+  const { criteria, questions, steps } = parsed.data;
+  if (!questions.length && (!criteria.length || !steps.length)) return null;
+  const seen = new Set<string>();
+  for (const { id, dependsOn, files } of steps) {
+    if (seen.has(id) || dependsOn.some((d) => !seen.has(d))) return null;
+    if (
+      files.some(
+        (p) =>
+          p.toLowerCase() === ".ai-runner.json" ||
+          p.split("/").some((part) => part.toLowerCase() === ".git"),
+      )
+    )
+      return null;
+    seen.add(id);
+  }
+  return freeze(parsed.data);
+}
+
+export function nextBatch(
+  steps: readonly TaskStep[],
+  cursor: number,
+  parallel: number,
+) {
+  const done = new Set(steps.slice(0, cursor).map((s) => s.id));
+  const owned = new Set<string>();
+  const result: TaskStep[] = [];
+  for (const step of steps.slice(cursor, cursor + parallel)) {
+    if (
+      step.dependsOn.some((id) => !done.has(id)) ||
+      step.files.some((file) => owned.has(file.toLowerCase()))
+    )
+      break;
+    result.push(step);
+    for (const file of step.files) owned.add(file.toLowerCase());
+  }
+  return freeze(result);
+}
+
+type Actor = "operator" | "delegated";
+type Phase =
+  | "planning"
+  | "questions"
+  | "detailing"
+  | "plan-review"
+  | "blocked"
+  | "reviewed"
+  | "approved"
+  | "setup"
+  | "implementing"
+  | "applying"
+  | "checking"
+  | "code-review"
+  | "correcting"
+  | "committing"
+  | "ready"
+  | "accepted";
+type Start = {
+  id: string;
+  repo: string;
+  base: string;
+  request: string;
+  team: TaskTeam;
+  project: Project;
+  created: number;
+};
+export type TaskCall = Readonly<{
+  role: TaskRole;
+  step: string | null;
+  requested: TaskChoice;
+  sessionId: string | null;
+  usage: TaskTurn["usage"];
+  started: number;
+  durationMs: number;
+  error: string | null;
+}>;
+export type ProjectTask = DeepReadonly<
+  Start & {
+    version: 1;
+    revision: number;
+    phase: Phase;
+    ref: string;
+    approval: Actor | null;
+    head: string;
+    instructions: readonly string[];
+    plan: TaskPlan | null;
+    review: TaskReview | null;
+    planRound: number;
+    detailed: number;
+    cursor: number;
+    setupDone: number;
+    correction: number;
+    queue: readonly Proposal[];
+    tree: string | null;
+    checks: readonly TaskCheck[];
+    feedback: string[];
+    pending: string | null;
+    stop: string | null;
+    calls: readonly TaskCall[];
+    history: readonly { at: number; event: string; evidence: unknown }[];
+  }
+>;
+
+export function startTask(start: Start): ProjectTask {
+  return freeze({
+    ...start,
+    version: 1 as const,
+    revision: 1,
+    phase: "planning" as const,
+    ref: "",
+    approval: null,
+    head: start.base,
+    instructions: [],
+    plan: null,
+    review: null,
+    planRound: 0,
+    detailed: 0,
+    cursor: 0,
+    setupDone: 0,
+    correction: 0,
+    queue: [],
+    tree: null,
+    checks: [],
+    feedback: [],
+    pending: null,
+    stop: null,
+    calls: [],
+    history: [],
+  });
+}
+
+export type Decision =
+  | { action: "approve"; ref: string; actor: Actor }
+  | {
+      action: "revise";
+      ref: string;
+      text: string;
+      team: TaskTeam;
+      project: Project;
+    }
+  | { action: "accept"; ref: string; verifiedHead: string };
+export type TaskOutcome =
+  | Readonly<{ kind: "rejected"; reason: string }>
+  | Readonly<{ kind: "changed"; task: ProjectTask }>;
+export const rejectTask = (reason: string): TaskOutcome =>
+  Object.freeze({ kind: "rejected", reason });
+export const changedTask = (task: ProjectTask): TaskOutcome =>
+  Object.freeze({ kind: "changed", task: freeze(task) });
+
+export function decideTask(task: ProjectTask, decision: Decision): TaskOutcome {
+  if (task.pending)
+    return rejectTask(
+      "An effect is unresolved. Inspect the task before recovery.",
+    );
+  if (decision.action === "accept") {
+    if (
+      task.phase !== "ready" ||
+      decision.ref !== task.head ||
+      decision.verifiedHead !== task.head
+    )
+      return rejectTask(
+        "Acceptance requires the exact clean verified task HEAD.",
+      );
+    return changedTask({ ...task, phase: "accepted" });
+  }
+  if (!decision.ref || task.ref !== decision.ref)
+    return rejectTask("Supply the current plan reference.");
+  if (decision.action === "approve") {
+    if (
+      task.phase !== "reviewed" ||
+      !task.plan ||
+      !task.review ||
+      task.review.blocking.length
+    )
+      return rejectTask("An independent passing review is required.");
+    if (!task.project.checks.length)
+      return rejectTask(
+        "Configure checks and revise the plan before approval.",
+      );
+    if (task.calls.length + 2 * task.plan.steps.length > task.project.maxCalls)
+      return rejectTask(
+        "The remaining call budget cannot cover implementation and review. Revise with a larger budget.",
+      );
+    return changedTask({
+      ...task,
+      phase: "approved",
+      approval: decision.actor,
+    });
+  }
+  if (
+    ![
+      "questions",
+      "reviewed",
+      "approved",
+      "blocked",
+      "plan-review",
+      "detailing",
+      "planning",
+    ].includes(task.phase)
+  )
+    return rejectTask("Start a new plan for changes after execution begins.");
+  if (!validInstruction(decision.text))
+    return rejectTask("Supply a nonempty clarification without credentials.");
+  return changedTask({
+    ...task,
+    phase: "planning",
+    revision: task.revision + 1,
+    approval: null,
+    ref: "",
+    review: null,
+    planRound: 0,
+    detailed: 0,
+    feedback: [],
+    stop: null,
+    instructions: [...task.instructions, decision.text],
+    project: decision.project,
+    team: decision.team,
+  });
+}
+export function validInstruction(input: string) {
+  return !!input.trim() && input.length <= 16000 && !containsCredential(input);
+}

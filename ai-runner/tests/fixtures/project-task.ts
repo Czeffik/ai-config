@@ -1,0 +1,56 @@
+import {
+  startTask,
+  validateProject,
+  type ProjectTask,
+} from "../../src/domain/project-task.js";
+export const step = {
+  id: "A",
+  title: "Handle input",
+  files: ["input.ts"],
+  dependsOn: [],
+  approach: "Decode conservatively",
+  tests: "Check valid and invalid input",
+};
+export const draft = {
+  summary: "Decode input",
+  criteria: ["Keep valid input"],
+  questions: [],
+  steps: [step],
+};
+export const review = {
+  summary: "Considered edge cases",
+  blocking: [],
+  risks: [],
+};
+export const edit = {
+  summary: "Changed input",
+  edits: [{ path: "input.ts", before: "old", after: "new" }],
+};
+export const choice = { model: "test", effort: "high" } as const;
+export const team = {
+  planner: choice,
+  implementer: choice,
+  planReviewer: choice,
+  codeReviewer: choice,
+  corrector: choice,
+};
+export function plannedTask(overrides: Partial<ProjectTask> = {}): ProjectTask {
+  const project = validateProject({ checks: [["npm", "test"]] })!;
+  const task = startTask({
+    id: "a".repeat(12),
+    repo: "/repo",
+    base: "b".repeat(40),
+    request: "Decode",
+    team,
+    project,
+    created: 1,
+  });
+  return {
+    ...task,
+    phase: "reviewed",
+    ref: "ref",
+    plan: draft,
+    review,
+    ...overrides,
+  };
+}
