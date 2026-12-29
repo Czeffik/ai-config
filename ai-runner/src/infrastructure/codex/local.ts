@@ -6,15 +6,23 @@ import { parseUsage, type TokenUsage } from "./protocol.js";
 
 type Choice = Readonly<{ model: string; effort?: string }>;
 
-export function localArgs(choice: Choice) {
+export function localChatGpt() {
+  const home = homedir();
+  return {
+    executable: join(home, ".local/bin/codex"),
+    env: { HOME: home, PATH: "/usr/bin:/bin", TMPDIR: tmpdir() },
+    loginArgs: ["-c", 'forced_login_method="chatgpt"', "login", "status"],
+  };
+}
+
+export function localExecArgs(choice: Choice, sandbox: readonly string[]) {
   return [
     "exec",
     "--ignore-user-config",
     "--ephemeral",
     "--skip-git-repo-check",
     "--json",
-    "--sandbox",
-    "read-only",
+    ...sandbox,
     "--model",
     choice.model,
     ...(choice.effort === undefined
@@ -24,6 +32,12 @@ export function localArgs(choice: Choice) {
     'model_provider="openai"',
     "-c",
     'forced_login_method="chatgpt"',
+  ];
+}
+
+export function localArgs(choice: Choice) {
+  return [
+    ...localExecArgs(choice, ["--sandbox", "read-only"]),
     "-c",
     'web_search="disabled"',
     "-c",
@@ -134,8 +148,7 @@ function prepareLocalCodex(
   prompt: string,
   schema: Record<string, unknown>,
 ) {
-  const env = { HOME: homedir(), PATH: "/usr/bin:/bin", TMPDIR: tmpdir() };
-  const codex = join(homedir(), ".local/bin/codex");
+  const { executable, env, loginArgs } = localChatGpt();
   const options = {
     cwd,
     env,
@@ -144,11 +157,7 @@ function prepareLocalCodex(
     killSignal: "SIGKILL" as const,
     maxBuffer: 2 * 1024 * 1024,
   };
-  const login = spawnSync(
-    codex,
-    ["-c", 'forced_login_method="chatgpt"', "login", "status"],
-    options,
-  );
+  const login = spawnSync(executable, loginArgs, options);
   if (
     !exitedCleanly(login) ||
     !/^Logged in using ChatGPT$/m.test(login.stderr + login.stdout)
@@ -159,7 +168,7 @@ function prepareLocalCodex(
   writeFileSync(join(cwd, "answer.json"), JSON.stringify(schema));
   const args = localArgs(choice);
   const execOptions = { ...options, input: prompt, timeout: 240000 };
-  return () => decodeLocalExec(spawnSync(codex, args, execOptions));
+  return () => decodeLocalExec(spawnSync(executable, args, execOptions));
 }
 
 // Preparation can take time. Admission must be the last step before exec.
