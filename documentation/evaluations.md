@@ -117,6 +117,8 @@ Before starting another attempt, the runner verifies the observed model and reas
 
 ## Publish and inspect results
 
+The 29 December 2026 [Orders](../tests/evals/orders-workflows-2026-12-29.md) and [Wallet](../tests/evals/wallet-workflows-2026-12-29.md) comparisons add the project task runner to the four earlier P1 workflows. They report internal stops, independent product grades, time and metered usage separately. These local trials use their own A–E labels and leave the published series unchanged.
+
 The [Wallet reviewer comparison](../tests/evals/wallet-reviewers-2026-12-28.md) varies both local reviewer roles across five new attempts and three earlier controls. It reports review time, cost, code outcomes and separate file-damage diagnostics.
 
 The [Java Wallet workflow comparison](../tests/evals/wallet-workflows-2026-12-28.md) measures standalone skills and the local runner at three model settings, alongside two solo baselines. It uses the Java grader and separates tested patches, review stops and release acceptance. This eight-attempt experiment has its own comparison series.
