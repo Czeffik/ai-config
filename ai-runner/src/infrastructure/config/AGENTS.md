@@ -41,3 +41,7 @@ For example, verify an installed release by combining its physical inventory wit
 ## Local Java task branches
 
 [Local task state](local-feature-state.ts) owns the private journal and repository reservation. Keep a task writer through all role waits. Acquire the repository guard only for shared effects. Record exact intent before creating a link or advancing its ref. Confirm the direct child and clean checkout before recording completion. A lost reservation or an unconfirmed role blocks further writes. Keep the report and tracked delivery store outside this authority. Run the [Counter flow](../../../tests/component/delivery/local-feature-flow.test.ts) with the local JDK image.
+
+## Trusted project worktrees
+
+[Project Git](project-git.ts) supports a linked source checkout and verifies the owned worktree, branch, expected parent and staged tree. [The workspace](project-workspace.ts) applies exact replacements and runs approved argument vectors on the host. A build may create ignored outputs. A change to the checked tree invalidates the attempt. Keep the reservation pending when the process group or effect cannot be verified. Test this boundary in `tests/integration/git/project-workspace.test.ts` with disposable Git fixtures.
