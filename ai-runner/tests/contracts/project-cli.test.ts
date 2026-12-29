@@ -1,6 +1,9 @@
 import { it, expect, vi } from "vitest";
 import { decode, runCli } from "../../src/interfaces/cli/cli.js";
-import { decodeTask } from "../../src/interfaces/cli/project.js";
+import { decodeTask, planApproval } from "../../src/interfaces/cli/project.js";
+
+const reviewedRef = "a1b2c3d4e5f67890".repeat(4);
+const approvalCode = "a1b2c3d4e5f6";
 
 it("decodes a local task separately from a registered plan", async () => {
   // given: a caller in a linked worktree
@@ -38,14 +41,44 @@ it.each([
   expect(invoke).toThrow();
 });
 
+it("uses the first 12 characters as the exact interactive approval code", () => {
+  // given: a full reviewed plan reference
+  const approval = planApproval(reviewedRef);
+  // when: the operator types the expected prefix
+  const accepted = approval.matches(approvalCode);
+  // then: the displayed code is the prefix and the submission matches
+  expect(approval.code).toBe(approvalCode);
+  expect(accepted).toBe(true);
+});
+
+it.each([
+  ["blank", ""],
+  ["a different code", "a1b2c3d4e5f0"],
+  ["a short code", approvalCode.slice(0, -1)],
+  ["a long code", `${approvalCode}0`],
+  ["uppercase", approvalCode.toUpperCase()],
+  ["leading whitespace", ` ${approvalCode}`],
+  ["trailing whitespace", `${approvalCode} `],
+  ["the full reference", reviewedRef],
+])("rejects %s at the interactive approval prompt", (_label, value) => {
+  // given: an approval code for the reviewed plan
+  const approval = planApproval(reviewedRef);
+  // when: the operator submits the value
+  const accepted = approval.matches(value);
+  // then: the submission does not match
+  expect(accepted).toBe(false);
+});
+
 it("quotes the explicit task home in suggested commands", async () => {
   // given: an operator using an alternate private store
   const { plannedTask } = await import("../fixtures/project-task.js");
   const { nextCommand } = await import("../../src/interfaces/cli/project.js");
+  const task = plannedTask({ ref: reviewedRef });
   // when: the reviewed plan needs approval
-  const command = nextCommand(plannedTask(), "/private/tmp/test user's store");
-  // then: the next invocation selects the same directory
+  const command = nextCommand(task, "/private/tmp/test user's store");
+  // then: the next invocation selects the same directory and full reference
   expect(command).toContain(
     "--home '/private/tmp/test user'\\''s store' task approve",
   );
+  expect(command?.endsWith(` --ref ${reviewedRef}`)).toBe(true);
 });

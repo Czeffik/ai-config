@@ -102,6 +102,11 @@ export function nextCommand(t: ProjectTask, home?: string) {
   );
 }
 
+export function planApproval(ref: string) {
+  const code = ref.slice(0, 12);
+  return { code, matches: (value: string) => value === code };
+}
+
 export async function planPrompt(t: ProjectTask) {
   const terminal = createInterface({
     input: process.stdin,
@@ -128,10 +133,14 @@ export async function planPrompt(t: ProjectTask) {
       return (
         await terminal.question("Clarification (Enter saves and exits): ")
       ).trim();
-    const value = await terminal.question(
-      `Run the shown commands and candidate code on this host? Type ${t.ref} to approve, or Enter to save and exit: `,
+    const approval = planApproval(t.ref);
+    process.stdout.write(
+      `Plan reference: ${t.ref}\nApproval code: ${approval.code}\n`,
     );
-    return value === t.ref ? "approve" : "";
+    const value = await terminal.question(
+      "Run the shown commands and candidate code on this host? Type the approval code to approve, or Enter to save and exit: ",
+    );
+    return approval.matches(value) ? "approve" : "";
   } finally {
     terminal.close();
   }

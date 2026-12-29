@@ -17,7 +17,7 @@ ai-runner task doctor
 ai-runner task run 'Add a concise task list summary with a regression test.' --live --trust-project
 ```
 
-The interactive command pauses for necessary clarifications and approval. Review the editable files, exact commands, models and limits. Type the displayed reference to approve or press Enter to save and exit. It leaves the verified branch for final inspection. Acceptance is always separate.
+The interactive command pauses for necessary clarifications and approval. Review the editable files, exact commands, models and limits. The prompt shows the full 64-character plan reference and labels its first 12 lowercase hexadecimal characters as the approval code. Type the code exactly as shown to approve. An empty line or any other input saves the reviewed plan and exits without approval or execution. The runner records approval against the full reference before execution. After execution, inspect the verified branch. Acceptance is a separate decision.
 
 **Use only trusted repositories, commands and candidates.** The model can inspect project files. Share only material suitable for your account. The runner requests read-only shell access, disables nested agents and uses fresh sessions. Inspect applicable local execution policies. Run only on a host where those policies preserve isolation. Setup and verification run directly on the host as your user, with access to your home and network. A modified test or build script can execute code. A Git worktree protects ordinary source edits, it cannot contain hostile code. Use a disposable host for uncertain inputs. Keep the private task directory and worktree under exclusive control.
 
@@ -56,7 +56,7 @@ Roles use the launcher's [deliver-task assignments](../config/agent-tiers.md). T
 
 ## Script individual decisions
 
-Use `--json` before `task` for structured stdout. Progress and diagnostics go to stderr. Replace ID and REF with the returned `id` and `ref`. Read the current plan before approving it. Replace HEAD with the final `head` only after inspecting the changes.
+Use `--json` before `task` for structured stdout. Progress and diagnostics go to stderr. Replace ID with the returned `id` and REF with the complete current `ref`. The `task approve --ref` command requires all 64 characters. Read the current plan before approving it. Replace HEAD with the final `head` only after inspecting the changes.
 
 ```sh
 ai-runner --json task plan 'Describe your change' --live
