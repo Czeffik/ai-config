@@ -1,5 +1,6 @@
 import { containsCredential, freeze } from "./contract-values.js";
 import {
+  tokenStop,
   changedTask,
   rejectTask,
   detailSchema,
@@ -371,6 +372,10 @@ function inspectCandidate(task: ProjectTask, ports: TaskPorts) {
 function stopReason(t: ProjectTask, requests: Assignment[]) {
   if (t.phase === "correcting" && t.correction >= t.project.corrections)
     return "Correction limit reached. Inspect the worktree and report.";
+  if (requests.length) {
+    const reason = tokenStop(t);
+    if (reason) return reason;
+  }
   if (t.calls.length + requests.length > t.project.maxCalls)
     return "Task call limit reached.";
   return null;

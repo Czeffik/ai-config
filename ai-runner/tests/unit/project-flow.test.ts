@@ -1,3 +1,4 @@
+import { decideTask } from "../../src/domain/project-task.js";
 import { it, expect } from "vitest";
 import { driveTask } from "../../src/domain/project-flow.js";
 import {
@@ -129,4 +130,146 @@ it("never repeats unresolved effects", async () => {
   expect(out.kind).toBe("rejected");
   expect(h.effects).toEqual([]);
   expect(h.roles).toEqual([]);
+});
+
+it.each([
+  {
+    usage: {
+      inputTokens: 90,
+      cachedInputTokens: 80,
+      outputTokens: 10,
+      reasoningOutputTokens: 5,
+    },
+    reason: "token limit",
+  },
+  { usage: null, reason: "missing usage" },
+])(
+  "stops before approval or another paid launch at $reason",
+  async ({ usage, reason }) => {
+    // given: a prior call has consumed exactly the allowed total or lacks measurements
+    const h = taskHarness([review]);
+    const task = plannedTask();
+    const prior = {
+      role: "planner" as const,
+      step: null,
+      requested: task.team.planner,
+      sessionId: "prior",
+      usage,
+      started: 1,
+      durationMs: 3,
+      error: null,
+    };
+    const saved = {
+      ...task,
+      project: { ...task.project, maxTokens: 100 },
+      calls: [prior],
+    };
+    // when: review requires another session
+    const out = await driveTask({ ...saved, phase: "plan-review" }, h.ports);
+    // then: cached and reasoning tokens are never counted twice and unknown usage cannot open a capped launch
+    expect(out).toMatchObject({
+      kind: "changed",
+      task: { stop: expect.stringContaining(reason) },
+    });
+    expect(h.roles).toEqual([]);
+    expect(h.effects).toEqual([]);
+    expect(
+      decideTask(saved, {
+        action: "approve",
+        ref: saved.ref,
+        actor: "operator",
+      }).kind,
+    ).toBe("rejected");
+  },
+);
+it("permits the next launch below the measured limit and lets an in-flight turn finish", async () => {
+  // given: input already includes cached tokens
+  const h = taskHarness([review]);
+  const task = plannedTask();
+  const prior = {
+    role: "planner" as const,
+    step: null,
+    requested: task.team.planner,
+    sessionId: "prior",
+    usage: {
+      inputTokens: 90,
+      cachedInputTokens: 80,
+      outputTokens: 9,
+      reasoningOutputTokens: 2,
+    },
+    started: 1,
+    durationMs: 3,
+    error: null,
+  };
+  // when: the independent review begins with one token remaining
+  const out = await driveTask(
+    {
+      ...task,
+      project: { ...task.project, maxTokens: 100 },
+      calls: [prior],
+      phase: "plan-review",
+    },
+    h.ports,
+  );
+  // then: it can complete without another call
+  expect(out).toMatchObject({ kind: "changed", task: { phase: "reviewed" } });
+  expect(h.roles).toEqual(["planReviewer"]);
+});
+
+it("resumes a confirmed failed reviewer without repeating the edit or check", async () => {
+  // given: the review produced no structured response
+  const h = taskHarness([edit, {}, review]);
+  const task = plannedTask({ phase: "approved", approval: "operator" });
+  const first = await driveTask(task, h.ports);
+  expect(first.kind).toBe("changed");
+  if (first.kind !== "changed") throw Error();
+  expect(first.task).toMatchObject({
+    phase: "code-review",
+    pending: null,
+    stop: expect.any(String),
+  });
+  // when: a fresh foreground invocation owns the next call
+  const resumed = await driveTask(first.task, h.ports);
+  // then: it reviews the saved tree again without reapplying the edits
+  expect(resumed).toMatchObject({ kind: "changed", task: { phase: "ready" } });
+  expect(h.roles).toEqual(["implementer", "codeReviewer", "codeReviewer"]);
+  expect(h.effects).toEqual(["branch", "edit", "check", "commit"]);
+});
+
+it("retains a reservation and refuses replay when a role exit is uncertain", async () => {
+  // given: an interrupted launch
+  const h = taskHarness([]);
+  const task = plannedTask({ phase: "planning", plan: null });
+  // when: the adapter loses the ability to confirm the stop
+  await expect(
+    driveTask(task, {
+      ...h.ports,
+      ask: async () => {
+        throw Error("uncertain");
+      },
+    }),
+  ).rejects.toThrow("uncertain");
+  // then: the last durable state cannot dispatch or publish a result
+  const saved = h.states.at(-1)!;
+  expect(saved.pending).toBe("planner");
+  expect((await driveTask(saved, h.ports)).kind).toBe("rejected");
+  expect(h.roles).toEqual([]);
+});
+
+it("stops corrections at the configured ceiling and never commits a failing tree", async () => {
+  // given: no correction starts remain
+  const h = taskHarness([edit], [false]);
+  const task = plannedTask({ phase: "approved", approval: "operator" });
+  // when: verification fails
+  const out = await driveTask(
+    { ...task, project: { ...task.project, corrections: 0 } },
+    h.ports,
+  );
+  // then: a failure does not become an approval
+  expect(out).toMatchObject({
+    kind: "changed",
+    task: { phase: "correcting", stop: expect.stringMatching(/limit/) },
+  });
+  expect(h.effects).toEqual(["branch", "edit", "check"]);
+  expect(h.roles).toEqual(["implementer"]);
 });

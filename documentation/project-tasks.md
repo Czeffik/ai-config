@@ -44,10 +44,13 @@ Omit the recipe or either array to plan without a working build. Approval needs 
 | Optional setting | Default | Range |
 | --- | --- | --- |
 | `maxCalls` across revisions and execution | 16 | 1–48 |
+| `maxTokens` measured input plus output | Unset | Positive safe integer |
 | `parallel` simultaneous detail planners or authors | 2 | 1–4 |
 | `planRevisions` additional automatic drafts per revision | 1 | 0–3 |
 | `corrections` per step | 2 | 0–4 |
 | `timeoutSeconds` for each session or command | 360 | 1–1800 |
+
+The token threshold is checked before each batch of model calls. Cached input counts once as part of input, and reasoning counts once as part of output. A batch that starts below the threshold may finish above it. Missing measurements block new launches when a token threshold is configured. A failed preparation also consumes a call slot conservatively.
 
 Roles use the launcher's [deliver-task assignments](../config/agent-tiers.md). To override a role, add a `models` object such as `{"planner":{"model":"gpt-6.2-sol","effort":"medium"}}`. Roles are `planner`, `planReviewer`, `implementer`, `corrector` and `codeReviewer`. Each override requires a model and low, medium or high effort. Failed launches do not switch models. Only the displayed, frozen settings apply until revision.
 

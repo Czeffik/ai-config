@@ -68,6 +68,7 @@ const settings = z.strictObject({
   setup: z.array(argv).max(8).default([]),
   checks: z.array(argv).max(16).default([]),
   models: roles.partial().default({}),
+  maxTokens: z.int().positive().optional(),
   maxCalls: z.int().min(1).max(48).default(16),
   planRevisions: z.int().min(0).max(3).default(1),
   corrections: z.int().min(0).max(4).default(2),
@@ -254,6 +255,20 @@ export function startTask(start: Start): ProjectTask {
   });
 }
 
+// Starts are bounded at each batch boundary. An already running model may
+// consume more than the remaining allowance before it reports its counters.
+export function tokenStop(task: ProjectTask) {
+  const cap = task.project.maxTokens;
+  if (cap === undefined) return null;
+  let measured = 0;
+  for (const { usage } of task.calls) {
+    if (usage?.inputTokens == null || usage.outputTokens == null)
+      return "Cannot enforce the token limit with missing usage.";
+    measured += usage.inputTokens + usage.outputTokens;
+  }
+  return measured >= cap ? "Task token limit reached." : null;
+}
+
 export type Decision =
   | { action: "approve"; ref: string; actor: Actor }
   | {
@@ -302,6 +317,8 @@ export function decideTask(task: ProjectTask, decision: Decision): TaskOutcome {
       return rejectTask(
         "Configure checks and revise the plan before approval.",
       );
+    const stop = tokenStop(task);
+    if (stop) return rejectTask(stop);
     if (task.calls.length + 2 * task.plan.steps.length > task.project.maxCalls)
       return rejectTask(
         "The remaining call budget cannot cover implementation and review. Revise with a larger budget.",
