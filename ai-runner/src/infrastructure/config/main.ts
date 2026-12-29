@@ -241,6 +241,10 @@ async function execute(request: Request) {
     return previewLocalExperiment(request);
   }
   const operator = localOperator();
+  if (operation === "task") {
+    const { projectCommand } = await import("./project.js");
+    return projectCommand(request);
+  }
   if (operation === "identity")
     return {
       data: { kind: "local-operator", operator },

@@ -2,6 +2,8 @@
 
 The optional runner coordinates approved delivery tasks in local Git repositories. It keeps one foreground supervisor per run, persists work and evidence in private SQLite and launches model sessions for bounded roles only. Standalone [skills and rules](installation.md) work independently of the application.
 
+For ordinary engineering work in a trusted Git checkout, [use project tasks](project-tasks.md). These commands include their own planner and independent reviewer, support linked worktrees and use project-defined host checks. The external receipt and runtime prerequisites below apply to registered delivery.
+
 To measure actual sessions on a small Java checkout, [run a local Java experiment](#run-a-local-java-experiment).
 
 After installing or updating the skills, you can [rehearse a delivery offline](#rehearse-a-delivery-offline) or [try a draft](#try-a-disposable-draft) with the built CLI. For live delivery, [check the two external prerequisites](#prepare-for-live-delivery) before planning a real run. Neither comes with the skills update or the application build.

@@ -1,8 +1,13 @@
 import { posix } from "node:path";
 import { pathsWithinScope } from "../../domain/coordination/worktrees.js";
 import { requireGit } from "../git/files.js";
-import { boundedBlob, treeEntries, treeOf } from "../git/objects.js";
-import { text, type GitSession } from "../git/repository.js";
+import {
+  type ObjectReader,
+  boundedBlob,
+  treeEntries,
+  treeOf,
+} from "../git/objects.js";
+import { text } from "../git/repository.js";
 
 const guidanceBytes = 64 * 1024;
 const guidanceFileBytes = 16 * 1024;
@@ -74,7 +79,7 @@ function requiredRules(path: string, content: string) {
 
 /** Approved Git objects are independent of the mutable checkout and model-produced candidate. */
 export function assembleRoleGuidance(
-  session: GitSession,
+  session: ObjectReader,
   approvedHead: string,
   scope: readonly string[],
   instruction: string,

@@ -1,0 +1,15 @@
+{
+  "setup": [
+    ["npm", "--prefix", "ai-runner", "ci", "--prefer-offline", "--no-audit", "--no-fund"]
+  ],
+  "checks": [
+    ["npm", "--prefix", "ai-runner", "run", "build"],
+    ["npm", "--prefix", "ai-runner", "run", "check"],
+    ["npm", "--prefix", "ai-runner", "run", "test:project"]
+  ],
+  "maxCalls": 16,
+  "corrections": 2,
+  "planRevisions": 1,
+  "parallel": 2,
+  "timeoutSeconds": 480
+}

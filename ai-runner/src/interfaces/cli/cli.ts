@@ -3,6 +3,18 @@ import { parseArgs } from "node:util";
 const help = `ai-runner local CLI v2
 Usage: bin/ai-runner [--home PATH] [--json] COMMAND
 
+Work in a trusted Git project (ChatGPT credits may apply with --live)
+  task init | task doctor [--config FILE]
+  task plan TEXT --live [--config FILE]
+  task run TEXT --live --trust-project [--config FILE]  (interactive)
+  task revise ID TEXT --ref REF --live [--config FILE]
+  task approve ID --ref REF [--delegated]
+  task execute ID --live --trust-project
+  task resume ID --live [--trust-project]
+  task status ID | task report ID | task list
+  task accept ID --ref HEAD
+  --trust-project allows the reviewed commands and candidate code to run on this host.
+
 Preview local Java role context or the iteration budget without starting an experiment
   local --preview --repo PATH --task TEXT [--context baseline|team] [--context-config FILE] [--settings FILE] [--image sha256:ID]
   local --preview [--settings FILE]
@@ -56,6 +68,7 @@ See documentation/ai-runner.md for the walkthrough and command matrix.
 
 const synopsis = {
   help: [0, 0],
+  task: [1, 3, "live", "trust-project", "config", "ref", "delegated"],
   "local-status": [0, 1],
   "local-integrate": [1, 1],
   "local-recover": [1, 1],
@@ -148,6 +161,8 @@ const evidenceCommands = new Set([
   "approve",
 ]);
 const booleans = new Set([
+  "trust-project",
+  "delegated",
   "accept-credit-risk",
   "authorize",
   "json",

@@ -1,0 +1,83 @@
+# Work on a trusted Git project
+
+Use `ai-runner task` to turn a request into an independently reviewed plan, then into verified commits on a local branch. You can stop after planning. No coordinator session stays open between steps. This mode serves a local operator or a program acting with the operator's authority. It never pushes, integrates into the original branch or issues [registered delivery receipts](runner-design.md#profile-and-cli).
+
+## Start in ai-config
+
+Use macOS or a compatible Unix host with Git, the [pinned Node version](ai-runner.md#build-and-preview-models) and the standalone Codex CLI at `~/.local/bin/codex`. Check the existing ChatGPT login. The launcher passes no API key and does not select paid API authentication. **Each `--live` invocation permits real ChatGPT usage.** Credits may apply. A cap on role starts cannot guarantee a currency ceiling.
+
+From the ai-config checkout, build once and keep the launcher on this revision while changing the application in another worktree. The example task is a suggestion.
+
+```sh
+nvm use "$(cat ai-runner/.nvmrc)"
+npm --prefix ai-runner ci
+npm --prefix ai-runner run build
+export PATH="$PWD/bin:$PATH"
+ai-runner task doctor
+ai-runner task run 'Add a concise task list summary with a regression test.' --live --trust-project
+```
+
+The interactive command pauses for necessary clarifications and approval. Review the editable files, exact commands, models and limits. Type the displayed reference to approve or press Enter to save and exit. It leaves the verified branch for final inspection. Acceptance is always separate.
+
+**Use only trusted repositories, commands and candidates.** The model can inspect project files. Share only material suitable for your account. The runner requests read-only shell access, disables nested agents and uses fresh sessions. Inspect applicable local execution policies. Run only on a host where those policies preserve isolation. Setup and verification run directly on the host as your user, with access to your home and network. A modified test or build script can execute code. A Git worktree protects ordinary source edits, it cannot contain hostile code. Use a disposable host for uncertain inputs. Keep the private task directory and worktree under exclusive control.
+
+## Configure another project
+
+Keep the built launcher on PATH. From the top level of a primary or linked Git checkout, `ai-runner task init` creates an empty `.ai-runner.json` without overwriting an existing file. Edit it locally or supply `--config /absolute/path/to/recipe.json` to doctor, plan, run or revise. The [ai-config recipe](../.ai-runner.json) installs locked dependencies, builds and runs package checks. An illustrative Python recipe follows.
+
+```json
+{
+  "setup": [],
+  "checks": [["python3", "-m", "pytest", "-q"]],
+  "maxCalls": 12,
+  "parallel": 2,
+  "planRevisions": 1,
+  "corrections": 2,
+  "timeoutSeconds": 360
+}
+```
+
+Each inner array is one executable and its literal arguments, with the worktree root as the working directory. Supply the executable on PATH or by path, for example `["./gradlew", "test"]`. No shell expansion occurs. Setup runs once before the first edit. Checks run in order after every applied batch, including corrections. A nonzero setup exit stops for inspection. A failing check supplies feedback. Keep generated files ignored, commands finite and output free of secrets. Checks receive a limited environment including PATH, HOME and a temporary directory. They do not inherit API keys or Git overrides.
+
+Omit the recipe or either array to plan without a working build. Approval needs at least one check. Fix malformed JSON or select a separate valid file. Doctor reports login, HEAD, configuration and requested roles without running commands or starting sessions. It does not certify the build.
+
+| Optional setting | Default | Range |
+| --- | --- | --- |
+| `maxCalls` across revisions and execution | 16 | 1–48 |
+| `parallel` simultaneous detail planners or authors | 2 | 1–4 |
+| `planRevisions` additional automatic drafts per revision | 1 | 0–3 |
+| `corrections` per step | 2 | 0–4 |
+| `timeoutSeconds` for each session or command | 360 | 1–1800 |
+
+Roles use the launcher's [deliver-task assignments](../config/agent-tiers.md). To override a role, add a `models` object such as `{"planner":{"model":"gpt-6.2-sol","effort":"medium"}}`. Roles are `planner`, `planReviewer`, `implementer`, `corrector` and `codeReviewer`. Each override requires a model and low, medium or high effort. Failed launches do not switch models. Only the displayed, frozen settings apply until revision.
+
+## Script individual decisions
+
+Use `--json` before `task` for structured stdout. Progress and diagnostics go to stderr. Replace ID and REF with the returned `id` and `ref`. Read the current plan before approving it. Replace HEAD with the final `head` only after inspecting the changes.
+
+```sh
+ai-runner --json task plan 'Describe your change' --live
+ai-runner task list
+ai-runner task status ID
+ai-runner task revise ID 'Clarification or requested change' --ref REF --live
+ai-runner task approve ID --ref REF
+ai-runner task execute ID --live --trust-project
+ai-runner --json task report ID
+ai-runner task accept ID --ref HEAD
+```
+
+Planning reads the current committed Git snapshot. Uncommitted files and ignored build products are excluded. The recipe is an explicit input and may be uncommitted. The planner can ask questions or return up to eight ordered steps with exact files and dependencies. For multiple steps, fresh planners detail the approaches and tests in parallel. An independent session reviews the combined plan. Blocking findings require a corrected plan and fresh review. Use `revise` for answers, a changed requirement, check configuration or re-review before execution. It saves the instruction and invalidates prior approval. A moved source HEAD requires a new plan.
+
+Approval binds the repository, base commit, requirements, revision, plan, recipe and requested team. Use `--delegated` on approve when explicitly authorized to decide for the operator. Local decisions record intent under the account, without proving who operated the keyboard. Never claim a human decision for an automated run.
+
+Independent steps with disjoint paths can produce proposals concurrently against the same read-only revision. Only the runner writes the worktree. It applies the proposals in order, checks the staged tree, obtains independent review and records one direct-child commit per passing step. The final review includes the cumulative changes and original requirements. A failed check or blocking review returns evidence to the corrector. Every changed version must pass checks and review again. Local Git identity is used when configured in the repository, otherwise commits identify AI Runner. Inspect the reported `worktree` and `branch` before accepting the exact clean HEAD.
+
+## Inspection and recovery
+
+The default store is `~/.ai-runner-projects/project-tasks/ID`. For a separate local store, pass the same `--home /absolute/private/path` before `task` each time. The directory must be outside Git checkouts, owned by your account and inaccessible to others. Keep the launcher revision, source checkout, private SQLite files and linked worktree available. No history or worktree is deleted automatically.
+
+Status and report work during another writer's session. Report includes the ordered history, reviews, bounded command output, call timestamps, requested model and effort, token observations and timing. Elapsed time spans creation through the last recorded event, including decision waits. Input includes cached tokens. Output includes reasoning. Missing counters or exact-day prices remain unknown. API equivalents use the launcher's bundled rates and requested model. They cannot establish actual charges or the effective model. Treat reports, local state and check output as sensitive.
+
+A nonzero exit indicates rejection or stopped work. The next command for a normal decision appears in status. After a confirmed stopped attempt, inspect the report and use `ai-runner task resume ID --live` for planning or add `--trust-project` for execution. A fresh call consumes the remaining allowance. Repeating resume cannot raise limits. Failed setup may have partial effects. Inspect it before explicitly retrying. A saved pending effect with no live writer requires manual inspection. Never remove the reservation to force a retry. Preserve the files, compare refs, staged changes and command effects, and start a fresh task from a known safe commit when necessary.
+
+The first version supports regular files in local SHA-1 repositories. Planning uses bounded Git object reads (64 MiB batch output), refuses repositories containing tracked symlinks or submodules and provides [scoped guidance](../ai-runner/AGENTS.md#scope-for-a-runner-assignment) from the pinned revision. The role may read additional applicable guides from its view. Use small scopes. Each step may name up to 24 exact paths containing letters, digits, dots, underscores, slashes and hyphens. Edits replace unique UTF-8 text or create a file. Insertions into existing empty files, renames, deletes, binary edits and changes to the task recipe are outside this workflow. The step diff must fit 128 KiB. Checks retain up to 64 KiB of output and stop on excessive process output. Use `npm --prefix ai-runner run test:fast` and the [complete package checks](ai-runner.md#verify-the-package) separately before handoff.

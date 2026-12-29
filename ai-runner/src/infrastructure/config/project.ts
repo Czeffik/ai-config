@@ -1,0 +1,324 @@
+import { lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import {
+  driveTask,
+  isPlanning,
+  planReference,
+  recordTask,
+  type TaskPorts,
+} from "../../domain/project-flow.js";
+import {
+  startTask,
+  validateProject,
+  validInstruction,
+  decideTask,
+  type Decision,
+  type TaskOutcome,
+  type ProjectTask,
+} from "../../domain/project-task.js";
+import { CliError, type Request } from "../../interfaces/cli/cli.js";
+import {
+  decodeTask,
+  planPrompt,
+  projectProgress,
+} from "../../interfaces/cli/project.js";
+import { taskLogin } from "../codex/project-task.js";
+import { hash, normalizedHome } from "./repository.js";
+import { localSettings } from "./local-settings.js";
+import { projectRole } from "./project-roles.js";
+import { projectReport, taskTarget } from "./project-report.js";
+import {
+  projectDirectory,
+  createTaskDirectory,
+  listTasks,
+  taskWriter,
+  loadTask,
+} from "./project-state.js";
+import {
+  projectHead,
+  createTaskBranch,
+  inspectTaskBranch,
+  commitTask,
+  applyTaskEdits,
+  runTaskCheck,
+} from "./project-workspace.js";
+
+const filename = ".ai-runner.json";
+function configuration(repo: string, config: string | undefined) {
+  const path = config ? resolve(config) : join(repo, filename);
+  const entry = lstatSync(path, { throwIfNoEntry: false });
+  if (config && !entry)
+    throw new CliError("preflight", "Configuration file not found.");
+  let input: unknown = {};
+  if (entry) {
+    try {
+      if (!entry.isFile() || entry.size > 65536) throw Error();
+      input = JSON.parse(readFileSync(path, "utf8"));
+    } catch {
+      throw new CliError(
+        "preflight",
+        "Use a regular JSON configuration file up to 64 KiB.",
+      );
+    }
+  }
+  const project = validateProject(input);
+  if (!project)
+    throw new CliError(
+      "preflight",
+      "Invalid project recipe or model settings. See documentation/project-tasks.md.",
+    );
+  const { planner, planReviewer, implementer, corrector, codeReviewer } =
+    localSettings();
+  const team = {
+    planner: project.models.planner ?? planner,
+    planReviewer: project.models.planReviewer ?? planReviewer,
+    implementer: project.models.implementer ?? implementer,
+    corrector: project.models.corrector ?? corrector,
+    codeReviewer: project.models.codeReviewer ?? codeReviewer,
+  };
+  return { project, team };
+}
+function preflight(action: "init" | "doctor", config: string | undefined) {
+  const repo = realpathSync(".");
+  const base = projectHead(repo);
+  if (action === "init") {
+    const path = join(repo, filename);
+    try {
+      writeFileSync(
+        path,
+        JSON.stringify({ setup: [], checks: [] }, null, 2) + "\n",
+        { flag: "wx", mode: 0o600 },
+      );
+    } catch {
+      throw new CliError(
+        "preflight",
+        "Could not create .ai-runner.json. Existing files are never overwritten.",
+      );
+    }
+    return {
+      data: {
+        path,
+        next: "Add mandatory check argument arrays before approval.",
+      },
+    };
+  }
+  const { project, team } = configuration(repo, config);
+  const login = taskLogin();
+  return {
+    data: {
+      repo,
+      base,
+      login,
+      project,
+      team,
+      planning: login,
+      checksConfigured: project.checks.length > 0,
+      hostExecution:
+        "Only on explicit --trust-project. Commands are not tested by doctor.",
+    },
+    exit: login ? 0 : 1,
+  };
+}
+function taskPorts(directory: string, save: TaskPorts["save"]): TaskPorts {
+  return {
+    now: Date.now,
+    digest: hash,
+    save,
+    ask: (t, a) => projectRole(t, a, directory),
+    branch: (t) => createTaskBranch(taskTarget(t, directory)),
+    inspect: (t) => inspectTaskBranch(taskTarget(t, directory)),
+    edit: (t, step, proposal) =>
+      applyTaskEdits(
+        taskTarget(t, directory),
+        t.tree!,
+        step.files,
+        proposal.edits,
+      ),
+    check: (t, args) =>
+      runTaskCheck(
+        taskTarget(t, directory),
+        t.tree!,
+        args,
+        t.project.timeoutSeconds,
+      ),
+    commit: (t, subject) =>
+      commitTask(taskTarget(t, directory), t.tree!, subject),
+  };
+}
+
+function requireChange(outcome: TaskOutcome) {
+  if (outcome.kind === "rejected")
+    throw new CliError("conflict", outcome.reason);
+  return outcome.task;
+}
+function decide(t: ProjectTask, decision: Decision, ports: TaskPorts) {
+  const updated = requireChange(decideTask(t, decision));
+  const next =
+    decision.action === "revise"
+      ? { ...updated, ref: planReference(updated, ports.digest) }
+      : updated;
+  const result = recordTask(next, ports.now(), decision.action, decision);
+  ports.save(result);
+  return result;
+}
+async function runInteractive(start: ProjectTask, ports: TaskPorts) {
+  let task = start;
+  while (
+    task.phase === "questions" ||
+    (task.phase === "reviewed" && task.project.checks.length)
+  ) {
+    const answer = await planPrompt(task);
+    if (!answer) break;
+    const decision: Decision =
+      task.phase === "questions"
+        ? {
+            action: "revise",
+            ref: task.ref,
+            text: answer,
+            team: task.team,
+            project: task.project,
+          }
+        : { action: "approve", ref: task.ref, actor: "operator" };
+    task = decide(task, decision, ports);
+    task = requireChange(await driveTask(task, ports));
+  }
+  return task;
+}
+
+function requireLogin() {
+  if (!taskLogin())
+    throw new CliError(
+      "preflight",
+      "ChatGPT login required. Check ~/.local/bin/codex login status.",
+    );
+}
+type Command = ReturnType<typeof decodeTask>;
+async function mutate(task: ProjectTask, command: Command, ports: TaskPorts) {
+  const { action, ref } = command;
+  if (task.pending)
+    throw new CliError(
+      "recovery-required",
+      "Unsettled task effect. Inspect the report and worktree.",
+    );
+  if (action === "approve") {
+    if (task.ref !== planReference(task, hash))
+      throw new CliError(
+        "conflict",
+        "The plan no longer matches its reference.",
+      );
+    return decide(task, { action, ref, actor: command.actor }, ports);
+  }
+  if (action === "accept") {
+    if (task.phase !== "ready" || task.head !== ref)
+      throw new CliError("conflict", "Supply the verified ready HEAD.");
+    const observed = ports.inspect(task);
+    return decide(
+      task,
+      {
+        action,
+        ref,
+        verifiedHead:
+          observed.tree === task.tree && !observed.diff ? task.head : "",
+      },
+      ports,
+    );
+  }
+  if (action === "execute" && task.phase !== "approved")
+    throw new CliError(
+      "conflict",
+      "Execution requires approval. Use task resume for started work.",
+    );
+  if (action === "revise") {
+    const settings = configuration(task.repo, command.config);
+    task = decide(
+      task,
+      { action, ref, text: command.text, ...settings },
+      ports,
+    );
+  }
+  if (!isPlanning(task)) {
+    if (!command.trusted)
+      throw new CliError("unauthorized", "Execution requires --trust-project.");
+    if (task.phase === "approved" && projectHead(task.repo) !== task.base)
+      throw new CliError(
+        "git-state",
+        "Source HEAD moved. Start a fresh plan at the new base.",
+      );
+  }
+  requireLogin();
+  const result = requireChange(await driveTask(task, ports));
+  return action === "run" ? runInteractive(result, ports) : result;
+}
+
+export async function projectCommand(request: Request) {
+  const command = decodeTask(request);
+  const { action } = command;
+  if (action === "init" || action === "doctor")
+    return preflight(action, command.config);
+  const create = action === "plan" || action === "run";
+  if (create && !validInstruction(command.text))
+    throw new CliError(
+      "usage",
+      "Supply a task up to 16,000 characters without credentials.",
+      2,
+    );
+  const repo = realpathSync(".");
+  const home = normalizedHome(
+    typeof request.flags.home === "string"
+      ? request.flags.home
+      : join(homedir(), ".ai-runner-projects"),
+  );
+  const customHome = request.flags.home ? home : undefined;
+  const root = projectDirectory(home, create, create ? repo : undefined);
+  if (action === "list") return { data: root ? listTasks(root) : [] };
+  if (!root) throw new CliError("not-found", "Task not found.");
+  const start = create
+    ? {
+        repo,
+        base: projectHead(repo),
+        request: command.text,
+        ...configuration(repo, command.config),
+      }
+    : null;
+  const id = create ? createTaskDirectory(root) : command.id;
+  const directory = join(root, id);
+  if (action === "status" || action === "report")
+    return projectReport(
+      loadTask(directory),
+      directory,
+      action === "report",
+      customHome,
+    );
+  using writer = taskWriter(directory, create);
+  const ports = taskPorts(directory, (t) => {
+    writer.save(t);
+    if (t.pending) projectProgress(t);
+  });
+  let task: ProjectTask;
+  if (start) {
+    task = startTask({ ...start, id, created: ports.now() });
+    task = recordTask(
+      { ...task, ref: planReference(task, hash) },
+      task.created,
+      "started",
+      start,
+    );
+    ports.save(task);
+    projectProgress(task);
+  } else task = loadTask(directory);
+  try {
+    const updated = await mutate(task, command, ports);
+    return {
+      ...projectReport(updated, directory, false, customHome),
+      exit: updated.stop ? 1 : 0,
+    };
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    const pending = loadTask(directory).pending;
+    throw new CliError(
+      "recovery-required",
+      `Task ${id} stopped${pending ? " during " + pending : ""}. Inspect task report and Git state before any further work.`,
+    );
+  }
+}

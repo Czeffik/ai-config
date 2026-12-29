@@ -4,6 +4,10 @@ Read the root [project instructions](../AGENTS.md), [collaboration](../rules/col
 
 Keep interfaces responsible for triggers and responses, domain decisions and required ports independent of I/O, and infrastructure responsible for external effects. Domain commands return immutable outcomes, including rejection. Test behavior before implementing it; use doubles for domain ports and preserve the architecture checks for cycles, adapter bypass and forbidden domain dependencies. Extend the relevant suite and fixtures before making it a gate.
 
+## Local project tasks
+
+Use [the project task guide](../documentation/project-tasks.md) for trusted Git projects, including this checkout. Keep the launcher separate from the task worktree. Only an explicit local decision authorizes the reviewed scope and only a trusted invocation can run host checks. Use disposable fixtures for automated tests. Run `npm --prefix ai-runner run test:project` for focused checks including the [assembled task cases](tests/component/delivery/project-task.test.ts).
+
 ## Local Java experiment
 
 Keep the [interactive experiment](../documentation/ai-runner.md#run-a-local-java-experiment) separate from production authority. [Local wiring](src/infrastructure/config/local.ts) supplies selected files and the approval prompt to [the workflow](src/domain/local.ts). Only the workspace adapter may apply approved edits. For example, return a new test file in an edit batch and include its unstaged diff in review. Never convert CLI output or a local check to a delivery receipt. Run the [workflow tests](tests/unit/local.test.ts) and [workspace tests](tests/integration/cli/local-workspace.test.ts) offline. A live demonstration needs explicit user authorization and a disposable checkout. Use the [local review history guide](src/domain/review/history/AGENTS.md) for candidate comparisons and the [private adapter guide](src/infrastructure/review-history/AGENTS.md) for interruption evidence.

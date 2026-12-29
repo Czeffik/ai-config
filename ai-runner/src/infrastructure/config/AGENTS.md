@@ -27,3 +27,5 @@ For example, verify an installed release by combining its physical inventory wit
 ## Trusted project worktrees
 
 [Project Git](project-git.ts) supports a linked source checkout and verifies the owned worktree, branch, expected parent and staged tree. [The workspace](project-workspace.ts) applies exact replacements and runs approved argument vectors on the host. A build may create ignored outputs. A change to the checked tree invalidates the attempt. Keep the reservation pending when the process group or effect cannot be verified. Test this boundary in `tests/integration/git/project-workspace.test.ts` with disposable Git fixtures.
+
+[Project wiring](project.ts) reads the operator recipe and saves state before releasing the task writer. Keep the [role snapshot](project-roles.ts) pinned to the committed base during planning. For example, missing setup may prevent approval while a missing required tracked rule stops dispatch. Run `node_modules/.bin/vitest run tests/integration/cli/project-tasks.test.ts` from `ai-runner/`.

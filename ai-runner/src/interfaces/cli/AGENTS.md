@@ -19,3 +19,7 @@ The [local history view](local-history.ts) quotes untrusted observations. Show t
 For [local context preview](../../../../documentation/ai-runner.md#preview-local-role-context), decode strategy flags in [cli.ts](cli.ts) and format the safe manifest in [local.ts](local.ts). Route preview before the operator and store checks. A preview combined with `--accept-credit-risk` fails syntax validation. Keep the built-launcher [preview cases](../../../tests/integration/cli/local-context-preview.test.ts) separate from the interactive authorization checks.
 
 Advertise `--context` and `--context-config` for preview and execution. [Interactive options](local.ts) require explicit credit consent and a TTY before preparing the selected context. Check the execution syntax in the [CLI contracts](../../../tests/contracts/cli.test.ts).
+
+## Project tasks
+
+[Task commands](project.ts) are local operator actions. Keep structured output on stdout and progress on stderr. A scripted request must never answer an interactive question implicitly. Check plan and execution consent separately in [the CLI contracts](../../../tests/contracts/project-cli.test.ts). For example, a plan may use `--live` alone. Execution also needs `--trust-project` because its commands run on the host.

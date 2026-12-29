@@ -13,6 +13,13 @@ import { GitSession, oid, records, text, type Link } from "./repository.js";
 import type { CommitSignature, PreparedCommit } from "./types.js";
 import type { RefUpdate } from "../../domain/coordination/effects.js";
 
+export type ObjectReader = {
+  operate(
+    args: readonly string[],
+    options?: { input?: Buffer },
+  ): { bytes: Buffer };
+};
+
 type Entry = Readonly<{ mode: Mode; id: string }>;
 
 function mode(value: string) {
@@ -23,7 +30,7 @@ function mode(value: string) {
   return value;
 }
 
-export function treeEntries(git: GitSession, tree: string) {
+export function treeEntries(git: ObjectReader, tree: string) {
   const result = git.operate(["ls-tree", "-r", "-z", oid(tree)]);
   const entries = new Map<string, Entry>();
   for (const row of records(result.bytes)) {
@@ -71,7 +78,7 @@ export function attrs(git: GitSession, tree: string, paths: Iterable<string>) {
 }
 
 /** Resolve and verify the exact tree type in one read before accessing its files. */
-export function treeOf(git: GitSession, commit: string) {
+export function treeOf(git: ObjectReader, commit: string) {
   const result = git.operate(
     ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
     { input: Buffer.from(`${oid(commit)}^{tree}\n`) },
@@ -100,6 +107,13 @@ function readTree(git: GitSession, tree: string, index?: Link) {
   const entries = treeEntries(git, tree);
   if (index) requireMatchingIndex(git, index, entries);
   attrs(git, tree, entries.keys());
+  return readBlobs(git, entries);
+}
+
+export function readBlobs(
+  git: ObjectReader,
+  entries: ReadonlyMap<string, Entry>,
+) {
   const hashes = [...new Set([...entries.values()].map(({ id }) => id))];
   const blobs = new Map<string, Buffer>();
   if (hashes.length) {
@@ -194,7 +208,7 @@ function objectId(type: "blob" | "commit", bytes: Buffer) {
 }
 
 /** Read only the chosen regular blob after checking the caller's byte limit. */
-export function boundedBlob(git: GitSession, entry: Entry, limit: number) {
+export function boundedBlob(git: ObjectReader, entry: Entry, limit: number) {
   const hash = oid(entry.id);
   const size = Number(text(git.operate(["cat-file", "-s", hash]).bytes));
   requireGit(
