@@ -32,15 +32,20 @@ function directoryInScope(directory: string, scope: readonly string[]) {
   });
 }
 
-function linkedRules(path: string, content: string) {
+function linkedPaths(path: string, content: string) {
   return [...content.matchAll(/\]\(([A-Za-z0-9._/-]+)(?:#[^\s)]*)?\)/gu)]
     .map(([, link]) => link!)
     .filter((link) => !link.startsWith("/"))
-    .map((link) => posix.join(posix.dirname(path), link))
-    .filter((rule) => projectRule.test(rule) && !rule.endsWith("/AGENTS.md"));
+    .map((link) => posix.join(posix.dirname(path), link));
 }
 
-function requiredRules(path: string, content: string) {
+function linkedRules(path: string, content: string) {
+  return linkedPaths(path, content).filter(
+    (rule) => projectRule.test(rule) && !rule.endsWith("/AGENTS.md"),
+  );
+}
+
+function requiredLinks(path: string, content: string, local = false) {
   const rules: string[] = [];
   let fence: string | undefined;
   for (const line of content.split(/\r?\n/u)) {
@@ -55,11 +60,20 @@ function requiredRules(path: string, content: string) {
     if (fence) continue;
     const bullet = /^\s*[-*+]\s+(.+)$/u.exec(line)?.[1];
     const map = bullet && /^.+?\s+→\s+(.+)$/u.exec(bullet);
-    if (map) {
+    if (map && !local) {
       rules.push(...linkedRules(path, map[1]!));
       continue;
     }
     for (const statement of (bullet ?? line).trim().split(/(?<=[.!?;])\s+/u)) {
+      if (local) {
+        const direct =
+          /\b(?:read|follow|apply) (?:the )?(?:applicable )?(?=\[)/iu.exec(
+            statement,
+          );
+        if (direct)
+          rules.push(...linkedPaths(path, statement.slice(direct.index)));
+        continue;
+      }
       const directive =
         /(?:^|,\s+|\bmust\s+)(?:read|follow|apply|use|check)(?:\s+the)?\s+(?=\[)/iu.exec(
           statement,
@@ -85,6 +99,18 @@ export function assembleRoleGuidance(
   instruction: string,
 ) {
   const files = treeEntries(session, treeOf(session, approvedHead));
+  return scopedGuidance(session, approvedHead, scope, instruction, files);
+}
+
+type Inventory = ReturnType<typeof treeEntries>;
+export function scopedGuidance(
+  session: ObjectReader,
+  approvedHead: string,
+  scope: readonly string[],
+  instruction: string,
+  files: Inventory,
+  view?: Inventory,
+) {
   const guides = [...files.keys()]
     .filter(
       (path) =>
@@ -123,11 +149,24 @@ export function assembleRoleGuidance(
     return content;
   };
   for (const path of guides) {
-    for (const rule of linkedRules(path, append(path))) rules.add(rule);
+    const content = append(path);
+    for (const rule of linkedRules(path, content)) rules.add(rule);
+    if (!view) continue;
+    for (const name of requiredLinks(path, content, true)) {
+      if (!name.endsWith(".md")) continue;
+      const pinned = files.get(name);
+      requireGit(
+        pinned,
+        "Linked project guidance is missing at the approved HEAD.",
+      );
+      // Changed guides are candidate evidence. Supply their original instructions
+      // directly rather than asking the role to rely on the staged copy.
+      if (pinned.id !== view.get(name)?.id) rules.add(name);
+    }
   }
   const appendRule = (path: string) => {
     if (included.has(path)) return;
-    for (const rule of requiredRules(path, append(path))) appendRule(rule);
+    for (const rule of requiredLinks(path, append(path))) appendRule(rule);
   };
   for (const rule of rules) appendRule(rule);
   return sections.join("\n\n");

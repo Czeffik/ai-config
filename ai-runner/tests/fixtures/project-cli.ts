@@ -53,10 +53,15 @@ export function projectCli() {
 const fs=require("node:fs"),root=process.env.HOME;
 if(process.argv.includes("login")){console.error("Logged in using ChatGPT");process.exit(0);}
 const prompt=fs.readFileSync(0,"utf8");
-const id=fs.readdirSync(root).filter(name=>name.startsWith("call-")).length;
-fs.writeFileSync(root+"/call-"+id,prompt);
+let id=0;
+for(;;){
+ try {fs.writeFileSync(root+"/call-"+id,prompt,{flag:"wx"});break;}
+ catch(e){if(e.code!=="EEXIST") throw e;id++;}
+}
 const answers=JSON.parse(fs.readFileSync(root+"/answers.json","utf8"));
-const answer=answers[id];
+const context=JSON.parse(prompt.trim().split("\\n").at(-1));
+const answer=answers[id]?.byStep?.[context.assignment.id]??answers[id];
+if(context.role==="implementer")fs.writeFileSync(root+"/snapshot-"+id,fs.readFileSync("src/input.ts","utf8"));
 const emit=obj=>console.log(JSON.stringify(obj));
 emit({type:"thread.started",thread_id:"offline-"+id});
 emit({type:"turn.started"});
@@ -83,7 +88,7 @@ emit({type:"turn.completed",usage:{input_tokens:31,cached_input_tokens:7,output_
       const result = spawnSync(
         resolve("../bin/ai-runner"),
         ["--json", "task", ...args],
-        { cwd: repo, env, encoding: "utf8", timeout: 8000 },
+        { cwd: repo, env, encoding: "utf8", timeout: 20000 },
       );
       return {
         status: result.status,

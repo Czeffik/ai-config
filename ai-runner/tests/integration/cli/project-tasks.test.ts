@@ -1,6 +1,6 @@
 import { it, expect } from "vitest";
 import { join } from "node:path";
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { symlinkSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { projectCli } from "../../fixtures/project-cli.js";
 import {
   loadTask,
@@ -109,4 +109,78 @@ it("permits another revision after the planner returned invalid output", ({
       "--live",
     ).phase,
   ).toBe("reviewed");
+});
+
+it("checks a required sibling guide at the pinned revision before dispatch", ({
+  onTestFinished,
+}) => {
+  // given: a conditional guide beside the nested instructions
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  writeFileSync(
+    join(f.repo, "src/AGENTS.md"),
+    "Follow the [project guide](guide.md).",
+  );
+  f.git("commit", "-qam", "Require project guide");
+  // when: review needs this scope but the guide is missing
+  const denied = f.cli("plan", "Change old to new", "--live");
+  // then: only the planner started
+  expect(denied.data.stop).toMatch(/guidance/);
+  expect(existsSync(join(f.home, "call-1"))).toBe(false);
+  // when: the required guide is committed
+  writeFileSync(join(f.repo, "src/guide.md"), "Read this when changing input.");
+  f.git("add", "src/guide.md");
+  f.git("commit", "-qm", "Provide guide");
+  f.script([null, f.plan, { summary: "ok", blocking: [], risks: [] }]);
+  const plan = f.ok("plan", "Change old to new", "--live");
+  // then: the reviewer can read the pinned source
+  expect(plan.phase).toBe("reviewed");
+  expect(f.prompt(2)).toContain("guide.md");
+  // and: the reviewer receives the small scoped source in its first request
+  expect(JSON.parse(f.prompt(2).split("\n").at(-1)!).currentFiles).toEqual({
+    "src/input.ts": "old",
+  });
+});
+
+it("plans around unrelated tracked symlinks without exposing their targets", ({
+  onTestFinished,
+}) => {
+  // given: a link to private data outside the repository
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  symlinkSync(join(f.home, "answers.json"), join(f.repo, "unrelated-link"));
+  f.git("add", "unrelated-link");
+  f.git("commit", "-qm", "Record link");
+  // when: planning and reviewing the regular target
+  const plan = f.ok("plan", "Change old to new", "--live");
+  // then: the view describes the omission and the role saw no link
+  expect(plan.phase).toBe("reviewed");
+  expect(f.prompt(1)).toContain("unrelated-link");
+  expect(f.prompt(1)).not.toContain(f.home);
+});
+
+it("requires directly referenced AGENTS files and ignores illustrative links", ({
+  onTestFinished,
+}) => {
+  // given: an explicit directive, a separate reference and a fenced example
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  writeFileSync(
+    join(f.repo, "AGENTS.md"),
+    "Read [guidance](missing/AGENTS.md). See [example](optional.md).\n```\nFollow [example](missing.md).\n```",
+  );
+  f.git("commit", "-qam", "Require another guide");
+  // when: the referenced AGENTS file does not exist
+  const denied = f.cli("plan", "Change old to new", "--live");
+  // then: no role starts
+  expect(denied.data.stop).toMatch(/guidance/);
+  expect(existsSync(join(f.home, "call-0"))).toBe(false);
+  // when: only the required link resolves
+  writeFileSync(
+    join(f.repo, "AGENTS.md"),
+    "Read [guidance](src/AGENTS.md). See [example](optional.md).\n```\nFollow [example](missing.md).\n```",
+  );
+  f.git("commit", "-qam", "Point to the available guide");
+  // then: examples do not block dispatch
+  expect(f.ok("plan", "Change old to new", "--live").phase).toBe("reviewed");
 });
