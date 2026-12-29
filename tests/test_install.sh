@@ -445,23 +445,25 @@ run_command install codex
 # Then: the plan includes agents and profiles without creating directories.
 grep -Fq "$codex_dir/agents/reviewer.toml" "$output"
 grep -Fq "$codex_dir/review.config.toml" "$output"
+grep -Fq " -> $codex_dir/agents/cleanup.toml and $codex_dir/agents/cleanup.toml.ai-config" "$output"
 assert_absent "$codex_dir"
 # When: the package is installed twice.
 run_command install codex --apply
 run_command install codex --apply
 # Then: the second operation is idempotent and only the selected files exist.
 assert_no_planned_changes
-for role in reviewer researcher implementer planner eval-runner; do
+for role in reviewer researcher implementer planner eval-runner cleanup; do
     assert_agent "$role"
 done
 for profile in development review research; do
     assert_link "$codex_dir/$profile.config.toml" "$package/profiles/$profile.config.toml"
 done
 assert_absent "$codex_dir/config.toml"
+assert_absent "$codex_dir/hooks.json"
 assert_absent "$codex_dir/AGENTS.md"
 assert_absent "$user_dir"
 # And: each worker can reach its instructions without a shared skill installation.
-for role in implementer planner researcher reviewer; do
+for role in implementer planner researcher reviewer cleanup; do
     agent=$codex_dir/agents/$role.toml
     grep -Fq '.toml.ai-config' "$agent"
     IFS= read -r agent_source <"$agent.ai-config"
@@ -470,12 +472,16 @@ for role in implementer planner researcher reviewer; do
         planner) skill_reference=../../../skills/define-task/references/plan-one-service.md ;;
         researcher) skill_reference=../../../skills/research-topic/SKILL.md ;;
         reviewer) skill_reference=../../../rules/review.md ;;
+        cleanup) skill_reference=../agent-temp/skills/agent-temp/SKILL.md ;;
     esac
     grep -Fq "$skill_reference" "$agent"
     worker_skill=$(dirname -- "$agent_source")/$skill_reference
     [ -s "$worker_skill" ]
     check_references "$worker_skill"
 done
+# Given: the user has disabled hooks in their own configuration.
+printf '[features]\nhooks = false\n' >"$temp_dir/hooks-disabled.toml"
+cp "$temp_dir/hooks-disabled.toml" "$codex_dir/config.toml"
 # When: the checkout edits one agent, drops another and renames a profile.
 cp "$package/agents/planner.toml" "$temp_dir/old-planner"
 printf '\n# Revised role\n' >>"$package/agents/planner.toml"
@@ -494,14 +500,17 @@ assert_agent planner
 assert_no_agent researcher
 assert_absent "$codex_dir/review.config.toml"
 assert_link "$codex_dir/inspection.config.toml" "$package/profiles/inspection.config.toml"
+cmp "$temp_dir/hooks-disabled.toml" "$codex_dir/config.toml"
 # When: shared files are removed and Codex removal is only previewed.
 run_command remove all --apply
 run_command remove codex
 # Then: the optional package remains until explicitly removed.
 assert_agent reviewer
+assert_agent cleanup
 run_command remove codex --apply
-for role in reviewer implementer planner eval-runner; do assert_no_agent "$role"; done
+for role in reviewer implementer planner eval-runner cleanup; do assert_no_agent "$role"; done
 assert_absent "$codex_dir/inspection.config.toml"
+cmp "$temp_dir/hooks-disabled.toml" "$codex_dir/config.toml"
 
 for command in install update; do
     start_case "codex_migration_$command"

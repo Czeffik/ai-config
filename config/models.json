@@ -46,6 +46,9 @@
     }
   },
   "skills": {
+    "agent-temp": {
+      "roles": { "cleanup": { "tier": "lightweight", "effort": "low" } }
+    },
     "deliver-task": {
       "roles": {
         "coordinator": "coordinator",

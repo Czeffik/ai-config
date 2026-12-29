@@ -7,9 +7,11 @@ description: Use when a local Codex agent needs disposable build or test space, 
 
 Use Python 3.12 on macOS or Linux. Set `helper` to the absolute path of [scripts/scratch.py](scripts/scratch.py) beside this skill. Keep the original `CODEX_THREAD_ID`. Never adopt an existing path or substitute another agent's ID.
 
+Use the original agent to reclaim existing scratch. For a separate inspection or a new disposable operation, the optional Codex `cleanup` role can handle the whole assignment. Resolve `skills.agent-temp.roles.cleanup` through the ai-config checkout's `config/agent-tiers.md` before delegation. Pass the selected model and effort. A child needs its own confirmed runtime thread identity for writes. Otherwise limit it to inspection. Never synthesize hook input.
+
 ## Reclaim space
 
-Choose one command. With a request to clean now, go straight to the second one.
+Use one command for the requested scope.
 
 - Preview only — `python3.12 -I "$helper" cleanup`
 - Clean released directories and report the result — `python3.12 -I "$helper" cleanup --apply`

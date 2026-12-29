@@ -100,6 +100,7 @@ class CodexDiscoveryTest(unittest.TestCase):
 
             # When Codex scans for skills and renders the initial prompt without a model call.
             catalog = codex_catalog(cwd, env, "skills/list")
+            hooks = codex_catalog(cwd, env, "hooks/list")
             prompt = subprocess.check_output([CODEX, "debug", "prompt-input"], cwd=cwd,
                                              env=env, text=True, timeout=30)
 
@@ -118,6 +119,13 @@ class CodexDiscoveryTest(unittest.TestCase):
                 policy = (skill / "agents/openai.yaml").read_text()
                 automatic = "allow_implicit_invocation: false" not in policy
                 self.assertEqual(automatic, f"- {skill.name}:" in prompt, skill.name)
+
+            # And Codex discovers the cleanup role without the agent-temp plugin or hooks.
+            self.assertIn("cleanup:", prompt)
+            self.assertFalse(any(item.get("pluginId") == "agent-temp@ai-config-local"
+                                 for item in catalog["skills"]))
+            self.assertEqual([], hooks["errors"])
+            self.assertEqual([], hooks["hooks"])
 
 
 if __name__ == "__main__":

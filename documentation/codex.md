@@ -65,8 +65,9 @@ The current conversation keeps its model. The coordinator reads the [shared sett
 - `reviewer` checks an artifact against [review criteria](../rules/review.md) and returns findings to its author.
 - `researcher` investigates a bounded question and returns cited findings for [research-topic](../skills/research-topic/SKILL.md).
 - `eval-runner` inspects [evaluations](evaluations.md) offline in the requested ai-config checkout. Only an explicit user request for a live measurement authorizes paid participant sessions. Publishing a report needs write access to the checkout.
+- `cleanup` follows the [agent-temp procedure](../clients/codex/agent-temp/skills/agent-temp/SKILL.md) to inspect an assigned directory or clean up after its own disposable command. The original owner handles its existing scratch. See [delegation and ownership](#delegate-a-disposable-operation).
 
-For an offline discovery check on Codex CLI 0.177.1, run `codex --profile development debug prompt-input | grep -oE '(eval-runner|implementer|planner|researcher|reviewer):'`. Expect all five role names with a model that supports delegation. This checks discovery only. A fresh offline home may lack the selected model's capabilities until the client has a current model catalog.
+For an offline discovery check on Codex CLI 0.177.4, run `codex --profile development debug prompt-input | grep -oE '(cleanup|eval-runner|implementer|planner|researcher|reviewer):'`. Expect all six role names with a model that supports delegation. This checks discovery only. A fresh offline home may lack the selected model's capabilities until the client has a current model catalog.
 
 To check actual delegation in a new session, ask `Use eval-runner to report the attempt count from uv run tests/evals_runner/evaluate.py matrix --plan. Do not start a live measurement.` Verify that a separate agent starts and returns the count. Delegation uses model capacity even though the preview starts no evaluation participants.
 
@@ -79,6 +80,16 @@ The normal skill installation carries each skill's `agents/openai.yaml`. [define
 ## Disposable agent files
 
 Repeated builds and test runs can leave a dependency tree in every temporary copy. The optional [agent-temp plugin](../clients/codex/agent-temp/plugin.json) gives a local Codex agent a private directory for each operation. Its [skill](../clients/codex/agent-temp/skills/agent-temp/SKILL.md) directs commands to that directory. The [stop hooks](../clients/codex/agent-temp/hooks/hooks.json) reclaim only directories explicitly released by the corresponding agent. Both `all` and `codex` leave the plugin uninstalled.
+
+### Delegate a disposable operation
+
+The optional `codex` package installs the [cleanup role](../clients/codex/agents/cleanup.toml). Its installation receipt points back to the checkout, so the role works without the marketplace plugin. The plugin alone supplies the skill and hooks. Neither installation turns on automatic cleanup by itself.
+
+For example, ask the coordinator to delegate a read-only inspection of a test directory to `cleanup`. For a build, delegate the disposable operation itself so the same child can clean its outputs. To reclaim a directory created earlier, use the [direct command](#check-disk-space-without-installing-the-plugin) in the original agent.
+
+Resolve `skills.agent-temp.roles.cleanup` using the [shared selection guide](../config/agent-tiers.md). The shipped assignment selects the lightweight tier with low effort. From the checkout root with the [local runner built](ai-runner.md#build-and-preview-models), preview the assignment with `bin/ai-runner models agent-temp --provider openai`. Pass the resolved model and effort when launching the child.
+
+Before the child writes, confirm the runtime identity for that launch differs from the parent's. If needed, have the child report its original thread ID and check it against the launch in the same conversation. Without that confirmation the role can only inspect. Never override an ID or send a synthetic stop event to clean a different session. The role leaves old worktrees, shared caches and files outside the helper to a separate, authorized maintenance task.
 
 ### Check disk space without installing the plugin
 
