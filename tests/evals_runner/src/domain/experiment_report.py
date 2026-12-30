@@ -92,6 +92,8 @@ def _attempt(row, price):
         gaps.append("Incomplete participant token usage.")
     if usage["settings_mismatches"]:
         gaps.append("Observed settings differ from requested settings.")
+    if usage["calls"] and "responses" in usage["partial_fields"]:
+        gaps.append("Incomplete model response counts.")
     if usage["calls"] and any(session["usage"]["unknown_settings"] for session in sessions):
         gaps.append("Some session settings are unobserved.")
     return {**row, "sessions": sessions, "usage": usage, "evidence_gaps": list(dict.fromkeys(gaps)),
@@ -194,5 +196,7 @@ def report(plan, attempts):
     summaries = {variant: _summarize([row for row in rows if row["variant"] == variant], planned[variant])
                  for variant in plan["variants"]}
     return {"plan": plan, "summary": summaries, "attempts": rows, "planned_attempts": len(matrix),
+            "metric_definitions": {"calls": "Recorded session starts, one per role launch.",
+                                   "responses": "Model responses reported by each session."},
             "realized_order": [row["id"] for row in rows], "paired": _paired(plan["variants"], rows, matrix),
             "cost_basis": {"date": price["date"], "actual_charges_usd": None, "external_grading_cost_usd": None}}

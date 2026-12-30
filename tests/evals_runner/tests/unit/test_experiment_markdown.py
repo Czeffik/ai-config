@@ -13,13 +13,17 @@ class ExperimentMarkdownTests(unittest.TestCase):
         original = attempt()
         original["workflow"].update(stop="timeout", stage="grading")
         retry = attempt(id="plain-retry", retry_of="plain-1", release={
-            "status": "pass", "decision": "pass", "human": "unverified", "gates": {"required_commits": "pass"},
+            "status": "pass", "decision": "pass", "human": "unverified", "human_required": False,
+            "gates": {"required_commits": "pass"},
             "independent": {"handoff": "pass"},
         }, product={"status": "pass", "behavior": "pass", "architecture": "pass", "checks": {
             "hidden": {"status": "pass", "passed": 6, "total": 6, "exit_code": 0},
         }, "regression": {"status": "pass", "refunded_replay": {"status": "fail", "exit_code": 1}}},
                         sessions=[session(role="implementer", observed={}, error="bad | <tag>\nend")])
-        data = report(plan(), [original, attempt("rules"), retry])
+        other = attempt("rules", sessions=[session(responses=None)], release={
+            "status": "unverified", "decision": "pass", "human": "unverified", "human_required": True,
+        })
+        data = report(plan(), [original, other, retry])
         data["mode"] = "offline"
 
         # When rendering the same records.
@@ -27,8 +31,10 @@ class ExperimentMarkdownTests(unittest.TestCase):
 
         # Then summary, attempt and receipt tables retain their interpretation and original order.
         self.assertLess(markdown.index("## Variant summary"), markdown.index("## Attempts in realized order"))
-        self.assertIn("| plain | 1/1 | 1/1 | 1/1 (100.0%) | 1/1 (100.0%) | 1 | 1 | 2 | "
+        self.assertIn("| Session starts | Model calls (responses) |", markdown)
+        self.assertIn("| plain | 1/1 | 1/1 | 1/1 (100.0%) | 1/1 (100.0%) | 1 | 1 | 2 | 4 | "
                       "$0.000148 (requested settings) | $0.000148 (requested settings) |", markdown)
+        self.assertIn("| rules | 1/1 | 1/1 | 1/1 (100.0%) | 0/1 (0.0%) | 0 | 0 | 1 | unavailable |", markdown)
         self.assertIn("rules − plain", markdown)
         self.assertIn("| plain-1 | 1 | plain | — | delivered | timeout | grading | 0 | pass | unverified |", markdown)
         self.assertIn("| plain-retry | 1 | plain | plain-1 | delivered", markdown)
@@ -36,10 +42,12 @@ class ExperimentMarkdownTests(unittest.TestCase):
         self.assertIn("| Refunded replay control | fail | unavailable | 1 |", markdown)
         self.assertIn("| Release gate | required commits | pass |", markdown)
         self.assertIn("| Independent criterion | handoff | pass |", markdown)
-        self.assertIn("| pass | pass | unverified |", markdown)
+        self.assertIn("| Human sign-off | Human sign-off required |", markdown)
+        self.assertIn("| pass | pass | unverified | no |", markdown)
+        self.assertIn("| unverified | pass | unverified | yes |", markdown)
         self.assertIn("| delivery | implementer | session-a | unobserved / unobserved / unobserved / unobserved |", markdown)
         self.assertIn(r"bad \| &lt;tag&gt; end", markdown)
-        self.assertIn("Offline session counters are synthetic", markdown)
+        self.assertLess(markdown.index("Offline session counters are synthetic"), markdown.index("## Variant summary"))
         self.assertIn("Actual charges unavailable. External grading cost unavailable.", markdown)
 
     def test_partial_price_and_unavailable_time_are_rendered_as_distinct_from_complete_estimates(self):

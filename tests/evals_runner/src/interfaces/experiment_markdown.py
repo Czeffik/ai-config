@@ -9,13 +9,14 @@ from domain.experiment_report import COUNTS, SETTINGS, TIMES
 UNAVAILABLE = "unavailable"
 LABELS = {
     "wall_seconds": "Wall (s)", "approval_seconds": "Approval wait (s)", "active_seconds": "Active (s)",
-    "grading_seconds": "External grading (s)", "calls": "Model calls", "responses": "Model responses",
+    "grading_seconds": "External grading (s)", "calls": "Session starts", "responses": "Model calls (responses)",
     "input": "Input", "uncached_input": "Uncached input", "cached_input": "Cached input",
     "output": "Output", "reasoning": "Reasoning", "tokens": "Total tokens", "cache_hit_rate": "Cache hit rate",
     "corrections": "Corrections", "cost_usd": "API-equivalent USD", "product_pass": "Product pass",
     "release_accepted": "Release accepted",
 }
-PAIR_METRICS = ("product_pass", "release_accepted", "wall_seconds", "active_seconds", "calls", "tokens", "cost_usd")
+PAIR_METRICS = ("product_pass", "release_accepted", "wall_seconds", "active_seconds",
+                "calls", "responses", "tokens", "cost_usd")
 
 
 def _text(value):
@@ -80,19 +81,21 @@ def _settings(settings):
 def _summary(summaries):
     lines = ["## Variant summary", ""]
     lines += _table(("Variant", "Rounds started / planned", "Product graded / planned", "Product pass",
-                     "Release accepted", "Stops", "Retries", "Model calls", "API-equivalent USD", "USD per acceptance"),
+                     "Release accepted", "Stops", "Retries", LABELS["calls"], LABELS["responses"],
+                     "API-equivalent USD", "USD per acceptance"),
                     [(name, f"{row['primary_attempts']}/{row['planned_rounds']}",
                       f"{row['product_graded']}/{row['planned_rounds']}",
                       _rate(row["product_passes"], row["planned_rounds"]),
                       _rate(row["accepted"], row["planned_rounds"]), row["stopped"], row["retries"],
-                      _measure(row["usage"], "calls"), _cost(row["usage"]),
+                      _measure(row["usage"], "calls"), _measure(row["usage"], "responses"), _cost(row["usage"]),
                       _suffixed(_format("cost_usd", row["cost_per_accepted_usd"]),
                                 "requested settings" if "requested" in row["usage"]["cost_settings"] else None))
                      for name, row in summaries.items()])
     lines += ["", "Rates use all planned matched rounds. Product grades use original attempts. Each round can earn one "
               "release acceptance across its original attempt and retries. Cost per acceptance includes all attempts.",
+              "Session starts count role launches. Model calls use the response counts reported by sessions.",
               "", "### Usage across all recorded attempts", ""]
-    usage_metrics = (*COUNTS, "cache_hit_rate")
+    usage_metrics = tuple(key for key in (*COUNTS, "cache_hit_rate") if key != "responses")
     lines += _table(("Variant", *(LABELS[key] for key in usage_metrics), "Evidence gaps¹"),
                     [(name, *(_measure(row["usage"], key) for key in usage_metrics), row["attempts_with_gaps"])
                      for name, row in summaries.items()])
@@ -113,7 +116,8 @@ def _pairs(paired):
         return [*lines, "At least two variants are required for matched differences."]
     lines += ["Values show the second variant minus the first by round, summarized as median [minimum, maximum] "
               "with a sample count for each metric. Product and release differences use observed pass = 1 or fail = 0. "
-              "An unverified outcome has no numeric value.", ""]
+              "Each difference requires both reported values. Price differences may use requested settings "
+              "when actual settings are unobserved.", ""]
     lines += _table(("Second − first", "Pairs / planned", *(LABELS[key] for key in PAIR_METRICS)),
                     [(f"{pair['right']} − {pair['left']}", f"{len(pair['rounds'])}/{pair['planned_rounds']}",
                       *(_stat(key, pair["statistics"][key]) for key in PAIR_METRICS)) for pair in paired])
@@ -144,10 +148,11 @@ def _product(product):
 
 
 def _release(release, workflow, capture):
-    lines = _table(("Final release", "Independent decision", "Human sign-off", "Handoff present", "Internal ready",
-                    "Clean checkout", "Candidate commits"),
-                   [(release.get("status"), release.get("decision"), release.get("human"), workflow["handoff_present"],
-                     workflow["internal_ready"], capture.get("clean"), capture.get("commits"))])
+    human_required = {True: "yes", False: "no"}.get(release.get("human_required"))
+    lines = _table(("Final release", "Independent decision", "Human sign-off", "Human sign-off required",
+                    "Handoff present", "Internal ready", "Clean checkout", "Candidate commits"),
+                   [(release.get("status"), release.get("decision"), release.get("human"), human_required,
+                     workflow["handoff_present"], workflow["internal_ready"], capture.get("clean"), capture.get("commits"))])
     gates = [("Release gate", key.replace("_", " "), value) for key, value in release.get("gates", {}).items()]
     judgments = [("Independent criterion", key.replace("_", " "), value)
                  for key, value in release.get("independent", {}).items()]
@@ -196,16 +201,17 @@ def render(report):
     """Render recorded order, known values and explicitly unavailable evidence."""
     plan, cost_basis = report["plan"], report["cost_basis"]
     mode = report.get("mode")
-    lines = ["# Execution experiment", "", *_summary(report["summary"]), "",
+    lines = ["# Execution experiment", ""]
+    if mode:
+        note = " Offline session counters are synthetic." if mode == "offline" else ""
+        lines += [f"Execution mode {_text(mode)}.{note}", ""]
+    lines += [*_summary(report["summary"]), "",
              f"Case {_text(plan['shared']['case'])}. Frozen rubric {_text(plan['shared']['rubric']['version'])}. "
              f"Plan SHA-256 {_text(plan['plan_sha256'])}.", "",
              f"Comparison factor {_text(plan['factor'])}. {_text(plan['interpretation'])}", "",
              f"Participant API-equivalent estimates use the {_text(cost_basis['date'])} rate card. "
              f"Actual charges {_format('cost_usd', cost_basis['actual_charges_usd'])}. "
              f"External grading cost {_format('cost_usd', cost_basis['external_grading_cost_usd'])}."]
-    if mode:
-        note = "Offline session counters are synthetic." if mode == "offline" else ""
-        lines += ["", f"Execution mode {_text(mode)}. {note}".rstrip()]
     lines += ["", *_pairs(report["paired"]), "", "## Attempts in realized order", "",
               f"Recorded {len(report['attempts'])} attempts. Planned {report['planned_attempts']} originals.", ""]
     lines += _table(("Attempt", "Round", "Variant", "Retry of", "Capture", "Stop", "Stage", "Corrections", "Product",

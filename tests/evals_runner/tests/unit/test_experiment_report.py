@@ -44,11 +44,14 @@ class ExperimentReportTests(unittest.TestCase):
                                                      reasoning=None, seconds=4.0, responses=3)])
 
         # When accounting for all reported calls.
-        row = report(plan(), [trial])["attempts"][0]
+        result = report(plan(), [trial])
+        row = result["attempts"][0]
 
         # Then cache, reasoning, and responses preserve their distinct denominators.
         usage = row["usage"]
         self.assertEqual((2, 5), (usage["calls"], usage["responses"]))
+        self.assertIn("session starts", result["metric_definitions"]["calls"])
+        self.assertIn("Model responses", result["metric_definitions"]["responses"])
         self.assertEqual((500, 400, 100, 20, 5, 520),
                          tuple(usage[field] for field in ("input", "uncached_input", "cached_input", "output",
                                                          "reasoning", "tokens")))
@@ -152,3 +155,17 @@ class ExperimentReportTests(unittest.TestCase):
         self.assertIsNone(result["attempts"][0]["usage"]["tokens"])
         self.assertIsNone(result["cost_basis"]["actual_charges_usd"])
         self.assertIsNone(result["cost_basis"]["external_grading_cost_usd"])
+
+    def test_missing_response_counts_do_not_imply_a_paired_reduction(self):
+        # Given matched starts, with response counts missing in the second variant.
+        first = attempt(sessions=[session(responses=4)])
+        second = attempt("rules", sessions=[session(responses=None)])
+
+        # When comparing starts and responses, then only starts have a measured delta.
+        result = report(plan(), [first, second])
+        pair, = result["paired"]
+        self.assertEqual(0, pair["rounds"][0]["right_minus_left"]["calls"])
+        self.assertIsNone(pair["rounds"][0]["right_minus_left"]["responses"])
+        self.assertEqual(0, pair["statistics"]["responses"]["n"])
+        self.assertIsNone(result["summary"]["rules"]["usage"]["responses"])
+        self.assertIn("Incomplete model response counts.", result["attempts"][1]["evidence_gaps"])
