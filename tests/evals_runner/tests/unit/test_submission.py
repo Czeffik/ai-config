@@ -18,6 +18,8 @@ class SubmissionTests(unittest.TestCase):
         for trace, seen, model, effort, answer in (
             ([], observed, "model", "medium", True),
             (events[:-1], observed, "model", "medium", True),
+            ([*events, {"type": "item.completed"}], observed, "model", "medium", True),
+            ([events[0], None, events[-1]], observed, "model", "medium", True),
             (events, {**observed, "thread_id": "other"}, "model", "medium", True),
             (events, observed, "other", "medium", True),
             (events, observed, "model", "high", True),
@@ -25,6 +27,15 @@ class SubmissionTests(unittest.TestCase):
         ):
             with self.subTest(trace=trace, observed=seen, model=model, effort=effort, answer=answer):
                 self.assertFalse(verified_submission(trace, seen, model, effort, answer))
+
+    def test_client_default_effort_requires_an_observed_effort(self):
+        # Given a complete trace and a request that leaves effort to the client.
+        events = [{"type": "thread.started", "thread_id": "thread"}, {"type": "turn.completed"}]
+        observed = {"thread_id": "thread", "model": "model"}
+
+        # When verifying the trace, then the session still needs to record its actual effort.
+        self.assertFalse(verified_submission(events, observed, "model", None, True))
+        self.assertTrue(verified_submission(events, {**observed, "effort": "client-default"}, "model", None, True))
 
     def test_missing_or_invalid_token_counts_remain_unknown(self):
         # Given incomplete or invalid counts, when reading usage, then no total is inferred.
