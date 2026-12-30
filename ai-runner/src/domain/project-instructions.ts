@@ -10,7 +10,7 @@ import {
 // changed or removed the corresponding path in the role's repository view.
 export function taskInstructions(
   command: GuidanceCommand,
-  roleInstruction = roleTemplate(command.phase),
+  roleInstruction = roleTemplate(command.phase, command.draft),
 ) {
   const resolved = resolveGuidance(command);
   if (resolved.kind === "rejected") return resolved;

@@ -5,7 +5,7 @@ import { CliError, required, type Request } from "./cli.js";
 const actions = {
   init: [0],
   doctor: [0, "config"],
-  preview: [1, "config"],
+  preview: [1, "config", "recipe"],
   list: [0],
   plan: [1, "config", "live"],
   run: [1, "config", "live", "trust-project"],
@@ -27,7 +27,9 @@ export function decodeTask(request: Request) {
   const allowed = new Set<string>(["home", "json", ...options]);
   const { flags } = request;
   if (
-    request.args.length !== count + 1 ||
+    request.args.length !==
+      (action === "preview" && flags.recipe ? 1 : count + 1) ||
+    (action === "preview" && !flags.recipe && !arg.trim()) ||
     Object.keys(flags).some((f) => !allowed.has(f))
   )
     throw new CliError("usage", "Unexpected task arguments. See --help.", 2);
@@ -39,7 +41,7 @@ export function decodeTask(request: Request) {
   if ((action === "execute" || action === "run") && !flags["trust-project"])
     throw new CliError(
       "unauthorized",
-      "Supply --trust-project only for trusted projects. Commands run on this host.",
+      "Supply --trust-project only for trusted projects. Checks run in isolated environments.",
     );
   if (
     action === "run" &&
@@ -84,8 +86,14 @@ export function nextCommand(t: ProjectTask, home?: string) {
   if (t.phase === "accepted") return null;
   if (!t.launcher)
     return "Use the original launcher for this task or start a new task.";
-  if (t.phase === "reviewed" && t.project.checks.length)
+  if (
+    t.phase === "reviewed" &&
+    t.project.environment &&
+    t.project.checks.length
+  )
     return prefix + "approve " + t.id + " --ref " + t.ref;
+  if (t.phase === "blocked" && t.tree !== null)
+    return "Inspect the unresolved review evidence. Execution cannot restart planning.";
   if (["questions", "reviewed", "blocked"].includes(t.phase))
     return (
       prefix +
@@ -93,7 +101,10 @@ export function nextCommand(t: ProjectTask, home?: string) {
       t.id +
       ' "Your clarification" --ref ' +
       t.ref +
-      " --live"
+      " --live" +
+      (t.project.recipePath && t.project.recipePath !== ".ai-runner.json"
+        ? " --config '" + t.project.recipePath.replaceAll("'", "'\\''") + "'"
+        : "")
     );
   if (t.phase === "approved")
     return prefix + "execute " + t.id + " --live --trust-project";
@@ -143,7 +154,7 @@ export async function planPrompt(t: ProjectTask) {
       `Plan reference: ${t.ref}\nApproval code: ${approval.code}\n`,
     );
     const value = await terminal.question(
-      "Run the shown commands and candidate code on this host? Type the approval code to approve, or Enter to save and exit: ",
+      "Run the shown checks in isolated environments? Type the approval code to approve, or Enter to save and exit: ",
     );
     return approval.matches(value) ? "approve" : "";
   } finally {
@@ -214,12 +225,12 @@ export function taskText(t: ProjectTask, summary: ProjectSummary) {
   if (t.phase === "reviewed") {
     rows.push(
       "",
-      "Setup and checks on this host",
+      "Isolated setup and checks",
       ...t.project.setup.concat(t.project.checks).map((c) => JSON.stringify(c)),
     );
-    if (!t.project.checks.length)
+    if (!t.project.environment || !t.project.checks.length)
       rows.push(
-        "Add checks to the project recipe and request revision before approval.",
+        "Pin checks, a local image and independent suite assertions, then request revision before approval.",
       );
     rows.push(
       "Settings: " + JSON.stringify(t.project),

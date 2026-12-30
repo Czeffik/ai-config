@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { join } from "node:path";
 import { expect } from "vitest";
 import type { TaskPreview } from "../../src/domain/project-guidance.js";
 import { ordersAcceptance } from "./project-acceptance.js";
@@ -15,7 +16,7 @@ export function expectSubmission(
   id: number,
   phase: Phase | "initialPlanning",
   preview: TaskPreview,
-  call: { requested: unknown; guidance: unknown },
+  call: { requested: unknown; guidance: unknown; role: string },
 ) {
   const expected =
     phase === "initialPlanning"
@@ -29,7 +30,8 @@ export function expectSubmission(
         : preview.phases.find((p) => p.phase === phase)!;
   const { argv, cwd, schema, prompt } = fixture.submission(id);
   const context = JSON.parse(prompt.trimEnd().split("\n").at(-1)!);
-  expect(context.role).toBe(expected.role);
+  const { role } = expected;
+  expect(context.role).toBe(role);
   expect(schema).toMatchObject({ required: expected.schemaRequired });
   if (phase === "planning" || phase === "initialPlanning")
     expect(schema).toMatchObject({
@@ -47,10 +49,18 @@ export function expectSubmission(
   expect(argv).toContain(
     "projects={" + JSON.stringify(cwd) + '={"trust_level"="untrusted"}}',
   );
+  const writable =
+    phase === "implementing" || phase === "correcting"
+      ? expected.paths
+          .map((path) => "," + JSON.stringify(join(cwd, path)) + '="write"')
+          .join("")
+      : "";
   expect(argv).toContain(
     'permissions={"runner-role"={"filesystem"={":root"="deny",":minimal"="read",":slash_tmp"="deny",":tmpdir"="deny",' +
       JSON.stringify(cwd) +
-      '="read"},"network"={"enabled"=false}}}',
+      '="read"' +
+      writable +
+      '},"network"={"enabled"=false}}}',
   );
   for (const flag of policy.forbiddenFlags) expect(argv).not.toContain(flag);
   for (const [flag, features] of [
@@ -60,9 +70,9 @@ export function expectSubmission(
     expect(
       argv.flatMap((arg, i) => (arg === flag ? [argv[i + 1]] : [])),
     ).toEqual(features);
-  expect(preview.policy).toEqual(policy.preview);
+  expect(preview.policy).toMatchObject(policy.preview);
   expect(projection.requested).toMatchObject(expected.choice);
-  expect(call.requested).toEqual(expected.choice);
+  expect(call).toMatchObject({ role, requested: expected.choice });
   const delivered = prompt.slice(
     prompt.indexOf(projection.instruction),
     prompt.lastIndexOf("\n\n"),

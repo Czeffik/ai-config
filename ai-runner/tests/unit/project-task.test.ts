@@ -2,7 +2,6 @@ import { expect, it } from "vitest";
 import {
   validateProject,
   validateDraft,
-  nextBatch,
   decideTask,
 } from "../../src/domain/project-task.js";
 import { draft, plannedTask, step } from "../fixtures/project-task.js";
@@ -160,18 +159,21 @@ it.each([
   expect(result).toBeNull();
 });
 
-it("only dispatches disjoint independent work before the next dependency", () => {
+it("preserves ordering for serial writers and rejects forward dependencies", () => {
   // given: two independent steps followed by an integration step
   const steps = [
     step,
-    { ...step, id: "B", files: ["other.ts"] },
+    {
+      ...step,
+      id: "B",
+      files: ["other.ts"],
+      scope: [{ files: ["other.ts"], subjects: ["code"] }],
+    },
     { ...step, id: "C", dependsOn: ["A", "B"] },
   ];
-  // when: scheduling starts
-  const batch = nextBatch(steps, 0, 3);
-  // then: dependency order and file ownership limit the concurrent group
-  expect(batch.map((s) => s.id)).toEqual(["A", "B"]);
-  expect(nextBatch([step, { ...step, id: "B" }], 0, 2)).toEqual([step]);
+  // when: the draft fixes the execution order
+  // then: only earlier dependencies are valid
+  expect(validateDraft({ ...draft, steps })?.steps).toEqual(steps);
   expect(validateDraft({ ...draft, steps: [steps[2], step] })).toBeNull();
   expect(validateDraft({ ...draft, steps: [step, step] })).toBeNull();
 });
@@ -223,5 +225,10 @@ it.each([
 ])("refuses ambiguous task path %s", (...files) => {
   // when: the plan aliases protected or mutually overlapping files
   // then: no executable plan is available
-  expect(validateDraft({ ...draft, steps: [{ ...step, files }] })).toBeNull();
+  expect(
+    validateDraft({
+      ...draft,
+      steps: [{ ...step, files, scope: [{ files, subjects: ["code"] }] }],
+    }),
+  ).toBeNull();
 });

@@ -82,7 +82,11 @@ export function loadTask(directory: string): ProjectTask {
   )
     throw new CliError("store", "Task snapshot is damaged.");
   const t = JSON.parse(row.payload) as ProjectTask;
-  if (t.version !== 1 || t.id !== basename(directory))
+  if (
+    (t.version !== 1 && t.version !== 2) ||
+    t.id !== basename(directory) ||
+    (t.version === 2 && t.queue !== undefined)
+  )
     throw new CliError("store", "Unknown task format or identity.");
   return freeze(t);
 }

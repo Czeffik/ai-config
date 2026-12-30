@@ -112,10 +112,13 @@ export function projectReport(
         };
       }),
     codeReviews: t.history
-      .filter((h) => h.event === "codeReviewer")
+      .filter((h) => h.event === "codeReviewer" || h.event === "finalReviewer")
       .flatMap((h) => h.evidence),
     ...(full ? { calls, history: t.history } : {}),
-    next: nextCommand(t, home),
+    next:
+      t.version === 1
+        ? "Use the pinned version 1 launcher for any recovery."
+        : nextCommand(t, home),
   };
   return full ? { data } : { data, text: taskText(t, data) };
 }

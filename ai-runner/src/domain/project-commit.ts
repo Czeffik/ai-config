@@ -9,6 +9,9 @@ export function reviewedChange(
   digest: Digest,
 ) {
   return {
+    attempt: task.attempt,
+    subject: task.subject ?? task.plan!.steps[task.cursor]!.title,
+    reviewSession: task.calls.at(-1)?.sessionId ?? "",
     step: task.plan!.steps[task.cursor]!.id,
     parent: task.head,
     tree: task.tree!,
@@ -37,12 +40,18 @@ export function prepareTaskCommit(
   const reviewed = reviewedChange(task, candidate.diff, digest);
   if (
     !checked ||
-    last?.role !== "codeReviewer" ||
+    last?.role !==
+      (task.cursor + 1 === task.plan!.steps.length
+        ? "finalReviewer"
+        : "codeReviewer") ||
     last.step !== step.id ||
     last.error ||
     !last.sessionId ||
     !task.reviewedChange ||
     task.reviewedChange.step !== reviewed.step ||
+    task.reviewedChange.attempt !== reviewed.attempt ||
+    task.reviewedChange.reviewSession !== reviewed.reviewSession ||
+    task.reviewedChange.subject !== reviewed.subject ||
     task.reviewedChange.parent !== reviewed.parent ||
     task.reviewedChange.tree !== reviewed.tree ||
     task.reviewedChange.diffDigest !== reviewed.diffDigest ||
@@ -58,8 +67,8 @@ export function prepareTaskCommit(
     candidate.tree !== task.tree ||
     !candidate.paths.length ||
     candidate.paths.some((path) => !step.files.includes(path)) ||
-    !step.title.trim() ||
-    /[\p{Cc}\p{Cf}]/u.test(step.title)
+    !reviewed.subject.trim() ||
+    /[\p{Cc}\p{Cf}]/u.test(reviewed.subject)
   )
     return {
       kind: "rejected" as const,
@@ -85,9 +94,7 @@ export function prepareTaskCommit(
     evidence: {
       ...reviewed,
       paths: candidate.paths,
-      subject: step.title,
       tests: step.tests,
-      reviewSession: last.sessionId,
       guidance,
     },
   };

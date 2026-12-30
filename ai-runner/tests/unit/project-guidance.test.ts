@@ -272,3 +272,21 @@ it("charges the role template at the exact 64 KiB preview boundary", () => {
     source: "planning",
   });
 });
+
+it("previews the single step's final reviewer and inherits detail settings", () => {
+  // given: the review and planning activities have independent overrides
+  const { command } = previewInputs();
+  const planner = { model: "parent", effort: "medium" } as const;
+  const finalReviewer = { model: "final", effort: "high" } as const;
+  // when: previewing one final step and its optional detailing prompt
+  const preview = previewTask({
+    ...command,
+    overrides: { planner, finalReviewer },
+  });
+  if (preview.kind !== "preview") throw Error(preview.reason);
+  // then: the projected requests agree with the activities that can be dispatched
+  expect(preview.detail.requested).toMatchObject(planner);
+  expect(
+    preview.phases.find((p) => p.phase === "code-review")!.requested,
+  ).toMatchObject(finalReviewer);
+});

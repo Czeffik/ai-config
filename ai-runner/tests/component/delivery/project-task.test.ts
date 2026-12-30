@@ -1,11 +1,6 @@
 import { joinCleanup } from "../../fixtures/cli/children.js";
 import { approveProjectRun } from "../../fixtures/project-terminal.js";
 import { projectLauncher } from "../../fixtures/project-launcher.js";
-import { it, expect } from "vitest";
-import { join } from "node:path";
-import { symlinkSync, writeFileSync, readFileSync } from "node:fs";
-import { projectCli } from "../../fixtures/project-cli.js";
-import { review } from "../../fixtures/project-task.js";
 import {
   ordersChanges,
   ordersExample,
@@ -17,41 +12,11 @@ import {
   expectSubmission,
   expectCommitPreparation,
 } from "../../fixtures/project-submission.js";
-
-it("submits the scoped Orders plan with the frozen standalone requirements", ({
-  onTestFinished,
-}) => {
-  // given: an empty-guidance repository and an explicit planning scope
-  const f = ordersProject(onTestFinished);
-  const preview = f.ok("preview", ordersExample);
-  // when: the built entry point plans against the same commit
-  const planned = f.ok("plan", "Look up orders", "--live");
-  const report = f.ok("report", planned.id);
-  // then: inspect the executable's actual stdin and argv, independently of selection
-  expectSubmission(f, 0, "planning", preview, report.calls[0]);
-  expectSubmission(f, 1, "plan-review", preview, report.calls[1]);
-  expect(planned.phase).toBe("reviewed");
-  expect(planned.approval).toBeNull();
-  expect(report.calls).toHaveLength(2);
-}, 30000);
-
-it("ignores a shadowed guidance link in preview and actual planning", ({
-  onTestFinished,
-}) => {
-  // given: the active override is regular and the fallback cannot be read
-  const f = ordersProject(onTestFinished);
-  symlinkSync("absent", join(f.repo, "src/AGENTS.md"));
-  writeFileSync(join(f.repo, "src/AGENTS.override.md"), "Use a fresh store.");
-  f.git("add", ".");
-  f.git("commit", "-qm", "Override the linked fallback");
-  // when: both entry points resolve the same scope
-  const preview = f.ok("preview", ordersExample);
-  const planned = f.ok("plan", "Look up orders", "--live");
-  // then: the omitted fallback does not prevent either role from working
-  expect(planned.phase).toBe("reviewed");
-  expect(preview.phases[0].instruction).toContain("src/AGENTS.override.md");
-  for (const id of [0, 1]) expect(f.prompt(id)).toContain("Use a fresh store.");
-}, 30000);
+import { it, expect } from "vitest";
+import { join } from "node:path";
+import { existsSync, symlinkSync, writeFileSync, readFileSync } from "node:fs";
+import { projectCli } from "../../fixtures/project-cli.js";
+import { review, environment } from "../../fixtures/project-task.js";
 
 it("keeps a dirty checkout untouched through correction, independent review and exact acceptance", ({
   onTestFinished,
@@ -88,6 +53,17 @@ it("keeps a dirty checkout untouched through correction, independent review and 
   );
   const report = f.ok("report", plan.id);
   expect(report.calls).toHaveLength(5);
+  expect(report.version).toBe(2);
+  expect(report.verification.map((c: { passed: boolean }) => c.passed)).toEqual(
+    [false, true],
+  );
+  expect(f.git("show", ready.head + ":src/input.test.cjs")).toContain(
+    "expected new",
+  );
+  expect(f.git("rev-list", "--count", base + ".." + ready.head)).toBe("1");
+  expect(f.prompt(3)).toContain("candidateDiff");
+  expect(f.prompt(3)).toContain("src/input.test.cjs");
+  expect(f.prompt(4)).toContain("finalReviewer");
   expect(report.totals.inputTokens).toBe(155);
   expect(f.cli("accept", plan.id, "--ref", base).status).not.toBe(0);
   expect(f.ok("accept", plan.id, "--ref", ready.head).phase).toBe("accepted");
@@ -140,13 +116,22 @@ it("asks a question before planning and accepts a later recipe only after fresh 
 }, 60000);
 
 it(
-  "authors two independent steps on the original snapshot, then reviews cumulative ordered commits",
+  "serializes two independent writers on successive parents, then reviews cumulative ordered commits",
   { timeout: 90000 },
   ({ onTestFinished }) => {
     // given: two disjoint writing scopes and one independent reviewer per increment
     const f = projectCli();
     onTestFinished(f.dispose);
-    f.configure();
+    f.configure({
+      environment,
+      checks: [
+        [
+          "/usr/local/bin/node",
+          "-e",
+          "if(require('node:fs').readFileSync('src/input.ts','utf8')==='new')process.stdout.write('ok')",
+        ],
+      ],
+    });
     const first = f.plan.steps[0]!;
     const second = {
       ...first,
@@ -164,13 +149,13 @@ it(
       byStep: {
         A: {
           summary: "Changed old input",
-          guidanceIssue: null,
-          edits: [{ path: "src/input.ts", before: "old", after: "new" }],
+          checks: ["test"],
+          writes: { "src/input.ts": "new" },
         },
         B: {
           summary: "Added notes",
-          guidanceIssue: null,
-          edits: [{ path: "notes.txt", before: "", after: "written" }],
+          checks: ["test"],
+          writes: { "notes.txt": "written" },
         },
       },
     };
@@ -180,21 +165,21 @@ it(
       detail,
       review,
       authors,
-      authors,
       review,
+      authors,
       review,
     ]);
     // when: one invocation executes both increments
     const plan = f.ok("plan", "Change input and add notes", "--live");
     f.ok("approve", plan.id, "--ref", plan.ref);
     const ready = f.ok("execute", plan.id, "--live", "--trust-project");
-    // then: independent authors observed the same input and the final reviewer saw the full solution
+    // then: the second writer observed the verified child and the final reviewer saw the full solution
     expect(readFileSync(join(f.home, "snapshot-4"), "utf8")).toBe("old");
-    expect(readFileSync(join(f.home, "snapshot-5"), "utf8")).toBe("old");
+    expect(readFileSync(join(f.home, "snapshot-6"), "utf8")).toBe("new");
     expect(ready.committedSteps).toBe(2);
     expect(f.git("rev-parse", ready.head + "^^")).toBe(plan.base);
     const documents = "distribution:rules/documentation.md#documentation";
-    expect(f.prompt(6)).not.toContain(documents);
+    expect(f.prompt(5)).not.toContain(documents);
     expect(f.prompt(7)).toContain(documents);
     expect(f.prompt(7)).toContain("Preserve the nested contract.");
     expect(f.prompt(7)).toContain("cumulativeDiff");
@@ -215,7 +200,16 @@ it("reviews an edited mandatory guide against its original instructions", ({
   writeFileSync(join(f.repo, path), "Check the old format.");
   f.git("add", "src");
   f.git("commit", "-qm", "Pin guidance");
-  f.configure({ checks: [["/usr/bin/grep", "-q", "new", path]] });
+  f.configure({
+    environment,
+    checks: [
+      [
+        "/usr/local/bin/node",
+        "-e",
+        "if(require('node:fs').readFileSync('src/guide.md','utf8').includes('new'))process.stdout.write('ok')",
+      ],
+    ],
+  });
   const plan = {
     ...f.plan,
     steps: [
@@ -231,8 +225,8 @@ it("reviews an edited mandatory guide against its original instructions", ({
     review,
     {
       summary: "Document format",
-      guidanceIssue: null,
-      edits: [{ path, before: "old", after: "new" }],
+      checks: ["test"],
+      writes: { [path]: "Check the new format." },
     },
     review,
   ]);
@@ -250,6 +244,124 @@ it("reviews an edited mandatory guide against its original instructions", ({
   expect(ready.phase).toBe("ready");
   expect(f.git("show", ready.head + ":" + path)).toBe("Check the new format.");
 }, 90000);
+
+it.each(["implementer", "staging", "checking", "committing"])(
+  "preserves the private journal when the runner dies during %s",
+  { timeout: 90000 },
+  (effect) => {
+    // given: the task process exits after the physical effect and before settlement
+    using owned = interruptedProject(effect);
+    const { f, plan } = owned;
+    // when: a new process reads and tries to resume the same generation
+    const report = f.ok("report", plan.id);
+    const retry = f.cli("resume", plan.id, "--live", "--trust-project");
+    // then: nothing restarts or advances twice, even if the ref already moved
+    expect(report.pending).toBe(effect);
+    expect(report.history.at(-1)).toMatchObject({
+      event: "reserved",
+      evidence: { resource: expect.stringMatching(/^[0-9a-f]{64}$/) },
+    });
+    expect(retry.status).not.toBe(0);
+    expect(f.ok("status", plan.id).generation).toBe(report.generation);
+    expect(f.git("rev-list", "--count", plan.base + ".." + report.branch)).toBe(
+      effect === "committing" ? "1" : "0",
+    );
+    expect(existsSync(join(f.home, "call-" + report.reservedCalls))).toBe(
+      false,
+    );
+  },
+);
+
+function interruptedProject(effect: string) {
+  const f = projectCli();
+  try {
+    f.configure();
+    const plan = f.ok("plan", "Change old to new", "--live");
+    f.ok("approve", plan.id, "--ref", plan.ref);
+    writeFileSync(join(f.home, "interrupt"), effect);
+    expect(f.cli("execute", plan.id, "--live", "--trust-project").status).toBe(
+      77,
+    );
+    return { f, plan, [Symbol.dispose]: f.dispose };
+  } catch (error) {
+    f.dispose();
+    throw error;
+  }
+}
+
+it(
+  "distinguishes a refused Docker preflight from an unknown stop without replay",
+  { timeout: 90000 },
+  ({ onTestFinished }) => {
+    // given: an approved test whose local daemon prerequisite is missing
+    const f = projectCli();
+    onTestFinished(f.dispose);
+    f.configure();
+    f.script([
+      f.plan,
+      review,
+      {
+        summary: "Change input",
+        checks: ["test"],
+        writes: { "src/input.ts": "unavailable" },
+      },
+    ]);
+    writeFileSync(join(f.home, "refuse-check"), "");
+    const plan = f.ok("plan", "Change input", "--live");
+    f.ok("approve", plan.id, "--ref", plan.ref);
+    // when: the check cannot launch
+    const failed = f.cli("execute", plan.id, "--live", "--trust-project");
+    // then: the owner has a safe diagnostic and an intact reservation
+    expect(failed.status).not.toBe(0);
+    expect(f.ok("report", plan.id)).toMatchObject({
+      pending: "checking",
+      stop: expect.stringMatching(/Docker CLI/),
+    });
+    expect(
+      f.cli("resume", plan.id, "--live", "--trust-project").status,
+    ).not.toBe(0);
+  },
+);
+
+it("submits the scoped Orders plan with the frozen standalone requirements", ({
+  onTestFinished,
+}) => {
+  // given: an empty-guidance repository and an explicit planning scope
+  const f = ordersProject(onTestFinished);
+  const preview = f.ok("preview", ordersExample);
+  // when: the built entry point plans against the same commit
+  const planned = f.ok("plan", "Look up orders", "--live");
+  const report = f.ok("report", planned.id);
+  // then: inspect the executable's actual stdin and argv, independently of selection
+  expectSubmission(f, 0, "planning", preview, report.calls[0]);
+  expectSubmission(f, 1, "plan-review", preview, report.calls[1]);
+  expect(planned).toMatchObject({
+    phase: "reviewed",
+    version: 2,
+    approval: null,
+    guidanceDigest: expect.stringMatching(/^sha256:[a-f0-9]{64}$/u),
+    launcher: { revision: preview.revisions.distribution },
+  });
+  expect(report.calls).toHaveLength(2);
+}, 30000);
+
+it("ignores a shadowed guidance link in preview and actual planning", ({
+  onTestFinished,
+}) => {
+  // given: the active override is regular and the fallback cannot be read
+  const f = ordersProject(onTestFinished);
+  symlinkSync("absent", join(f.repo, "src/AGENTS.md"));
+  writeFileSync(join(f.repo, "src/AGENTS.override.md"), "Use a fresh store.");
+  f.git("add", ".");
+  f.git("commit", "-qm", "Override the linked fallback");
+  // when: both entry points resolve the same scope
+  const preview = f.ok("preview", ordersExample);
+  const planned = f.ok("plan", "Look up orders", "--live");
+  // then: the omitted fallback does not prevent either role from working
+  expect(planned.phase).toBe("reviewed");
+  expect(preview.phases[0].instruction).toContain("src/AGENTS.override.md");
+  for (const id of [0, 1]) expect(f.prompt(id)).toContain("Use a fresh store.");
+}, 30000);
 
 it("details only assigned paths before reviewing the complete proposal", ({
   onTestFinished,
@@ -386,6 +498,7 @@ it(
       instructions: ["Keep input decoding strict"],
     });
     expect(resumed.ref).not.toBe(planned.ref);
+    expect(resumed.guidanceDigest).toBe(planned.guidanceDigest);
     const report = f.ok("report", planned.id);
     const roles = [
       "planner",
@@ -445,6 +558,7 @@ it("submits Orders changes and repeats both fresh cases after correction", ({
     report.calls[4],
   );
   expect(report.changes).toHaveLength(1);
+  expect(report.version).toBe(2);
   expectCommitPreparation(preview, report.changes[0], reviewer.candidateDiff);
   expect(f.git("log", "-1", "--format=%s", ready.head)).toBe(ordersStep.title);
   expect(report.changes[0].tree).toBe(
@@ -456,18 +570,39 @@ it("submits Orders changes and repeats both fresh cases after correction", ({
     {
       passed: true,
       output: expect.stringMatching(/^ok 1 - found$[\s\S]*^ok 2 - absent$/m),
+      observation: {
+        exit: 0,
+        digest: f.suite.expectedDigest,
+      },
+      request: { ref: plan.ref, tree: report.changes[0].tree, attempt: 2 },
     },
   ]);
   expect(correction.currentFiles["test/orders.test.ts"]).toBe(tests);
   expect(correction.candidateDiff).toContain("orders[0]");
-  expect(correction.feedback.join(" ")).toMatch(
+  const failed = JSON.parse(correction.feedback[0]);
+  expect(failed).toMatchObject({
+    command: "orders",
+    exit: 1,
+    observed: null,
+    tree: correction.tree,
+    expected: f.suite.expectedDigest,
+    reproduce: {
+      argv: ["/usr/local/bin/node", "test/orders.test.ts"],
+      probe: f.suite.probe,
+      input: f.suite.input,
+    },
+  });
+  expect(failed.tree).not.toBe(report.changes[0].tree);
+  expect(failed.diagnostics).toMatch(
     /^ok 1 - found$[\s\S]*^not ok 2 - absent$/m,
   );
-  expect(correction.feedback.join(" ")).toContain("17");
+  expect(failed.diagnostics).toContain("17");
   expect(report.verification).toEqual([
     expect.objectContaining({ passed: false }),
     expect.objectContaining({ passed: true }),
   ]);
+  expect(f.git("rev-parse", ready.head + "^")).toBe(plan.base);
+  expect(f.git("rev-list", "--count", plan.base + ".." + ready.head)).toBe("1");
   expect(
     readFileSync(join(ready.worktree, "test/orders.test.ts"), "utf8"),
   ).toBe(tests);
@@ -477,7 +612,7 @@ it("submits Orders changes and repeats both fresh cases after correction", ({
   );
   expect(report.calls).toHaveLength(5);
   expect(ready.phase).toBe("ready");
-}, 60000);
+}, 90000);
 
 it("stops before plan review on oversized newly discovered guidance", ({
   onTestFinished,
@@ -537,7 +672,7 @@ it("rejects a proposed directory before review can miss its nested rules", ({
 it("runs through the terminal approval and correction and stops before acceptance", async (context) => {
   const { onTestFinished, signal } = context;
   // given: a trusted, disposable project whose first candidate fails its check
-  const f = ordersProject(onTestFinished, true);
+  const f = ordersProject(onTestFinished);
   using _cleanup = joinCleanup(context);
   ordersChanges(f);
   writeFileSync(
@@ -643,4 +778,4 @@ it("runs through the terminal approval and correction and stops before acceptanc
   expect(ready.changes[0].guidance.selected).toContainEqual(
     expect.objectContaining({ source: "project:titles.md" }),
   );
-}, 60_000);
+}, 90_000);

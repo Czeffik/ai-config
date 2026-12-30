@@ -23,8 +23,12 @@ export type TaskTurn = Readonly<{
     reasoningOutputTokens: number | null;
   }> | null;
   answer: unknown;
+  // Measured by the runner after verified writer exit, never decoded from JSON.
+  files?: readonly MeasuredText[];
+  partial?: string;
   error?: string;
 }>;
+export type MeasuredText = Readonly<{ path: string; content: string }>;
 export type TaskEdit = Readonly<{
   path: string;
   before: string;
@@ -59,6 +63,10 @@ const roles = z.strictObject({
   implementer: model,
   corrector: model,
   codeReviewer: model,
+  detailPlanner: model,
+  finalReviewer: model,
+  testDrafter: model,
+  subjectDrafter: model,
 });
 export type TaskTeam = DeepReadonly<z.infer<typeof roles>>;
 export type TaskRole = keyof TaskTeam;
@@ -100,15 +108,7 @@ const settings = z
     scope: scopeSchema.optional(),
     setup: z.array(commandSchema).max(8).default([]),
     checks: z.array(commandSchema).max(16).default([]),
-    models: roles
-      .extend({
-        testDrafter: model,
-        subjectDrafter: model,
-        detailPlanner: model,
-        finalReviewer: model,
-      })
-      .partial()
-      .default({}),
+    models: roles.partial().default({}),
     environment: environmentSchema.optional(),
     checkInitiation: z.enum(["writer", "runner"]).default("writer"),
     commitSubject: z
@@ -127,7 +127,13 @@ const settings = z
       !value.environment ||
       value.checks.length === value.environment.suites.length,
   );
-export type Project = DeepReadonly<z.infer<typeof settings>>;
+export type Project = DeepReadonly<
+  z.infer<typeof settings> & {
+    recipePath?: string;
+    origins?: Record<TaskRole, string>;
+    policy?: string;
+  }
+>;
 export function validateProject(value: unknown): Project | null {
   const result = settings.safeParse(value);
   return result.success &&
@@ -176,24 +182,21 @@ export const reviewSchema = z.strictObject({
   blocking: messages,
   risks: messages,
 });
-export const editSchema = z.strictObject({
-  summary: text,
-  edits: z
-    .array(
-      z.strictObject({
-        path: relativePath,
-        before: z.string().max(65536),
-        after: z.string().max(65536),
-      }),
-    )
-    .max(60),
-  guidanceIssue: text.nullable(),
+export const codeReviewSchema = reviewSchema.extend({
+  evidenceQuestions: messages.default([]),
+});
+export const testDraftSchema = z.strictObject({
+  draft: z.string().trim().min(1).max(16000),
+});
+export const subjectDraftSchema = z.strictObject({
+  subject: subjectSchema,
+  tree: z.string(),
+  parent: z.string(),
 });
 export type TaskPlan = DeepReadonly<z.infer<typeof draftSchema>>;
 export type TaskStep = TaskPlan["steps"][number];
 export type TaskReview = DeepReadonly<z.infer<typeof reviewSchema>>;
-export type Proposal = DeepReadonly<z.infer<typeof editSchema>>;
-
+type LegacyProposal = Readonly<{ summary: string; edits: readonly TaskEdit[] }>;
 export function validateDraft(value: unknown): TaskPlan | null {
   const parsed = draftSchema.safeParse(value);
   if (!parsed.success || containsCredential(parsed.data)) return null;
@@ -226,26 +229,6 @@ export function validateDraft(value: unknown): TaskPlan | null {
   return freeze(parsed.data);
 }
 
-export function nextBatch(
-  steps: readonly TaskStep[],
-  cursor: number,
-  parallel: number,
-) {
-  const done = new Set(steps.slice(0, cursor).map((s) => s.id));
-  const owned = new Set<string>();
-  const result: TaskStep[] = [];
-  for (const step of steps.slice(cursor, cursor + parallel)) {
-    if (
-      step.dependsOn.some((id) => !done.has(id)) ||
-      step.files.some((file) => owned.has(file.toLowerCase()))
-    )
-      break;
-    result.push(step);
-    for (const file of step.files) owned.add(file.toLowerCase());
-  }
-  return freeze(result);
-}
-
 type Actor = "operator" | "delegated";
 type Phase =
   | "planning"
@@ -258,6 +241,9 @@ type Phase =
   | "setup"
   | "implementing"
   | "applying"
+  | "test-draft"
+  | "staging"
+  | "subject-draft"
   | "checking"
   | "code-review"
   | "correcting"
@@ -287,7 +273,7 @@ export type TaskCall = Readonly<{
 }>;
 export type ProjectTask = DeepReadonly<
   Start & {
-    version: 1;
+    version: 1 | 2;
     revision: number;
     phase: Phase;
     ref: string;
@@ -302,14 +288,28 @@ export type ProjectTask = DeepReadonly<
     cursor: number;
     setupDone: number;
     correction: number;
-    queue: readonly Proposal[];
     reviewedChange: {
+      attempt: number;
+      subject: string;
+      reviewSession: string;
       step: string;
       parent: string;
       tree: string;
       diffDigest: string;
       checksDigest: string;
     } | null;
+    queue?: readonly LegacyProposal[];
+    attempt: number;
+    draft: string | null;
+    frozen: {
+      resource: string;
+      files: readonly MeasuredText[];
+      binding: string;
+      summary: string;
+      checks: readonly string[];
+    } | null;
+    reviewed: string | null;
+    subject: string | null;
     tree: string | null;
     checks: readonly TaskCheck[];
     feedback: string[];
@@ -323,7 +323,7 @@ export type ProjectTask = DeepReadonly<
 export function startTask(start: Start): ProjectTask {
   return freeze({
     ...start,
-    version: 1 as const,
+    version: 2 as const,
     revision: 1,
     phase: "planning" as const,
     ref: "",
@@ -338,8 +338,12 @@ export function startTask(start: Start): ProjectTask {
     cursor: 0,
     setupDone: 0,
     correction: 0,
-    queue: [],
     reviewedChange: null,
+    attempt: 0,
+    draft: null,
+    frozen: null,
+    reviewed: null,
+    subject: null,
     tree: null,
     checks: [],
     feedback: [],
@@ -383,6 +387,8 @@ export const changedTask = (task: ProjectTask): TaskOutcome =>
   Object.freeze({ kind: "changed", task: freeze(task) });
 
 export function decideTask(task: ProjectTask, decision: Decision): TaskOutcome {
+  if (task.version !== 2)
+    return rejectTask("Legacy task. Use its pinned launcher.");
   if (task.pending)
     return rejectTask(
       "An effect is unresolved. Inspect the task before recovery.",
@@ -409,15 +415,22 @@ export function decideTask(task: ProjectTask, decision: Decision): TaskOutcome {
       task.review.blocking.length
     )
       return rejectTask("An independent passing review is required.");
-    if (task.project.environment)
-      return rejectTask("Direct policies require a version 2 task.");
+    if (!task.project.environment)
+      return rejectTask(
+        "Pin an offline image and independent suite for every required check, then revise.",
+      );
     if (!task.project.checks.length)
       return rejectTask(
         "Configure checks and revise the plan before approval.",
       );
     const stop = tokenStop(task);
     if (stop) return rejectTask(stop);
-    if (task.calls.length + 2 * task.plan.steps.length > task.project.maxCalls)
+    if (
+      task.calls.length +
+        (task.project.commitSubject === "draft" ? 3 : 2) *
+          task.plan.steps.length >
+      task.project.maxCalls
+    )
       return rejectTask(
         "The remaining call budget cannot cover implementation and review. Revise with a larger budget.",
       );
@@ -428,6 +441,7 @@ export function decideTask(task: ProjectTask, decision: Decision): TaskOutcome {
     });
   }
   if (
+    task.tree !== null ||
     ![
       "questions",
       "reviewed",

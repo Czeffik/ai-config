@@ -25,9 +25,12 @@ import {
 } from "../../interfaces/cli/project.js";
 import { taskLogin } from "../codex/project-task.js";
 import { hash, normalizedHome } from "./repository.js";
-import { projectSettings } from "./project-sources.js";
-import { projectRoles } from "./project-roles.js";
-import { projectReport, taskTarget } from "./project-report.js";
+import {
+  resolveProject,
+  taskPorts,
+  executionPolicy,
+} from "./project-direct.js";
+import { projectReport } from "./project-report.js";
 import {
   projectDirectory,
   createTaskDirectory,
@@ -35,15 +38,7 @@ import {
   taskWriter,
   loadTask,
 } from "./project-state.js";
-import {
-  projectHead,
-  createTaskBranch,
-  inspectTaskBranch,
-  commitTask,
-  applyTaskEdits,
-  runTaskCheck,
-} from "./project-workspace.js";
-
+import { projectHead } from "./project-workspace.js";
 const filename = ".ai-runner.json";
 function recipe(repo: string, config: string | undefined) {
   const path = config ? resolve(config) : join(repo, filename);
@@ -53,7 +48,8 @@ function recipe(repo: string, config: string | undefined) {
   let input: unknown = {};
   if (entry) {
     try {
-      if (!entry.isFile() || entry.size > 65536) throw Error();
+      if (!entry.isFile() || entry.nlink !== 1 || entry.size > 65536)
+        throw Error();
       input = JSON.parse(readFileSync(path, "utf8"));
     } catch {
       throw new CliError(
@@ -68,19 +64,18 @@ function recipe(repo: string, config: string | undefined) {
       "preflight",
       "Invalid project recipe or model settings. See documentation/project-tasks.md.",
     );
-  return project;
+  return { project, path: entry ? realpathSync(path) : path };
 }
-
-function configuration(
+export function configuration(
   repo: string,
   config: string | undefined,
   pin?: ProjectTask["launcher"],
 ) {
-  const project = recipe(repo, config);
-  return { project, ...projectSettings(project.models, pin) };
+  const { path, project } = recipe(repo, config);
+  return resolveProject(repo, path, project, pin);
 }
 async function preflight(
-  action: "init" | "doctor",
+  action: "init" | "doctor" | "preview",
   config: string | undefined,
 ) {
   const repo = realpathSync(".");
@@ -102,54 +97,32 @@ async function preflight(
     return {
       data: {
         path,
-        next: "Add mandatory check argument arrays before approval.",
+        next: "Pin mandatory checks, a local image and independent suite assertions before approval.",
       },
     };
   }
-  const { project, team } = configuration(repo, config);
+  const resolved = configuration(repo, config);
+  const { project, team, launcher } = resolved;
+  const settings = hash(JSON.stringify(resolved));
+  if (action === "preview")
+    return { data: { repo, base, project, team, launcher, settings } };
   const login = await taskLogin();
   return {
     data: {
       repo,
       base,
       login,
+      launcher,
       project,
       team,
       planning: login,
-      checksConfigured: project.checks.length > 0,
-      hostExecution:
-        "Only on explicit --trust-project. Commands are not tested by doctor.",
+      checksConfigured: !!project.environment && project.checks.length > 0,
+      checkExecution:
+        "Only with explicit project trust. Doctor inspects the recipe without starting checks.",
     },
-    exit: login ? 0 : 1,
+    exit: login === false ? 1 : 0,
   };
 }
-function taskPorts(directory: string, save: TaskPorts["save"]): TaskPorts {
-  return {
-    now: Date.now,
-    digest: hash,
-    save,
-    ...projectRoles(directory),
-    branch: (t) => createTaskBranch(taskTarget(t, directory)),
-    inspect: (t) => inspectTaskBranch(taskTarget(t, directory)),
-    edit: (t, step, proposal) =>
-      applyTaskEdits(
-        taskTarget(t, directory),
-        t.tree!,
-        step.files,
-        proposal.edits,
-      ),
-    check: (t, args) =>
-      runTaskCheck(
-        taskTarget(t, directory),
-        t.tree!,
-        args,
-        t.project.timeoutSeconds,
-      ),
-    commit: (t, subject) =>
-      commitTask(taskTarget(t, directory), t.tree!, subject),
-  };
-}
-
 function requireChange(outcome: TaskOutcome) {
   if (outcome.kind === "rejected")
     throw new CliError("conflict", outcome.reason);
@@ -182,7 +155,9 @@ async function runInteractive(start: ProjectTask, ports: TaskPorts) {
   let task = start;
   while (
     task.phase === "questions" ||
-    (task.phase === "reviewed" && task.project.checks.length)
+    (task.phase === "reviewed" &&
+      task.project.environment &&
+      task.project.checks.length)
   ) {
     const answer = await planPrompt(task);
     if (!answer) break;
@@ -212,6 +187,22 @@ async function requireLogin() {
 type Command = ReturnType<typeof decodeTask>;
 async function mutate(task: ProjectTask, command: Command, ports: TaskPorts) {
   const { action, ref } = command;
+  if (task.version !== 2)
+    throw new CliError(
+      "recovery-required",
+      "Legacy replacement queue. Inspect status or report and use the original pinned launcher.",
+    );
+  if (task.repo !== realpathSync("."))
+    throw new CliError("conflict", "Wrong project for this task.");
+  if (
+    action !== "revise" &&
+    action !== "accept" &&
+    task.project.policy !== executionPolicy()
+  )
+    throw new CliError(
+      "conflict",
+      "Execution policy changed. Use the pinned launcher or revise before approval.",
+    );
   if (task.pending)
     throw new CliError(
       "recovery-required",
@@ -279,16 +270,16 @@ async function mutate(task: ProjectTask, command: Command, ports: TaskPorts) {
 export async function projectCommand(request: Request) {
   const command = decodeTask(request);
   const { action } = command;
-  if (action === "preview") {
+  if (action === "preview" && command.text) {
     const { projectPreview } = await import("./project-preview.js");
     const repo = realpathSync(".");
     return projectPreview(
       repo,
       command.text,
-      recipe(repo, command.config).models,
+      recipe(repo, command.config).project.models,
     );
   }
-  if (action === "init" || action === "doctor")
+  if (action === "init" || action === "doctor" || action === "preview")
     return preflight(action, command.config);
   const create = action === "plan" || action === "run";
   if (create && !validInstruction(command.text))
@@ -349,10 +340,25 @@ export async function projectCommand(request: Request) {
     };
   } catch (error) {
     if (error instanceof CliError) throw error;
-    const pending = loadTask(directory).pending;
-    throw new CliError(
-      "recovery-required",
-      `Task ${id} stopped${pending ? " during " + pending : ""}. Inspect task report and Git state before any further work.`,
-    );
+    const saved = loadTask(directory);
+    const { pending } = saved;
+    // Report only adapter-owned diagnostics. Raw tool and OS errors may contain secrets.
+    const reason =
+      error instanceof Error &&
+      /^(?:Project check (?:requires|image identity|could not|stopped|cleanup|execution|create is uncertain)|Could not confirm Codex exec|Candidate changed\.|New task worktree is dirty|Stale or invalid projection)/u.test(
+        error.message,
+      ) &&
+      /^[a-zA-Z0-9 .()_-]{1,250}$/u.test(error.message)
+        ? error.message
+        : "The effect could not be verified.";
+    const stop = `Task ${id} stopped${pending ? " during " + pending : ""}. ${reason} Inspect task report and Git state before any further work.`;
+    if (pending)
+      writer.save(
+        recordTask({ ...saved, stop }, ports.now(), "unsettled", {
+          pending,
+          reason,
+        }),
+      );
+    throw new CliError("recovery-required", stop);
   }
 }

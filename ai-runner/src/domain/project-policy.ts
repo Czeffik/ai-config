@@ -38,6 +38,7 @@ export const environmentSchema = z.strictObject({
 });
 export type Environment = DeepReadonly<z.infer<typeof environmentSchema>>;
 export const writerSchema = z.strictObject({
+  guidanceIssue: z.string().trim().min(1).max(4000).nullable().optional(),
   summary: z.string().trim().min(1).max(4000),
   checks: z.array(id).max(16),
 });
@@ -51,7 +52,8 @@ export function validateWriter(
   const { checks } = parsed.data;
   // A turn requests an ordered prefix. The runner always finishes the sequence.
   if (
-    (initiation === "writer") !== !!checks.length ||
+    (!parsed.data.guidanceIssue &&
+      (initiation === "writer") !== !!checks.length) ||
     checks.some((name, i) => name !== environment.suites[i]?.id)
   )
     return null;

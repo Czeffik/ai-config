@@ -7,6 +7,7 @@ import type {
   Project,
   ProjectTask,
   TaskRole,
+  TaskTeam,
 } from "../../domain/project-task.js";
 import { CliError } from "../../interfaces/cli/cli.js";
 import {
@@ -140,20 +141,13 @@ export function projectSettings(
     );
     if (pin && (pin.path !== source.path || pin.digest !== source.digest))
       throw Error();
-    function choice(role: TaskRole) {
-      const { model, effort } = choices.get(role)!;
-      return { model, effort };
+    const team = {} as Record<TaskRole, TaskTeam[TaskRole]>;
+    const origins = {} as Record<TaskRole, string>;
+    for (const [role, { model, effort, origin }] of choices) {
+      team[role] = { model, effort };
+      origins[role] = origin;
     }
-    return {
-      launcher: source,
-      team: {
-        planner: choice("planner"),
-        planReviewer: choice("planReviewer"),
-        implementer: choice("implementer"),
-        corrector: choice("corrector"),
-        codeReviewer: choice("codeReviewer"),
-      },
-    };
+    return { launcher: source, team, origins };
   } catch {
     throw new CliError(
       "preflight",

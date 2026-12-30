@@ -5,6 +5,7 @@ Usage: bin/ai-runner [--home PATH] [--json] COMMAND
 
 Work in a trusted Git project (ChatGPT credits may apply with --live)
   task init | task doctor [--config FILE]
+  task preview --recipe [--config FILE]  (offline role and check settings)
   task preview FILE [--config FILE]  (offline guidance for one proposed step)
   task plan TEXT --live [--config FILE]
   task run TEXT --live --trust-project [--config FILE]  (interactive)
@@ -14,7 +15,7 @@ Work in a trusted Git project (ChatGPT credits may apply with --live)
   task resume ID --live [--trust-project]
   task status ID | task report ID | task list
   task accept ID --ref HEAD
-  --trust-project allows the reviewed commands and candidate code to run on this host.
+  --trust-project allows the reviewed checks to run in isolated environments.
 
 Preview local Java role context or the iteration budget without starting an experiment
   local --preview --repo PATH --task TEXT [--context baseline|team] [--context-config FILE] [--settings FILE] [--image sha256:ID]
@@ -69,7 +70,7 @@ See documentation/ai-runner.md for the walkthrough and command matrix.
 
 const synopsis = {
   help: [0, 0],
-  task: [1, 3, "live", "trust-project", "config", "ref", "delegated"],
+  task: [1, 3, "recipe", "live", "trust-project", "config", "ref", "delegated"],
   "local-status": [0, 1],
   "local-integrate": [1, 1],
   "local-recover": [1, 1],
@@ -162,6 +163,7 @@ const evidenceCommands = new Set([
   "approve",
 ]);
 const booleans = new Set([
+  "recipe",
   "trust-project",
   "delegated",
   "accept-credit-risk",
@@ -188,6 +190,8 @@ type Category =
   | "not-found"
   | "conflict"
   | "git-state"
+  | "wrong-project"
+  | "stale-state"
   | "unsupported"
   | "preflight"
   | "recovery-required";

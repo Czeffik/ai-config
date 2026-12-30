@@ -29,7 +29,14 @@ export function taskHarness(
       peak = Math.max(active, peak);
       await Promise.resolve();
       active--;
-      return { sessionId, answer, usage: null };
+      return {
+        sessionId,
+        answer,
+        usage: null,
+        ...(["implementer", "corrector"].includes(request.role)
+          ? { files: [{ path: "input.ts", content: "new" }] }
+          : {}),
+      };
     },
     branch: () => {
       effects.push("branch");
@@ -44,11 +51,13 @@ export function taskHarness(
       tree += "x";
       return { tree, diff: "diff", paths: step.files };
     },
-    check: (_t, argv) => {
+    check: async (_t, gate) => {
       effects.push("check");
       return {
-        passed: checks.shift() ?? true,
-        argv,
+        exit: (checks.shift() ?? true) ? 0 : 1,
+        observation: gate.suite
+          ? { exit: 0, digest: gate.suite.expectedDigest }
+          : null,
         output: "observed",
         durationMs: 1,
       };

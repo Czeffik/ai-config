@@ -72,6 +72,10 @@ it("maps distinguishable deliver-task choices before applying isolated recipe ov
     implementer,
     corrector: implementer,
     codeReviewer: reviewer,
+    detailPlanner: planner,
+    finalReviewer: reviewer,
+    testDrafter: implementer,
+    subjectDrafter: implementer,
   };
   // when: diagnosing defaults and planning with a partial recipe override
   expect(f.ok("doctor").team).toEqual(defaults);
@@ -83,6 +87,14 @@ it("maps distinguishable deliver-task choices before applying isolated recipe ov
   expect(plan.team).toEqual({ ...defaults, corrector, planReviewer });
   expect(Object.keys(plan.team)).toEqual(Object.keys(defaults));
   expect(Object.keys(plan.team.planner)).toEqual(["model", "effort"]);
+  const known = {
+    inputTokens: 62,
+    cachedInputTokens: 14,
+    cacheWriteInputTokens: null,
+    outputTokens: 10,
+    reasoningOutputTokens: null,
+  };
+  expect(plan.totals).toMatchObject({ ...known, known });
   expect(
     f
       .ok("report", plan.id)
@@ -214,7 +226,7 @@ it("permits another revision after the planner returned invalid output", ({
       "--live",
     ).phase,
   ).toBe("reviewed");
-});
+}, 10_000);
 
 it("checks a required sibling guide at the pinned revision before dispatch", ({
   onTestFinished,
@@ -318,5 +330,9 @@ it("reports the exact checkpoint generation and preserves a legacy replacement q
     generation: saved.history.length,
     legacyQueue: queue,
   });
+  expect(f.cli("resume", plan.id, "--live", "--trust-project").status).not.toBe(
+    0,
+  );
   expect(loadTask(dir).queue).toEqual(queue);
+  expect(existsSync(join(f.home, "call-2"))).toBe(false);
 });

@@ -295,12 +295,12 @@ export const ordersAcceptance = {
     cwdTrust: "untrusted",
     networkEnabled: false,
     preview: {
-      permission: "read-only",
+      permission: "read-only except scoped implementer and corrector",
       isolation: "separate role snapshot",
+      hostChecks: "disabled; trusted offline containers only",
       network: false,
       delegation: false,
       operatorApproval: "required",
-      hostChecks: "explicit trust required",
       gitOwner: "runner",
     },
     promptExclusions: [
@@ -377,7 +377,7 @@ export const ordersAcceptance = {
       ],
     },
     detailing: {
-      role: "planner",
+      role: "detailPlanner",
       paths,
       subjects,
       choice: model,
@@ -429,7 +429,7 @@ export const ordersAcceptance = {
       paths,
       subjects,
       choice: model,
-      schemaRequired: ["summary", "edits", "guidanceIssue"],
+      schemaRequired: ["summary", "checks"],
       sources: [...common, reviewScope, ...author, ...ordersWork],
       exclusions: [
         ...outsideOrders,
@@ -448,7 +448,7 @@ export const ordersAcceptance = {
       paths,
       subjects,
       choice: model,
-      schemaRequired: ["summary", "edits", "guidanceIssue"],
+      schemaRequired: ["summary", "checks"],
       sources: [...common, reviewScope, ...author, correction, ...ordersWork],
       exclusions: [
         ...outsideOrders,
@@ -462,11 +462,11 @@ export const ordersAcceptance = {
       ],
     },
     "code-review": {
-      role: "codeReviewer",
+      role: "finalReviewer",
       paths,
       subjects,
       choice: model,
-      schemaRequired: ["summary", "blocking", "risks"],
+      schemaRequired: ["summary", "blocking", "risks", "evidenceQuestions"],
       sources: [
         ...common,
         reviewScope,

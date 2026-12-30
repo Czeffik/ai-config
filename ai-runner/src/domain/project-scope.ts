@@ -2,7 +2,10 @@ import type { GuidancePhase } from "./project-guidance-map.js";
 import type { GuidanceCommand } from "./project-guidance-resolver.js";
 import type { ProjectTask, TaskStep } from "./project-task.js";
 
-export type GuidanceRequest = Pick<GuidanceCommand, "phase" | "scope">;
+export type GuidanceRequest = Pick<
+  GuidanceCommand,
+  "phase" | "scope" | "draft"
+>;
 
 // On revision the explicit recipe supplies the current known scope. Keep
 // discovered paths not covered by it until the planner replaces the draft.
@@ -47,6 +50,18 @@ export function guidanceRequests(t: ProjectTask): GuidanceRequest[] {
   for (const step of steps) {
     if (steps.length > 1)
       requests.push({ phase: "detailing", scope: step.scope });
+    if (t.project.testDraft)
+      requests.push({
+        phase: "implementing",
+        scope: step.scope,
+        draft: "testDrafter",
+      });
+    if (t.project.commitSubject !== "title")
+      requests.push({
+        phase: "committing",
+        scope: step.scope,
+        draft: "subjectDrafter",
+      });
     for (const phase of [
       "implementing",
       "correcting",

@@ -200,12 +200,12 @@ it("retains nested requirements and conditional sections from the base when a ca
   const after: TaskPreview = f.ok("preview", file);
   // then: settings change independently of the approved instructions and runner policy
   expect(after.policy).toEqual({
-    permission: "read-only",
+    permission: "read-only except scoped implementer and corrector",
     isolation: "separate role snapshot",
     network: false,
     delegation: false,
     operatorApproval: "required",
-    hostChecks: "explicit trust required",
+    hostChecks: "disabled; trusted offline containers only",
     gitOwner: "runner",
   });
   expect(after.sources["project:src/AGENTS.md"]).toEqual({

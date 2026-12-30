@@ -1,18 +1,27 @@
+import { writerSchema } from "../../domain/project-policy.js";
+import { collectProjection } from "./project-projection.js";
 import { z } from "zod";
 import { join } from "node:path";
-import { mkdtempDisposableSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import type { Assignment, TaskPorts } from "../../domain/project-flow.js";
 import { containsCredential } from "../../domain/contract-values.js";
 import {
   draftSchema,
   detailSchema,
-  editSchema,
+  testDraftSchema,
+  subjectDraftSchema,
   reviewSchema,
+  codeReviewSchema,
   type ProjectTask,
   type TaskTurn,
 } from "../../domain/project-task.js";
 import { taskTurn } from "../codex/project-task.js";
-import { applyFiles } from "../git/files.js";
+import {
+  applyFiles,
+  requireFiles,
+  safeInventory,
+  parents,
+} from "../git/files.js";
 import {
   readBlobs,
   roleInventory,
@@ -40,9 +49,11 @@ const schemas = {
   planning: draftSchema,
   detailing: detailSchema,
   "plan-review": reviewSchema,
-  "code-review": reviewSchema,
-  implementing: editSchema,
-  correcting: editSchema,
+  "code-review": codeReviewSchema,
+  "test-draft": testDraftSchema,
+  "subject-draft": subjectDraftSchema,
+  implementing: writerSchema,
+  correcting: writerSchema,
   committing: null,
 };
 function objectReader(repo: string): ObjectReader {
@@ -83,12 +94,25 @@ function prepareSubmission(
   files: ReturnType<typeof readBlobs>,
   prepare: Prepare,
 ) {
-  const phase = t.phase as GuidancePhase;
-  const schema = schemas[phase];
-  if (!schema || phases[phase][0] !== a.role)
+  const final = a.role === "finalReviewer";
+  const draft =
+    a.role === "subjectDrafter" || a.role === "testDrafter"
+      ? a.role
+      : undefined;
+  const phase =
+    draft === "testDrafter"
+      ? "implementing"
+      : draft === "subjectDrafter"
+        ? "committing"
+        : (t.phase as GuidancePhase);
+  const schema = schemas[t.phase as keyof typeof schemas];
+  const role = final
+    ? "codeReviewer"
+    : a.role === "detailPlanner"
+      ? "planner"
+      : a.role;
+  if (!schema || (draft ?? phases[phase][0]) !== role)
     throw Error("Unexpected role phase.");
-  const final =
-    a.role === "codeReviewer" && t.cursor + 1 === t.plan!.steps.length;
   const groups = assignmentScope(t, phase, a.step);
   const scope = groups.flatMap((group) => group.files);
   if (
@@ -99,7 +123,11 @@ function prepareSubmission(
     throw Error(
       "Symlink, submodule or descendant requested as an editable file.",
     );
-  const prepared = prepare(t, { phase, scope: groups });
+  const prepared = prepare(t, {
+    phase,
+    scope: groups,
+    ...(draft ? { draft } : {}),
+  });
   const cumulative =
     final && t.cursor > 0
       ? text(
@@ -125,6 +153,12 @@ function prepareSubmission(
       files,
     ),
     inventory: t.phase === "planning" ? [...files.keys()] : undefined,
+    tree: t.tree,
+    parent: t.head,
+    testDraft: a.role === "implementer" ? t.draft : undefined,
+    checkInitiation: t.project.checkInitiation,
+    checkIds: t.project.environment?.suites.map((s) => s.id),
+    requiredObservations: t.project.environment?.suites,
     request: t.request,
     knownScope: t.project.scope,
     ownerInput: t.instructions,
@@ -139,6 +173,8 @@ function prepareSubmission(
       output: check.output.slice(-6000),
     })),
     candidateDiff: a.diff,
+    commitSubject:
+      t.phase === "code-review" ? (t.subject ?? a.step!.title) : undefined,
     cumulativeDiff: cumulative,
   };
   const prompt = [
@@ -160,34 +196,78 @@ async function projectRole(
   a: Assignment,
   directory: string,
   prepare: Prepare,
+  resource: string,
 ): Promise<TaskTurn> {
   const git = objectReader(t.repo);
-  using snapshot = mkdtempDisposableSync(join(directory, "view-"));
-  const cwd = snapshot.path;
+  const cwd = join(directory, "view-" + resource);
+  mkdirSync(cwd, { mode: 0o700 });
   let request;
+  let files;
+  const scope =
+    a.role === "implementer" || a.role === "corrector"
+      ? a.step!.files
+      : undefined;
   try {
     const view = roleInventory(git, t.tree ?? treeOf(git, t.base));
-    const files = readBlobs(git, view.files);
+    files = readBlobs(git, view.files);
     request = prepareSubmission(t, a, directory, view, files, prepare);
-    applyFiles(cwd, new Map(), files);
+    if (scope) {
+      if (view.omitted.length)
+        throw Error("Symlink, submodule or unsupported writer input.");
+      safeInventory([...files.keys(), ...scope]);
+      applyFiles(cwd, new Map(), files);
+      for (const path of parents(scope))
+        mkdirSync(join(cwd, path), { recursive: true, mode: 0o700 });
+    }
   } catch (error) {
+    rmSync(cwd, { recursive: true });
     const reason =
       error instanceof Error &&
-      /^(Role guidance|Linked project guidance|Unsafe or excessive task context|Symlink, submodule)/.test(
+      /^(Role guidance|Linked project guidance|Unsafe or excessive task context|Symlink, submodule|Commit guidance)/.test(
         error.message,
       )
         ? error.message
         : "Could not prepare the bounded Git snapshot and role guidance.";
     return { sessionId: null, answer: undefined, usage: null, error: reason };
   }
-  const turn = await taskTurn(
+  const observed = await taskTurn(
     cwd,
     t.team[a.role],
     request.prompt,
     request.schema,
     t.project.timeoutSeconds,
+    scope,
   );
-  return { ...turn, guidance: request.guidance };
+  const turn = { ...observed, guidance: request.guidance };
+  if (!scope) {
+    requireFiles(cwd, new Map(), false);
+    rmSync(cwd, { recursive: true });
+    return turn;
+  }
+  if (turn.error) {
+    try {
+      if (collectProjection(cwd, files, scope).length)
+        throw Error("Partial changes.");
+      rmSync(cwd, { recursive: true });
+      return turn;
+    } catch {
+      return {
+        ...turn,
+        partial:
+          "Writer failed with possible partial changes. Inspect the reserved copy.",
+      };
+    }
+  }
+  try {
+    const changes = collectProjection(cwd, files, scope);
+    if (!changes.length) rmSync(cwd, { recursive: true });
+    return { ...turn, files: changes };
+  } catch {
+    return {
+      ...turn,
+      partial: "Unsupported writer effects. Inspect the reserved copy.",
+    };
+  }
 }
 
 // One foreground invocation owns exactly one task. Only immutable source
@@ -217,7 +297,7 @@ export function projectRoles(
     commitGuidance: (t) =>
       prepare(t, { phase: "committing", scope: t.plan!.steps[t.cursor]!.scope })
         .evidence,
-    ask: (t, a) => projectRole(t, a, directory, prepare),
+    ask: (t, a, resource) => projectRole(t, a, directory, prepare, resource),
     guidance(t) {
       try {
         const manifest = guidanceRequests(t).map(

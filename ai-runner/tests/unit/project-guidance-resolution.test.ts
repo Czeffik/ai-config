@@ -487,3 +487,24 @@ it("makes commit conditions available for drafting and both independent checks",
     );
   }
 });
+
+it("delivers distinct read-only instructions to optional drafters", () => {
+  // given: common scope with two optional draft roles
+  const { command } = previewInputs();
+  for (const [phase, draft] of [
+    ["implementing", "testDrafter"],
+    ["committing", "subjectDrafter"],
+  ] as const) {
+    // when: the same phase also has a writer or Git action
+    const prepared = taskInstructions({ ...command, phase, draft, scope: [] });
+    // then: only drafting is requested
+    expect(prepared.kind).toBe("prepared");
+    if (prepared.kind !== "prepared") throw Error(prepared.reason);
+    expect(prepared.evidence.role).toBe(draft);
+    expect(prepared.template).toContain("read-only");
+    expect(prepared.content).toContain("Never delegate");
+    expect(prepared.template + prepared.content).not.toContain(
+      "Use apply_patch",
+    );
+  }
+});

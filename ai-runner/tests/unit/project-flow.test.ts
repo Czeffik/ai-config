@@ -68,12 +68,12 @@ it("details multiple steps separately and re-reviews a corrected plan", async ()
   });
   expect(h.roles).toEqual([
     "planner",
-    "planner",
-    "planner",
+    "detailPlanner",
+    "detailPlanner",
     "planReviewer",
     "planner",
-    "planner",
-    "planner",
+    "detailPlanner",
+    "detailPlanner",
     "planReviewer",
   ]);
   expect(h.peak()).toBe(2);
@@ -98,9 +98,9 @@ it("checks each correction and reviews the latest candidate before committing", 
   expect(h.roles).toEqual([
     "implementer",
     "corrector",
-    "codeReviewer",
+    "finalReviewer",
     "corrector",
-    "codeReviewer",
+    "finalReviewer",
   ]);
   expect(h.effects).toEqual([
     "branch",
@@ -242,7 +242,7 @@ it("resumes a confirmed failed reviewer without repeating the edit or check", as
   const resumed = await driveTask(first.task, h.ports);
   // then: it reviews the saved tree again without reapplying the edits
   expect(resumed).toMatchObject({ kind: "changed", task: { phase: "ready" } });
-  expect(h.roles).toEqual(["implementer", "codeReviewer", "codeReviewer"]);
+  expect(h.roles).toEqual(["implementer", "finalReviewer", "finalReviewer"]);
   expect(h.effects).toEqual(["branch", "edit", "check", "commit"]);
 });
 
@@ -300,7 +300,7 @@ it("stops a detail planner's unresolved guidance issue before review", async () 
     kind: "changed",
     task: { phase: "detailing", stop: expect.stringMatching(/guidance/i) },
   });
-  expect(h.roles).toEqual(["planner"]);
+  expect(h.roles).toEqual(["detailPlanner"]);
   expect(h.effects).toEqual([]);
 });
 
@@ -395,43 +395,307 @@ it("does not require a disabled corrector or an unused detail planner", () => {
   ]);
 });
 
-it.each(["outside path", "missing checks", "changed diff", "missing review"])(
-  "denies runner commit preparation with %s",
-  async (problem) => {
-    // given: a legitimate checked and reviewed checkpoint
+it("reserves each direct effect, keeps the writer alone and records no polling call", async () => {
+  // given: a writer asks only for the first of two mandatory commands
+  const task = plannedTask({ phase: "approved", approval: "operator" });
+  const env = task.project.environment!;
+  const project = {
+    ...task.project,
+    checks: [["test"], ["build"]],
+    environment: {
+      ...env,
+      suites: [env.suites[0]!, { ...env.suites[0]!, id: "build" }],
+    },
+  };
+  const h = taskHarness([edit, review]);
+  // when: both observations pass
+  const result = await driveTask({ ...task, project }, h.ports);
+  // then: a single worker edits, the runner completes the gates and review sees both
+  expect(result).toMatchObject({ kind: "changed", task: { phase: "ready" } });
+  expect(h.roles).toEqual(["implementer", "finalReviewer"]);
+  expect(h.effects).toEqual(["branch", "edit", "check", "check", "commit"]);
+  expect(h.states.filter((t) => t.pending).map((t) => t.pending)).toEqual([
+    "approved",
+    "implementer",
+    "staging",
+    "checking",
+    "checking",
+    "finalReviewer",
+    "committing",
+  ]);
+});
+
+it.each([
+  "outside path",
+  "missing checks",
+  "changed diff",
+  "missing review",
+  "changed title",
+  "changed attempt",
+  "changed reviewer",
+])("denies runner commit preparation with %s", async (problem) => {
+  // given: a legitimate checked and reviewed checkpoint
+  const h = taskHarness([edit, review]);
+  await driveTask(
+    plannedTask({ phase: "approved", approval: "delegated" }),
+    h.ports,
+  );
+  const saved = h.states.find((t) => t.phase === "committing" && !t.pending)!;
+  h.effects.length = 0;
+  const replay = {
+    ...saved,
+    ...(problem === "changed title" ? { subject: "Unreviewed title" } : {}),
+    ...(problem === "changed attempt" ? { attempt: 9 } : {}),
+    ...(problem === "changed reviewer"
+      ? { calls: saved.calls.map((c) => ({ ...c, sessionId: "different" })) }
+      : {}),
+    ...(problem === "missing checks" ? { checks: [] } : {}),
+    ...(problem === "missing review" ? { reviewedChange: null } : {}),
+  };
+  const inspect = () => ({
+    tree: saved.tree!,
+    diff: problem === "changed diff" ? "different" : "diff",
+    paths: problem === "outside path" ? ["another.ts"] : step.files,
+  });
+  // when: resumption no longer has the exact evidence
+  const result = await driveTask(replay, {
+    ...h.ports,
+    digest: (value) => (value === "different" ? "other" : "ref"),
+    inspect,
+  });
+  // then: no Git or additional client effect is reserved
+  expect(result).toMatchObject({
+    kind: "changed",
+    task: {
+      phase: "committing",
+      pending: null,
+      stop: expect.stringMatching(/commit|evidence/i),
+    },
+  });
+  expect(h.effects).toEqual([]);
+  expect(h.roles).toEqual(["implementer", "finalReviewer"]);
+});
+it.each(["implementer", "staging", "checking", "committing"])(
+  "never replays an interrupted %s",
+  async (effect) => {
+    // given: the runner loses custody while the effect is reserved
+    const task = plannedTask({ phase: "approved", approval: "operator" });
     const h = taskHarness([edit, review]);
-    await driveTask(
-      plannedTask({ phase: "approved", approval: "delegated" }),
-      h.ports,
+    function lost(): never {
+      throw Error("interrupted");
+    }
+    const port = {
+      implementer: "ask",
+      staging: "edit",
+      checking: "check",
+      committing: "commit",
+    }[effect]!;
+    // when: no settlement can be recorded
+    await expect(driveTask(task, { ...h.ports, [port]: lost })).rejects.toThrow(
+      "interrupted",
     );
-    const saved = h.states.find((t) => t.phase === "committing" && !t.pending)!;
-    h.effects.length = 0;
-    const replay = {
-      ...saved,
-      ...(problem === "missing checks" ? { checks: [] } : {}),
-      ...(problem === "missing review" ? { reviewedChange: null } : {}),
-    };
-    const inspect = () => ({
-      tree: saved.tree!,
-      diff: problem === "changed diff" ? "different" : "diff",
-      paths: problem === "outside path" ? ["another.ts"] : step.files,
+    // then: a restart cannot repeat it
+    const pending = h.states.at(-1)!;
+    expect(pending.pending).toBe(effect);
+    expect(pending.history.at(-1)?.evidence).toMatchObject({
+      resource: expect.any(String),
+      ref: task.ref,
+      head: task.head,
     });
-    // when: resumption no longer has the exact evidence
-    const result = await driveTask(replay, {
-      ...h.ports,
-      digest: (value) => (value === "different" ? "other" : "ref"),
-      inspect,
-    });
-    // then: no Git or additional client effect is reserved
-    expect(result).toMatchObject({
-      kind: "changed",
-      task: {
-        phase: "committing",
-        pending: null,
-        stop: expect.stringMatching(/commit/i),
-      },
-    });
-    expect(h.effects).toEqual([]);
-    expect(h.roles).toEqual(["implementer", "codeReviewer"]);
+    expect((await driveTask(pending, h.ports)).kind).toBe("rejected");
   },
 );
+
+it("protects the reviewer from optional drafts and uses only the approved fallback", async () => {
+  // given: only the mandatory two calls remain
+  const h = taskHarness([edit, review]);
+  const task = plannedTask({ phase: "approved", approval: "operator" });
+  // when: both drafts are configured
+  const result = await driveTask(
+    {
+      ...task,
+      project: {
+        ...task.project,
+        maxCalls: 2,
+        testDraft: true,
+        commitSubject: "draft-or-title",
+      },
+    },
+    h.ports,
+  );
+  // then: review and the preapproved title survive
+  expect(h.roles).toEqual(["implementer", "finalReviewer"]);
+  expect(result).toMatchObject({ kind: "changed", task: { phase: "ready" } });
+});
+
+it("binds a test draft and subject suggestion to the reviewed candidate", async () => {
+  // given: the owner selected separate read-only drafters
+  const task = plannedTask({ phase: "approved", approval: "operator" });
+  const h = taskHarness([
+    { draft: "Exercise invalid input" },
+    edit,
+    { subject: "Reject invalid input", tree: "basex", parent: task.head },
+    review,
+  ]);
+  // when: the draft names the verified parent and candidate
+  const result = await driveTask(
+    {
+      ...task,
+      project: { ...task.project, testDraft: true, commitSubject: "draft" },
+    },
+    h.ports,
+  );
+  // then: one commit uses the checked subject
+  expect(h.roles).toEqual([
+    "testDrafter",
+    "implementer",
+    "subjectDrafter",
+    "finalReviewer",
+  ]);
+  expect(result).toMatchObject({ kind: "changed", task: { phase: "ready" } });
+  expect(h.states.at(-1)?.history.at(-1)?.evidence).toMatchObject({
+    subject: "Reject invalid input",
+  });
+});
+
+it("reserves token capacity for the writer and reviewer before optional drafts", async () => {
+  // given: there is no provable upper bound for optional token consumption
+  const task = plannedTask({ phase: "approved", approval: "operator" });
+  const h = taskHarness([edit, review]);
+  // when: the recipe enables optional drafting under a token limit
+  const out = await driveTask(
+    { ...task, project: { ...task.project, maxTokens: 100, testDraft: true } },
+    {
+      ...h.ports,
+      ask: async (...args) => ({
+        ...(await h.ports.ask(...args)),
+        usage: {
+          inputTokens: 10,
+          cachedInputTokens: 0,
+          outputTokens: 1,
+          reasoningOutputTokens: null,
+        },
+      }),
+    },
+  );
+  // then: no optional draft jeopardizes the mandatory calls
+  expect(h.roles).toEqual(["implementer", "finalReviewer"]);
+  expect(out).toMatchObject({ kind: "changed", task: { phase: "ready" } });
+});
+
+it("requires a durable gate observation before reviewing a resumed pass", async () => {
+  // given: someone copied a passed check without its independent receipt
+  const task = plannedTask({ phase: "approved", approval: "operator" });
+  const h = taskHarness([edit, {}, review]);
+  const out = await driveTask(task, h.ports);
+  if (out.kind !== "changed") throw Error();
+  // when: the receipt is absent
+  const resumed = await driveTask(
+    {
+      ...out.task,
+      history: out.task.history.filter((row) => row.event !== "checking"),
+    },
+    h.ports,
+  );
+  // then: no new model or commit starts
+  expect(resumed).toMatchObject({
+    kind: "changed",
+    task: { stop: expect.stringMatching(/evidence/) },
+  });
+  expect(h.roles).toEqual(["implementer", "finalReviewer"]);
+  expect(h.effects).not.toContain("commit");
+});
+
+it("answers a reviewer's evidence question from the receipts without another writer or check", async () => {
+  // given: the reviewer asks whether the approved suite actually ran
+  const task = plannedTask({ phase: "approved", approval: "operator" });
+  const h = taskHarness([
+    edit,
+    { ...review, evidenceQuestions: ["Which suite passed?"] },
+    review,
+  ]);
+  // when: the independent reviewer receives the bound observation
+  const out = await driveTask(task, h.ports);
+  // then: the single receipt suffices for a new independent assessment
+  expect(out).toMatchObject({ kind: "changed", task: { phase: "ready" } });
+  expect(h.roles).toEqual(["implementer", "finalReviewer", "finalReviewer"]);
+  expect(h.effects).toEqual(["branch", "edit", "check", "commit"]);
+});
+
+it.each(["draft", "draft-or-title"] as const)(
+  "validates the parent before using a subject in %s mode",
+  async (commitSubject) => {
+    // given: a seemingly valid suggestion for a different parent
+    const task = plannedTask({ phase: "approved", approval: "operator" });
+    const h = taskHarness([
+      edit,
+      { subject: "Change input", tree: "basex", parent: "stale" },
+      review,
+    ]);
+    // when: the subject is returned
+    const result = await driveTask(
+      { ...task, project: { ...task.project, commitSubject } },
+      h.ports,
+    );
+    // then: only a previously authorized fallback can land
+    if (commitSubject === "draft") {
+      expect(result).toMatchObject({
+        kind: "changed",
+        task: { phase: "subject-draft", stop: expect.any(String) },
+      });
+      expect(h.effects).not.toContain("commit");
+    } else
+      expect(h.states.at(-1)?.history.at(-1)?.evidence).toMatchObject({
+        subject: step.title,
+      });
+  },
+);
+
+it("keeps a second unanswered evidence request on the corrected attempt inspection-only", async () => {
+  // given: the initial test failed and a fresh correction passed
+  const question = { ...review, evidenceQuestions: ["Which input ran?"] };
+  const task = plannedTask({ phase: "approved", approval: "operator" });
+  const h = taskHarness([edit, edit, question, question], [false, true]);
+  // when: the fresh reviewer cannot resolve the question from the records
+  const out = await driveTask(task, h.ports);
+  if (out.kind !== "changed") throw Error();
+  // then: it neither restarts planning nor discards the existing branch
+  expect(h.roles).toEqual([
+    "implementer",
+    "corrector",
+    "finalReviewer",
+    "finalReviewer",
+  ]);
+  expect(out.task.phase).toBe("blocked");
+  expect(
+    decideTask(out.task, {
+      action: "revise",
+      ref: task.ref,
+      text: "Restart",
+      project: task.project,
+      team: task.team,
+    }).kind,
+  ).toBe("rejected");
+  expect(h.effects).not.toContain("commit");
+});
+
+it("pins optional draft deliveries without delegating edits or commits", () => {
+  // given: both optional roles can run on a single reviewed step
+  const task = plannedTask();
+  // when: collecting the plan's reachable instructions
+  const requests = guidanceRequests({
+    ...task,
+    project: {
+      ...task.project,
+      testDraft: true,
+      commitSubject: "draft-or-title",
+    },
+  });
+  // then: each draft is bound independently of its mandatory counterpart
+  expect(
+    requests.filter((r) => r.draft).map((r) => [r.phase, r.draft]),
+  ).toEqual([
+    ["implementing", "testDrafter"],
+    ["committing", "subjectDrafter"],
+  ]);
+});

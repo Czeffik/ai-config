@@ -31,7 +31,7 @@ export const phases = {
   ],
   implementing: [
     "implementer",
-    "Propose the bounded change and its tests against the plan. Preserve existing assertions.",
+    "Make the bounded change and its tests against the plan. Preserve existing assertions.",
   ],
   correcting: [
     "corrector",

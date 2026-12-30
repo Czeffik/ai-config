@@ -30,7 +30,7 @@ export const review = {
 export const edit = {
   guidanceIssue: null,
   summary: "Changed input",
-  edits: [{ path: "input.ts", before: "old", after: "new" }],
+  checks: ["test"],
 };
 export const choice = { model: "test", effort: "high" } as const;
 export const team = {
@@ -39,9 +39,26 @@ export const team = {
   planReviewer: choice,
   codeReviewer: choice,
   corrector: choice,
+  detailPlanner: choice,
+  finalReviewer: choice,
+  testDrafter: choice,
+  subjectDrafter: choice,
+};
+export const environment = {
+  image:
+    "sha256:29c7aa180e2d0ab6a8ef00deb96ecd625ba76b061016b5bb52e314e60b72906a",
+  suites: [
+    {
+      id: "test",
+      probe: ["/usr/local/bin/node", "-e", "process.stdout.write('ok')"],
+      input: "",
+      expectedDigest:
+        "sha256:2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df",
+    },
+  ],
 };
 export function plannedTask(overrides: Partial<ProjectTask> = {}): ProjectTask {
-  const project = validateProject({ checks: [["npm", "test"]] })!;
+  const project = validateProject({ environment, checks: [["npm", "test"]] })!;
   const task = startTask({
     launcher: {
       revision: "c".repeat(40),

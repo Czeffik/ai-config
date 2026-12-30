@@ -1,5 +1,13 @@
 import { prepareTaskCommit, reviewedChange } from "./project-commit.js";
 import type { GuidanceEvidence } from "./project-instructions.js";
+import { validateWriter } from "./project-policy.js";
+import {
+  gateRequest,
+  observeGate,
+  passedGates,
+  type GateRequest,
+  type GateObservation,
+} from "./project-gates.js";
 import { containsCredential, freeze } from "./contract-values.js";
 import {
   tokenStop,
@@ -7,17 +15,17 @@ import {
   rejectTask,
   detailSchema,
   reviewSchema,
-  editSchema,
+  codeReviewSchema,
+  testDraftSchema,
+  subjectDraftSchema,
   validateDraft,
-  nextBatch,
   type TaskCandidate,
   type TaskOutcome,
   type ProjectTask,
   type TaskTurn,
-  type TaskCheck,
   type TaskRole,
   type TaskStep,
-  type Proposal,
+  type MeasuredText,
   type TaskCall,
   type TaskReview,
 } from "./project-task.js";
@@ -35,15 +43,23 @@ export type TaskPorts = Readonly<{
   ):
     { kind: "verified"; digest: string } | { kind: "rejected"; reason: string };
   save(task: ProjectTask): void;
-  ask(task: ProjectTask, assignment: Assignment): Promise<TaskTurn>;
+  ask(
+    task: ProjectTask,
+    assignment: Assignment,
+    resource: string,
+  ): Promise<TaskTurn>;
   branch(task: ProjectTask): void;
   inspect(task: ProjectTask): TaskCandidate;
   edit(
     task: ProjectTask,
     step: TaskStep,
-    proposal: Proposal,
-  ): TaskCandidate | { refused: string };
-  check(task: ProjectTask, argv: readonly string[]): TaskCheck;
+    files: readonly MeasuredText[],
+  ): TaskCandidate;
+  check(
+    task: ProjectTask,
+    gate: GateRequest,
+    resource: string,
+  ): Promise<GateObservation>;
   commitGuidance(task: ProjectTask): GuidanceEvidence;
   commit(task: ProjectTask, subject: string): string;
 }>;
@@ -109,18 +125,26 @@ function assignments(
     case "detailing":
       return steps
         .slice(t.detailed, t.detailed + t.project.parallel)
-        .map((step) => ({ role: "planner", step }));
+        .map((step) => ({ role: "detailPlanner", step }));
     case "plan-review":
       return [{ role: "planReviewer" }];
     case "implementing":
-      return nextBatch(steps, t.cursor, t.project.parallel).map((step) => ({
-        role: "implementer",
-        step,
-      }));
+      return [{ role: "implementer", step }];
+    case "test-draft":
+      return [{ role: "testDrafter", step }];
+    case "subject-draft":
+      return [{ role: "subjectDrafter", step, diff: candidate!.diff }];
     case "correcting":
       return [{ role: "corrector", step, diff: candidate!.diff }];
     case "code-review":
-      return [{ role: "codeReviewer", step, diff: candidate!.diff }];
+      return [
+        {
+          role:
+            t.cursor + 1 === steps.length ? "finalReviewer" : "codeReviewer",
+          step,
+          diff: candidate!.diff,
+        },
+      ];
     default:
       return [];
   }
@@ -132,21 +156,39 @@ function validateAnswer<T>(
     ? result.data
     : null;
 }
-function decodeAnswer(phase: ProjectTask["phase"], answer: unknown) {
-  switch (phase) {
-    case "planning":
-      return validateDraft(answer);
+function decodeAnswer(t: ProjectTask, answer: unknown) {
+  switch (t.phase) {
+    case "planning": {
+      const plan = validateDraft(answer);
+      return plan &&
+        !plan.steps.some((s) =>
+          s.files.some(
+            (p) => p.toLowerCase() === t.project.recipePath?.toLowerCase(),
+          ),
+        )
+        ? plan
+        : null;
+    }
     case "detailing":
       return validateAnswer(detailSchema.safeParse(answer));
     case "plan-review":
-    case "code-review":
       return validateAnswer(reviewSchema.safeParse(answer));
-    default: {
-      const proposal = validateAnswer(editSchema.safeParse(answer));
-      return proposal?.guidanceIssue || proposal?.edits.length
-        ? proposal
+    case "code-review":
+      return validateAnswer(codeReviewSchema.safeParse(answer));
+    case "test-draft":
+      return validateAnswer(testDraftSchema.safeParse(answer));
+    case "subject-draft": {
+      const draft = validateAnswer(subjectDraftSchema.safeParse(answer));
+      return draft && draft.tree === t.tree && draft.parent === t.head
+        ? draft
         : null;
     }
+    default:
+      return validateWriter(
+        answer,
+        t.project.environment!,
+        t.project.checkInitiation,
+      );
   }
 }
 
@@ -155,6 +197,9 @@ function correction(task: ProjectTask, feedback: readonly string[]): Patch {
     phase: "correcting",
     feedback,
     checks: [],
+    reviewed: null,
+    reviewedChange: null,
+    subject: null,
     stop:
       task.correction >= task.project.corrections
         ? "Correction limit reached. Inspect the worktree and report."
@@ -182,11 +227,34 @@ function reviewedPlan(t: ProjectTask, review: TaskReview): Patch {
   };
 }
 
+function binding(t: ProjectTask, ports: TaskPorts) {
+  return ports.digest(
+    JSON.stringify([t.id, t.ref, t.head, t.cursor, t.attempt, t.tree]),
+  );
+}
+
+function projectionBinding(
+  t: ProjectTask,
+  ports: TaskPorts,
+  files: readonly MeasuredText[],
+  checks: readonly string[],
+) {
+  return ports.digest(JSON.stringify([binding(t, ports), files, checks]));
+}
+
+function nextWriter(t: ProjectTask) {
+  return t.project.testDraft
+    ? ("test-draft" as const)
+    : ("implementing" as const);
+}
+
 function afterTurns(
   t: ProjectTask,
   diff: string | undefined,
   results: readonly NonNullable<ReturnType<typeof decodeAnswer>>[],
   ports: TaskPorts,
+  files: readonly MeasuredText[] | undefined,
+  resource: string,
 ): Patch {
   const first = results[0]!;
   if ("steps" in first) {
@@ -225,19 +293,52 @@ function afterTurns(
       const patch = reviewedPlan(t, first);
       return { ...patch, ref: planReference({ ...t, ...patch }, ports.digest) };
     }
+    if (
+      "evidenceQuestions" in first &&
+      Array.isArray(first.evidenceQuestions) &&
+      first.evidenceQuestions.length
+    ) {
+      if (t.feedback.length)
+        return {
+          phase: "blocked",
+          stop: "Unresolved evidence questions. Inspect the report before requesting changes.",
+          feedback: first.evidenceQuestions,
+        };
+      return {
+        feedback: [
+          ...first.evidenceQuestions,
+          ...t.checks.map((check) =>
+            JSON.stringify({ ...check, output: check.output.slice(-4000) }),
+          ),
+        ],
+      };
+    }
     return first.blocking.length
       ? correction(t, first.blocking)
       : {
           phase: "committing",
           feedback: [],
           reviewedChange: reviewedChange(t, diff!, ports.digest),
+          reviewed: binding(t, ports),
         };
   }
-  const queue = [...(results as readonly Proposal[]), ...t.queue];
+  if ("draft" in first) return { phase: "implementing", draft: first.draft };
+  if ("subject" in first)
+    return { phase: "code-review", subject: first.subject };
+  if (!files?.length)
+    return { stop: "No measured change. Inspect the writer turn." };
+  const attempt = t.attempt + 1;
   return {
-    phase: "applying",
-    queue,
+    phase: "staging",
+    attempt,
     correction: t.correction + Number(t.phase === "correcting"),
+    frozen: {
+      resource,
+      files,
+      binding: projectionBinding({ ...t, attempt }, ports, files, first.checks),
+      summary: first.summary,
+      checks: first.checks,
+    },
   };
 }
 
@@ -245,11 +346,12 @@ async function observeRoles(
   t: ProjectTask,
   requests: Assignment[],
   ports: TaskPorts,
+  resource: string,
 ) {
   const observations = await Promise.allSettled(
-    requests.map(async (request) => {
+    requests.map(async (request, index) => {
       const started = ports.now();
-      const turn = await ports.ask(t, request);
+      const turn = await ports.ask(t, request, resource + "-" + index);
       const call: TaskCall = {
         ...(turn.guidance ? { guidance: turn.guidance } : {}),
         role: request.role,
@@ -268,10 +370,14 @@ async function observeRoles(
   const calls = [...t.calls];
   const answers = [];
   let stop: string | null = null;
+  let files: readonly MeasuredText[] | undefined;
+  let partial: string | undefined;
   for (const entry of observations) {
     if (entry.status === "rejected") throw entry.reason;
     const { turn, call } = entry.value;
-    const answer = decodeAnswer(t.phase, turn.answer);
+    const answer = decodeAnswer(t, turn.answer);
+    files = turn.files;
+    partial = turn.partial;
     const error =
       call.error ??
       (answer && "guidanceIssue" in answer && answer.guidanceIssue
@@ -287,29 +393,43 @@ async function observeRoles(
     if (error) stop = error;
     if (answer) answers.push(answer);
   }
-  const patch = stop
-    ? { stop }
-    : afterTurns(t, requests[0]?.diff, answers, ports);
+  let patch: Patch;
+  if (partial || (stop && files?.length))
+    patch = { pending: requests[0]!.role, stop: partial ?? stop };
+  else if (
+    stop &&
+    t.phase === "subject-draft" &&
+    t.project.commitSubject === "draft-or-title"
+  )
+    patch = { phase: "code-review" };
+  else if (stop && t.phase === "test-draft") patch = { phase: "implementing" };
+  else
+    patch = stop
+      ? { stop }
+      : afterTurns(
+          { ...t, calls },
+          requests[0]?.diff,
+          answers,
+          ports,
+          files,
+          resource,
+        );
   const evidence =
     t.phase === "implementing" || t.phase === "correcting"
-      ? answers.map((a) => ({
-          summary: "summary" in a ? a.summary : "",
-          ...("guidanceIssue" in a && a.guidanceIssue
-            ? { guidanceIssue: a.guidanceIssue }
-            : {}),
-        }))
+      ? answers.map((a) => ({ ...a, attempt: patch.attempt }))
       : answers;
   return { patch: { ...patch, calls }, evidence };
 }
 
-function workspaceEffect(
+async function workspaceEffect(
   commit: Extract<
     ReturnType<typeof prepareTaskCommit>,
     { kind: "prepared" }
   > | null,
   t: ProjectTask,
   ports: TaskPorts,
-): { patch: Patch; evidence: unknown } {
+  resource: string,
+): Promise<{ patch: Patch; evidence: unknown }> {
   const step = t.plan!.steps[t.cursor]!;
   switch (t.phase) {
     case "approved": {
@@ -318,70 +438,87 @@ function workspaceEffect(
       if (candidate.diff) throw Error("New task worktree is dirty.");
       return {
         patch: {
-          phase: t.project.setup.length ? "setup" : "implementing",
+          phase: t.project.setup.length ? "setup" : nextWriter(t),
           tree: candidate.tree,
         },
         evidence: candidate.tree,
       };
     }
-    case "setup": {
-      const check = ports.check(t, t.project.setup[t.setupDone]!);
-      const setupDone = t.setupDone + Number(check.passed);
+    case "staging": {
+      const frozen = t.frozen!;
+      if (
+        !frozen ||
+        frozen.binding !==
+          projectionBinding(t, ports, frozen.files, frozen.checks) ||
+        frozen.files.some((f) => !step.files.includes(f.path))
+      )
+        throw Error("Stale or invalid projection.");
+      const result = ports.edit(t, step, frozen.files);
+      if (!result.diff || result.tree === t.tree)
+        throw Error("No measured candidate.");
       return {
         patch: {
-          setupDone,
-          phase:
-            setupDone === t.project.setup.length ? "implementing" : "setup",
-          stop: check.passed
-            ? null
-            : "Setup failed. Inspect the report before resuming.",
+          phase: "checking",
+          tree: result.tree,
+          feedback: [],
+          checks: [],
+          frozen: null,
         },
-        evidence: check,
-      };
-    }
-    case "applying": {
-      const [proposal, ...queue] = t.queue;
-      const allowed = proposal!.edits.every((e) => step.files.includes(e.path));
-      const result = allowed
-        ? ports.edit(t, step, proposal!)
-        : { refused: "Only approved files may be edited." };
-      if ("refused" in result || !result.diff) {
-        const reason =
-          "refused" in result
-            ? result.refused
-            : "No change from parent. Supply a real edit.";
-        return {
-          patch: {
-            queue,
-            ...correction(t, [...t.feedback, reason]),
-            ...("tree" in result ? { tree: result.tree } : {}),
-          },
-          evidence: reason,
-        };
-      }
-      return {
-        patch: { queue, phase: "checking", tree: result.tree, checks: [] },
         evidence: {
           step: step.id,
+          attempt: t.attempt,
           tree: result.tree,
-          summary: proposal!.summary,
+          summary: frozen.summary,
+          requested: frozen.checks,
         },
       };
     }
+    case "setup":
     case "checking": {
-      const check = ports.check(t, t.project.checks[t.checks.length]!);
+      const gate = gateRequest(t, t.project.environment!, t.attempt);
+      const check = observeGate(gate, await ports.check(t, gate, resource));
+      inspectCandidate(t, ports);
+      if (t.phase === "setup") {
+        const setupDone = t.setupDone + Number(check.passed);
+        return {
+          patch: {
+            setupDone,
+            phase:
+              setupDone === t.project.setup.length ? nextWriter(t) : "setup",
+            stop: check.passed
+              ? null
+              : "Setup failed. Inspect the report before resuming.",
+          },
+          evidence: check,
+        };
+      }
       const checks = [...t.checks, check];
       const patch: Patch = check.passed
         ? {
             checks,
             phase:
               checks.length === t.project.checks.length
-                ? "code-review"
+                ? t.project.commitSubject === "title"
+                  ? "code-review"
+                  : "subject-draft"
                 : "checking",
           }
         : correction(t, [
-            ...t.feedback,
-            `Failed ${JSON.stringify(check.argv)}\n${check.output}`,
+            JSON.stringify({
+              command: gate.suite!.id,
+              tree: t.tree,
+              suite: gate.suite!.probe,
+              exit: check.exit,
+              observed: check.observation,
+              expected: gate.suite!.expectedDigest,
+              reproduce: {
+                argv: gate.argv,
+                probe: gate.suite!.probe,
+                input: gate.suite!.input,
+                image: gate.image,
+              },
+              diagnostics: check.output.slice(-6000),
+            }),
           ]);
       return { patch, evidence: check };
     }
@@ -389,19 +526,16 @@ function workspaceEffect(
       if (!commit) throw Error("Missing commit preparation.");
       const head = ports.commit(t, commit.evidence.subject);
       const cursor = t.cursor + 1;
-      const phase =
-        cursor === t.plan!.steps.length
-          ? "ready"
-          : t.queue.length
-            ? "applying"
-            : "implementing";
       return {
         patch: {
-          phase,
+          phase: cursor === t.plan!.steps.length ? "ready" : nextWriter(t),
           cursor,
           head,
           correction: 0,
           checks: [],
+          reviewed: null,
+          draft: null,
+          subject: null,
           reviewedChange: null,
         },
         evidence: { ...commit.evidence, head },
@@ -420,6 +554,23 @@ function inspectCandidate(task: ProjectTask, ports: TaskPorts) {
 }
 
 function stopReason(t: ProjectTask, requests: Assignment[]) {
+  if (!isPlanning(t) && requests.length) {
+    const requiredSubject = Number(t.project.commitSubject === "draft");
+    const later = (t.plan!.steps.length - t.cursor - 1) * (2 + requiredSubject);
+    const testDraft = t.phase === "test-draft";
+    const subject = t.phase === "subject-draft";
+    const optionalSubject = subject && !requiredSubject;
+    if (t.project.maxTokens && (testDraft || optionalSubject))
+      return "Cannot bound optional token use before mandatory calls.";
+    const current =
+      t.phase === "code-review"
+        ? 1
+        : subject
+          ? 2
+          : 2 + requiredSubject + Number(testDraft);
+    if (t.calls.length + current + later > t.project.maxCalls)
+      return "Reserved call budget required for remaining mandatory roles.";
+  }
   if (t.phase === "correcting" && t.correction >= t.project.corrections)
     return "Correction limit reached. Inspect the worktree and report.";
   if (requests.length) {
@@ -431,23 +582,88 @@ function stopReason(t: ProjectTask, requests: Assignment[]) {
   return null;
 }
 
+function recordedGates(t: ProjectTask) {
+  const receipts = t.history.filter(
+    (row) => row.event === "reserved" || row.event === "checking",
+  );
+  return t.checks.every((check, index) => {
+    const gate = gateRequest(t, t.project.environment!, t.attempt, index);
+    return receipts.some(
+      (row, i) =>
+        row.event === "checking" &&
+        JSON.stringify(row.evidence) === JSON.stringify(check) &&
+        receipts[i - 1]?.event === "reserved" &&
+        JSON.stringify(
+          (receipts[i - 1]?.evidence as { gate?: GateRequest })?.gate,
+        ) === JSON.stringify(gate),
+    );
+  });
+}
+
 async function advance(t: ProjectTask, ports: TaskPorts): Promise<ProjectTask> {
   const candidate = inspectCandidate(t, ports);
+  if (["code-review", "subject-draft", "committing"].includes(t.phase)) {
+    if (
+      !passedGates(t, t.project.environment!, t.attempt) ||
+      !recordedGates(t) ||
+      (t.phase === "committing" && t.reviewed !== binding(t, ports)) ||
+      (t.phase === "committing" &&
+        t.project.commitSubject === "draft" &&
+        !t.subject)
+    )
+      return freeze({ ...t, stop: "Missing or stale independent evidence." });
+  }
   const requests = assignments(t, candidate);
   const stop = stopReason(t, requests);
-  if (stop) return freeze({ ...t, stop });
+  if (stop) {
+    if (
+      t.phase === "test-draft" ||
+      (t.phase === "subject-draft" &&
+        t.project.commitSubject === "draft-or-title")
+    )
+      return recordTask(
+        {
+          ...t,
+          stop: null,
+          phase: t.phase === "test-draft" ? "implementing" : "code-review",
+        },
+        ports.now(),
+        "skipped",
+        { role: t.phase, reason: stop },
+      );
+    return recordTask({ ...t, stop }, ports.now(), "stopped", stop);
+  }
   const commit =
     t.phase === "committing"
       ? prepareTaskCommit(t, candidate!, ports.commitGuidance(t), ports.digest)
       : null;
   if (commit?.kind === "rejected") return freeze({ ...t, stop: commit.reason });
   const pending = requests.length ? requests[0]!.role : t.phase;
+  const resource = ports.digest(
+    JSON.stringify([
+      t.repo,
+      t.id,
+      t.created,
+      t.ref,
+      t.head,
+      t.tree,
+      t.cursor,
+      t.attempt,
+      t.history.length,
+      pending,
+    ]),
+  );
   const reservation = recordTask(
     { ...t, pending, stop: null },
     ports.now(),
     "reserved",
     {
       pending,
+      resource,
+      attempt: t.attempt,
+      ...(commit
+        ? { subject: commit.evidence.subject, commit: commit.evidence }
+        : {}),
       head: t.head,
       tree: t.tree,
       ref: t.ref,
@@ -457,16 +673,15 @@ async function advance(t: ProjectTask, ports: TaskPorts): Promise<ProjectTask> {
         step: r.step?.id ?? null,
         requested: t.team[r.role],
       })),
-      ...(t.phase === "checking"
-        ? { argv: t.project.checks[t.checks.length] }
+      ...(["checking", "setup"].includes(t.phase)
+        ? { gate: gateRequest(t, t.project.environment!, t.attempt) }
         : {}),
-      ...(t.phase === "setup" ? { argv: t.project.setup[t.setupDone] } : {}),
     },
   );
   ports.save(reservation);
   const { patch, evidence } = requests.length
-    ? await observeRoles(t, requests, ports)
-    : workspaceEffect(commit, t, ports);
+    ? await observeRoles(t, requests, ports, resource)
+    : await workspaceEffect(commit, t, ports, resource);
   if (requests.length) inspectCandidate(t, ports);
   return recordTask(
     { ...reservation, pending: null, ...patch },
@@ -481,7 +696,12 @@ export async function driveTask(
   task: ProjectTask,
   ports: TaskPorts,
 ): Promise<TaskOutcome> {
-  if (task.pending || terminal.includes(task.phase))
+  if (
+    task.version !== 2 ||
+    task.queue?.length ||
+    task.pending ||
+    terminal.includes(task.phase)
+  )
     return rejectTask("This checkpoint does not allow automatic work.");
   if (
     !isPlanning(task) &&
@@ -489,6 +709,7 @@ export async function driveTask(
       !task.plan ||
       !task.review ||
       task.review.blocking.length ||
+      !task.project.environment ||
       !task.project.checks.length ||
       task.ref !== planReference(task, ports.digest))
   )

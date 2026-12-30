@@ -33,14 +33,24 @@ export type PreviewCommand = Pick<
   Readonly<{ input: unknown; overrides: Project["models"] }>;
 
 const modelsPath = "config/models.json";
+const inheritance: Partial<Record<TaskRole, TaskRole>> = {
+  testDrafter: "implementer",
+  subjectDrafter: "implementer",
+  detailPlanner: "planner",
+  finalReviewer: "codeReviewer",
+};
 const assignments = {
   planner: "planner",
   planReviewer: "reviewer",
   implementer: "implementer",
   corrector: "implementer",
   codeReviewer: "reviewer",
+  detailPlanner: "planner",
+  finalReviewer: "reviewer",
+  testDrafter: "implementer",
+  subjectDrafter: "implementer",
 } as const satisfies Record<TaskRole, string>;
-const roleNames = Object.keys(assignments) as TaskRole[];
+const roleNames = Object.keys(assignments) as (keyof typeof assignments)[];
 const example = z.strictObject({
   plan: examplePlanSchema,
   subjects: z.array(subjects).min(1),
@@ -94,7 +104,9 @@ export function requestedSettings(
       const assigned = assignments[role];
       // Project tasks use the configured delivery team, including in ask mode.
       const base = team.configured.find((s) => s.role === assigned);
-      const override = command.overrides[role];
+      const fallback = inheritance[role] ?? role;
+      const selected = command.overrides[role] ? role : fallback;
+      const override = command.overrides[selected];
       const choice = override ?? { model: base?.model, effort: base?.effort };
       const settings = validateProject({ models: { [role]: choice } })?.models[
         role
@@ -104,10 +116,15 @@ export function requestedSettings(
         role,
         {
           ...settings,
-          profile: profiles[role] ?? null,
+          profile: profiles[role] ?? profiles[fallback] ?? null,
+          origin: override
+            ? "project.models." + selected
+            : "config/models.json deliver-task." + assigned,
           assignment: assigned,
-          modelSource: override ? "recipe.models." + role : base.tierSource,
-          effortSource: override ? "recipe.models." + role : base.effortSource,
+          modelSource: override ? "recipe.models." + selected : base.tierSource,
+          effortSource: override
+            ? "recipe.models." + selected
+            : base.effortSource,
         },
       ] as const;
     }),
@@ -153,16 +170,21 @@ function preparePreview(command: PreviewCommand, example: Example) {
     if (result.kind === "rejected")
       throw new GuidanceError(result.reason, result.source);
     Object.assign(sources, result.sources);
+    // The preview has one step, so its independent code review is cumulative.
+    const activity =
+      phase === "code-review"
+        ? "finalReviewer"
+        : phase === "detailing"
+          ? "detailPlanner"
+          : result.projection.role;
     return {
       ...result.projection,
       template: result.template,
       templateDigest: result.evidence.templateDigest,
       deliveredDigest: result.evidence.deliveredDigest,
       instructionBytes: result.evidence.instructionBytes,
-      requested:
-        result.projection.role === "runner"
-          ? null
-          : settings.choices.get(result.projection.role)!,
+      activity,
+      requested: activity === "runner" ? null : settings.choices.get(activity)!,
       observedSettings: null,
       observedUse: null,
     };
@@ -182,12 +204,12 @@ function preparePreview(command: PreviewCommand, example: Example) {
     subjects,
     correction,
     policy: {
-      permission: "read-only",
+      permission: "read-only except scoped implementer and corrector",
       isolation: "separate role snapshot",
       network: false,
       delegation: false,
       operatorApproval: "required",
-      hostChecks: "explicit trust required",
+      hostChecks: "disabled; trusted offline containers only",
       gitOwner: "runner",
     },
     settingsSource: settings.source,

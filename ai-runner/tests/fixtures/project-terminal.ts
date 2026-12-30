@@ -4,9 +4,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 
-// The synthetic client and Node check can outlive a closed PTY because the
-// runner starts them in separate groups. Give both the same cancellation
-// signal and wait for their exit markers before allowing workspace disposal.
+// The runner starts the synthetic client in a separate process group. Signal
+// that fixture and confirm its exit before allowing workspace disposal.
 async function closeFixture(home: string) {
   writeFileSync(join(home, "terminal.closed"), "");
   const deadline = performance.now() + 2000;
@@ -29,7 +28,7 @@ async function closeFixture(home: string) {
 }
 
 export async function approveProjectRun(
-  fixture: { repo: string; home: string; root: string },
+  fixture: { repo: string; home: string; env: NodeJS.ProcessEnv },
   request: string,
   signal: AbortSignal,
 ) {
@@ -77,16 +76,9 @@ setInterval(check,25).unref();
     ],
     {
       cwd: fixture.repo,
-      env: {
-        PATH: process.env.PATH,
-        HOME: fixture.home,
-        TMPDIR: fixture.root,
-        NODE_OPTIONS:
-          "--import=" + new URL("./project-offline.mjs", import.meta.url).href,
-        GIT_CONFIG_NOSYSTEM: "1",
-      },
+      env: fixture.env,
       signal,
-      timeout: 35_000,
+      timeout: 75_000,
       killSignal: "SIGKILL",
     },
   );

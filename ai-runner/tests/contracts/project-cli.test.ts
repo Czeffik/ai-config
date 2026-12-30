@@ -26,7 +26,29 @@ it("decodes a local task separately from a registered plan", async () => {
     phase: "questions",
   });
 });
+it("distinguishes the recipe preview from a proposed step's guidance", () => {
+  // given: an explicit offline settings request
+  const request = decode([
+    "task",
+    "preview",
+    "--recipe",
+    "--config",
+    "recipe.json",
+  ]);
+  // when: decoding both forms without granting project trust
+  // then: only a guidance preview names a step file
+  expect(decodeTask(request)).toMatchObject({
+    action: "preview",
+    config: "recipe.json",
+    text: "",
+  });
+  expect(decodeTask(decode(["task", "preview", "orders.json"])).text).toBe(
+    "orders.json",
+  );
+});
 it.each([
+  ["preview", "--recipe", "orders.json"],
+  ["preview", "--recipe", "--live"],
   ["preview"],
   ["preview", "orders.json", "--live"],
   ["preview", "orders.json", "--trust-project"],

@@ -1,7 +1,7 @@
 // The public launcher never selects a test provider. Only the fixture process
 // imports this hook, and the CLI still exercises real taskTurn decoding.
 import { registerHooks } from "node:module";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 registerHooks({
   load(url, context, next) {
@@ -14,6 +14,18 @@ registerHooks({
         throw Error("Offline login fixture is unavailable");
       return { format: "module", shortCircuit: true, source };
     }
+    const marker = process.env.HOME + "/interrupt";
+    if (url.endsWith("/domain/project-flow.js") && existsSync(marker)) {
+      const source = readFileSync(new URL(url), "utf8").replace(
+        /if \(requests\.length\)\s+inspectCandidate\(t, ports\);/,
+        "if (pending===" +
+          JSON.stringify(readFileSync(marker, "utf8")) +
+          ") process.exit(77); if(requests.length) inspectCandidate(t,ports);",
+      );
+      if (!source.includes("process.exit(77)"))
+        throw Error("Interruption fixture drifted");
+      return { format: "module", shortCircuit: true, source };
+    }
     if (url.endsWith("/config/project-roles.js")) {
       const source = readFileSync(new URL(url), "utf8").replace(
         'import { taskTurn } from "../codex/project-task.js";',
@@ -22,6 +34,32 @@ registerHooks({
       if (!source.includes("const taskTurn=createOfflineTaskTurn"))
         throw Error("Offline Codex fixture is unavailable");
       return { format: "module", shortCircuit: true, source };
+    }
+    if (
+      url.endsWith("/checks/project.js") &&
+      (process.env.AI_RUNNER_CHECKS_DOCKER !== "1" ||
+        existsSync(process.env.HOME + "/refuse-check"))
+    ) {
+      // Synthetic observations exercise the workflow without executing any
+      // host command. The opted-in Docker run exercises the actual boundary.
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: `
+        import {readFileSync} from "node:fs";
+        export async function runProjectGate({source,suite}){
+          if(readFileSync(source+"/src/input.ts","utf8")==="unavailable") throw Error("Project check requires a trusted local Docker CLI and Unix socket.");
+          if(suite?.id==="orders"){
+            const failed=readFileSync(source+"/src/orders.ts","utf8").includes("?? orders[0]");
+            return {exit:failed?1:0,output:failed?"ok 1 - found\\nnot ok 2 - absent\\n17":"ok 1 - found\\nok 2 - absent",durationMs:1,
+              observation:failed?null:{exit:0,digest:suite.expectedDigest}};
+          }
+          const failed=readFileSync(source+"/src/input.ts","utf8")==="bad";
+          return {exit:failed?1:0,output:failed?"expected new":"ok",durationMs:1,
+            observation:failed||!suite?null:{exit:0,digest:suite.expectedDigest}};
+        }
+      `,
+      };
     }
     return next(url, context);
   },

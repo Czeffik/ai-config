@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createWorkspace } from "./workspace.js";
-import { draft, edit, review } from "./project-task.js";
+import { draft, edit, review, environment } from "./project-task.js";
 
 export function projectCli() {
   return createWorkspace("project-cli-", (root) => {
@@ -41,15 +41,21 @@ export function projectCli() {
       ...draft,
       steps: draft.steps.map((step) => ({
         ...step,
-        files: [path],
-        scope: [{ files: [path], subjects: ["code"] }],
+        files: [path, "src/input.test.cjs"],
+        scope: [
+          { files: [path, "src/input.test.cjs"], subjects: ["code" as const] },
+        ],
       })),
     };
     const proposal = {
       ...edit,
-      edits: [{ path, before: "old", after: "bad" }],
+      writes: {
+        [path]: "bad",
+        "src/input.test.cjs":
+          "if(require('node:fs').readFileSync('src/input.ts','utf8')!=='new'){ console.error('expected new');process.exit(1) }",
+      },
     };
-    const fix = { ...edit, edits: [{ path, before: "bad", after: "new" }] };
+    const fix = { ...edit, writes: { [path]: "new" } };
     const executable = join(bin, "codex");
     writeFileSync(
       executable,
@@ -74,6 +80,14 @@ if(context.role==="implementer")fs.writeFileSync(root+"/snapshot-"+id,fs.readFil
 const emit=obj=>console.log(JSON.stringify(obj));
 emit({type:"thread.started",thread_id:"offline-"+id});
 emit({type:"turn.started"});
+if(answer?.writes){
+ const changes=Object.keys(answer.writes).map(path=>({path,kind:fs.existsSync(path)?"update":"add"}));
+ const item={type:"file_change",id:"edit",changes};
+ emit({type:"item.started",item:{...item,status:"in_progress"}});
+ for(const [path,content] of Object.entries(answer.writes))fs.writeFileSync(path,content,{mode:0o644});
+ emit({type:"item.completed",item:{...item,status:"completed"}});
+ delete answer.writes;
+}
 emit({type:"item.completed",item:{type:"agent_message",id:"answer",text:JSON.stringify(answer)}});
 emit({type:"turn.completed",usage:{input_tokens:31,cached_input_tokens:7,output_tokens:5}});
 `,
@@ -83,30 +97,40 @@ emit({type:"turn.completed",usage:{input_tokens:31,cached_input_tokens:7,output_
       writeFileSync(join(home, "answers.json"), JSON.stringify(answers));
     script([plan, review, proposal, fix, review]);
     const recipe = {
-      checks: [
-        [
-          process.execPath,
-          "-e",
-          "if(require('node:fs').readFileSync('src/input.ts','utf8')!=='new'){ console.error('expected new');process.exit(1) }",
+      checks: [["/usr/local/bin/node", "src/input.test.cjs"]],
+      environment: {
+        ...environment,
+        suites: [
+          {
+            ...environment.suites[0]!,
+            probe: [
+              "/usr/local/bin/node",
+              "-e",
+              "if(require('fs').readFileSync('src/input.ts','utf8')==='new')process.stdout.write('ok')",
+            ],
+          },
         ],
-      ],
+      },
     };
     const configure = (input: unknown = recipe) =>
       writeFileSync(join(repo, ".ai-runner.json"), JSON.stringify(input));
+    const roleEnv = {
+      ...env,
+      NODE_OPTIONS:
+        "--import=" + new URL("./project-offline.mjs", import.meta.url).href,
+      AI_RUNNER_CHECKS_DOCKER:
+        process.env.AI_RUNNER_CHECKS_DOCKER ??
+        (process.env.AI_RUNNER_CHECKS_IMAGE ? "1" : "0"),
+    };
     function cli(...args: string[]) {
       const result = spawnSync(
         resolve("../bin/ai-runner"),
         ["--json", "task", ...args],
         {
           cwd: repo,
-          env: {
-            ...env,
-            NODE_OPTIONS:
-              "--import=" +
-              new URL("./project-offline.mjs", import.meta.url).href,
-          },
+          env: roleEnv,
           encoding: "utf8",
-          timeout: 20000,
+          timeout: 90000,
         },
       );
       return {
@@ -138,6 +162,8 @@ emit({type:"turn.completed",usage:{input_tokens:31,cached_input_tokens:7,output_
       ok,
       prompt,
       submission,
+      env: roleEnv,
+      recipe,
     };
   });
 }
