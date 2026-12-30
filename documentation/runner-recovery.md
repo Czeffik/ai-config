@@ -188,6 +188,8 @@ Use the exact printed `~/.ai-runner-local-*/report.json` path, even with a custo
 
 ### Linked Java branches
 
+Run pinned branch inspection only against the original physical checkout, store, journal directory and registered linked worktree. The reservation checks the journal directory's identity, including its device and inode. Even a byte-identical copy can fail that check. Use ordinary backup copies for manual file inspection only. Never edit custody evidence to match a copy.
+
 Use the original unsuffixed home for the pinned launcher. The default `$HOME/.ai-runner-v2` selects `~/.ai-runner-v2-local` for branch evidence. A custom `--home /absolute/store` selects `/absolute/store-local`. Set `store` and `id` to the recorded unsuffixed path and exact task ID. Verify ownership and compare `$store-local/$id/journal.json`, the linked checkout under `$store-local/worktrees/$id`, its Git registration, starting commit, branch ref and the reservation in the Git common directory's `ai-runner-local/$id.json`. Preserve the writer databases and any coordination files with them.
 
 Only after matching those records, use the original build for offline inspection.
