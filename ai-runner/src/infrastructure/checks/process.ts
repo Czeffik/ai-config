@@ -2,7 +2,13 @@ import { spawn } from "node:child_process";
 
 export type Interruption = "timeout" | "cancelled" | "output-limit";
 export type ProcessResult =
-  | { kind: "exited"; code: number; stdout: Buffer; bytes: number }
+  | {
+      kind: "exited";
+      code: number;
+      stdout: Buffer;
+      stderr: Buffer;
+      bytes: number;
+    }
   | { kind: Interruption | "process-error"; bytes: number };
 
 export function interruption(deadline: number, signal?: AbortSignal) {
@@ -27,7 +33,8 @@ export function runProcess(
   if (before) return Promise.resolve({ kind: before, bytes: 0 });
   return new Promise((resolve) => {
     let problem: Interruption | "process-error" | null = null;
-    const chunks: Buffer[] = [];
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
     let bytes = 0;
     const child = spawn(executable, argv, {
       env: environment,
@@ -48,17 +55,17 @@ export function runProcess(
       deadline - performance.now(),
     );
     signal?.addEventListener("abort", cancel, { once: true });
-    const count = (content: Buffer, stdout: boolean) => {
+    const count = (content: Buffer, chunks: Buffer[]) => {
       if (problem) return;
       bytes += content.length;
       if (bytes > outputBytes) {
         stop("output-limit");
-      } else if (stdout) {
+      } else {
         chunks.push(content);
       }
     };
-    child.stdout.on("data", (chunk: Buffer) => count(chunk, true));
-    child.stderr.on("data", (chunk: Buffer) => count(chunk, false));
+    child.stdout.on("data", (chunk: Buffer) => count(chunk, stdout));
+    child.stderr.on("data", (chunk: Buffer) => count(chunk, stderr));
     child.stdin.on("error", () => stop("process-error"));
     child.on("error", () => stop("process-error"));
     child.on("close", (code) => {
@@ -68,7 +75,13 @@ export function runProcess(
       resolve(
         reason || code === null
           ? { kind: reason ?? "process-error", bytes }
-          : { kind: "exited", code, stdout: Buffer.concat(chunks), bytes },
+          : {
+              kind: "exited",
+              code,
+              stdout: Buffer.concat(stdout),
+              stderr: Buffer.concat(stderr),
+              bytes,
+            },
       );
     });
     child.stdin.end(input);

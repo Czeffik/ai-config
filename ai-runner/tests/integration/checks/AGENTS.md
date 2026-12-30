@@ -9,3 +9,13 @@ the fixed loopback transfer fixture. It checks the original private paths,
 measured files, handoff and still-held claim after reopening the ledger. It
 needs permission to bind a local socket. Run it from `ai-runner/` with
 `node_modules/.bin/vitest run tests/integration/checks/jvm-source-assembly.test.ts`.
+
+[Direct project gates](project-gate.test.ts) exercise the local-only Docker
+adapter separately from registered delivery. From `ai-runner/`, use
+`AI_RUNNER_CHECKS_DOCKER=1 node_modules/.bin/vitest run tests/integration/checks/project-gate.test.ts`
+with the [approved F6 image](../../../../documentation/ai-runner.md#rehearse-a-delivery-offline)
+and the operating-system account's local Docker socket. No other image or
+socket override is used by this test. The tests verify a read-only bind, private
+scratch, an independent probe, forged success, bounded diagnostics, a conflicting
+reservation, and cleanup after cancellation with a live descendant. Without
+Docker opt-in, run the preflight validation cases with the same command.

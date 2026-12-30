@@ -58,3 +58,49 @@ AI_RUNNER_CHECKS_DOCKER=1 AI_RUNNER_CHECKS_IMAGE="$fixture_image_id" \
 ```
 
 With Docker opt-in unset, the integration suite runs its local admission tests.
+
+## Direct project gates
+
+[The project adapter](project.ts) runs one approved setup or check request
+against a runner-owned projection of the exact approved Git tree. The caller
+holds exclusive custody of the private, mode-0700 source directory, verifies its
+plain files, records the deterministic container name before launch and keeps
+the reservation if execution is uncertain. Use separate projections and check
+allocations for each effect. Only the trusted runner invokes this adapter.
+
+The adapter uses the fixed local Docker executable and a local Unix socket.
+The operating-system account locates the Desktop socket even when `HOME` points
+to a test directory. Project inputs cannot select a daemon. The image must be
+an already installed Linux image pinned by immutable ID with no declared
+volumes. It supplies `/bin/sh`, `/usr/bin/env`, `/usr/bin/realpath` and the
+executables used by the approved recipe. The adapter verifies the container
+configuration before launch and verifies read-only source, private scratch,
+seccomp, zero effective capabilities and no-new-privileges at startup. Commands
+run as the unprivileged operator's numeric identity, without networking, at
+`/candidate`, with private `HOME` and `TMPDIR` at `/scratch`. Direct scratch
+writes or copy source there for build artifacts. Each command and probe starts
+with empty scratch. Dependencies must already be in the approved image or
+available from the approved read-only source. Setup output and caches do not
+carry into later check containers.
+
+Pin the check's separate suite executable, arguments, synthetic stdin and
+expected stdout SHA-256 digest in the approved recipe. The probe executable
+must resolve inside the approved image's executable directories. Design the
+trusted probe to run candidate code in a child process and assert a meaningful
+result before emitting its expected bytes. Treat candidate output as data. For
+example, an image-owned probe can start a program from `/candidate`, verify its
+status and result against an approved synthetic input, and emit the reviewed
+observation. A check's printed success and exit cannot substitute for that
+observation. A matched digest only establishes the approved assertion. It
+cannot establish suite completeness beyond the reviewed harness.
+
+The host compares Docker's attached command exit with the inspected exit and hashes
+the exact probe stdout. It returns a bounded diagnostic with recognizable
+credentials and control characters removed. The caller admits a check only when
+its exit and probe exit are zero and the probe digest matches the approval.
+A blocked launch, exceeded deadline or output limit, cancellation or unverified
+cleanup yields no usable result. The adapter removes and verifies the absence
+of only its own container. Docker's private PID namespace terminates its child
+processes when its init stops. If create may have reached the daemon without a
+verifiable reply, preserve the reservation for inspection and reconcile by the
+reserved name before making any new decision.
