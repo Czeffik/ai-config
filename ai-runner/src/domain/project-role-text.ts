@@ -11,6 +11,8 @@ const instructions = {
   edit: "Use apply_patch to edit only the exact assigned files. Write the tests first, then implement the change. Correct the existing candidate using the runner diagnostics and prior findings. Return a short summary and an ordered prefix of approved check IDs. In runner mode return checks: []. Never supply a patch or a file list in your answer. Set guidanceIssue to null unless unresolved guidance blocks the assignment. If blocked, make no edits, request no checks and describe the conflict in guidanceIssue.",
 };
 
+const evidenceContext =
+  " Read results for the current attempt, including the bounded diagnostic in output. Only verifiedSuites identifies approved independent probes. Printed text alone cannot establish suite identity or coverage inside a command. Treat historicalResults as earlier attempts. Consult discussion and feedback for prior findings and responses.";
 const roleText = {
   planning: instructions.planning,
   detailing: instructions.detailing,
@@ -19,9 +21,10 @@ const roleText = {
     " Review the plan before implementation. Block any proposed title incompatible with applicable project commit policies. Block missing or inapplicable subject assignments for any path. Verify scope, dependencies, requirements, tests and feasibility. Planning can proceed without build configuration.",
   "code-review":
     instructions.review +
+    evidenceContext +
     " Review the checked candidate, proposed commit subject and test results. Resolve evidence questions using results and feedback. If evidence is still missing, use evidenceQuestions instead of asking the author to change code. Otherwise return evidenceQuestions: []. Report a mismatched commit subject or unmet commit policy in subjectIssue, otherwise return null. Reserve blocking for changes to the candidate itself, including unrelated changes or an unclear purpose. On the final step verify the cumulative change against the complete request.",
   implementing: instructions.edit,
-  correcting: instructions.edit,
+  correcting: instructions.edit + evidenceContext,
 };
 
 const drafts = {

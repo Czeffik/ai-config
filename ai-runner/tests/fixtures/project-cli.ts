@@ -3,6 +3,8 @@ import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createWorkspace } from "./workspace.js";
 import { draft, edit, review, environment } from "./project-task.js";
+import type { Assignment } from "../../src/domain/project-flow.js";
+import type { ProjectTask } from "../../src/domain/project-task.js";
 
 export function projectCli() {
   return createWorkspace("project-cli-", (root) => {
@@ -72,7 +74,8 @@ for(;;){
 const argv=process.argv.slice(2);
 const schemaFlag=argv.indexOf("--output-schema");
 const schema=schemaFlag===-1?null:JSON.parse(fs.readFileSync(argv[schemaFlag+1],"utf8"));
-fs.writeFileSync(root+"/submission-"+id,JSON.stringify({argv,cwd:process.cwd(),schema}));
+const entries=fs.readdirSync(".");
+fs.writeFileSync(root+"/submission-"+id,JSON.stringify({argv,cwd:process.cwd(),schema,entries}));
 const answers=JSON.parse(fs.readFileSync(root+"/answers.json","utf8"));
 const context=JSON.parse(prompt.trim().split("\\n").at(-1));
 const answer=answers[id]?.byStep?.[context.assignment.id]??answers[id];
@@ -144,11 +147,43 @@ emit({type:"turn.completed",usage:{input_tokens:31,cached_input_tokens:7,output_
       if (result.status !== 0) throw Error(JSON.stringify(result));
       return result.data;
     }
+    function turn(task: ProjectTask, assignment: Assignment) {
+      const observed = execFileSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `
+import { readFileSync } from "node:fs";
+import { projectRoles } from "./dist/infrastructure/config/project-roles.js";
+import { projectSettings } from "./dist/infrastructure/config/project-sources.js";
+const { task, assignment, directory } = JSON.parse(readFileSync(0, "utf8"));
+const { launcher } = projectSettings(task.project.models);
+const result = await projectRoles(directory).ask({ ...task, launcher }, assignment, "fixture");
+console.log(JSON.stringify(result));
+`,
+        ],
+        {
+          env: roleEnv,
+          input: JSON.stringify({ task, assignment, directory: home }),
+          encoding: "utf8",
+          timeout: 8000,
+        },
+      );
+      return JSON.parse(observed) as {
+        sessionId: string | null;
+        error?: string;
+      };
+    }
     const prompt = (id: number) =>
       readFileSync(join(home, "call-" + id), "utf8");
     function submission(id: number) {
-      const metadata: { argv: string[]; cwd: string; schema: unknown } =
-        JSON.parse(readFileSync(join(home, "submission-" + id), "utf8"));
+      const metadata: {
+        argv: string[];
+        cwd: string;
+        schema: unknown;
+        entries: string[];
+      } = JSON.parse(readFileSync(join(home, "submission-" + id), "utf8"));
       return { ...metadata, prompt: prompt(id) };
     }
     return {
@@ -162,6 +197,7 @@ emit({type:"turn.completed",usage:{input_tokens:31,cached_input_tokens:7,output_
       ok,
       prompt,
       submission,
+      turn,
       env: roleEnv,
       recipe,
     };

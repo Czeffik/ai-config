@@ -45,6 +45,9 @@ import {
   type GuidancePhase,
 } from "../../domain/project-guidance-map.js";
 import { projectGit } from "./project-git.js";
+import { codeRoleEvidence } from "./project-role-evidence.js";
+
+const maxPromptBytes = 512 * 1024;
 
 const schemas = {
   planning: draftSchema,
@@ -211,22 +214,30 @@ function prepareSubmission(
     assignment: a.step,
     setup: t.project.setup,
     checks: t.project.checks,
-    feedback: t.feedback,
-    results: t.checks.map((check) => ({
-      ...check,
-      output: check.output.slice(-6000),
-    })),
     candidateDiff: a.diff,
     commitSubject:
       t.phase === "code-review" ? (t.subject ?? a.step!.title) : undefined,
     cumulativeDiff: cumulative,
   };
-  const prompt = [
-    prepared.template,
-    prepared.content,
-    JSON.stringify(context),
-  ].join("\n\n");
-  if (Buffer.byteLength(prompt) > 512 * 1024 || containsCredential(context))
+  const introduction = [prepared.template, prepared.content, ""].join("\n\n");
+  const evidence =
+    role === "codeReviewer" || role === "corrector"
+      ? codeRoleEvidence(
+          t,
+          maxPromptBytes -
+            Buffer.byteLength(introduction + JSON.stringify(context)) -
+            1,
+        )
+      : {
+          feedback: t.feedback,
+          results: t.checks.map((check) => ({
+            ...check,
+            output: check.output.slice(-6000),
+          })),
+        };
+  const input = { ...context, ...evidence };
+  const prompt = introduction + JSON.stringify(input);
+  if (Buffer.byteLength(prompt) > maxPromptBytes || containsCredential(input))
     throw Error("Unsafe or excessive task context.");
   return {
     guidance: prepared.evidence,

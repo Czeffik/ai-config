@@ -17,11 +17,264 @@ import {
   existsSync,
 } from "node:fs";
 import { projectCli } from "../../fixtures/project-cli.js";
+import { plannedTask, review, edit } from "../../fixtures/project-task.js";
+import { gateRequest } from "../../../src/domain/project-gates.js";
+import {
+  validateProject,
+  type ProjectTask,
+} from "../../../src/domain/project-task.js";
 import { projectLauncher } from "../../fixtures/project-launcher.js";
 import {
   loadTask,
   taskWriter,
 } from "../../../src/infrastructure/config/project-state.js";
+
+function roleCheckpoint(
+  f: ReturnType<typeof projectCli>,
+  overrides: Partial<ProjectTask>,
+) {
+  const base = f.git("rev-parse", "HEAD");
+  return plannedTask({
+    repo: f.repo,
+    base,
+    head: base,
+    tree: f.git("rev-parse", "HEAD^{tree}"),
+    plan: f.plan,
+    project: validateProject(f.recipe)!,
+    ...overrides,
+  });
+}
+
+function roleObservation(
+  task: ProjectTask,
+  event: string,
+  evidence: unknown,
+  reservation: Record<string, unknown> = {},
+) {
+  return [
+    {
+      at: 1,
+      event: "reserved",
+      evidence: {
+        pending: event,
+        ref: task.ref,
+        head: task.head,
+        step: task.cursor,
+        tree: task.tree,
+        attempt: task.attempt,
+        ...reservation,
+      },
+    },
+    { at: 2, event, evidence },
+  ];
+}
+
+it.for(["codeReviewer", "finalReviewer"] as const)(
+  "provides %s inline observations for the corrected tree and earlier versions",
+  { timeout: 10_000 },
+  (role, { onTestFinished }) => {
+    // given: the Wallet correction was checked and the prior finding and response were recorded
+    const f = projectCli();
+    onTestFinished(f.dispose);
+    const planned = roleCheckpoint(f, { phase: "code-review", attempt: 2 });
+    const priorTree = planned.tree!;
+    const updated = "wallet with failed update regression";
+    writeFileSync(join(f.repo, "src/input.ts"), updated);
+    f.git("add", "src/input.ts");
+    const task = { ...planned, tree: f.git("write-tree") };
+    const gate = gateRequest(task, task.project.environment!, task.attempt);
+    const earlier = { ...gate, tree: priorTree, attempt: 1 };
+    const observation = {
+      exit: 0,
+      digest: gate.suite!.expectedDigest,
+      commandDigest: gate.suite!.commandDigest,
+    };
+    const current = {
+      request: gate,
+      argv: gate.argv,
+      passed: true,
+      exit: 0,
+      observation,
+      durationMs: 42,
+      output: "CHECKS 2 2\nSubmissionTests passed\nSubmissionTests passed",
+      logStatus: "available" as const,
+    };
+    const previous = {
+      ...current,
+      request: earlier,
+      output: "Previous candidate passed",
+    };
+    const finding = "Cover a failed write to an existing wallet.";
+    const correction = "Preserved the wallet when its update fails.";
+    const prior = { tree: priorTree, attempt: 1 };
+    const history = [
+      ...roleObservation(task, "checking", previous, {
+        ...prior,
+        gate: earlier,
+      }),
+      ...roleObservation(
+        task,
+        role,
+        [{ ...review, blocking: [finding] }],
+        prior,
+      ),
+      ...roleObservation(
+        task,
+        "corrector",
+        [{ ...edit, summary: correction }],
+        prior,
+      ),
+      ...roleObservation(task, "checking", current, { gate }),
+      ...roleObservation(
+        task,
+        role,
+        [{ ...review, blocking: ["Unrelated approved step finding"] }],
+        { step: 7 },
+      ),
+    ];
+    f.script([review]);
+
+    // when: the built role adapter submits the current candidate to the synthetic Codex process
+    const diff = "+" + updated;
+    expect(
+      f.turn(
+        { ...task, checks: [current], history },
+        { role, step: f.plan.steps[0]!, diff },
+      ),
+    ).toMatchObject({ sessionId: "offline-0" });
+
+    // then: evidence is in the consumed JSON and the reviewer has no workspace content or shell
+    const { argv, cwd, entries, prompt } = f.submission(0);
+    expect(entries).toEqual([]);
+    expect(argv).not.toContain("--sandbox");
+    expect(argv.find((arg) => arg.startsWith("permissions="))).toContain(
+      JSON.stringify(cwd) + '="read"',
+    );
+    expect(argv[argv.indexOf("shell_tool") - 1]).toBe("--disable");
+    expect(JSON.parse(prompt.split("\n").at(-1)!)).toMatchObject({
+      role,
+      tree: task.tree,
+      candidateDiff: diff,
+      currentFiles: { "src/input.ts": updated },
+      plan: { criteria: f.plan.criteria },
+      assignment: { files: f.plan.steps[0]!.files },
+      results: [
+        {
+          ...current,
+          tree: task.tree,
+          exitCode: 0,
+          attempt: 2,
+          verifiedSuites: [gate.suite!.id],
+          logStatus: "available",
+        },
+      ],
+      historicalResults: [
+        { tree: priorTree, attempt: 1, output: previous.output },
+      ],
+      discussion: [
+        { role, tree: priorTree, response: { blocking: [finding] } },
+        {
+          role: "corrector",
+          tree: priorTree,
+          response: { summary: correction },
+        },
+      ],
+    });
+    expect(prompt).not.toContain("Unrelated approved step finding");
+  },
+);
+
+it("keeps corrector proof inline, caps logs and screens unsafe evidence", ({
+  onTestFinished,
+}) => {
+  // given: the latest correction needs an old finding, a long check transcript and legacy feedback
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  const task = roleCheckpoint(f, { phase: "correcting", attempt: 1 });
+  const check = { argv: ["check"], durationMs: 1, passed: false };
+  const secret = "password=private-fixture-value";
+  const first = "An earlier finding still requires correction";
+  const blocking = [
+    first,
+    ...Array.from({ length: 10 }, () => "missing case ".repeat(280)),
+  ];
+  const checks = [
+    {
+      ...check,
+      output: `unsafe log ${"text ".repeat(8000)} ${secret} ${"text ".repeat(8000)}`,
+    },
+    { ...check, output: `log start\n${"é".repeat(40000)}\nlog end\u202e` },
+    { ...check, output: "" },
+  ];
+  const history = roleObservation(task, "finalReviewer", [
+    { ...review, blocking, unknown: { password: "private-fixture-value" } },
+  ]);
+  const earlierSafeFinding = roleObservation(task, "finalReviewer", [
+    { ...review, blocking },
+  ]);
+  f.script([edit]);
+
+  // when: the built corrector receives the checked candidate and its discussion
+  expect(
+    f.turn(
+      {
+        ...task,
+        checks,
+        feedback: [...blocking, "safe\u202e", secret],
+        history: [...earlierSafeFinding, ...history],
+      },
+      { role: "corrector", step: f.plan.steps[0]! },
+    ),
+  ).toMatchObject({ sessionId: "offline-0" });
+
+  // then: the full necessary discussion is readable and withheld output never reaches the role
+  const { entries, prompt } = f.submission(0);
+  expect(entries).toEqual(["AGENTS.md", "src"]);
+  expect(prompt).not.toContain("private-fixture-value");
+  expect(prompt).not.toContain("\u202e");
+  const context = JSON.parse(prompt.split("\n").at(-1)!);
+  expect(context.feedback).toEqual([
+    ...blocking,
+    "safe",
+    "[withheld unsafe evidence]",
+  ]);
+  expect(context.discussion).toMatchObject([
+    { response: { blocking } },
+    { response: "[withheld unsafe evidence]" },
+  ]);
+  expect(context.results).toMatchObject([
+    { logStatus: "withheld", output: "" },
+    { logStatus: "truncated", logExcerptTruncated: true },
+    { logStatus: "unavailable", output: "" },
+  ]);
+  expect(context.results[1].output).toContain("log start");
+  expect(context.results[1].output).toContain("log end");
+  expect(Buffer.byteLength(context.results[1].output)).toBeLessThanOrEqual(
+    6 * 1024,
+  );
+}, 10_000);
+
+it("refuses to dispatch when required correction findings do not fit", ({
+  onTestFinished,
+}) => {
+  // given: a saved correction has more necessary findings than the prompt can carry
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  const task = roleCheckpoint(f, {
+    phase: "correcting",
+    feedback: Array.from({ length: 140 }, () => "é".repeat(2000)),
+  });
+
+  // when: the role adapter would have to omit mandatory findings
+  const turn = f.turn(task, { role: "corrector", step: f.plan.steps[0]! });
+
+  // then: it stops before the offline role receives anything
+  expect(turn).toMatchObject({
+    sessionId: null,
+    error: expect.stringMatching(/excessive task context/u),
+  });
+  expect(existsSync(join(f.home, "call-0"))).toBe(false);
+}, 10_000);
 
 it("initializes a planning-only recipe without dispatching a role", ({
   onTestFinished,
