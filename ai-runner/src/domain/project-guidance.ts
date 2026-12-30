@@ -14,11 +14,11 @@ import {
   subjects,
   type GuidancePhase,
 } from "./project-guidance-map.js";
-import {
-  resolveGuidance,
-  type Document,
-  type GuidanceCommand,
-  type GuidanceSource,
+import { taskInstructions } from "./project-instructions.js";
+import type {
+  Document,
+  GuidanceCommand,
+  GuidanceSource,
 } from "./project-guidance-resolver.js";
 
 export {
@@ -143,11 +143,11 @@ function preparePreview(command: PreviewCommand, example: Example) {
   );
 
   const sources: Record<string, GuidanceSource> = {};
-  const projections = (Object.keys(phases) as GuidancePhase[]).map((phase) => {
-    const result = resolveGuidance({
+  function projection(phase: GuidancePhase, scope: GuidanceCommand["scope"]) {
+    const result = taskInstructions({
       ...command,
       distribution,
-      scope: [{ files: step.files, subjects }],
+      scope,
       phase,
     });
     if (result.kind === "rejected")
@@ -155,6 +155,10 @@ function preparePreview(command: PreviewCommand, example: Example) {
     Object.assign(sources, result.sources);
     return {
       ...result.projection,
+      template: result.template,
+      templateDigest: result.evidence.templateDigest,
+      deliveredDigest: result.evidence.deliveredDigest,
+      instructionBytes: result.evidence.instructionBytes,
       requested:
         result.projection.role === "runner"
           ? null
@@ -162,8 +166,13 @@ function preparePreview(command: PreviewCommand, example: Example) {
       observedSettings: null,
       observedUse: null,
     };
-  });
+  }
+  const projections = (Object.keys(phases) as GuidancePhase[]).map((phase) =>
+    projection(phase, [{ files: step.files, subjects }]),
+  );
+  const initialPlanning = projection("planning", []);
   return freeze({
+    initialPlanning,
     kind: "preview" as const,
     revisions: {
       project: command.project.revision,

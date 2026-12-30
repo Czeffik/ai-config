@@ -1,3 +1,4 @@
+import { roleTemplate } from "./project-role-text.js";
 import { freeze } from "./contract-values.js";
 import { localGuidanceLimits, utf8Bytes } from "./local-context-facts.js";
 import {
@@ -9,7 +10,7 @@ import {
 // changed or removed the corresponding path in the role's repository view.
 export function taskInstructions(
   command: GuidanceCommand,
-  roleInstruction: string,
+  roleInstruction = roleTemplate(command.phase),
 ) {
   const resolved = resolveGuidance(command);
   if (resolved.kind === "rejected") return resolved;
@@ -40,10 +41,9 @@ export function taskInstructions(
       : []),
   ].join("\n\n");
   const bytes = utf8Bytes(content);
-  if (
-    bytes + utf8Bytes(roleInstruction + "\n\n") >
-    localGuidanceLimits.instructionBytes
-  )
+  const instructionBytes =
+    bytes + (roleInstruction ? utf8Bytes(roleInstruction + "\n\n") : 0);
+  if (instructionBytes > localGuidanceLimits.instructionBytes)
     return freeze({
       kind: "rejected" as const,
       reason: "instruction-limit",
@@ -53,6 +53,7 @@ export function taskInstructions(
     ...metadata,
     scope: command.scope,
     projectedBytes,
+    instructionBytes,
     bytes,
     selected: selected.map((entry) => {
       const { revision, digest, excerptDigest } = sources[entry.source]!;
@@ -63,7 +64,14 @@ export function taskInstructions(
     observedSettings: null,
     observedUse: null,
   };
-  return freeze({ kind: "prepared" as const, content, evidence });
+  return freeze({
+    kind: "prepared" as const,
+    template: roleInstruction,
+    content,
+    evidence,
+    projection,
+    sources,
+  });
 }
 export type TaskInstructions = Extract<
   ReturnType<typeof taskInstructions>,

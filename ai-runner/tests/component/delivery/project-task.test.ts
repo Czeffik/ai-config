@@ -256,6 +256,7 @@ it("details only assigned paths before reviewing the complete proposal", ({
 }) => {
   // given: two steps with different declarations, in an otherwise empty guidance tree
   const f = ordersProject(onTestFinished);
+  f.configure();
   const preview = f.ok("preview", ordersExample);
   const notes = {
     ...ordersStep,
@@ -277,7 +278,8 @@ it("details only assigned paths before reviewing the complete proposal", ({
   // when: both detail planners can run in either order
   const plan = f.ok("plan", "Look up orders and document the change", "--live");
   const report = f.ok("report", plan.id);
-  // then: a detail planner receives only the assigned scope and its obligations
+  // then: the root prompt has no supplied paths and a detail planner receives only its assignment
+  expectSubmission(f, 0, "initialPlanning", preview, report.calls[0]);
   const lookup = [1, 2].find(
     (i) =>
       JSON.parse(f.prompt(i).split("\n").at(-1)!).assignment.id === "lookup",

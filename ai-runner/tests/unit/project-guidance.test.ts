@@ -1,7 +1,10 @@
 import { expect, it } from "vitest";
 import { previewInputs } from "../fixtures/project-guidance.js";
 import { exampleDraft as draft } from "../fixtures/project-task.js";
-import { previewTask } from "../../src/domain/project-guidance.js";
+import {
+  resolveGuidance,
+  previewTask,
+} from "../../src/domain/project-guidance.js";
 
 it.each(["ask", "recommended"])(
   "keeps configured project defaults for %s selection",
@@ -197,5 +200,75 @@ it("blocks a different coordinator procedure at the project revision", () => {
     kind: "rejected",
     reason: "unresolved-procedure",
     source: "project:" + skill,
+  });
+});
+
+it("previews the complete planning template before and after scope discovery", () => {
+  // given: no project instructions and a one-step example
+  const { command } = previewInputs();
+  // when: preview prepares both possible root submissions
+  const out = previewTask(command);
+  if (out.kind !== "preview") throw Error(out.reason);
+  // then: role boundaries are identical, selected subject guidance differs
+  const scoped = out.phases.find((item) => item.phase === "planning")!;
+  expect(out.initialPlanning.template).toContain("single read-only role");
+  expect(out.initialPlanning.templateDigest).toBe(scoped.templateDigest);
+  expect(out.initialPlanning.deliveredDigest).not.toBe(scoped.deliveredDigest);
+  expect(
+    out.initialPlanning.selected.map((entry) => entry.source),
+  ).not.toContain("distribution:rules/testing.md#testing");
+  expect(scoped.instructionBytes).toBeGreaterThan(scoped.bytes);
+});
+
+it("charges the role template at the exact 64 KiB preview boundary", () => {
+  // given: four small mandatory guides, with room in each file for padding
+  const { command } = previewInputs();
+  const names = ["a.md", "b.md", "c.md", "d.md"];
+  function fixture(extra: number) {
+    const files = new Map([
+      [
+        "AGENTS.md",
+        names.map((name) => "- Planning → [rule](" + name + ")").join("\n"),
+      ],
+    ]);
+    names.forEach((name, index) =>
+      files.set(
+        name,
+        ".".repeat(1 + Math.floor(extra / 4) + Number(index < extra % 4)),
+      ),
+    );
+    return {
+      ...command,
+      project: {
+        ...command.project,
+        paths: [...files.keys()],
+        read(path: string) {
+          const text = files.get(path);
+          return text ? { text, sections: [] } : undefined;
+        },
+      },
+    };
+  }
+  const baseline = previewTask(fixture(0));
+  if (baseline.kind !== "preview") throw Error(baseline.reason);
+  const limit = 64 * 1024;
+  const room =
+    limit -
+    baseline.phases.find((p) => p.phase === "planning")!.instructionBytes;
+  // when: a one-byte increase still fits the selected projection alone
+  const atLimit = previewTask(fixture(room));
+  const over = fixture(room + 1);
+  const selected = resolveGuidance({
+    ...over,
+    phase: "planning",
+    scope: [{ files: draft.steps[0]!.files, subjects: ["code"] }],
+  });
+  // then: only the complete rendered instructions exceed the cap
+  expect(selected.kind).toBe("resolved");
+  expect(atLimit.kind).toBe("preview");
+  expect(previewTask(over)).toMatchObject({
+    kind: "rejected",
+    reason: "instruction-limit",
+    source: "planning",
   });
 });

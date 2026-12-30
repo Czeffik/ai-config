@@ -13,20 +13,25 @@ const sha = (text: string) =>
 export function expectSubmission(
   fixture: Fixture,
   id: number,
-  phase: Phase,
+  phase: Phase | "initialPlanning",
   preview: TaskPreview,
   call: { requested: unknown; guidance: unknown },
 ) {
-  const expected = phases[phase];
+  const expected =
+    phase === "initialPlanning"
+      ? ordersAcceptance.initialPlanning
+      : phases[phase];
   const projection =
-    phase === "detailing"
-      ? preview.detail
-      : preview.phases.find((p) => p.phase === phase)!;
+    phase === "initialPlanning"
+      ? preview.initialPlanning
+      : phase === "detailing"
+        ? preview.detail
+        : preview.phases.find((p) => p.phase === phase)!;
   const { argv, cwd, schema, prompt } = fixture.submission(id);
   const context = JSON.parse(prompt.trimEnd().split("\n").at(-1)!);
   expect(context.role).toBe(expected.role);
   expect(schema).toMatchObject({ required: expected.schemaRequired });
-  if (phase === "planning")
+  if (phase === "planning" || phase === "initialPlanning")
     expect(schema).toMatchObject({
       properties: {
         steps: { items: { required: phases.planning.stepSchemaRequired } },
@@ -66,7 +71,18 @@ export function expectSubmission(
   expect(delivered).toContain("Project instructions take precedence");
   expect(delivered).toContain("Never extend a sibling");
   expect(delivered).toContain("System, user and enforced runtime constraints");
-  const scope = [{ files: expected.paths, subjects: expected.subjects }];
+  const scope =
+    phase === "initialPlanning"
+      ? []
+      : [{ files: expected.paths, subjects: expected.subjects }];
+  expect(prompt.slice(0, prompt.indexOf(projection.instruction) - 2)).toBe(
+    projection.template,
+  );
+  expect(projection.templateDigest).toBe(sha(projection.template));
+  expect(projection.deliveredDigest).toBe(sha(delivered));
+  expect(projection.instructionBytes).toBe(
+    Buffer.byteLength(projection.template + "\n\n" + delivered),
+  );
   expect(delivered).toContain(JSON.stringify(scope));
   for (const { source, delivery, fragment } of expected.sources) {
     expect(projection.selected).toContainEqual(
@@ -91,7 +107,7 @@ export function expectSubmission(
     return { ...entry, revision, digest, excerptDigest };
   });
   expect(call.guidance).toMatchObject({
-    phase,
+    phase: phase === "initialPlanning" ? "planning" : phase,
     scope,
     selected,
     skipped: projection.skipped,
