@@ -139,7 +139,9 @@ task='your-task-id'
 "$runner" --home "$store" --json task report "$task"
 ```
 
-For a direct task with `pending: null`, inspect the saved phase, stop, exact reference and remaining limits. When the interrupted effect is accounted for, an authorized owner may use `task resume ID --live` for a confirmed stopped task. Add `--trust-project` for execution. A failed setup can be retried only through an explicit resume after inspecting its report. Resume can use credits and consumes further reserved call slots when it starts roles.
+A project task `blocked` after execution began is terminal even with `pending: null`. Preserve the checked tree and [resolve the review question](project-tasks.md#resolve-review-questions) before planning a new task. A missing probe or disputed finding does not authorize another writer.
+
+For a direct task with `pending: null`, inspect the saved phase, stop, exact reference and remaining limits. When the interrupted effect is accounted for, an authorized owner may use `task resume ID --live` for a confirmed stop in a resumable phase. Add `--trust-project` for execution. A failed setup can be retried only through an explicit resume after inspecting its report. Resume can use credits and consumes further reserved call slots when it starts roles.
 
 For a nonempty `pending` effect, find its `reserved` event in the full report. It identifies the resource, expected head and tree, step, attempt and reference. Preserve the private database and artifacts under that task directory. Preserve the task branch, worktree, index, reflog and Git objects. Compare the saved intent to the actual worktree and process state before deciding what to recover.
 

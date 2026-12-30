@@ -39,6 +39,8 @@ For JVM coverage, [verify the build context](jvm-build-context.ts) from independ
 
 [Task decisions](project-task.ts) freeze an ordered plan and its project settings. [The foreground workflow](project-flow.ts) advances that same state for both interactive and scripted use. Planning has no build prerequisite. Keep each attempt reserved until its outcome and next step are saved together. For example, a failed [suite observation](project-gates.ts) can request a bounded correction of the last frozen candidate. Keep v1 replacement queues inspection-only. An uncertain check exit must leave the intent pending. Local operator decisions confer no registered delivery authority.
 
+[Project review](project-review.ts) keeps source findings separate from requests for verification. A rebuttal must cite the current diff and leave the measured writer copy unchanged. Preserve outstanding questions across edits. [Verification](project-verification.ts) requires ordered settled gates and the latest independent verdict for the exact attempt. An approved probe proves only its own assertions. See [review questions](../../../documentation/project-tasks.md#resolve-review-questions).
+
 [Guidance limits](guidance-limits.ts) supply the same file and instruction byte bounds to task preview and Java role context. Apply the bounds within each workflow's own selection and refusal policy. Count decoded guidance in UTF-8 bytes.
 
 Run `node_modules/.bin/vitest run tests/unit/project-task.test.ts tests/unit/project-flow.test.ts` from `ai-runner/`. Verify the failing path invokes no commit and the passing path reviews the exact corrected tree.
