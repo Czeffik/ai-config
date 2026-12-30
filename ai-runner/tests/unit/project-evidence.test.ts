@@ -55,27 +55,6 @@ it("requires the observed argv to agree with the approved request", () => {
   ).toEqual([]);
 });
 
-it("preserves a legacy check result without inventing evidence from its log", () => {
-  expect(
-    checkSummary({
-      argv: ["test"],
-      passed: true,
-      durationMs: 3,
-      output: "regression ran with status 0 on candidate",
-    }),
-  ).toEqual({
-    argv: ["test"],
-    passed: true,
-    durationMs: 3,
-    tree: null,
-    exitCode: null,
-    verifiedSuites: [],
-    logStatus: "available",
-    output: "regression ran with status 0 on candidate",
-    attempt: null,
-  });
-});
-
 it("withholds credentials assembled by removing control characters without mutating the receipt", () => {
   const output = "check failed\npas\u200bsword=example-value";
   const check = observeGate(request, { ...observation, output });
@@ -86,50 +65,47 @@ it("withholds credentials assembled by removing control characters without mutat
   expect(check.output).toBe(output);
 });
 
-it.each(["", "  \n  ", "Project check exited with status 7."])(
-  "marks absent legacy output as unavailable (%j)",
-  (output) => {
-    const check = { argv: ["test"], passed: false, durationMs: 3, output };
-    expect(checkSummary(check)).toMatchObject({
-      logStatus: "unavailable",
-      output: "",
-    });
-  },
-);
+it.each(["", "  \n  "])("marks blank output as unavailable (%j)", (output) => {
+  const check = observeGate(request, { ...observation, output });
+  expect(checkSummary(check)).toMatchObject({
+    logStatus: "unavailable",
+    output: "",
+  });
+});
 
-it("keeps explicit truncation and caps legacy output in UTF-8 bytes", () => {
+it.each([
+  "Project check exited with status 7.",
+  "[project check output truncated]",
+])("does not infer missing log metadata from output text (%j)", (output) => {
+  const { logStatus: _logStatus, ...uncertain } = observation;
+  const check = observeGate(request, { ...uncertain, output });
+  expect(checkSummary(check)).toMatchObject({
+    logStatus: "unavailable",
+    output,
+  });
+});
+
+it("preserves explicit truncation and caps output in UTF-8 bytes", () => {
   const clipped = observeGate(request, {
     ...observation,
     logStatus: "truncated",
   });
   expect(checkSummary(clipped).logStatus).toBe("truncated");
-  const legacy = {
-    argv: ["test"],
-    passed: true,
-    durationMs: 3,
+  const check = observeGate(request, {
+    ...observation,
     output: "語".repeat(23_000),
-  };
-  const summary = checkSummary(legacy);
+  });
+  const summary = checkSummary(check);
   expect(summary.logStatus).toBe("truncated");
   expect(new TextEncoder().encode(summary.output).length).toBeLessThanOrEqual(
     64 * 1024,
   );
-  expect(legacy.output).toHaveLength(23_000);
-});
-
-it("preserves an earlier gate log excerpt without certifying completeness", () => {
-  const { logStatus: _logStatus, ...legacy } = observation;
-  const check = observeGate(request, legacy);
-  expect(checkSummary(check)).toMatchObject({
-    logStatus: "unavailable",
-    output: "regression ran",
-    verifiedSuites: ["regression"],
-  });
+  expect(check.output).toHaveLength(23_000);
 });
 
 it("screens URL credentials even beyond the retained check excerpts", () => {
   const prefix = "x".repeat(90_000);
-  const check = { argv: ["verify"], durationMs: 1, passed: true };
+  const check = observeGate(request, observation);
   expect(checkSummary({ ...check, output: prefix }).logStatus).toBe(
     "truncated",
   );

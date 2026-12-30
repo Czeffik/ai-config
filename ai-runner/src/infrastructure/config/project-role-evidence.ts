@@ -4,7 +4,7 @@ import {
   maxInlineCheckOutputBytes,
 } from "../../domain/project-evidence.js";
 import type { GateRequest, GateResult } from "../../domain/project-gates.js";
-import type { ProjectTask, TaskCheck } from "../../domain/project-task.js";
+import type { ProjectTask } from "../../domain/project-task.js";
 
 const historicalBytes = 32 * 1024;
 const excerptMarker = Buffer.from("\n[project check log excerpt truncated]\n");
@@ -22,7 +22,7 @@ function displayEvidence(value: unknown): unknown {
   return json === undefined ? null : JSON.parse(json);
 }
 
-function projectedCheck(check: TaskCheck) {
+function projectedCheck(check: GateResult) {
   const { output: _rawOutput, ...metadata } = check;
   const original = displayEvidence(metadata);
   const summary = checkSummary(check);
@@ -64,7 +64,7 @@ const respondingRoles = [
 ];
 
 function settledEvidence(task: ProjectTask) {
-  const historical: TaskCheck[] = [];
+  const historical: GateResult[] = [];
   const discussion: {
     role: string;
     tree: string | null;

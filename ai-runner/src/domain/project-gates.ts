@@ -1,11 +1,27 @@
 import { freeze } from "./contract-values.js";
-import type { ProjectTask, TaskCheck } from "./project-task.js";
 import type { Environment } from "./project-policy.js";
+
+type GateContext = Readonly<{
+  id: string;
+  ref: string;
+  head: string;
+  cursor: number;
+  tree: string | null;
+  phase: string;
+  setupDone: number;
+  project: {
+    timeoutSeconds: number;
+    setup: readonly (readonly string[])[];
+    checks: readonly (readonly string[])[];
+  };
+  checks: readonly GateResult[];
+}>;
+
 export function gateRequest(
-  task: ProjectTask,
+  task: GateContext,
   environment: Environment,
   attempt: number,
-  index = task.checks.length,
+  index: number = task.checks.length,
 ) {
   const setup = task.phase === "setup";
   const position = setup ? task.setupDone : index;
@@ -60,22 +76,21 @@ export function observeGate(request: GateRequest, result: GateObservation) {
 }
 export type GateResult = ReturnType<typeof observeGate>;
 export function passedGates(
-  task: ProjectTask,
+  task: GateContext,
   environment: Environment,
   attempt: number,
 ) {
   return (
     task.checks.length === task.project.checks.length &&
     task.checks.length === environment.suites.length &&
-    task.checks.every((check: TaskCheck, index) => {
-      const result = check as Partial<GateResult>;
+    task.checks.every((check, index) => {
       const request = gateRequest(task, environment, attempt, index);
       return (
         check.passed &&
-        result.exit === 0 &&
-        JSON.stringify(request) === JSON.stringify(result.request) &&
+        check.exit === 0 &&
+        JSON.stringify(request) === JSON.stringify(check.request) &&
         JSON.stringify(request.argv) === JSON.stringify(check.argv) &&
-        observedSuite(request.suite, result.observation)
+        observedSuite(request.suite, check.observation)
       );
     })
   );

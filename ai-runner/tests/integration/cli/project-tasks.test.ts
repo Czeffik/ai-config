@@ -23,7 +23,7 @@ import {
 } from "node:fs";
 import { projectCli } from "../../fixtures/project-cli.js";
 import { plannedTask, review, edit } from "../../fixtures/project-task.js";
-import { gateRequest } from "../../../src/domain/project-gates.js";
+import { gateRequest, observeGate } from "../../../src/domain/project-gates.js";
 import {
   validateProject,
   type ProjectTask,
@@ -192,11 +192,20 @@ it.for(["codeReviewer", "finalReviewer"] as const)(
 it("keeps corrector proof inline, caps logs and screens unsafe evidence", ({
   onTestFinished,
 }) => {
-  // given: the latest correction needs an old finding, a long check transcript and legacy feedback
+  // given: the latest correction needs an earlier finding, a long check transcript and mixed feedback
   const f = projectCli();
   onTestFinished(f.dispose);
   const task = roleCheckpoint(f, { phase: "correcting", attempt: 1 });
-  const check = { argv: ["check"], durationMs: 1, passed: false };
+  const check = observeGate(
+    gateRequest(task, task.project.environment!, task.attempt),
+    {
+      exit: 1,
+      durationMs: 1,
+      output: "",
+      logStatus: "available",
+      observation: null,
+    },
+  );
   const secret = "password=private-fixture-value";
   const first = "An earlier finding still requires correction";
   const blocking = [
@@ -309,18 +318,17 @@ it("omits check transcripts from the subject drafter", ({ onTestFinished }) => {
   // given: slicing a private diagnostic before screening would reveal the value
   const f = projectCli();
   onTestFinished(f.dispose);
-  const task = roleCheckpoint(f, {
-    phase: "subject-draft",
-    attempt: 1,
-    checks: [
-      {
-        argv: ["check"],
-        passed: true,
-        durationMs: 3,
-        output: "password=private-fragment" + "x".repeat(5984),
-      },
-    ],
-  });
+  const candidate = roleCheckpoint(f, { phase: "subject-draft", attempt: 1 });
+  const check = observeGate(
+    gateRequest(candidate, candidate.project.environment!, candidate.attempt),
+    {
+      exit: 1,
+      durationMs: 3,
+      output: "password=private-fragment" + "x".repeat(5984),
+      observation: null,
+    },
+  );
+  const task = { ...candidate, checks: [check] };
   f.script([
     { subject: "Describe the change", tree: task.tree, parent: task.head },
   ]);

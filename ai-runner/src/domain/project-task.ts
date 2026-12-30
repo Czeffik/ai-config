@@ -5,6 +5,7 @@ import {
   type DeepReadonly,
 } from "./contract-values.js";
 import { commandSchema, environmentSchema } from "./project-policy.js";
+import type { GateResult } from "./project-gates.js";
 import { relativePath } from "./contracts.js";
 import type { GuidanceEvidence } from "./project-instructions.js";
 import { subjects } from "./project-guidance-map.js";
@@ -35,12 +36,6 @@ export type TaskTarget = Readonly<{
   branch: string;
   head: string;
   base: string;
-}>;
-export type TaskCheck = Readonly<{
-  argv: readonly string[];
-  passed: boolean;
-  output: string;
-  durationMs: number;
 }>;
 export type TaskCandidate = Readonly<{
   tree: string;
@@ -317,7 +312,7 @@ export type ProjectTask = DeepReadonly<
     reviewed: string | null;
     subject: string | null;
     tree: string | null;
-    checks: readonly TaskCheck[];
+    checks: readonly GateResult[];
     feedback: string[];
     evidenceRequests?: readonly EvidenceQuestion[];
     answeredEvidence?: boolean;

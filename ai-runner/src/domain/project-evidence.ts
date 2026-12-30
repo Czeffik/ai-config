@@ -4,7 +4,6 @@ import {
   type CheckLogStatus,
   type GateResult,
 } from "./project-gates.js";
-import type { TaskCheck } from "./project-task.js";
 
 export const maxInlineCheckOutputBytes = 6 * 1024;
 const outputBytes = 64 * 1024;
@@ -12,11 +11,7 @@ const truncationMarker = "\n[project check output truncated]\n";
 
 type CheckLog = Readonly<{ output: string; logStatus: CheckLogStatus }>;
 
-function checkLog(
-  raw: string,
-  captured?: CheckLogStatus,
-  isGate = false,
-): CheckLog {
+function checkLog(raw: string, captured?: CheckLogStatus): CheckLog {
   const output = raw
     .replace(/[\p{Cc}\p{Cf}]/gu, (character) =>
       character === "\n" || character === "\t" ? character : "",
@@ -28,11 +23,7 @@ function checkLog(
     containsCredential(output)
   )
     return { output: "", logStatus: "withheld" };
-  if (
-    !output ||
-    (!captured && /^Project check exited with status \d+\.$/u.test(output))
-  )
-    return { output: "", logStatus: "unavailable" };
+  if (!output) return { output: "", logStatus: "unavailable" };
   const bytes = new TextEncoder().encode(output);
   if (bytes.length > outputBytes) {
     const keep = Math.floor((outputBytes - truncationMarker.length) / 2);
@@ -47,16 +38,11 @@ function checkLog(
       logStatus: "truncated",
     };
   }
-  if (captured) return { output, logStatus: captured };
-  if (output.includes(truncationMarker.trim()))
-    return { output, logStatus: "truncated" };
-  // Earlier gate diagnostics could be shortened without an observation of log completeness.
-  return { output, logStatus: isGate ? "unavailable" : "available" };
+  return { output, logStatus: captured ?? "unavailable" };
 }
 
-export function checkSummary(check: TaskCheck) {
-  const { request, exit, observation, logStatus } =
-    check as Partial<GateResult>;
+export function checkSummary(check: GateResult) {
+  const { request, exit, observation, logStatus } = check;
   const suite = request?.suite ?? null;
   const verifiedSuites: readonly string[] =
     suite &&
@@ -73,7 +59,7 @@ export function checkSummary(check: TaskCheck) {
     tree: request?.tree ?? null,
     exitCode: exit ?? null,
     verifiedSuites,
-    ...checkLog(check.output, logStatus, !!request),
+    ...checkLog(check.output, logStatus),
     attempt: request?.attempt ?? null,
   });
 }

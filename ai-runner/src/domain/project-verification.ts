@@ -3,7 +3,6 @@ import {
   observedSuite,
   passedGates,
   type GateRequest,
-  type GateResult,
 } from "./project-gates.js";
 import { codeReviewSchema, type ProjectTask } from "./project-task.js";
 
@@ -66,7 +65,7 @@ function gateReceiptIssue(
   checkIndex: number,
 ) {
   const label = "check " + (checkIndex + 1);
-  const saved = t.checks[checkIndex] as GateResult | undefined;
+  const saved = t.checks[checkIndex];
   if (!saved || checkIndex >= t.project.checks.length) return label;
 
   const gate = gateRequest(t, t.project.environment!, t.attempt, checkIndex);

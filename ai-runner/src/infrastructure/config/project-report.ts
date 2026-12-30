@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { checkSummary } from "../../domain/project-evidence.js";
-import type { ProjectTask, TaskCheck } from "../../domain/project-task.js";
+import type { GateResult } from "../../domain/project-gates.js";
+import type { ProjectTask } from "../../domain/project-task.js";
 import { estimateLocalUsage } from "../../domain/usage/api-equivalent.js";
 import { turnTotals } from "../../domain/usage/turn-totals.js";
 import { nextCommand, taskText } from "../../interfaces/cli/project.js";
@@ -101,7 +102,7 @@ export function projectReport(
       .filter((h) => h.event === "checking" || h.event === "setup")
       .map((h) => {
         const { output: _output, ...summary } = checkSummary(
-          h.evidence as TaskCheck,
+          h.evidence as GateResult,
         );
         return summary;
       }),
