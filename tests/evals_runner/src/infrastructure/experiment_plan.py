@@ -98,6 +98,8 @@ def case_inputs(binding, config):
 
 def runtime_inputs(task):
     sources = {str(path.relative_to(REPO)): file_digest(path) for path in (RUNNER / "src").rglob("*.py")}
+    for path in ("wallet_codex_stub.py", "wallet_role_stub.py"):
+        sources[path] = file_digest(RUNNER / "tests/fixtures" / path)
     if task:
         dist = REPO / "ai-runner/dist"
         sources["runner"] = tree_hash(dist) if dist.is_dir() else None
