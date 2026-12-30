@@ -262,7 +262,7 @@ rollback_files() {
                 else
                     rollback_failures[$index]=changed_link
                 fi ;;
-            remove|migrate_skill)
+            remove)
                 if ! exists "$destination"; then
                     ln -sn -- "$source" "$destination" || rollback_failures[$index]=restore_link
                 else

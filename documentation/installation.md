@@ -9,7 +9,7 @@ All operations preview by default. Inspect the paths and any conflicts, then rer
 | Operation | Preview | Effect when applied |
 | --- | --- | --- |
 | Install | `/bin/bash install.sh all` | Adds missing entries and accepts existing entries owned by this checkout. |
-| Update | `/bin/bash update.sh all` | Reconciles entries with the current checkout, adding available sources, removing stale entries it owns and migrating its legacy skill links. Get any desired Git updates separately. |
+| Update | `/bin/bash update.sh all` | Reconciles entries with the current checkout, adding available sources and removing stale entries it owns. Get any desired Git updates separately. |
 | Remove | `/bin/bash remove.sh all` | Removes selected entries owned by this checkout. Empty destination directories may remain. |
 
 For example, `/bin/bash install.sh all --apply` installs the shared package. All three commands accept these selectors.
@@ -38,14 +38,6 @@ Codex scans a regular `SKILL.md` containing the source YAML frontmatter and inst
 
 The lifecycle scripts preserve credentials, plugins and the clients' main configuration. Install the optional [agent-temp plugin](codex.md#disposable-agent-files) separately to discover its Codex skill and stop hooks.
 
-## Migrate existing skill links
-
-Codex CLI 0.177.4 and desktop client 0.180.0-alpha.5.1 skip a symlinked `SKILL.md` during discovery. [Codex supports linked skill directories](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills), but those older installations expose every file added to the skill directory, including maintainer instructions.
-
-From the original checkout, preview with `/bin/bash update.sh all`. Look for `MIGRATE` on the affected skill directories or Codex `SKILL.md` links. Review the paths and run `/bin/bash update.sh all --apply`. For one skill, replace `all` with `skill NAME`. Reuse any original home options. The separate `codex` selector manages roles and profiles only.
-
-Only exact checkout-owned links migrate. Install can also convert individual Codex entry links. Whole-directory links require update. Removal unlinks legacy entries or removes owned procedure files and receipts, preserving existing directories and unrelated files.
-
 ## Verify discovery
 
 Start a fresh session in your target project. In Claude Code, inspect `/memory` or `/context` and the skill menu. In Codex, open the skill picker, for example `/skills` in the CLI. After installing `all`, expect ten [shared skills](contributing.md#skills), including explicit-only ones such as `$ai-runner` and `$deliver-task`. Check [agent roles](codex.md#delegate-a-role) separately. For a real task, check the instructions actually read, expected artifacts and applicable review and test evidence.
@@ -54,9 +46,10 @@ A remote or cloud session needs its own supported way to load the package. For a
 
 ## Troubleshooting
 
-- **Linked library directory.** The shared package uses a normal `~/.ai` directory so each rule can be managed independently. If a legacy `~/.ai` symlink blocks the operation, inspect where it points, preserve the target contents, then move the old link aside and preview again. The same check applies to `~/.ai/rules` and `~/.ai/config`.
+- **Linked library directory.** The shared package uses a normal `~/.ai` directory so each rule can be managed independently. If a `~/.ai` symlink blocks the operation, inspect where it points, preserve the target contents, then move the old link aside and preview again. The same check applies to `~/.ai/rules` and `~/.ai/config`.
+- **Linked skill directory.** Installation and update require a real directory at each skill destination. Move a conflicting link aside after checking its target, then repeat the preview. Removal leaves the link and its contents alone.
 - **Codex instructions are hidden.** A non-empty `AGENTS.override.md` in the Codex home blocks installation of the global collaboration entry point. Inspect and reconcile the existing override before retrying.
-- **Codex skips installed skills.** If `~/.agents/skills/NAME/SKILL.md` is a symlink, [migrate it](#migrate-existing-skill-links). If Codex still shows an old list, restart the client. A modified entry or missing, altered or foreign receipt can block an update. Save any local edits, compare them with the source, then move the conflicting files aside and preview again.
+- **Codex skips installed skills.** If `~/.agents/skills/NAME/SKILL.md` is a symlink, preview `/bin/bash update.sh skill NAME` and check that the link points to this checkout before applying. If Codex still shows an old list, restart the client. A modified entry or missing, altered or foreign receipt can block an update. Save any local edits, compare them with the source, then move the conflicting files aside and preview again.
 - **Missing rule or skill.** Check the checkout and the selector name. Install reports an unknown item when the selected source is absent. If the item was previously installed from this checkout, preview `update.sh` or `remove.sh` with that selector to clean up its stale links.
 - **Checkout moved or destination conflicts.** Shared link ownership follows the exact source path, even for dangling links. A checkout at a new path leaves entries owned by the old location alone. Inspect the destination and preserve personal files and foreign links. When possible, remove the old entries from the original checkout before installing from the new location. For Codex role copies, use the [receipt and recovery guidance](codex.md#install-or-remove-the-optional-package).
 - **An apply fails.** The scripts check for conflicts before writing and attempt to roll back the current operation on failure. Inspect any reported cleanup failures and preview again before retrying.

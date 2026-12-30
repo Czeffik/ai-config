@@ -113,21 +113,17 @@ skill_member_is_retired() {
 }
 
 decide_skill_directory_action() {
-    local operation=$1 available=$2 kind=$3 owned_legacy=$4
+    local operation=$1 available=$2 kind=$3
     if removing_entry "$operation" "$available"; then
-        if [ "$owned_legacy" = true ]; then
-            printf '%s\n' remove
-        elif [ "$kind" = directory ]; then
-            printf '%s\n' scan_directory
-        elif [ "$kind" != missing ]; then
-            printf '%s\n' keep_link
-        fi
+        case "$kind" in
+            directory) printf '%s\n' scan_directory ;;
+            missing) ;;
+            *) printf '%s\n' keep_link ;;
+        esac
     elif [ "$available" = true ]; then
-        case "$kind:$owned_legacy:$operation" in
-            directory:*) printf '%s\n' scan_directory ;;
-            missing:*) printf '%s\n' create_directory ;;
-            symlink:true:update) printf '%s\n' migrate_skill ;;
-            symlink:true:install) printf '%s\n' migration_required ;;
+        case "$kind" in
+            directory) printf '%s\n' scan_directory ;;
+            missing) printf '%s\n' create_directory ;;
             *) printf '%s\n' conflict_link ;;
         esac
     fi

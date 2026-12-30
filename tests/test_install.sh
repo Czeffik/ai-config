@@ -60,20 +60,6 @@ assert_skill_runtime_removed() {
         [ -z "$remaining" ] || return 1
     done
 }
-link_legacy_skill() {
-    local name=$1 client
-    for client in .agents .claude; do
-        mkdir -p "$user_dir/$client/skills"
-        ln -s "$fixture/skills/$name" "$user_dir/$client/skills/$name"
-    done
-}
-assert_legacy_skill() {
-    local name=$1 client
-    for client in .agents .claude; do
-        assert_link "$user_dir/$client/skills/$name" "$fixture/skills/$name" || return 1
-    done
-}
-
 runtime_skill_files() {
     local source=$1 client=$2 file
     printf '%s\n' './SKILL.md'
@@ -292,17 +278,14 @@ cp "$fixture/install/domain.sh" "$domain_dir/"
     assert_status 1 skill_member_is_publishable references/archive/old.md
     assert_status 1 skill_member_is_publishable agents/other.yaml
 
-    # When/Then: a skill directory action depends on operation, source availability,
-    # destination kind and exact legacy ownership.
-    assert_action create_directory decide_skill_directory_action install true missing false
-    assert_action scan_directory decide_skill_directory_action update true directory false
-    assert_action migration_required decide_skill_directory_action install true symlink true
-    assert_action migrate_skill decide_skill_directory_action update true symlink true
-    assert_action conflict_link decide_skill_directory_action update true symlink false
-    assert_action remove decide_skill_directory_action update false symlink true
-    assert_action remove decide_skill_directory_action remove true symlink true
-    assert_action keep_link decide_skill_directory_action remove true symlink false
-    assert_action scan_directory decide_skill_directory_action remove true directory false
+    # When/Then: only a real directory can be scanned for managed entries.
+    assert_action create_directory decide_skill_directory_action install true missing
+    assert_action scan_directory decide_skill_directory_action update true directory
+    assert_action conflict_link decide_skill_directory_action install true symlink
+    assert_action conflict_link decide_skill_directory_action update true symlink
+    assert_action keep_link decide_skill_directory_action update false symlink
+    assert_action keep_link decide_skill_directory_action remove true symlink
+    assert_action scan_directory decide_skill_directory_action remove true directory
 )
 
 start_case preview
@@ -691,118 +674,41 @@ for command in install update; do
     assert_link "${manifest%/*}/references/task-plan.md" "${source%/*}/references/task-plan.md"
 done
 
-start_case legacy_skill_migration
-# Given: both clients have exact checkout links for two skills.
-link_legacy_skill define-task
-link_legacy_skill implement-change
-printf '# New maintainer guidance\n' >"$fixture/skills/define-task/AGENTS.md"
-for client in .agents .claude; do
-    [ -f "$user_dir/$client/skills/define-task/AGENTS.md" ]
+start_case linked_skill_directories
+# Given: one directory link points to the exact source and one to a personal directory.
+source=$fixture/skills/define-task
+personal=$temp_dir/personal-skill
+mkdir -p "$user_dir/.agents/skills" "$user_dir/.claude/skills" "$personal"
+cp -R "$source" "$temp_dir/source-backup"
+printf 'Personal skill\n' >"$personal/SKILL.md"
+ln -s "$source" "$user_dir/.agents/skills/define-task"
+ln -s "$personal" "$user_dir/.claude/skills/define-task"
+# When: a command would have to follow the link to publish a file.
+for command in install update; do
+    expect_failure "$command" skill define-task
+    expect_failure "$command" all --apply
+    grep -Fq "CONFLICT:" "$output"
+    assert_absent "$user_dir/.ai"
 done
-# When: install is applied and update is previewed for one skill.
-expect_failure install skill define-task --apply
-grep -Fq 'update.sh' "$output"
-grep -Fq -- '--apply' "$output"
-assert_legacy_skill define-task
-run_command update skill define-task
-# Then: preview reports each migration and preserves both clients' old links.
-for client in .agents .claude; do
-    grep -F 'MIGRATE:' "$output" | grep -Fq "$user_dir/$client/skills/define-task"
+run_command remove skill define-task --apply
+# Then: each link and both targets stay intact, even on removal.
+assert_link "$user_dir/.agents/skills/define-task" "$source"
+assert_link "$user_dir/.claude/skills/define-task" "$personal"
+diff -r "$source" "$temp_dir/source-backup"
+[ "$(ls -A "$personal")" = SKILL.md ]
+grep -Fxq 'Personal skill' "$personal/SKILL.md"
+
+start_case dangling_skill_directory
+# Given: the old target no longer exists.
+destination=$user_dir/.agents/skills/retired-skill
+mkdir -p "${destination%/*}"
+ln -s "$fixture/skills/retired-skill" "$destination"
+# When: cleaning stale entries, then the directory link remains outside the inventory.
+for command in update remove; do
+    run_command "$command" all --apply
+    assert_link "$destination" "$fixture/skills/retired-skill"
+    assert_absent "$fixture/skills/retired-skill"
 done
-grep -q 'Preview only' "$output"
-assert_legacy_skill define-task
-assert_legacy_skill implement-change
-# When: the same update is applied to the selected skill.
-run_command update skill define-task --apply
-# Then: both clients have only its runtime files and the unselected skill stays linked.
-assert_skill_entry define-task
-assert_legacy_skill implement-change
-for client in .agents .claude; do
-    installed=$user_dir/$client/skills/define-task
-    assert_link "$installed/agents/openai.yaml" "$fixture/skills/define-task/agents/openai.yaml"
-    assert_link "$installed/references/task-plan.md" "$fixture/skills/define-task/references/task-plan.md"
-    assert_absent "$installed/AGENTS.md"
-done
-assert_absent "$user_dir/.ai"
-[ -f "$fixture/skills/define-task/AGENTS.md" ]
-# When: update is repeated.
-run_command update skill define-task --apply
-# Then: there is no further migration or file change.
-assert_no_planned_changes
-
-start_case legacy_skill_migration_all
-# Given: two usable legacy skills and one dangling link to a removed source.
-link_legacy_skill define-task
-link_legacy_skill implement-change
-link_legacy_skill retired-skill
-# When: all updates are previewed.
-run_command update all
-# Then: existing and dangling links are left in place.
-grep -q 'Preview only' "$output"
-assert_legacy_skill define-task
-assert_legacy_skill implement-change
-assert_legacy_skill retired-skill
-assert_absent "$user_dir/.ai"
-# When: all updates are applied.
-run_command update all --apply
-# Then: both skills migrate and the owned stale links disappear.
-assert_skill_entry define-task
-assert_skill_entry implement-change
-assert_absent "$user_dir/.agents/skills/retired-skill"
-assert_absent "$user_dir/.claude/skills/retired-skill"
-assert_link "$codex_dir/AGENTS.md" "$fixture/rules/collaboration.md"
-run_command update all --apply
-assert_no_planned_changes
-
-start_case remove_legacy_skill
-# Given: both clients have a legacy link for an existing skill.
-link_legacy_skill define-task
-# When: removal is previewed then applied.
-run_command remove skill define-task
-assert_legacy_skill define-task
-run_command remove skill define-task --apply
-# Then: only the legacy links disappear.
-assert_absent "$user_dir/.agents/skills/define-task"
-assert_absent "$user_dir/.claude/skills/define-task"
-cmp "$fixture/skills/define-task/SKILL.md" "$repo/skills/define-task/SKILL.md"
-
-start_case legacy_skill_migration_conflict
-# Given: the Codex-facing link is owned but Claude's link has a different spelling.
-link_legacy_skill define-task
-destination=$user_dir/.claude/skills/define-task
-rm "$destination"
-alias_path=../../../checkout\ directory/skills/define-task
-ln -s "$alias_path" "$destination"
-[ -f "$destination/SKILL.md" ]
-# When: updates would migrate or replace these links.
-expect_failure update skill define-task --apply
-# Then: preflight detects the conflict before either destination changes.
-assert_link "$user_dir/.agents/skills/define-task" "$fixture/skills/define-task"
-assert_link "$destination" "$alias_path"
-# When: removal is applied.
-run_command remove skill define-task --apply
-# Then: only the exact checkout link is removed.
-assert_absent "$user_dir/.agents/skills/define-task"
-assert_link "$destination" "$alias_path"
-cmp "$fixture/skills/define-task/SKILL.md" "$repo/skills/define-task/SKILL.md"
-
-start_case legacy_skill_link_trailing_newline
-# Given: Claude's link payload differs from the exact checkout path by one byte.
-link_legacy_skill define-task
-destination=$user_dir/.claude/skills/define-task
-foreign_target=$fixture/skills/define-task$'\n'
-rm "$destination"
-ln -s "$foreign_target" "$destination"
-# When: the skill is selected for update.
-expect_failure update skill define-task --apply
-# Then: preflight preserves the foreign link and the other client's owned link.
-assert_link "$destination" "$foreign_target"
-assert_link "$user_dir/.agents/skills/define-task" "$fixture/skills/define-task"
-# When: the same skill is removed.
-run_command remove skill define-task --apply
-# Then: only the owned link is removed.
-assert_absent "$user_dir/.agents/skills/define-task"
-assert_link "$destination" "$foreign_target"
 
 start_case install_rule
 # When: a rule is selected using its filename.
@@ -1380,7 +1286,7 @@ if [ "$destination" = "${TERM_AFTER_REMOVE:-}" ]; then
     [ "$PPID" = "$installer_pid" ] || exit 1
     /bin/rm "$@" || exit 1
     kill -TERM "$PPID" || exit 1
-    echo 'Sent TERM after unlinking the legacy skill' >&2
+    echo 'Sent TERM after unlinking a skill file' >&2
     exit 0
 fi
 exec /bin/rm "$@"
@@ -1452,40 +1358,37 @@ for member in SKILL.md SKILL.md.ai-config; do
     grep -q 'Rollback attempted' "$output"
 done
 
-start_case rollback_skill_migration
-# Given: both clients still link to the checkout's skill directory.
-link_legacy_skill define-task
+start_case rollback_skill_publication
+# Given: both clients need fresh skill files.
 cp -R "$fixture/skills/define-task" "$temp_dir/original-skill"
 for destination in "$user_dir/.agents/skills/define-task/SKILL.md.ai-config" \
     "$user_dir/.claude/skills/define-task/SKILL.md"; do
     # When: publishing the Codex receipt or creating a later Claude link fails.
     PATH="$mock_bin:$PATH" FAIL_LINK="$destination" expect_failure update skill define-task --apply
-    # Then: both legacy links are restored and the checkout is unchanged.
+    # Then: neither client retains a partial installation.
     grep -q 'Simulated link creation failure' "$output"
     grep -q 'Rollback attempted' "$output"
-    assert_legacy_skill define-task
+    assert_skill_runtime_removed define-task
     diff -r "$fixture/skills/define-task" "$temp_dir/original-skill"
 done
-# When: the update is retried after the failure clears.
 run_command update skill define-task --apply
-# Then: both legacy links migrate successfully.
 assert_skill_entry define-task
 
-start_case rollback_cancelled_skill_migration
-# Given: both clients still link to the checkout's skill directory.
-link_legacy_skill define-task
-# When: cancellation arrives after unlinking the first legacy directory.
-destination=$user_dir/.agents/skills/define-task
+start_case rollback_cancelled_skill_removal
+# Given: both clients have a complete installation.
+run_command install skill define-task --apply
+# When: cancellation arrives after unlinking the Claude entry.
+destination=$user_dir/.claude/skills/define-task/SKILL.md
 if PATH="$mock_bin:$PATH" TERM_AFTER_REMOVE="$destination" INSTALLER_PID_FILE="$temp_dir/installer-pid" \
     /bin/bash -c 'printf "%s\n" "$$" >"$INSTALLER_PID_FILE"; exec /bin/bash "$@"' bash \
-        "$fixture/update.sh" --home "$user_dir" --codex-home "$codex_dir" skill define-task --apply >"$output" 2>&1; then
-    echo 'Expected cancellation to fail the migration.' >&2
+        "$fixture/remove.sh" --home "$user_dir" --codex-home "$codex_dir" skill define-task --apply >"$output" 2>&1; then
+    echo 'Expected cancellation to fail removal.' >&2
     exit 1
 fi
-# Then: the installer reports rollback and preserves both original links.
-grep -q 'Sent TERM after unlinking the legacy skill' "$output"
+# Then: the installer restores the removed entries for both clients.
+grep -q 'Sent TERM after unlinking a skill file' "$output"
 grep -q 'Rollback attempted' "$output"
-assert_legacy_skill define-task
+assert_skill_entry define-task
 
 start_case rollback_incomplete_skill_refresh
 # Given: a discovery header change needs both installed files replaced.
