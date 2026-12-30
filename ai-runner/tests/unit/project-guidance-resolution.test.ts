@@ -464,3 +464,26 @@ it("binds the role template even when selected sources are identical", () => {
     second.evidence.templateDigest,
   );
 });
+
+it("makes commit conditions available for drafting and both independent checks", () => {
+  // given: a mandatory local constraint on the runner-owned message
+  const { command } = inputs({
+    "src/AGENTS.md": "- Committing → [policy](message.md)",
+    "src/message.md": "Lead with the ticket number.",
+  });
+  // when: the scope is available to the assignment
+  for (const phase of [
+    "planning",
+    "plan-review",
+    "implementing",
+    "code-review",
+    "committing",
+  ] as const) {
+    const result = resolveGuidance({ ...command, phase });
+    if (result.kind !== "resolved") throw Error(result.reason);
+    // then: reviewers can block a mismatch without granting the author Git duties
+    expect(Boolean(result.sources["project:src/message.md"])).toBe(
+      phase !== "implementing",
+    );
+  }
+});

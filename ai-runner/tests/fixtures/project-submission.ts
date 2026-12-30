@@ -105,3 +105,47 @@ export function expectSubmission(
   });
   return context;
 }
+
+export function expectCommitPreparation(
+  preview: TaskPreview,
+  change: unknown,
+  reviewedDiff: string,
+) {
+  const expected = phases.committing;
+  const projection = preview.phases.find((p) => p.phase === "committing")!;
+  const selected = projection.selected.map((entry) => {
+    const { revision, digest, excerptDigest } = preview.sources[entry.source]!;
+    return { ...entry, revision, digest, excerptDigest };
+  });
+  const content = [
+    projection.instruction,
+    ...projection.selected.map(
+      ({ source }) => "## " + source + "\n\n" + preview.sources[source]!.text,
+    ),
+  ].join("\n\n");
+  for (const { source, delivery, fragment } of expected.sources) {
+    expect(selected).toContainEqual(
+      expect.objectContaining({ source, delivery }),
+    );
+    expect(content).toContain(fragment);
+  }
+  for (const source of expected.exclusions)
+    expect(selected.map((entry) => entry.source)).not.toContain(source);
+  expect(projection.requested).toBeNull();
+  expect(change).toMatchObject({
+    paths: expected.paths,
+    subject: ordersAcceptance.plan.steps[0].title,
+    tests: ordersAcceptance.plan.steps[0].tests,
+    diffDigest: sha(reviewedDiff),
+    reviewSession: "offline-4",
+    guidance: {
+      role: "runner",
+      phase: "committing",
+      scope: [{ files: expected.paths, subjects: expected.subjects }],
+      selected,
+      skipped: projection.skipped,
+      digest: projection.digest,
+      deliveredDigest: sha(content),
+    },
+  });
+}

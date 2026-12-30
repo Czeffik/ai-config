@@ -42,7 +42,11 @@ export type TaskCheck = Readonly<{
   output: string;
   durationMs: number;
 }>;
-export type TaskCandidate = Readonly<{ tree: string; diff: string }>;
+export type TaskCandidate = Readonly<{
+  tree: string;
+  diff: string;
+  paths: readonly string[];
+}>;
 
 const model = z.strictObject({
   model: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/),
@@ -259,6 +263,13 @@ export type ProjectTask = DeepReadonly<
     setupDone: number;
     correction: number;
     queue: readonly Proposal[];
+    reviewedChange: {
+      step: string;
+      parent: string;
+      tree: string;
+      diffDigest: string;
+      checksDigest: string;
+    } | null;
     tree: string | null;
     checks: readonly TaskCheck[];
     feedback: string[];
@@ -288,6 +299,7 @@ export function startTask(start: Start): ProjectTask {
     setupDone: 0,
     correction: 0,
     queue: [],
+    reviewedChange: null,
     tree: null,
     checks: [],
     feedback: [],

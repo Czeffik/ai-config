@@ -11,7 +11,10 @@ import {
   ordersPlan,
   ordersStep,
 } from "../../fixtures/project-orders.js";
-import { expectSubmission } from "../../fixtures/project-submission.js";
+import {
+  expectSubmission,
+  expectCommitPreparation,
+} from "../../fixtures/project-submission.js";
 
 it("submits the scoped Orders plan with the frozen standalone requirements", ({
   onTestFinished,
@@ -436,6 +439,12 @@ it("submits Orders changes and repeats both fresh cases after correction", ({
     "code-review",
     preview,
     report.calls[4],
+  );
+  expect(report.changes).toHaveLength(1);
+  expectCommitPreparation(preview, report.changes[0], reviewer.candidateDiff);
+  expect(f.git("log", "-1", "--format=%s", ready.head)).toBe(ordersStep.title);
+  expect(report.changes[0].tree).toBe(
+    f.git("rev-parse", ready.head + "^{tree}"),
   );
   expect(reviewer.currentFiles["test/orders.test.ts"]).toBe(tests);
   expect(reviewer.candidateDiff).not.toContain("orders[0]");

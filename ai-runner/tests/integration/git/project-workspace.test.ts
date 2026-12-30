@@ -50,6 +50,7 @@ test("pins a dirty linked source and commits exactly one checked child without h
   // then: only the owned task worktree contains the exact expected edits
   expect(candidate).toMatchObject({
     diff: expect.stringContaining("+four two"),
+    paths: ["src/deep/new.txt", "src/file.txt"],
   });
   if ("refused" in candidate) throw new Error(candidate.refused);
   expect(gitAt(target.cwd, "show", ":src/deep/new.txt")).toBe("created\n");
@@ -93,6 +94,7 @@ test("pins a dirty linked source and commits exactly one checked child without h
   expect(inspectTaskBranch({ ...target, head })).toEqual({
     tree: candidate.tree,
     diff: "",
+    paths: [],
   });
   expect(() => commitTask(target, candidate.tree, "duplicate")).toThrow();
   expect(git("rev-parse", "main").trim()).toBe(target.base);

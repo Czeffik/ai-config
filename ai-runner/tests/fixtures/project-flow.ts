@@ -1,3 +1,5 @@
+import { previewInputs } from "./project-guidance.js";
+import { taskInstructions } from "../../src/domain/project-instructions.js";
 import type { TaskPorts } from "../../src/domain/project-flow.js";
 import type { ProjectTask } from "../../src/domain/project-task.js";
 export function taskHarness(
@@ -32,11 +34,15 @@ export function taskHarness(
     branch: () => {
       effects.push("branch");
     },
-    inspect: () => ({ tree, diff: tree === "base" ? "" : "diff" }),
-    edit: () => {
+    inspect: (t) => ({
+      tree,
+      paths: t.plan!.steps[t.cursor]?.files ?? [],
+      diff: tree === "base" ? "" : "diff",
+    }),
+    edit: (_t, step) => {
       effects.push("edit");
       tree += "x";
-      return { tree, diff: "diff" };
+      return { tree, diff: "diff", paths: step.files };
     },
     check: (_t, argv) => {
       effects.push("check");
@@ -46,6 +52,19 @@ export function taskHarness(
         output: "observed",
         durationMs: 1,
       };
+    },
+    commitGuidance: (t) => {
+      const { command } = previewInputs();
+      const result = taskInstructions(
+        {
+          ...command,
+          phase: "committing",
+          scope: t.plan!.steps[t.cursor]!.scope,
+        },
+        "",
+      );
+      if (result.kind !== "prepared") throw Error(result.reason);
+      return result.evidence;
     },
     commit: () => {
       effects.push("commit");

@@ -214,7 +214,6 @@ function verifyLinkedWorktree(target: TaskTarget) {
 }
 
 const diffOptions = [
-  "--cached",
   "--no-ext-diff",
   "--no-textconv",
   "--no-color",
@@ -252,13 +251,30 @@ export function readProjectCandidate(target: TaskTarget): TaskCandidate {
     "--binary",
     "--full-index",
     target.head,
+    tree,
     "--",
   ]).bytes;
   requireGit(
     diff.length <= maxDiffBytes,
     "The project diff exceeds the review size limit.",
   );
-  return { tree, diff: text(diff) };
+  return {
+    tree,
+    diff: text(diff),
+    paths: diff.length
+      ? records(
+          projectGit(cwd, [
+            "diff",
+            ...diffOptions,
+            "--name-only",
+            "-z",
+            target.head,
+            tree,
+            "--",
+          ]).bytes,
+        )
+      : [],
+  };
 }
 
 export function writeProjectCommit(

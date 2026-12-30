@@ -394,3 +394,44 @@ it("does not require a disabled corrector or an unused detail planner", () => {
     "committing",
   ]);
 });
+
+it.each(["outside path", "missing checks", "changed diff", "missing review"])(
+  "denies runner commit preparation with %s",
+  async (problem) => {
+    // given: a legitimate checked and reviewed checkpoint
+    const h = taskHarness([edit, review]);
+    await driveTask(
+      plannedTask({ phase: "approved", approval: "delegated" }),
+      h.ports,
+    );
+    const saved = h.states.find((t) => t.phase === "committing" && !t.pending)!;
+    h.effects.length = 0;
+    const replay = {
+      ...saved,
+      ...(problem === "missing checks" ? { checks: [] } : {}),
+      ...(problem === "missing review" ? { reviewedChange: null } : {}),
+    };
+    const inspect = () => ({
+      tree: saved.tree!,
+      diff: problem === "changed diff" ? "different" : "diff",
+      paths: problem === "outside path" ? ["another.ts"] : step.files,
+    });
+    // when: resumption no longer has the exact evidence
+    const result = await driveTask(replay, {
+      ...h.ports,
+      digest: (value) => (value === "different" ? "other" : "ref"),
+      inspect,
+    });
+    // then: no Git or additional client effect is reserved
+    expect(result).toMatchObject({
+      kind: "changed",
+      task: {
+        phase: "committing",
+        pending: null,
+        stop: expect.stringMatching(/commit/i),
+      },
+    });
+    expect(h.effects).toEqual([]);
+    expect(h.roles).toEqual(["implementer", "codeReviewer"]);
+  },
+);

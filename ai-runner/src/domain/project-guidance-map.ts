@@ -355,6 +355,14 @@ export function projectCondition(
       return work && scope.has("system");
     case "maintained documents":
       return work && scope.has("documents");
+    case "committing":
+      // The title is drafted with the plan. Both reviewers need project
+      // commit constraints to flag an unresolved mismatch before Git.
+      return (
+        phase === "committing" ||
+        applies("plan", phase) ||
+        applies("review", phase)
+      );
     case "git repository changes":
       return true;
     case "before implementing decisions or handing off work, and for requested reviews":

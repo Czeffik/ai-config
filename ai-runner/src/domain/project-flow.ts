@@ -1,3 +1,5 @@
+import { prepareTaskCommit, reviewedChange } from "./project-commit.js";
+import type { GuidanceEvidence } from "./project-instructions.js";
 import { containsCredential, freeze } from "./contract-values.js";
 import {
   tokenStop,
@@ -42,6 +44,7 @@ export type TaskPorts = Readonly<{
     proposal: Proposal,
   ): TaskCandidate | { refused: string };
   check(task: ProjectTask, argv: readonly string[]): TaskCheck;
+  commitGuidance(task: ProjectTask): GuidanceEvidence;
   commit(task: ProjectTask, subject: string): string;
 }>;
 type Patch = Partial<ProjectTask>;
@@ -181,6 +184,7 @@ function reviewedPlan(t: ProjectTask, review: TaskReview): Patch {
 
 function afterTurns(
   t: ProjectTask,
+  diff: string | undefined,
   results: readonly NonNullable<ReturnType<typeof decodeAnswer>>[],
   ports: TaskPorts,
 ): Patch {
@@ -223,7 +227,11 @@ function afterTurns(
     }
     return first.blocking.length
       ? correction(t, first.blocking)
-      : { phase: "committing", feedback: [] };
+      : {
+          phase: "committing",
+          feedback: [],
+          reviewedChange: reviewedChange(t, diff!, ports.digest),
+        };
   }
   const queue = [...(results as readonly Proposal[]), ...t.queue];
   return {
@@ -279,7 +287,9 @@ async function observeRoles(
     if (error) stop = error;
     if (answer) answers.push(answer);
   }
-  const patch = stop ? { stop } : afterTurns(t, answers, ports);
+  const patch = stop
+    ? { stop }
+    : afterTurns(t, requests[0]?.diff, answers, ports);
   const evidence =
     t.phase === "implementing" || t.phase === "correcting"
       ? answers.map((a) => ({
@@ -293,6 +303,10 @@ async function observeRoles(
 }
 
 function workspaceEffect(
+  commit: Extract<
+    ReturnType<typeof prepareTaskCommit>,
+    { kind: "prepared" }
+  > | null,
   t: ProjectTask,
   ports: TaskPorts,
 ): { patch: Patch; evidence: unknown } {
@@ -372,7 +386,8 @@ function workspaceEffect(
       return { patch, evidence: check };
     }
     case "committing": {
-      const head = ports.commit(t, step.title);
+      if (!commit) throw Error("Missing commit preparation.");
+      const head = ports.commit(t, commit.evidence.subject);
       const cursor = t.cursor + 1;
       const phase =
         cursor === t.plan!.steps.length
@@ -381,8 +396,15 @@ function workspaceEffect(
             ? "applying"
             : "implementing";
       return {
-        patch: { phase, cursor, head, correction: 0, checks: [] },
-        evidence: { step: step.id, subject: step.title, head, tree: t.tree },
+        patch: {
+          phase,
+          cursor,
+          head,
+          correction: 0,
+          checks: [],
+          reviewedChange: null,
+        },
+        evidence: { ...commit.evidence, head },
       };
     }
     default:
@@ -414,6 +436,11 @@ async function advance(t: ProjectTask, ports: TaskPorts): Promise<ProjectTask> {
   const requests = assignments(t, candidate);
   const stop = stopReason(t, requests);
   if (stop) return freeze({ ...t, stop });
+  const commit =
+    t.phase === "committing"
+      ? prepareTaskCommit(t, candidate!, ports.commitGuidance(t), ports.digest)
+      : null;
+  if (commit?.kind === "rejected") return freeze({ ...t, stop: commit.reason });
   const pending = requests.length ? requests[0]!.role : t.phase;
   const reservation = recordTask(
     { ...t, pending, stop: null },
@@ -439,7 +466,7 @@ async function advance(t: ProjectTask, ports: TaskPorts): Promise<ProjectTask> {
   ports.save(reservation);
   const { patch, evidence } = requests.length
     ? await observeRoles(t, requests, ports)
-    : workspaceEffect(t, ports);
+    : workspaceEffect(commit, t, ports);
   if (requests.length) inspectCandidate(t, ports);
   return recordTask(
     { ...reservation, pending: null, ...patch },
