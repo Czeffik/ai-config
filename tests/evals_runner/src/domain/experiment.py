@@ -64,7 +64,7 @@ def validate_settings(request):
 
 def selections(config):
     fields(config, "version", "case", "factor", "variants", "settings", "rounds", "start",
-           "environment", "approval", "budgets", "retry", "price")
+           "environment", "approval", "budgets", "retry", "price", *(["fixtures"] if "fixtures" in config else []))
     if type(config["version"]) is not int or config["version"] != 1 or config["case"] != "java-wallet":
         raise ValueError("Expected version 1 and trusted case java-wallet")
     validate_controls(config)
@@ -106,6 +106,16 @@ def expand(config):
         offset = (index + config["start"]) % len(names)
         for position, name in enumerate(names[offset:] + names[:offset], 1):
             matrix.append({"id": f"r{index + 1}-{position}", "round": index + 1, "variant": name})
+    fixtures = config.get("fixtures", {})
+    if not isinstance(fixtures, dict) or set(fixtures) - {entry["id"] for entry in matrix}:
+        raise ValueError("Offline fixtures must identify planned original attempts")
+    for entry in matrix:
+        scenario = fixtures.get(entry["id"], "reference")
+        adapter = variants[entry["variant"]]["adapter"]
+        if (scenario not in ("reference", "dirty", "timeout", "starter", "no-output", "tampered", "weak-tests",
+                             "known-bad", "incomplete", "mismatch", "denied")
+                or adapter == "task" and scenario != "reference" or scenario == "denied" and adapter != "skills"):
+            raise ValueError("Unsupported offline fixture for the selected adapter")
     limits = {"plain": 1, "rules": 1, "skills": None, "task": config["budgets"]["task_calls"]}
     maximum = {name: limits[v["adapter"]] for name, v in variants.items()}
     tries = config["rounds"] * (1 + config["retry"]["limit"])

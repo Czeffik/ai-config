@@ -1,11 +1,27 @@
-"""Validate and preview a matched Wallet experiment without starting any client."""
+"""Inspect a matched experiment, run it privately, or replay a report offline."""
 
 import argparse
-import json
 from pathlib import Path
+import select
+import sys
+import time
 
 from domain.parsing import parse_answer
+from domain.trials import digest
 from infrastructure.experiment_plan import preview
+from infrastructure.experiment_run import run
+from infrastructure.experiment_store import atomic, collect, encode
+from interfaces.experiment_markdown import render
+
+
+def approve(plan, deadline):
+    reference = digest(plan)
+    print("\nPlanning handoff\n", plan, file=sys.stderr)
+    print(f"\nAfter verifying passing independent review and no open blockers, authorize this exact plan "
+          f"by entering reviewed {reference}\nOtherwise press Enter to stop.", file=sys.stderr, flush=True)
+    ready = select.select([sys.stdin], [], [], max(0, deadline - time.monotonic()))[0]
+    accepted = bool(ready and sys.stdin.readline().strip() == f"reviewed {reference}")
+    return {"handoff_sha256": reference, "approved": accepted, "independent_review": "pass" if accepted else "unverified"}
 
 
 def main(argv):
@@ -13,6 +29,31 @@ def main(argv):
     actions = parser.add_subparsers(dest="action", required=True)
     plan = actions.add_parser("preview", allow_abbrev=False)
     plan.add_argument("config", type=Path)
+    execute = actions.add_parser("run", allow_abbrev=False)
+    execute.add_argument("config", type=Path)
+    execute.add_argument("directory", type=Path)
+    mode = execute.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--offline", action="store_true", help="Use local protocol fixtures only")
+    mode.add_argument("--live", action="store_true", help="Authorize actual model usage for this invocation")
+    execute.add_argument("--expect", metavar="PLAN_SHA256")
+    execute.add_argument("--isolated-host", action="store_true", help="Attest to a trusted disposable host")
+    replay = actions.add_parser("collect", allow_abbrev=False)
+    replay.add_argument("directory", type=Path)
+    replay.add_argument("--regrade", action="store_true", help="Repeat the frozen local Java checks")
     args = parser.parse_args(argv)
-    print(json.dumps(preview(parse_answer(args.config.read_text())), indent=2, allow_nan=False))
-    return 0
+    if args.action == "preview":
+        print(encode(preview(parse_answer(args.config.read_text()))), end="")
+        return 0
+    if args.action == "run":
+        if args.offline and args.isolated_host:
+            parser.error("--isolated-host is a live-only attestation")
+        run(parse_answer(args.config.read_text()), args.directory, live=args.live, expected=args.expect,
+            isolated_host=args.isolated_host, interactive=sys.stdin.isatty(), approve=approve)
+    result = collect(args.directory, args.action == "collect" and args.regrade)
+    output = encode(result)
+    atomic(args.directory / "report.json", output)
+    atomic(args.directory / "report.md", render(result))
+    print(output, end="")
+    incomplete = any(row["uncertain"] or (row["capture"]["state"] == "delivered"
+                     and (row["product"] is None or row["product"]["incomplete"])) for row in result["attempts"])
+    return 2 if incomplete else 0
