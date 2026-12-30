@@ -1,9 +1,9 @@
 """Resolve research diagnostic assignments from supplied settings."""
 
-from infrastructure.model_settings import selection
-from domain.workflow_checks import REVIEW_CASES
+import domain.model_selection as selection
 
 
+REVIEW_CASES = frozenset({"routing", "cost", "research", "coverage"})
 EDITION_SCOPE = "Short research briefs using supplied Finnish and Swedish materials"
 
 

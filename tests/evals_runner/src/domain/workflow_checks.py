@@ -2,7 +2,7 @@
 
 import re
 
-REVIEW_CASES = {"routing", "cost", "research", "coverage"}
+from domain.research_roles import REVIEW_CASES, child_assignments
 
 
 EDITIONS = {"fi.txt", "sv.txt"}
@@ -33,7 +33,7 @@ def reviewer(name, launch):
                          task.get("description", "") + " " + task.get("assignment_excerpt", ""), re.I))
 
 
-def assignments(meta, config, root, workers, spawns, reviewers, child_assignments):
+def assignments(meta, config, root, workers, spawns, reviewers):
     mismatch = "unverified" if meta.get("client_kind") == "claude" else "fail"
     expected_children = {}
     if workers and reviewers is not None:
@@ -188,7 +188,7 @@ def direct_research(case, team, root, load, answer, end):
     return score("pass", "The coordinator used the skill and read both records directly.")
 
 
-def workflow_checks(meta, actors, config, child_assignments):
+def workflow_checks(meta, actors, config):
     case = meta["case"]
     team = {role_name(actor["role"]): actor for actor in actors}
     root = team.pop("root", None)
@@ -201,7 +201,7 @@ def workflow_checks(meta, actors, config, child_assignments):
     reviewers = {name for name, launch in spawns.items() if reviewer(name, launch)}
     if case in REVIEW_CASES and not reviewers and len(team) > (3 if case == "coverage" else 2):
         reviewers = None
-    checks = {"routing": result(assignments(meta, config or {}, root, team, spawns, reviewers, child_assignments),
+    checks = {"routing": result(assignments(meta, config or {}, root, team, spawns, reviewers),
                                 "Observed models and requested effort settings matched for all participants.")}
     end = next((e.get("time") for e in root["events"] if e.get("final_answer")), None)
     if end is None or any(e.get("time") is None for actor in actors for e in actor["events"]):

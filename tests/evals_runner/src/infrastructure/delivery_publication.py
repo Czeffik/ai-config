@@ -15,7 +15,7 @@ from domain.parsing import parse_answer
 from infrastructure.grading import saved_observations, validate_run_metadata
 from domain.measurements import Observation, Rejected, Snapshot, update
 from domain.metric_fields import TOKEN_CATEGORIES, freeze_metrics
-from infrastructure.research_roles import child_assignments
+from domain.research_roles import child_assignments
 from infrastructure.snapshots import (
     accounting_receipt_digest, claude_trace_accounting, claude_trace_result, recorded_accounting, trial_details,
 )

@@ -17,7 +17,7 @@ from infrastructure.decision_inputs import measured_revision
 from infrastructure.fact_inputs import answer_key
 from infrastructure.fixtures import DEFAULT_CONFIG, prepare_settings, save_participant_inputs, trial_settings
 from infrastructure.grading import rubric
-from infrastructure.research_roles import child_assignments
+from domain.research_roles import child_assignments
 from infrastructure.review_evidence import evidence
 from infrastructure.snapshots import accounting_receipt_digest, claude_trace_accounting, trial_accounting
 

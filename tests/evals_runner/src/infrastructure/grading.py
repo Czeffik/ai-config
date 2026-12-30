@@ -11,7 +11,6 @@ from domain.grading import (
 from domain.workflow_checks import workflow_checks
 from infrastructure.artifacts import file_digest, fixture_sha256
 from infrastructure.fixtures import CASES
-from infrastructure.research_roles import child_assignments
 from infrastructure.review_evidence import evidence
 
 
@@ -92,7 +91,7 @@ def automatic_checks(directory, metadata):
     text = answer or ""
     settings = directory / "project/config/models.json"
     config = json.loads(settings.read_text()) if settings.is_file() else {}
-    checks = workflow_checks({**metadata, "answer": text}, report.get("actors", []), config, child_assignments)
+    checks = workflow_checks({**metadata, "answer": text}, report.get("actors", []), config)
     checks["findings"] = findings_score(text, metadata["grading"]["answer_key"], check_findings)
     return complete_checks(checks, metadata["rubric"])
 

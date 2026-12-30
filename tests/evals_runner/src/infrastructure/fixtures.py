@@ -7,7 +7,7 @@ import subprocess
 
 from infrastructure.artifacts import REPO, copy_fixture, file_digest, fixture_sha256
 from infrastructure.fact_inputs import DIAGNOSTICS, response_instructions
-from infrastructure.research_roles import child_assignments, coordinator_assignment
+from domain.research_roles import child_assignments, coordinator_assignment
 from infrastructure.runtime_inputs import copy_shared_inputs, copy_skill_inputs
 
 

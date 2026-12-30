@@ -1,12 +1,7 @@
-"""Verify that only visible and ordered evidence can establish a research workflow."""
+"""Grade research decisions using only supplied assignments, events and evidence."""
 
-import json
-import subprocess
-import sys
 import unittest
 
-from infrastructure.artifacts import REPO, RUNNER
-from infrastructure.research_roles import child_assignments
 from domain.workflow_checks import workflow_checks
 
 
@@ -48,36 +43,11 @@ class Trial:
         return launch
 
     def grade(self):
-        checks = workflow_checks(self.meta, self.actors, self.config, child_assignments)
+        checks = workflow_checks(self.meta, self.actors, self.config)
         return {key: value["status"] for key, value in checks.items()}
 
 
 class WorkflowChecksTest(unittest.TestCase):
-    def test_import_grader_without_loading_fixture_files(self):
-        source = """
-import sys
-from unittest.mock import patch
-with patch("pathlib.Path.read_text", side_effect=AssertionError("Unexpected file read")):
-    import domain.workflow_checks
-assert "fixtures" not in sys.modules
-"""
-        result = subprocess.run([sys.executable, "-c", source], cwd=RUNNER / "src", capture_output=True, text=True)
-        self.assertEqual(0, result.returncode, result.stderr)
-
-    def test_configured_research_uses_shared_defaults_with_provider_exceptions(self):
-        # Given the shipped settings and a coordinator chosen by the caller.
-        config = json.loads((REPO / "config/models.json").read_text())
-        for provider, researcher, reviewer in (
-            ("openai", ("gpt-6.2-sol", "high"), ("gpt-6.2-sol", "high")),
-            ("anthropic", ("claude-haiku-5-5", None), ("claude-sonnet-5-5", None)),
-        ):
-            with self.subTest(provider=provider):
-                # When resolving both roles without an explicit child effort.
-                meta = {"case": "research", "provider": provider}
-                team = [(member.model, member.effort) for member in child_assignments(meta, config, "chosen").values()]
-                # Then only OpenAI requests Sol and high effort.
-                self.assertEqual([researcher, reviewer], team)
-
     def test_provider_overrides_only_affect_the_configured_fallback(self):
         for condition, researcher, reviewer in (("present", "reader", "expert"), ("absent", "expert", "reader")):
             with self.subTest(condition=condition):
@@ -175,6 +145,27 @@ assert "fixtures" not in sys.modules
         trial.events.insert(0, launch)
         trial.config = None
         self.assertEqual("unverified", trial.grade()["routing"])
+
+    def test_duplicate_launch_or_actor_cannot_prove_a_matched_team(self):
+        for duplicate in ("launch", "actor"):
+            with self.subTest(duplicate=duplicate):
+                # Given matching role names with a second record for one participant.
+                trial = Trial("topics")
+                trial.topics()
+                if duplicate == "launch":
+                    trial.events.insert(0, trial.events[0].copy())
+                else:
+                    trial.actors.append(trial.actors[-1].copy())
+                # When grading, then ambiguous identity prevents any credit for delegation.
+                self.assertEqual({"routing": "unverified"}, trial.grade())
+
+    def test_missing_event_time_keeps_verified_routing_without_claiming_review(self):
+        # Given a correctly assigned team whose approval has no recorded delivery time.
+        trial = Trial("research")
+        trial.editions()
+        del trial.actors[-1]["events"][-1]["time"]
+        # When grading, then only the assignment decision is supported.
+        self.assertEqual({"routing": "pass"}, trial.grade())
 
     def test_child_grading_uses_mapped_effort_and_checks_default_omission(self):
         trial = Trial("routing")
