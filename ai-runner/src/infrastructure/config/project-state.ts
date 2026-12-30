@@ -5,6 +5,7 @@ import { join, dirname, basename } from "node:path";
 import { z } from "zod";
 import { freeze } from "../../domain/contract-values.js";
 import {
+  evidenceQuestion,
   projectTaskVersion,
   type ProjectTask,
 } from "../../domain/project-task.js";
@@ -131,6 +132,7 @@ const snapshotFormat = z.looseObject({
     digest: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
   }),
   queue: z.never().optional(),
+  evidenceRequests: z.array(evidenceQuestion).optional(),
 });
 
 function decodeTaskSnapshot(payload: string, id: string): ProjectTask {

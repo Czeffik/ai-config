@@ -915,6 +915,7 @@ it.for([
   ["v2 without a launcher pin", { launcher: undefined }],
   ["v2 with a replacement queue", { queue: [] }],
   ["v2 with an invalid launcher pin", { launcher: {} }],
+  ["v2 with a prose evidence request", { evidenceRequests: ["What passed?"] }],
   ["unknown version", { version: 3 }],
 ] as const)(
   "rejects unsupported snapshots without opening a writer (%s)",

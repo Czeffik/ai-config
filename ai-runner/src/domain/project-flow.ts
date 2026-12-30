@@ -23,7 +23,7 @@ import {
   rejectTask,
   detailSchema,
   reviewSchema,
-  recordedReviewSchema,
+  codeReviewSchema,
   testDraftSchema,
   subjectDraftSchema,
   validateDraft,
@@ -182,7 +182,7 @@ function decodeAnswer(t: ProjectTask, answer: unknown) {
     case "plan-review":
       return validateAnswer(reviewSchema.safeParse(answer));
     case "code-review":
-      return validateAnswer(recordedReviewSchema.safeParse(answer));
+      return validateAnswer(codeReviewSchema.safeParse(answer));
     case "test-draft":
       return validateAnswer(testDraftSchema.safeParse(answer));
     case "subject-draft": {

@@ -177,7 +177,7 @@ export const reviewSchema = z.strictObject({
   blocking: messages,
   risks: messages,
 });
-const evidenceQuestion = z
+export const evidenceQuestion = z
   .strictObject({
     check: z.int().min(1).max(16),
     fact: z.enum(["result", "exit", "input", "log", "suite"]),
@@ -187,19 +187,10 @@ const evidenceQuestion = z
       .nullable(),
   })
   .refine(({ fact, suite }) => (fact === "suite") === (suite !== null));
-export type EvidenceQuestion =
-  string | DeepReadonly<z.infer<typeof evidenceQuestion>>;
+export type EvidenceQuestion = DeepReadonly<z.infer<typeof evidenceQuestion>>;
 export const codeReviewSchema = reviewSchema.extend({
   evidenceQuestions: z.array(evidenceQuestion).max(20).default([]),
   subjectIssue: text.nullable().default(null),
-});
-// New submissions request typed facts. Older direct turns can still ask for
-// the recorded batch, but their prose cannot attest a named observation.
-export const recordedReviewSchema = codeReviewSchema.extend({
-  evidenceQuestions: z
-    .array(z.union([evidenceQuestion, text]))
-    .max(20)
-    .default([]),
 });
 export const testDraftSchema = z.strictObject({
   draft: z.string().trim().min(1).max(16000),

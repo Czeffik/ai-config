@@ -696,7 +696,10 @@ it("answers a reviewer's evidence question from the receipts without another wri
   const task = plannedTask({ phase: "approved", approval: "operator" });
   const h = taskHarness([
     edit,
-    { ...review, evidenceQuestions: ["Which suite passed?"] },
+    {
+      ...review,
+      evidenceQuestions: [{ check: 1, fact: "suite", suite: "test" }],
+    },
     review,
   ]);
   // when: the independent reviewer receives the bound observation
@@ -738,7 +741,10 @@ it.each(["draft", "draft-or-title"] as const)(
 
 it("keeps a second unanswered evidence request on the corrected attempt inspection-only", async () => {
   // given: the initial test failed and a fresh correction passed
-  const question = { ...review, evidenceQuestions: ["Which input ran?"] };
+  const question = {
+    ...review,
+    evidenceQuestions: [{ check: 1, fact: "input", suite: null }],
+  };
   const task = plannedTask({ phase: "approved", approval: "operator" });
   const h = taskHarness([edit, edit, question, question], [false, true]);
   // when: the fresh reviewer cannot resolve the question from the records
@@ -946,7 +952,12 @@ it.each([
   if (problem === "open question")
     history[history.length - 1] = {
       ...verdict,
-      evidence: [{ ...review, evidenceQuestions: ["Where is the receipt?"] }],
+      evidence: [
+        {
+          ...review,
+          evidenceQuestions: [{ check: 1, fact: "result", suite: null }],
+        },
+      ],
     };
   const calls = saved.calls.map((c) =>
     problem === "reused session"
@@ -1328,27 +1339,24 @@ it("keeps the dispute bound when a fallback subject needs another verdict", asyn
   expect(h.effects).toEqual(["branch", "edit", "check"]);
 });
 
-it("returns a general question with exact observations without certifying a named suite from text", async () => {
-  const question = "Can the combined output establish PublicChecks?";
-  const h = walletRun(
-    { ...review, evidenceQuestions: [question] },
-    askForProof,
-  );
-  const out = await driveTask(h.task, h.ports);
-  const fresh = h.states.filter((t) => t.pending === "finalReviewer").at(-1)!;
-  expect(fresh.feedback).toContain(question);
-  expect(fresh.feedback.join(" ")).not.toContain(
-    "approved probe PublicChecks passed",
-  );
-  expect(fresh.checks).toMatchObject([
-    { request: { tree: "basexx", suite: { id: "test" } } },
+it("rejects a free-text request before another reviewer or commit", async () => {
+  const task = plannedTask({ phase: "approved", approval: "operator" });
+  const h = taskHarness([
+    edit,
+    { ...review, evidenceQuestions: ["Which suite ran?"] },
+    review,
   ]);
+
+  const out = await driveTask(task, h.ports);
+
   expect(out).toMatchObject({
     kind: "changed",
-    task: { phase: "blocked", stop: expect.stringContaining("adapter owner") },
+    task: { stop: expect.stringContaining("Invalid role output") },
   });
+  expect(h.roles).toEqual(["implementer", "finalReviewer"]);
   expect(h.effects).not.toContain("commit");
 });
+
 it.each(["cleared", "repeated question", "repeated finding"])(
   "bounds an evidence follow-up after a resolved rebuttal (%s)",
   async (outcome) => {

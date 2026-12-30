@@ -31,17 +31,7 @@ export function correction(
 function answers(t: ProjectTask, questions: readonly EvidenceQuestion[]) {
   const feedback: string[] = [];
   const missing: string[] = [];
-  for (const question of questions) {
-    if (typeof question === "string") {
-      feedback.push(
-        question,
-        "Reassess the recorded results for tree " +
-          t.tree +
-          ". Only the listed approved observations are verified. Request any missing fact explicitly.",
-      );
-      continue;
-    }
-    const { check, fact, suite } = question;
+  for (const { check, fact, suite } of questions) {
     const row = t.checks[check - 1];
     const label =
       "Check " + check + " on tree " + t.tree + " attempt " + t.attempt;
