@@ -51,6 +51,7 @@ test("runs a fresh read-only ChatGPT turn in the snapshot without touching sourc
       "exec",
       "--ignore-user-config",
       "--ephemeral",
+      "--skip-git-repo-check",
       "--json",
       "--model",
       choice.model,
@@ -89,6 +90,7 @@ test("runs a fresh read-only ChatGPT turn in the snapshot without touching sourc
     ]),
   );
   expect(observed.args).not.toContain("--ignore-rules");
+  expect(observed.args).not.toContain("--sandbox");
   for (const key of [
     "CODEX_HOME",
     "CODEX_API_KEY",

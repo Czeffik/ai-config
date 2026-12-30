@@ -1,43 +1,17 @@
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  chatGptExecutable,
+  chatGptExecArgs,
+  type ExecModelChoice,
+} from "./chatgpt-exec.js";
 import { parseUsage, type TokenUsage } from "./protocol.js";
 
-type Choice = Readonly<{ model: string; effort?: string }>;
-
-export function localChatGpt() {
-  const home = homedir();
-  return {
-    executable: join(home, ".local/bin/codex"),
-    env: { HOME: home, PATH: "/usr/bin:/bin", TMPDIR: tmpdir() },
-    loginArgs: ["-c", 'forced_login_method="chatgpt"', "login", "status"],
-  };
-}
-
-export function localExecArgs(choice: Choice, sandbox: readonly string[]) {
+export function localArgs(choice: ExecModelChoice) {
   return [
-    "exec",
-    "--ignore-user-config",
-    "--ephemeral",
-    "--skip-git-repo-check",
-    "--json",
-    ...sandbox,
-    "--model",
-    choice.model,
-    ...(choice.effort === undefined
-      ? []
-      : ["-c", `model_reasoning_effort="${choice.effort}"`]),
-    "-c",
-    'model_provider="openai"',
-    "-c",
-    'forced_login_method="chatgpt"',
-  ];
-}
-
-export function localArgs(choice: Choice) {
-  return [
-    ...localExecArgs(choice, ["--sandbox", "read-only"]),
+    ...chatGptExecArgs(choice, ["--sandbox", "read-only"]),
     "-c",
     'web_search="disabled"',
     "-c",
@@ -144,11 +118,11 @@ export function decodeLocalExec(result: {
 
 function prepareLocalCodex(
   cwd: string,
-  choice: Choice,
+  choice: ExecModelChoice,
   prompt: string,
   schema: Record<string, unknown>,
 ) {
-  const { executable, env, loginArgs } = localChatGpt();
+  const { executable, env, loginArgs } = chatGptExecutable();
   const options = {
     cwd,
     env,
@@ -173,7 +147,7 @@ function prepareLocalCodex(
 
 // Preparation can take time. Admission must be the last step before exec.
 export function runLocalCodex(
-  choice: Choice,
+  choice: ExecModelChoice,
   prompt: string,
   schema: Record<string, unknown>,
   admit: () => boolean,

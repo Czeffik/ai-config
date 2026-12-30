@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { TaskChoice, TaskTurn } from "../../domain/project-task.js";
-import { localChatGpt, localExecArgs } from "./local.js";
+import { chatGptExecutable, chatGptExecArgs } from "./chatgpt-exec.js";
 import { permissionConfig } from "./policy.js";
 import { eventSchema, parseUsage } from "./protocol.js";
 
@@ -14,7 +14,7 @@ const unknownExit =
   "Could not confirm Codex exec and its tool processes stopped.";
 
 export function taskLogin(): boolean {
-  const { executable, env, loginArgs } = localChatGpt();
+  const { executable, env, loginArgs } = chatGptExecutable();
   const result = spawnSync(executable, loginArgs, {
     env,
     encoding: "utf8",
@@ -43,7 +43,7 @@ function taskArgs(cwd: string, choice: TaskChoice, schemaPath: string) {
   // The legacy sandbox flag would override the named read-only profile.
   const { features, ...policy } = permissionConfig(cwd, "read");
   return [
-    ...localExecArgs(choice, []),
+    ...chatGptExecArgs(choice, []),
     ...Object.entries(policy).flatMap(([key, value]) => [
       "-c",
       `${key}=${inlineToml(value)}`,
@@ -96,7 +96,7 @@ function runTurn(
   prompt: string,
   timeoutSeconds: number,
 ) {
-  const { executable, env } = localChatGpt();
+  const { executable, env } = chatGptExecutable();
   const child = spawn(executable, args, { cwd, env, detached: true });
   return new Promise<StoppedExec>((resolve, reject) => {
     const stdout: Buffer[] = [];
