@@ -14,7 +14,7 @@
 
 ## Matched groups and outcomes
 
-Plan and code reviewers used the same requested setting. Only plan review ran for W08 and W13. Terra means `gpt-6.1-terra` low, Sol means `gpt-6.2-sol` high and Astra means `gpt-6.3-astra` high. The [local CLI](../../ai-runner/src/infrastructure/config/local-calls.ts) records requested settings. Effective model and effort are unknown.
+Plan and code reviewers used the same requested setting. Only plan review ran for W08 and W13. Terra means `gpt-6.1-terra` low, Sol means `gpt-6.2-sol` high and Astra means `gpt-6.3-astra` high. The [local CLI](https://github.com/Czeffik/ai-config/blob/85e725eecae01dd6d1ea7816fa3659b985bd1656/ai-runner/src/infrastructure/config/local-calls.ts) records requested settings. Effective model and effort are unknown.
 
 | Group | Planner | Analyst, implementer and corrector | Prior control |
 | --- | --- | --- | --- |
@@ -33,7 +33,7 @@ Plan and code reviewers used the same requested setting. Only plan review ran fo
 | P5 | W08 | Sol | Plan stop | — | — | 183.1 | 0.49561600 |
 | P5 | W11 | Astra | Ready | Reject | Debited again | 473.1 | 1.03848000 |
 
-Ready means that the [local review gate](../../ai-runner/src/domain/local.ts) cleared the patch for inspection. Code stop means the last review still had blockers. Plan stop means no implementation started. Reject is the protective response to damaged data. An em dash means there was no code to test.
+Ready means that the [local review gate](https://github.com/Czeffik/ai-config/blob/85e725eecae01dd6d1ea7816fa3659b985bd1656/ai-runner/src/domain/local.ts) cleared the patch for inspection. Code stop means the last review still had blockers. Plan stop means no implementation started. Reject is the protective response to damaged data. An em dash means there was no code to test.
 
 ## Change from the previous trial
 
@@ -56,7 +56,7 @@ Dollar differences use the actual measured workload at estimated API rates. Perc
 - **W12, Astra.** Terra handled planning and implementation. Astra marked the impossible refund as a suggested correction, alongside lost earlier keys in a potential regression and inadequate write-failure tests. The reviewer left two advisory comments after the fix. As in W10, cleanup still runs after a successful move.
 - **W08 and W13, Sol.** Both stopped on the second plan review. Both raised the risk of reporting failure after a successful move. W08 also raised the opening-credit invariant. W13 pressed for a deterministic failure after staging and a safe retry. The [starter](cases/projects/java/project/src/main/java/desk/infrastructure/FileWallet.java) already had the cleanup pattern. The plan gate allowed no further revision.
 
-The [local policy](../../ai-runner/src/domain/local.ts) blocks both `must-fix` and `should-fix`. Sol identified the impossible refund as `should-fix` in W09, while Astra classified it as `must-fix` in W10 and `should-fix` in W12. Relaxing every `should-fix` would have lost a real correction opportunity in W09. Reviewers should give concrete evidence and relate each request to the current milestone. Authors should respond to every finding. Follow-up review should see the prior discussion, delta and affected checks.
+The [local policy](https://github.com/Czeffik/ai-config/blob/85e725eecae01dd6d1ea7816fa3659b985bd1656/ai-runner/src/domain/local.ts) blocks both `must-fix` and `should-fix`. Sol identified the impossible refund as `should-fix` in W09, while Astra classified it as `must-fix` in W10 and `should-fix` in W12. Relaxing every `should-fix` would have lost a real correction opportunity in W09. Reviewers should give concrete evidence and relate each request to the current milestone. Authors should respond to every finding. Follow-up review should see the prior discussion, delta and affected checks.
 
 ## Independent checks
 

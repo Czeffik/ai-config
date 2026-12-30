@@ -26,7 +26,7 @@ The task required `Orders.findById(int)` to return the first match in original o
 
 E's plan listed a match and duplicate IDs, but the code reviewer accepted a single case for both. The review noted uncertainty about the JDK and assertion flags. The project log showed only `OrdersTest passed`. Separate inspection confirmed that the check adapter requested `java -ea` in the same offline image qualified as Temurin 25.0.2. Neither the plan reviewer nor the code reviewer requested a revision. The isolated commit was `c24fa2e7`.
 
-**What happened in D.** The original test passed. Both model calls completed, then the runner rejected the plan before independent review. The [local validation path](../../ai-runner/src/domain/local.ts) reports the same reason for missing usable output and a rejected candidate. The saved evidence cannot distinguish them. Its 15 points and two count mutations describe the starter. No implementation was delivered.
+**What happened in D.** The original test passed. Both model calls completed, then the runner rejected the plan before independent review. The [local validation path](https://github.com/Czeffik/ai-config/blob/faa0bfa0bf4bae9b19cf91322d7b39afcb3167ce/ai-runner/src/domain/local.ts) reports the same reason for missing usable output and a rejected candidate. The saved evidence cannot distinguish them. Its 15 points and two count mutations describe the starter. No implementation was delivered.
 
 ## Independent product checks
 
