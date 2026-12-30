@@ -22,7 +22,51 @@ export function ordersProject(cleanup: (dispose: () => void) => void) {
   writeFileSync(join(f.repo, paths[1]), original);
   f.git("add", ".");
   f.git("commit", "-qm", "Keep existing orders assertions");
-  f.configure({ scope: ordersScope, checks: [[process.execPath, paths[1]]] });
+  f.configure({
+    scope: ordersScope,
+    checks: [[process.execPath, "--test-reporter=tap", paths[1]]],
+  });
   f.script([ordersPlan, review]);
   return { ...f, base, original };
+}
+
+export function ordersChanges(f: ReturnType<typeof ordersProject>) {
+  const cases = Object.entries(ordersAcceptance.scenarios).map(
+    ([name, { stored, lookup, expected }]) =>
+      'test("' +
+      name +
+      '",()=>assert.equal(lookup(' +
+      JSON.stringify(stored) +
+      "," +
+      lookup +
+      ")," +
+      expected +
+      "));",
+  );
+  const tests = [
+    f.original,
+    'import {lookup} from "../src/orders.ts";',
+    'import {test} from "node:test";',
+    ...cases,
+    "",
+  ].join("\n");
+  const source =
+    f.base +
+    "export const lookup = (orders:number[],id:number) => orders.find(n=>n===id) ?? null;\n";
+  const wrong = source.replace("?? null", "?? orders[0] ?? null");
+  const proposal = {
+    summary: "Add order lookup and examples",
+    guidanceIssue: null,
+    edits: [
+      { path: paths[1], before: f.original, after: tests },
+      { path: paths[0], before: f.base, after: wrong },
+    ],
+  };
+  const fix = {
+    summary: ordersAcceptance.correction,
+    guidanceIssue: null,
+    edits: [{ path: paths[0], before: wrong, after: source }],
+  };
+  f.script([ordersPlan, review, proposal, fix, review]);
+  return { source, tests };
 }

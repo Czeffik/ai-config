@@ -5,6 +5,7 @@ import { symlinkSync, writeFileSync, readFileSync } from "node:fs";
 import { projectCli } from "../../fixtures/project-cli.js";
 import { review } from "../../fixtures/project-task.js";
 import {
+  ordersChanges,
   ordersExample,
   ordersProject,
   ordersPlan,
@@ -158,10 +159,12 @@ it(
       byStep: {
         A: {
           summary: "Changed old input",
+          guidanceIssue: null,
           edits: [{ path: "src/input.ts", before: "old", after: "new" }],
         },
         B: {
           summary: "Added notes",
+          guidanceIssue: null,
           edits: [{ path: "notes.txt", before: "", after: "written" }],
         },
       },
@@ -185,6 +188,10 @@ it(
     expect(readFileSync(join(f.home, "snapshot-5"), "utf8")).toBe("old");
     expect(ready.committedSteps).toBe(2);
     expect(f.git("rev-parse", ready.head + "^^")).toBe(plan.base);
+    const documents = "distribution:rules/documentation.md#documentation";
+    expect(f.prompt(6)).not.toContain(documents);
+    expect(f.prompt(7)).toContain(documents);
+    expect(f.prompt(7)).toContain("Preserve the nested contract.");
     expect(f.prompt(7)).toContain("cumulativeDiff");
     expect(f.prompt(7)).toContain("+new");
     expect(f.prompt(7)).toContain("+written");
@@ -219,6 +226,7 @@ it("reviews an edited mandatory guide against its original instructions", ({
     review,
     {
       summary: "Document format",
+      guidanceIssue: null,
       edits: [{ path, before: "old", after: "new" }],
     },
     review,
@@ -393,3 +401,67 @@ it(
     }
   },
 );
+
+it("submits Orders changes and repeats both fresh cases after correction", ({
+  onTestFinished,
+}) => {
+  // given: unchanged original assertions and a wrong answer only in the absent case
+  const f = ordersProject(onTestFinished);
+  const { source, tests } = ordersChanges(f);
+  const preview = f.ok("preview", ordersExample);
+  const plan = f.ok("plan", "Look up orders", "--live");
+  f.ok("approve", plan.id, "--ref", plan.ref);
+  // when: both runs execute the same suite from a fresh process
+  const ready = f.ok("execute", plan.id, "--live", "--trust-project");
+  const report = f.ok("report", plan.id);
+  // then: inspect actual role submissions and the committed assertions
+  const author = expectSubmission(
+    f,
+    2,
+    "implementing",
+    preview,
+    report.calls[2],
+  );
+  expect(author.currentFiles["test/orders.test.ts"]).toBe(f.original);
+  const correction = expectSubmission(
+    f,
+    3,
+    "correcting",
+    preview,
+    report.calls[3],
+  );
+  const reviewer = expectSubmission(
+    f,
+    4,
+    "code-review",
+    preview,
+    report.calls[4],
+  );
+  expect(reviewer.currentFiles["test/orders.test.ts"]).toBe(tests);
+  expect(reviewer.candidateDiff).not.toContain("orders[0]");
+  expect(reviewer.results).toMatchObject([
+    {
+      passed: true,
+      output: expect.stringMatching(/^ok 1 - found$[\s\S]*^ok 2 - absent$/m),
+    },
+  ]);
+  expect(correction.currentFiles["test/orders.test.ts"]).toBe(tests);
+  expect(correction.candidateDiff).toContain("orders[0]");
+  expect(correction.feedback.join(" ")).toMatch(
+    /^ok 1 - found$[\s\S]*^not ok 2 - absent$/m,
+  );
+  expect(correction.feedback.join(" ")).toContain("17");
+  expect(report.verification).toEqual([
+    expect.objectContaining({ passed: false }),
+    expect.objectContaining({ passed: true }),
+  ]);
+  expect(
+    readFileSync(join(ready.worktree, "test/orders.test.ts"), "utf8"),
+  ).toBe(tests);
+  expect(tests.startsWith(f.original)).toBe(true);
+  expect(readFileSync(join(ready.worktree, "src/orders.ts"), "utf8")).toBe(
+    source,
+  );
+  expect(report.calls).toHaveLength(5);
+  expect(ready.phase).toBe("ready");
+}, 60000);

@@ -57,7 +57,7 @@ def role_answer(context):
             require(current.get(name, "") == before, "Expected the original Wallet files in role context")
             if before != after:
                 edits.append({"path": name, "before": before, "after": after})
-        return {"summary": "Applied the trusted Wallet reference fixture.", "edits": edits}
+        return {"summary": "Applied the trusted Wallet reference fixture.", "edits": edits, "guidanceIssue": None}
     if role == "codeReviewer":
         require(current == replacement, "Expected reference files in the candidate review context")
         require(context["results"] and all(check["passed"] for check in context["results"]),

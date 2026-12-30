@@ -160,8 +160,8 @@ export const editSchema = z.strictObject({
         after: z.string().max(65536),
       }),
     )
-    .min(1)
     .max(60),
+  guidanceIssue: text.nullable(),
 });
 export type TaskPlan = DeepReadonly<z.infer<typeof draftSchema>>;
 export type TaskStep = TaskPlan["steps"][number];

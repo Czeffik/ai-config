@@ -133,8 +133,12 @@ function decodeAnswer(phase: ProjectTask["phase"], answer: unknown) {
     case "plan-review":
     case "code-review":
       return validateAnswer(reviewSchema.safeParse(answer));
-    default:
-      return validateAnswer(editSchema.safeParse(answer));
+    default: {
+      const proposal = validateAnswer(editSchema.safeParse(answer));
+      return proposal?.guidanceIssue || proposal?.edits.length
+        ? proposal
+        : null;
+    }
   }
 }
 
@@ -265,7 +269,12 @@ async function observeRoles(
   const patch = stop ? { stop } : afterTurns(t, answers, ports);
   const evidence =
     t.phase === "implementing" || t.phase === "correcting"
-      ? answers.map((a) => ({ summary: "summary" in a ? a.summary : "" }))
+      ? answers.map((a) => ({
+          summary: "summary" in a ? a.summary : "",
+          ...("guidanceIssue" in a && a.guidanceIssue
+            ? { guidanceIssue: a.guidanceIssue }
+            : {}),
+        }))
       : answers;
   return { patch: { ...patch, calls }, evidence };
 }

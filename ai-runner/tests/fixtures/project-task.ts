@@ -28,6 +28,7 @@ export const review = {
   risks: [],
 };
 export const edit = {
+  guidanceIssue: null,
   summary: "Changed input",
   edits: [{ path: "input.ts", before: "old", after: "new" }],
 };

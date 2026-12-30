@@ -302,3 +302,26 @@ it("stops a detail planner's unresolved guidance issue before review", async () 
   expect(h.roles).toEqual(["planner"]);
   expect(h.effects).toEqual([]);
 });
+
+it("keeps an unresolved author conflict private and applies no edit", async () => {
+  // given: an author identifies a conflict even while including edits
+  const guidanceIssue = "Two conflicting obligations in the same scope";
+  const h = taskHarness([{ ...edit, guidanceIssue }]);
+  // when: the author responds
+  const out = await driveTask(
+    plannedTask({ phase: "approved", approval: "delegated" }),
+    h.ports,
+  );
+  // then: only the private evidence includes the explanation
+  expect(out).toMatchObject({
+    kind: "changed",
+    task: {
+      phase: "implementing",
+      stop: "Unresolved guidance. Inspect the private report before continuing.",
+    },
+  });
+  expect(h.states.at(-1)?.history.at(-1)?.evidence).toMatchObject([
+    { guidanceIssue },
+  ]);
+  expect(h.effects).toEqual(["branch"]);
+});

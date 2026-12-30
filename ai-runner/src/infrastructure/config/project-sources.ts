@@ -25,7 +25,7 @@ function snapshot(repo: string, revision: string) {
   const git: ObjectReader = {
     operate: (args, options) => projectGit(repo, args, [0], options?.input),
   };
-  const { files, omitted } = roleInventory(git, treeOf(git, revision), true);
+  const { files, omitted } = roleInventory(git, treeOf(git, revision));
   const cache = new Map<string, ReturnType<typeof localContextMarkdown>>();
   function read(path: string) {
     const entry = files.get(path);
