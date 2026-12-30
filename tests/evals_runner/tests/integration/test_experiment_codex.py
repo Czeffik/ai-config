@@ -22,9 +22,11 @@ class StandaloneTest(unittest.TestCase):
         self.variant = plan["variants"]["skills"]
         variant_inputs(self.root / "guidance", self.variant, plan["shared"])
 
-    def invoke(self, approved):
+    def invoke(self, approved, **changes):
+        def decision(plan, deadline):
+            return {"handoff_sha256": digest(plan), "independent_review": "pass", "approved": approved, **changes}
         return run_codex(self.root, self.binding, self.variant, None, time.monotonic() + 40, 20,
-                         lambda plan, deadline: approved, fixture="reference" if approved else "denied")
+                         decision, fixture="reference" if approved else "denied")
 
     def test_exact_approved_plan_reaches_a_fresh_implementation_session(self):
         # Given separate planning and implementation clients with one child each.
@@ -49,3 +51,13 @@ class StandaloneTest(unittest.TestCase):
         self.assertEqual("approval-withheld", result["workflow"]["stop"])
         self.assertFalse((self.root / "implementation").exists())
         self.assertEqual("unchanged", capture(result["binding"], self.root / "snapshot")["state"])
+
+    def test_unverified_review_stops_before_implementation(self):
+        # Given approval without a passing independent review, when planning finishes, then stop.
+        self.assertEqual("approval-withheld", self.invoke(True, independent_review="unverified")["workflow"]["stop"])
+        self.assertFalse((self.root / "implementation").exists())
+
+    def test_review_for_a_different_plan_stops_before_implementation(self):
+        # Given an approval bound to an earlier handoff, when the plan changes, then withhold execution.
+        self.assertEqual("approval-withheld", self.invoke(True, handoff_sha256="earlier")["workflow"]["stop"])
+        self.assertFalse((self.root / "implementation").exists())

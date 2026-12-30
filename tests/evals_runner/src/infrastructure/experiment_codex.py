@@ -169,10 +169,11 @@ def run_codex(root, binding, variant, auth, deadline, call_seconds, approve, fix
             raise ValueError("Planning changed the clean starter")
         phase, plan = "approval", answer
         before = time.monotonic()
-        approved = approve(plan, deadline)
+        review = approve(plan, deadline)
+        approved = (review.get("independent_review") == "pass" and review.get("approved") is True
+                    and review.get("handoff_sha256") == digest(plan))
         wait += time.monotonic() - before
-        write_json(root / "approval.json", {"handoff_sha256": digest(plan), "approved": approved,
-                                             "synthetic": fixture is not None})
+        write_json(root / "approval.json", {**review, "approved": approved, "synthetic": fixture is not None})
         if not approved or time.monotonic() >= deadline:
             stop = "timeout" if time.monotonic() >= deadline else "approval-withheld"
             gaps.append("No timely approval of the reviewed planning handoff")
