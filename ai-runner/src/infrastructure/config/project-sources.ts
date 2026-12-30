@@ -25,10 +25,12 @@ function snapshot(repo: string, revision: string) {
   const git: ObjectReader = {
     operate: (args, options) => projectGit(repo, args, [0], options?.input),
   };
-  const { files } = roleInventory(git, treeOf(git, revision));
+  const { files, omitted } = roleInventory(git, treeOf(git, revision), true);
   const cache = new Map<string, ReturnType<typeof localContextMarkdown>>();
   function read(path: string) {
     const entry = files.get(path);
+    if (!entry && omitted.includes(path))
+      throw new GuidanceError("unreadable-source", path);
     if (!entry) return undefined;
     if (cache.has(path)) return cache.get(path);
     try {
@@ -79,7 +81,12 @@ function snapshot(repo: string, revision: string) {
     }
     return cache;
   }
-  return { revision, paths: [...files.keys()], read, readDistribution };
+  return {
+    revision,
+    paths: [...files.keys(), ...omitted],
+    read,
+    readDistribution,
+  };
 }
 
 const root = realpathSync(

@@ -15,15 +15,19 @@ export const subjects = z.enum([
   "diagrams",
   "decision-record",
 ]);
-type Subject = z.infer<typeof subjects>;
+export type Subject = z.infer<typeof subjects>;
 export const phases = {
   planning: [
     "planner",
     "Draft the root plan, acceptance checks, dependencies and unresolved decisions. Leave approval to the operator.",
   ],
+  detailing: [
+    "planner",
+    "Refine only the supplied step and its verification. Preserve the plan's criteria, dependencies, declared subjects and exact paths.",
+  ],
   "plan-review": [
     "planReviewer",
-    "Independently assess the proposed plan, scope, feasibility and evidence needed for each criterion. Report findings without editing.",
+    "Independently assess the proposed plan, scope, feasibility and evidence needed for each criterion. Block incomplete subject declarations for the proposed paths. Report findings without editing.",
   ],
   implementing: [
     "implementer",
@@ -43,7 +47,8 @@ export const phases = {
   ],
 } as const;
 export type GuidancePhase = keyof typeof phases;
-type Audience = "all" | "work" | "author" | "review" | "plan" | GuidancePhase;
+type Audience =
+  "all" | "work" | "author" | "review" | "plan" | "planner" | GuidancePhase;
 type Condition = Subject | "integration" | "setup" | "boundaries" | "flow";
 
 export function guidanceScope(subjects: readonly Subject[]) {
@@ -62,7 +67,7 @@ export function guidanceScope(subjects: readonly Subject[]) {
   return scope as ReadonlySet<Condition>;
 }
 
-function applies(audience: Audience, phase: GuidancePhase) {
+function applies(audience: Audience, phase: GuidancePhase): boolean {
   switch (audience) {
     case "all":
       return true;
@@ -73,7 +78,9 @@ function applies(audience: Audience, phase: GuidancePhase) {
     case "review":
       return phase === "plan-review" || phase === "code-review";
     case "plan":
-      return phase === "planning" || phase === "plan-review";
+      return applies("planner", phase) || phase === "plan-review";
+    case "planner":
+      return phase === "planning" || phase === "detailing";
     default:
       return audience === phase;
   }
@@ -112,7 +119,7 @@ const sections: readonly Selection[] = [
   ],
   [
     "skills/deliver-task/SKILL.md#plan-or-resume",
-    "planning",
+    "planner",
     "inline",
     undefined,
     ["Present requirements", "advancing dependent work."],
@@ -133,6 +140,13 @@ const sections: readonly Selection[] = [
       "1. Establish agreed behavior",
       "Keep proposals and open questions separate.",
     ],
+  ],
+  [
+    "skills/define-task/references/plan-one-service.md#draft-one-service-refinement",
+    "detailing",
+    "inline",
+    undefined,
+    ["Work from the supplied parent card", "before integration."],
   ],
   [
     "skills/define-task/SKILL.md#order-tasks-within-each-agreed-stage",
@@ -293,6 +307,12 @@ export function selectSections(
   });
 }
 
+export function mappedSource(source: string) {
+  return sections.some(
+    ([entry]) => entry === source || entry.startsWith(source + "#"),
+  );
+}
+
 export class GuidanceError extends Error {
   constructor(
     readonly reason: string,
@@ -306,9 +326,22 @@ export function projectCondition(
   condition: string,
   phase: GuidancePhase,
   scope: ReturnType<typeof guidanceScope>,
+  files: readonly string[] = [],
 ) {
   const work = applies("work", phase);
   switch (condition) {
+    case "with a full checkout":
+      return false;
+    case "local java experiment":
+      // This feature condition comes from the launcher project's guide.
+      // It refers to the experiment's modules, irrespective of file extension.
+      return files.some((path) =>
+        /^(?:documentation\/local-java-|ai-runner\/(?:src\/(?:domain|infrastructure\/config)\/local(?:[.-])|tests\/(?:integration\/cli|unit)\/local(?:[.-])))/.test(
+          path,
+        ),
+      );
+    case "dependency checks":
+      return files.some((path) => path.startsWith("ai-runner/scripts/"));
     case "requirements, acceptance criteria or plans":
     case "requirements":
       return applies("plan", phase);
@@ -356,16 +389,24 @@ function relativeLink(from: string, target: string) {
   }
   const source = parts.join("/");
   if (
-    !/^(?:[a-zA-Z0-9._/-]*\.md)?(?:#[a-z0-9_-]+)?$/.test(target) ||
+    !target ||
+    !/^(?:[a-zA-Z0-9._/-]*\.md)?(?:#[a-z0-9][a-z0-9_-]{0,127})?$/.test(
+      target,
+    ) ||
     containsCredential(target)
   )
     throw new GuidanceError("invalid-link", from);
   return section ? source + "#" + section : source;
 }
 
-export function projectDirectives(from: string, text: string) {
+export function projectDirectives(
+  from: string,
+  text: string,
+  active: (condition: string) => boolean = () => true,
+) {
   const links: { source: string; condition?: string }[] = [];
   let fence: string | undefined;
+  let sectionCondition: string | undefined;
   for (const line of text.split(/\r?\n/)) {
     const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (
@@ -375,27 +416,68 @@ export function projectDirectives(from: string, text: string) {
       fence = fence ? undefined : marker[1];
       continue;
     }
-    if (fence || /^(?: {4}|\t)/.test(line)) continue;
+    if (fence || /^(?: {4}| {0,3}\t)/.test(line)) continue;
+    if (from === "ai-runner/AGENTS.md" && line.startsWith("## "))
+      sectionCondition =
+        line === "## Local Java experiment"
+          ? "local java experiment"
+          : undefined;
     const bullet = /^\s*(?:[-*+]|\d+[.)])\s+(.+)$/.exec(line)?.[1];
     const map = bullet && /^(.+?)\s+→\s*(.*)$/.exec(bullet);
-    const condition = map ? map[1]!.trim().toLowerCase() : undefined;
+    if (map && !/\]\([^)]*\)/.test(map[2]!))
+      throw new GuidanceError("invalid-link", from);
     for (const sentence of (map ? map[2]! : (bullet ?? line)).split(
       /(?<=[.!?;])\s+/,
     )) {
       const directive =
-        /\b(?:read|follow|apply|use|check)\s+(?:the\s+)?(?:applicable\s+)?(?=\[)/i.exec(
+        /^\s*(?:(?:With a full checkout|When independent review applies|For [^,]+),\s*)?(?:also |you must |must |please )?(?:read|follow|apply|use|check)\s+(?:the\s+)?(?:(?:applicable|root)\s+)?(?=\[)/i.exec(
           sentence,
         );
-      if (!condition && !directive) continue;
-      const body =
-        directive && !condition ? sentence.slice(directive.index) : sentence;
-      for (const match of body.matchAll(/\]\(([^)]*)\)/g)) {
+      if (!map && !directive) continue;
+      const condition = map
+        ? map[1]!.trim().toLowerCase()
+        : /^With a full checkout,/i.test(sentence)
+          ? "with a full checkout"
+          : /^For changes to the Java experiment,/i.test(sentence)
+            ? "local java experiment"
+            : /^When independent review applies,/i.test(sentence)
+              ? "review"
+              : sectionCondition;
+      const body = map ? sentence : sentence.slice(directive![0].length);
+      let end = 0;
+      for (const match of body.matchAll(/\[[^\]]+\]\(([^)]*)\)/g)) {
+        const connector = body.slice(end, match.index);
+        end = match.index + match[0].length;
+        if (
+          !map &&
+          !/^\s*,?\s*(?:and\s+)?(?:(?:read|follow|apply|use|check)\s+)?(?:the\s+)?$/i.test(
+            connector,
+          )
+        )
+          break;
         const target = match[1]!;
-        if (!condition && !target.includes(".md") && !target.startsWith("#"))
+        if (!map && !target.includes(".md") && !target.startsWith("#"))
           continue;
+        const linkCondition =
+          from === "ai-runner/AGENTS.md" && target === "scripts/AGENTS.md"
+            ? "dependency checks"
+            : condition;
+        let source: string;
+        try {
+          source = relativeLink(from, target);
+        } catch (error) {
+          if (
+            !(error instanceof GuidanceError) ||
+            !linkCondition ||
+            active(linkCondition)
+          )
+            throw error;
+          // Never publish an unsafe target, even when its condition is inactive.
+          source = from;
+        }
         links.push({
-          source: relativeLink(from, target),
-          ...(condition ? { condition } : {}),
+          source,
+          ...(linkCondition ? { condition: linkCondition } : {}),
         });
       }
     }

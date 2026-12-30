@@ -36,14 +36,23 @@ export function treeEntries(git: ObjectReader, tree: string) {
 
 // Project roles read regular Git blobs only. Registered deliveries still reject
 // any inventory that contains a link, regardless of the role's scope.
-export function roleInventory(git: ObjectReader, tree: string) {
+export function roleInventory(
+  git: ObjectReader,
+  tree: string,
+  scopedGuides = false,
+) {
   const omitted: string[] = [];
-  const files = inventory(git, tree, omitted);
+  const files = inventory(git, tree, omitted, scopedGuides);
   safeInventory([...files.keys(), ...omitted]);
   return { files, omitted };
 }
 
-function inventory(git: ObjectReader, tree: string, omitted?: string[]) {
+function inventory(
+  git: ObjectReader,
+  tree: string,
+  omitted?: string[],
+  scopedGuides = false,
+) {
   const result = git.operate(["ls-tree", "-r", "-z", oid(tree)]);
   const entries = new Map<string, Entry>();
   for (const row of records(result.bytes)) {
@@ -52,7 +61,7 @@ function inventory(git: ObjectReader, tree: string, omitted?: string[]) {
       /^(?:120000 blob|160000 commit) [0-9a-f]{40}\t(.+)$/su.exec(row);
     if (omitted && link?.[1]) {
       requireGit(
-        !/(?:^|\/)AGENTS\.md$/iu.test(link[1]),
+        scopedGuides || !/(?:^|\/)AGENTS\.md$/iu.test(link[1]),
         "Linked project guidance requires a regular file.",
       );
       omitted.push(link[1]);

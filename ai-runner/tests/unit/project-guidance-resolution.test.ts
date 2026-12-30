@@ -1,0 +1,450 @@
+import { expect, it } from "vitest";
+import { previewInputs } from "../fixtures/project-guidance.js";
+import {
+  previewTask,
+  resolveGuidance,
+  type GuidanceCommand,
+} from "../../src/domain/project-guidance.js";
+
+function inputs(
+  sources: Record<string, string>,
+  scope: GuidanceCommand["scope"] = [
+    { files: ["src/item.ts"], subjects: ["domain"] },
+  ],
+) {
+  const { command } = previewInputs();
+  const reads: string[] = [];
+  return {
+    reads,
+    command: {
+      ...command,
+      phase: "implementing",
+      scope,
+      project: {
+        revision: command.project.revision,
+        paths: Object.keys(sources),
+        read(path: string) {
+          reads.push(path);
+          return Object.hasOwn(sources, path)
+            ? { text: sources[path]!, sections: [] }
+            : undefined;
+        },
+      },
+    } satisfies GuidanceCommand,
+  };
+}
+
+it("binds a shared rule and its conditional descendants to their requiring paths", () => {
+  // given: two siblings with conflicting guides and different subjects
+  const { command, reads } = inputs(
+    {
+      "AGENTS.md": "Use doubles in unit tests. Read [policy](guide.md).",
+      "guide.md": "Read [common](policy/common.md).",
+      "api/AGENTS.md":
+        "Use recorded responses at this boundary.\nRead [common](../policy/common.md).",
+      "store/AGENTS.md": "Never replace storage observations.",
+      "store/AGENTS.override.md":
+        "Keep using doubles. Read [common](../policy/common.md).",
+      "policy/common.md": "- Adapter → [fixture](fixture.md)",
+      "policy/fixture.md": "Verify invalid external input against the fixture.",
+      "other/AGENTS.md": "Read [unavailable](missing.md).",
+    },
+    [
+      { files: ["api/read.c"], subjects: ["adapter"] },
+      { files: ["store/save.c"], subjects: ["domain"] },
+    ],
+  );
+
+  // when: preparing a reviewer for the complete proposal
+  const result = resolveGuidance({ ...command, phase: "code-review" });
+
+  // then: source text is deduplicated and each requiring directory retains its own binding
+  if (result.kind !== "resolved") throw Error(result.reason);
+  const { projection, sources } = result;
+  expect(projection.instruction).toContain(
+    "Project instructions take precedence",
+  );
+  expect(projection.instruction).toContain("nearest applicable directory");
+  expect(projection.instruction).toContain("blocking");
+  expect(
+    projection.selected.filter((s) => s.source === "project:policy/common.md"),
+  ).toHaveLength(1);
+  expect(
+    projection.bindings.filter((b) => b.source === "project:policy/common.md"),
+  ).toEqual([
+    {
+      source: "project:policy/common.md",
+      directory: "",
+      files: ["api/read.c"],
+      subjects: ["adapter"],
+    },
+    {
+      source: "project:policy/common.md",
+      directory: "",
+      files: ["store/save.c"],
+      subjects: ["domain"],
+    },
+    {
+      source: "project:policy/common.md",
+      directory: "api",
+      files: ["api/read.c"],
+      subjects: ["adapter"],
+    },
+    {
+      source: "project:policy/common.md",
+      directory: "store",
+      files: ["store/save.c"],
+      subjects: ["domain"],
+    },
+  ]);
+  expect(
+    projection.bindings
+      .filter((b) => b.source === "project:policy/fixture.md")
+      .map((b) => b.files),
+  ).toEqual([["api/read.c"], ["api/read.c"]]);
+  expect(sources["project:store/AGENTS.md"]).toBeUndefined();
+  expect(reads).not.toContain("store/AGENTS.md");
+  expect(reads).not.toContain("other/AGENTS.md");
+  expect(Object.isFrozen(projection.bindings[0]!.files)).toBe(true);
+});
+
+it("falls back to the ordinary guide and leaves full-checkout references inactive", () => {
+  // given: a blank override and an unavailable document for an ungranted environment
+  const { command, reads } = inputs({
+    "src/AGENTS.override.md": "\n \t\n",
+    "src/AGENTS.md":
+      "Preserve the accepted scope. With a full checkout, also read the [runner design](wide.md).\nSee [index](index.md).",
+  });
+
+  // when: detailing this step in its isolated role snapshot
+  const result = resolveGuidance({ ...command, phase: "detailing" });
+
+  // then: the ordinary guide is delivered but neither optional reference is read
+  if (result.kind !== "resolved") throw Error(result.reason);
+  expect(result.projection).toMatchObject({
+    role: "planner",
+    phase: "detailing",
+    instruction: expect.stringContaining("guidanceIssue"),
+    skipped: expect.arrayContaining([
+      { source: "project:src/AGENTS.override.md", reason: "empty override" },
+      expect.objectContaining({
+        source: "project:src/wide.md",
+        reason: expect.stringContaining("full checkout"),
+      }),
+    ]),
+  });
+  expect(result.sources["project:src/AGENTS.md"]!.text).toContain(
+    "Preserve the accepted scope.",
+  );
+  expect(reads).toEqual(["src/AGENTS.override.md", "src/AGENTS.md"]);
+});
+
+it("starts unknown scope with pinned common guidance and the project root", () => {
+  // given: planning has no known files yet
+  const { command, reads } = inputs(
+    {
+      "AGENTS.md": "Root obligations.\n- Domain → [later](missing.md)",
+      "src/AGENTS.md": "Read [unavailable](missing.md).",
+    },
+    [],
+  );
+
+  // when: preparing the planner
+  const result = resolveGuidance({ ...command, phase: "planning" });
+
+  // then: no nested guide or undiscovered subject applies
+  if (result.kind !== "resolved") throw Error(result.reason);
+  expect(reads).toEqual(["AGENTS.md"]);
+  expect(result.projection.instruction).toContain("questions");
+  expect(result.projection.bindings).toContainEqual({
+    source: "project:AGENTS.md",
+    directory: "",
+    files: [],
+    subjects: [],
+  });
+  expect(
+    result.sources["distribution:rules/collaboration.md#working-mode"],
+  ).toBeDefined();
+});
+
+it("supplies the same detail projection through preview and the shared resolver", () => {
+  // given: an example with its original single-step format
+  const { command } = previewInputs();
+
+  // when: resolving with the same pinned inputs and subjects
+  const preview = previewTask(command);
+  const live = resolveGuidance({
+    ...command,
+    scope: [{ files: command.input.plan.steps[0]!.files, subjects: ["code"] }],
+    phase: "detailing",
+  });
+
+  // then: preview adds a distinct detail phase alongside its six existing projections
+  if (preview.kind !== "preview") throw Error(preview.reason);
+  if (live.kind !== "resolved") throw Error(live.reason);
+  expect(preview.phases).toHaveLength(6);
+  expect(preview.detail).toMatchObject(live.projection);
+  expect(preview.detail.instruction).not.toBe(preview.phases[0]!.instruction);
+  expect(preview.detail.selected.map(({ source }) => source)).toContain(
+    "distribution:skills/define-task/references/plan-one-service.md#draft-one-service-refinement",
+  );
+});
+
+it.each([
+  [
+    "Read [first](guide.md).",
+    "Read [cycle](AGENTS.md#loop).",
+    "missing-section",
+  ],
+  ["Read [first](guide.md).", "Read [second](loop.md).", "source-cycle"],
+  ["- Unrecognized → [first](guide.md)", "", "unknown-condition"],
+  ["Read [first](guide.md#same).", "", "missing-section"],
+  ["Read [first](/guide.md).", "", "invalid-link"],
+])("blocks unusable mandatory guidance in %s", (root, guide, reason) => {
+  // given: a mandatory reference with an invalid section, target, condition or cycle
+  const { command } = inputs({
+    "AGENTS.md": root,
+    "guide.md": guide || "No headings.",
+    "loop.md": "Read [cycle](guide.md).",
+  });
+
+  // when: preparing the affected worker
+  const result = resolveGuidance(command);
+
+  // then: the outcome identifies a problem without partial guidance
+  expect(result).toMatchObject({
+    kind: "rejected",
+    reason,
+    source: expect.any(String),
+  });
+  expect(result).not.toHaveProperty("projection");
+});
+
+it("rejects unsafe scope before reading pinned facts", () => {
+  // given: a path outside the target tree
+  const { command, reads } = inputs({}, [
+    { files: ["../elsewhere"], subjects: ["code"] },
+  ]);
+
+  // when: resolving the affected phase
+  const result = resolveGuidance(command);
+
+  // then: no project source is read
+  expect(result).toEqual({ kind: "rejected", reason: "invalid-scope" });
+  expect(reads).toEqual([]);
+});
+
+it("delivers a self-linked section once and keeps scoped guides at their own depth", () => {
+  // given: a parent references a child guide and a rule links to one of its headings
+  const { command } = inputs(
+    {
+      "AGENTS.md":
+        "See [the child guide](child/AGENTS.md). Read [policy](policy.md).",
+      "policy.md": "Read [specific policy](#use-fixtures).",
+      "child/AGENTS.md": "Use the child's test fixture.",
+      "sibling/AGENTS.md": "Use the sibling's test fixture.",
+    },
+    [{ files: ["child/a.ts", "sibling/b.ts"], subjects: ["domain"] }],
+  );
+  const read = command.project.read;
+  const text =
+    "Read [specific policy](#use-fixtures).\n# Use fixtures\nPreserve the accepted fixture.";
+  const project = {
+    ...command.project,
+    read(path: string) {
+      return path === "policy.md"
+        ? {
+            text,
+            sections: [
+              {
+                id: "use-fixtures",
+                text: "# Use fixtures\nPreserve the accepted fixture.",
+              },
+            ],
+          }
+        : read(path);
+    },
+  };
+
+  // when: preparing guidance for both paths
+  const result = resolveGuidance({ ...command, project });
+
+  // then: a self-reference is covered by the whole policy and the sibling inherits no child exception
+  if (result.kind !== "resolved") throw Error(result.reason);
+  expect(result.sources["project:policy.md"]!.text).toBe(text);
+  expect(result.sources["project:policy.md#use-fixtures"]).toBeUndefined();
+  expect(
+    result.projection.bindings.filter(
+      (b) => b.source === "project:child/AGENTS.md",
+    ),
+  ).toEqual([
+    {
+      source: "project:child/AGENTS.md",
+      directory: "child",
+      files: ["child/a.ts"],
+      subjects: ["domain"],
+    },
+  ]);
+});
+
+it("counts inspected overrides toward the limit before discarding empty content", () => {
+  // given: a broad proposed scope consisting of individually empty overrides
+  const paths = Array.from(
+    { length: 33 },
+    (_, directory) => "part" + directory,
+  );
+  const { command } = inputs(
+    Object.fromEntries(
+      paths.map((path) => [path + "/AGENTS.override.md", "\n"]),
+    ),
+    [{ files: paths.map((path) => path + "/file.ts"), subjects: ["code"] }],
+  );
+
+  // when: preparing the combined scope
+  const result = resolveGuidance(command);
+
+  // then: optional empty files cannot extend the read budget
+  expect(result).toMatchObject({ kind: "rejected", reason: "source-limit" });
+});
+
+it("treats a whitespace-only directory guide as absent", () => {
+  // given: a blank project root alongside a real nested guide
+  const { command } = inputs({
+    "AGENTS.md": " \n\t",
+    "src/AGENTS.md": "Keep the approved checks.",
+  });
+
+  // when: preparing instructions for the nested path
+  const result = resolveGuidance(command);
+
+  // then: only the nonempty guide contributes project instructions
+  if (result.kind !== "resolved") throw Error(result.reason);
+  expect(result.projection.skipped).toContainEqual({
+    source: "project:AGENTS.md",
+    reason: "empty guide",
+  });
+  expect(result.projection.bindings).toEqual([
+    {
+      source: "project:src/AGENTS.md",
+      directory: "src",
+      files: ["src/item.ts"],
+      subjects: ["domain"],
+    },
+  ]);
+});
+
+it("follows the launcher package's explicit proof-guide link for production-only scope", () => {
+  // given: no editable tests, with the package explicitly requiring its proof guide
+  const { command } = inputs(
+    {
+      "ai-runner/AGENTS.md":
+        "Read the [test guide](tests/AGENTS.md) for proof at the affected boundary.",
+      "ai-runner/tests/AGENTS.md":
+        "First reproduce the behavior at the smallest boundary that can observe the failure.",
+    },
+    [{ files: ["ai-runner/src/domain/item.ts"], subjects: ["domain"] }],
+  );
+
+  // when: preparing instructions for the producer
+  const result = resolveGuidance(command);
+
+  // then: the required proof guidance is delivered for the affected package scope
+  if (result.kind !== "resolved") throw Error(result.reason);
+  expect(result.sources["project:ai-runner/tests/AGENTS.md"]!.text).toContain(
+    "smallest boundary",
+  );
+  expect(result.projection.bindings).toContainEqual({
+    source: "project:ai-runner/tests/AGENTS.md",
+    directory: "ai-runner",
+    files: ["ai-runner/src/domain/item.ts"],
+    subjects: ["domain"],
+  });
+});
+
+it("retains a project-mandated rule when its normal phase is inactive", () => {
+  // given: a writer must read the same file the baseline selects only in planning
+  const { documents } = previewInputs();
+  const path = "rules/requirements.md";
+  const { command } = inputs({
+    "src/AGENTS.md": "Read [local policy](../rules/requirements.md).",
+    [path]: documents.get(path)!.text,
+  });
+  // when: implementing instead of planning
+  const result = resolveGuidance(command);
+  // then: the full obligation keeps the requiring project's scope
+  if (result.kind !== "resolved") throw Error(result.reason);
+  expect(result.sources["project:" + path]?.text).toBe(
+    documents.get(path)!.text,
+  );
+  expect(result.projection.bindings).toContainEqual({
+    directory: "src",
+    source: "project:" + path,
+    ...command.scope[0],
+  });
+});
+
+it("imports an explicitly required section from another directory at the linking scope", () => {
+  // given: a shared verification policy, plus a separate adapter-only requirement
+  const { command } = inputs({
+    "AGENTS.md":
+      "Read [the check](verify/AGENTS.md#shared).\n- Adapter → [inactive](/missing.md)",
+    "verify/AGENTS.md":
+      "# Shared\nPreserve the checks.\n# Local\nOnly for verify.",
+  });
+  const initial = command.project;
+  const project = {
+    ...initial,
+    read(path: string) {
+      const file = initial.read(path);
+      return path === "verify/AGENTS.md"
+        ? {
+            text: file!.text,
+            sections: [
+              { id: "shared", text: "# Shared\nPreserve the checks." },
+            ],
+          }
+        : file;
+    },
+  };
+  // when: working on a domain path outside the verification directory
+  const result = resolveGuidance({ ...command, project });
+  // then: only the requested section is applicable
+  if (result.kind !== "resolved") throw Error(result.reason);
+  expect(result.sources["project:verify/AGENTS.md#shared"]?.text).toBe(
+    "# Shared\nPreserve the checks.",
+  );
+  expect(result.projection.bindings).toContainEqual({
+    source: "project:verify/AGENTS.md#shared",
+    directory: "",
+    ...command.scope[0],
+  });
+});
+
+it("keeps a required reference bound to its importer when a second group edits that directory", () => {
+  // given: shared verification material linked from the root
+  const docs = { files: ["docs/example.md"], subjects: ["documents" as const] };
+  const verification = {
+    files: ["verification/check.ts"],
+    subjects: ["code" as const],
+  };
+  const guide = "verification/AGENTS.md";
+  const sources = {
+    "AGENTS.md": "Read [verification policy](verification/AGENTS.md).",
+    [guide]: "Preserve all assertions.",
+  };
+  // when: previewing one group and then a cumulative scope
+  for (const scope of [
+    [docs],
+    [docs, verification],
+    [{ ...docs, files: [...docs.files, ...verification.files] }],
+  ]) {
+    const result = resolveGuidance(inputs(sources, scope).command);
+    // then: adding a directory never erases an explicit import
+    if (result.kind !== "resolved") throw Error(result.reason);
+    expect(result.projection.bindings).toContainEqual({
+      source: "project:" + guide,
+      directory: "",
+      ...docs,
+    });
+  }
+});

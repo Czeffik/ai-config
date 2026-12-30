@@ -12,7 +12,7 @@ bin/ai-runner --json task preview ai-runner/examples/orders.json
 
 Orders preserves prior assertions and independently checks a stored number and a missing number. Preview needs no implementation, login or session. It runs no project command and creates no task, worktree or commit.
 
-Each phase lists selected and skipped sections with reasons. Look up a key in `sources` for text, Git revision, file and excerpt SHA-256. The phase digest covers its instruction and ordered source keys, delivery modes and excerpt digests. Keep output private. Reading, compliance, effective settings and commit evidence remain unknown.
+The six phases and separate step planner (`detail`) list selected and skipped sections with reasons. Ordered `bindings` show which project rules apply to each group of files. A nonempty `AGENTS.override.md` replaces its directory’s `AGENTS.md`. Project instructions override ai-config rules and skills. The nearest applicable project guide wins for its subtree. Keep compatible obligations. Look up a key in `sources` for text, Git revision, file and excerpt SHA-256. The phase digest covers its instruction and ordered source keys, delivery modes and excerpt digests. Keep output private. Reading, compliance, effective settings and commit evidence remain unknown.
 
 From another target Git root, use the built launcher by absolute path. Supply a regular JSON file up to 64 KiB with one step, explicit criteria, no questions and hypothetical `correction` feedback. Preview takes top-level `subjects` and omits the live plan’s `steps[].scope`. The title is the proposed commit message.
 

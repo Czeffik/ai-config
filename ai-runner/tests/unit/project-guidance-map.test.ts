@@ -109,3 +109,17 @@ it("restricts mapped project reads by subject and phase", () => {
   expect(condition("correcting")).toBe(true);
   expect(() => condition("unrecognized")).toThrow("unknown-condition");
 });
+
+it("leaves prohibited reads and optional references out of a mandatory list", () => {
+  // given: two affirmative links followed by examples and prohibitions
+  const text =
+    "Read [first](one.md), [second](two.md), and see [background](three.md) if useful. Never read [old](old.md). Do not read [private](private.md). Read [third](mandatory.md), but do not read [private](private.md). You may also read [optional](optional.md). Never under any circumstances read [hidden](hidden.md).";
+  // when: decoding mandatory links
+  const required = projectDirectives("AGENTS.md", text);
+  // then: only affirmative obligations survive
+  expect(required).toEqual([
+    { source: "one.md" },
+    { source: "two.md" },
+    { source: "mandatory.md" },
+  ]);
+});

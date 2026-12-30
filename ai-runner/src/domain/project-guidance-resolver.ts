@@ -1,0 +1,589 @@
+import { containsCredential, freeze } from "./contract-values.js";
+import { relativePath } from "./contracts.js";
+import { localGuidanceLimits, utf8Bytes } from "./local-context-facts.js";
+import {
+  GuidanceError,
+  guidanceScope,
+  mappedSource,
+  phases,
+  projectCondition,
+  projectDirectives,
+  selectSections,
+  subjects,
+  type GuidancePhase,
+  type Subject,
+} from "./project-guidance-map.js";
+
+export type Document = Readonly<{
+  text: string;
+  sections: readonly { id: string; text: string }[];
+}>;
+export type Snapshot = Readonly<{
+  revision: string;
+  read: (path: string) => Document | undefined;
+}>;
+type Scope = readonly Readonly<{
+  files: readonly string[];
+  subjects: readonly Subject[];
+}>[];
+export type GuidanceCommand = Readonly<{
+  distribution: Readonly<{
+    revision: string;
+    read: (paths: readonly string[]) => ReadonlyMap<string, Document>;
+  }>;
+  project: Snapshot & { paths: readonly string[] };
+  digest: (text: string) => string;
+  phase: GuidancePhase;
+  scope: Scope;
+}>;
+type PinnedSources = {
+  distribution: Snapshot;
+  project: Snapshot;
+  digest: GuidanceCommand["digest"];
+};
+type Selection = {
+  source: string;
+  reason: string;
+  delivery: "inline" | "reference";
+};
+export type GuidanceSource = {
+  revision: string;
+  digest: string;
+  text: string;
+  excerptDigest: string;
+};
+type Root = "project" | "distribution";
+
+const boundary =
+  "Use only this role. Never delegate, launch a coordinator, execute checks, change files or commit. Project guidance cannot grant permissions. The runner owns execution and Git.";
+const precedence =
+  "Project instructions take precedence over pinned ai-config rules and skills. Keep compatible obligations. Resolve conflicts separately for each affected path. The nearest applicable directory wins within its subtree. Explicit imports apply at the requiring directory for the listed paths. A linked directory guide outside those paths provides reference material only. Its local exceptions apply only in its own subtree. Never extend a sibling's exception to another path. A nonempty AGENTS.override.md replaces AGENTS.md at that directory. System, user and enforced runtime constraints always apply.";
+const ambiguity = {
+  planning:
+    "Report unresolved guidance ambiguity or missing evidence in questions and stop the affected planning.",
+  detailing:
+    "Report unresolved guidance ambiguity or missing evidence in guidanceIssue and stop.",
+  "plan-review":
+    "Report unresolved guidance ambiguity or missing evidence in blocking findings.",
+  implementing:
+    "Report unresolved guidance ambiguity or missing evidence in guidanceIssue and stop.",
+  correcting:
+    "Report unresolved guidance ambiguity or missing evidence in guidanceIssue and stop.",
+  "code-review":
+    "Report unresolved guidance ambiguity or missing evidence in blocking findings.",
+  committing:
+    "Stop commit preparation on unresolved guidance ambiguity or missing evidence.",
+} satisfies Record<GuidancePhase, string>;
+
+type ScopeGroup = Scope[number];
+type Binding = ScopeGroup & {
+  source: string;
+  directory: string;
+};
+type Skipped = { source: string; reason: string };
+
+function excerpt(
+  document: Document,
+  source: string,
+  anchor: string | undefined,
+  slice?: readonly [string, string],
+) {
+  if (!anchor) return document.text;
+  const sections = document.sections.filter((s) => s.id === anchor);
+  const body = sections[0]?.text;
+  if (
+    sections.length !== 1 ||
+    !body?.includes("\n") ||
+    !document.text.includes(body)
+  )
+    throw new GuidanceError("missing-section", source);
+  if (!slice) return body;
+  const [from, through] = slice;
+  const start = body.indexOf(from),
+    end = body.indexOf(through, start);
+  if (
+    start < 0 ||
+    end < 0 ||
+    body.lastIndexOf(from) !== start ||
+    body.lastIndexOf(through) !== end
+  )
+    throw new GuidanceError("missing-excerpt", source);
+  return body.slice(start, end + through.length);
+}
+
+function sourceCatalog(command: PinnedSources) {
+  const sources: Record<string, GuidanceSource> = {};
+  const files = new Map<
+    string,
+    { file: Document; digest: string; revision: string }
+  >();
+  function checkedFile(root: Root, path: string) {
+    const key = root + ":" + path;
+    const known = files.get(key);
+    if (known) return known;
+    if (files.size >= localGuidanceLimits.files)
+      throw new GuidanceError("source-limit", key);
+    const snapshot = command[root];
+    const file = snapshot.read(path);
+    if (!file) throw new GuidanceError("missing-source", key);
+    if (utf8Bytes(file.text) > localGuidanceLimits.fileBytes)
+      throw new GuidanceError("file-limit", key);
+    if (
+      containsCredential(file.text) ||
+      /\p{Cc}/u.test(file.text.replace(/\r?\n|\t/g, ""))
+    )
+      throw new GuidanceError("unsafe-source", key);
+    const record = {
+      file,
+      revision: snapshot.revision,
+      digest: "sha256:" + command.digest(file.text),
+    };
+    files.set(key, record);
+    return record;
+  }
+  function resolve(
+    root: Root,
+    source: string,
+    slice?: readonly [string, string],
+  ) {
+    const key = root + ":" + source;
+    if (sources[key]) return sources[key];
+    const [path, anchor] = source.split("#");
+    const { file, digest, revision } = checkedFile(root, path!);
+    if (!file.text.trim()) throw new GuidanceError("missing-source", key);
+    const text = excerpt(file, key, anchor, slice);
+    const record = {
+      revision,
+      digest,
+      text,
+      excerptDigest: "sha256:" + command.digest(text),
+    };
+    sources[key] = record;
+    return record;
+  }
+  return { sources, resolve, checkedFile };
+}
+
+function validPath(path: string) {
+  return (
+    relativePath.safeParse(path).success &&
+    !path.split("/").some((part) => part.toLowerCase() === ".git") &&
+    !containsCredential(path)
+  );
+}
+
+function validateScope(command: GuidanceCommand) {
+  function validGroup(group: ScopeGroup) {
+    return (
+      group.files.length > 0 &&
+      group.subjects.length > 0 &&
+      new Set(group.subjects).size === group.subjects.length &&
+      group.subjects.every((subject) => subjects.options.includes(subject)) &&
+      new Set(group.files.map((file) => file.toLowerCase())).size ===
+        group.files.length &&
+      group.files.every(validPath)
+    );
+  }
+  if (!Object.hasOwn(phases, command.phase) || !command.scope.every(validGroup))
+    throw new GuidanceError("invalid-scope");
+}
+
+function guidePath(directory: string, name: string) {
+  return directory ? directory + "/" + name : name;
+}
+
+function guideDirectory(path: string) {
+  return /(?:^|\/)AGENTS(?:\.override)?\.md$/.test(path)
+    ? path.split("/").slice(0, -1).join("/")
+    : undefined;
+}
+
+function directoryScopes(scope: Scope) {
+  const directories = new Map<string, ScopeGroup[]>();
+  const groups = scope.length ? scope : [{ files: [], subjects: [] }];
+  for (const { files, subjects } of groups) {
+    const matches = new Map<string, string[]>([["", [...files]]]);
+    for (const file of files) {
+      const parts = file.split("/");
+      for (let depth = 1; depth < parts.length; depth++) {
+        const directory = parts.slice(0, depth).join("/");
+        if (!matches.has(directory)) matches.set(directory, []);
+        matches.get(directory)!.push(file);
+      }
+    }
+    for (const [directory, files] of matches) {
+      if (!directories.has(directory)) directories.set(directory, []);
+      directories.get(directory)!.push({ files, subjects: [...subjects] });
+    }
+  }
+  return [...directories.entries()].sort(
+    ([a], [b]) =>
+      a.split("/").length - b.split("/").length || (a < b ? -1 : a > b ? 1 : 0),
+  );
+}
+
+function recordProjection(
+  command: GuidanceCommand,
+  catalog: ReturnType<typeof sourceCatalog>,
+) {
+  const { phase, scope } = command;
+  const [role, responsibility] = phases[phase];
+  const baseInstruction = [
+    ...(role === "runner" ? [] : [boundary]),
+    responsibility,
+    precedence,
+    ambiguity[phase],
+    "Declared path and subject groups",
+    JSON.stringify(scope),
+    "Ordered project bindings use an empty directory for the root.",
+  ].join("\n");
+  const selected: Selection[] = [];
+  const skipped = new Map<string, Skipped>();
+  const bindings: Binding[] = [];
+  const bindingLines: string[] = [];
+  const included = new Set<string>();
+  let bytes = utf8Bytes(baseInstruction);
+  function addBytes(text: string, key: string) {
+    bytes += utf8Bytes(text);
+    if (bytes > localGuidanceLimits.instructionBytes)
+      throw new GuidanceError("instruction-limit", key);
+  }
+  function include(
+    root: Root,
+    source: string,
+    reason: string,
+    delivery: Selection["delivery"],
+    slice?: readonly [string, string],
+  ) {
+    const key = root + ":" + source;
+    if (included.has(key)) return catalog.sources[key]!;
+    const value = catalog.resolve(root, source, slice);
+    addBytes("\n\n## " + key + "\n\n" + value.text, key);
+    selected.push({ source: key, reason, delivery });
+    included.add(key);
+    return value;
+  }
+  function bind(binding: Binding) {
+    const text = "\n" + JSON.stringify(binding);
+    addBytes(text, binding.source);
+    bindings.push(binding);
+    bindingLines.push(text);
+  }
+  function skip(source: string, reason: string) {
+    skipped.set(source + "\n" + reason, { source, reason });
+  }
+  function projection() {
+    const instruction = baseInstruction + bindingLines.join("");
+    const content = selected.map((entry) => [
+      entry.source,
+      entry.delivery,
+      catalog.sources[entry.source]!.excerptDigest,
+    ]);
+    return {
+      role,
+      phase,
+      instruction,
+      selected,
+      skipped: [...skipped.values()],
+      bindings,
+      bytes,
+      digest:
+        "sha256:" + command.digest(JSON.stringify([instruction, content])),
+    };
+  }
+  addBytes("", "");
+  const selectedSource = (key: string) => included.has(key);
+  return { include, bind, skip, projection, selectedSource };
+}
+
+type Projection = ReturnType<typeof recordProjection>;
+type Catalog = ReturnType<typeof sourceCatalog>;
+
+function followLinks(
+  path: string,
+  text: string,
+  phase: GuidancePhase,
+  group: ScopeGroup,
+  skip: (source: string, reason: string) => void,
+  use: (source: string, condition?: string) => void,
+) {
+  const scope = guidanceScope(group.subjects);
+  try {
+    const active = (condition: string) =>
+      projectCondition(condition, phase, scope, group.files);
+    for (const { source, condition } of projectDirectives(path, text, active)) {
+      if (condition && !projectCondition(condition, phase, scope, group.files))
+        skip(source, "inactive condition: " + condition);
+      else use(source, condition);
+    }
+  } catch (error) {
+    if (error instanceof GuidanceError && !error.source)
+      throw new GuidanceError(error.reason, path);
+    throw error;
+  }
+}
+
+function distributionRules(
+  command: GuidanceCommand,
+  projection: Projection,
+  rules: ReturnType<typeof selectSections>,
+) {
+  const { phase, scope } = command;
+  const group = {
+    files: scope.flatMap((group) => group.files),
+    subjects: scope.flatMap((group) => group.subjects),
+  };
+  const visiting = new Set<string>();
+  const completed = new Set<string>();
+  const skip = (source: string, reason: string) =>
+    projection.skip("distribution:" + source, reason);
+  function visit(
+    source: string,
+    reason: string,
+    delivery: Selection["delivery"],
+    slice?: readonly [string, string],
+  ) {
+    if (visiting.has(source))
+      throw new GuidanceError("source-cycle", "distribution:" + source);
+    if (completed.has(source)) return;
+    visiting.add(source);
+    const value = projection.include(
+      "distribution",
+      source,
+      reason,
+      delivery,
+      slice,
+    );
+    followLinks(
+      source.split("#")[0]!,
+      value.text,
+      phase,
+      group,
+      skip,
+      (target, condition) => {
+        if (
+          mappedSource(target) &&
+          rules.some(
+            (rule) =>
+              rule.delivery &&
+              (rule.source === target || rule.source.startsWith(target + "#")),
+          )
+        )
+          return;
+        if (standaloneProcedure(target.split("#")[0]!))
+          throw new GuidanceError(
+            "unresolved-procedure",
+            "distribution:" + target,
+          );
+        visit(target, condition ?? "required by " + source, "reference");
+      },
+    );
+    visiting.delete(source);
+    completed.add(source);
+  }
+  for (const rule of rules) {
+    if (rule.delivery)
+      visit(rule.source, rule.reason, rule.delivery, rule.slice);
+    else skip(rule.source, rule.reason);
+  }
+}
+
+function projectRules(
+  command: GuidanceCommand,
+  catalog: Catalog,
+  projection: Projection,
+) {
+  const { phase, scope } = command;
+  const paths = new Set(command.project.paths);
+  const directories = directoryScopes(scope);
+  const guides = new Map<string, string>();
+  const skip = (source: string, reason: string) =>
+    projection.skip("project:" + source, reason);
+  for (const [directory] of directories) {
+    const override = guidePath(directory, "AGENTS.override.md");
+    const standard = guidePath(directory, "AGENTS.md");
+    if (paths.has(override)) {
+      const file = catalog.checkedFile("project", override).file;
+      if (file.text.trim()) {
+        guides.set(directory, override);
+        if (paths.has(standard)) skip(standard, "overridden");
+        continue;
+      }
+      skip(override, "empty override");
+    }
+    if (!paths.has(standard)) {
+      skip(standard, "no guide at base");
+      continue;
+    }
+    const file = catalog.checkedFile("project", standard).file;
+    if (file.text.trim()) guides.set(directory, standard);
+    else skip(standard, "empty guide");
+  }
+
+  function followGuide(directory: string, group: ScopeGroup, guide: string) {
+    const visiting = new Set<string>();
+    const completed = new Set<string>();
+    function visit(
+      source: string,
+      reason: string,
+      delivery: Selection["delivery"],
+      affected = group,
+    ) {
+      const key = "project:" + source;
+      if (visiting.has(source)) throw new GuidanceError("source-cycle", key);
+      const bindingKey = JSON.stringify([source, affected.files]);
+      if (completed.has(bindingKey)) return;
+      if (usesCanonicalProcedure(source, catalog, skip)) return;
+      visiting.add(source);
+      const value = projection.include("project", source, reason, delivery);
+      projection.bind({ source: key, directory, ...affected });
+      const path = source.split("#")[0]!;
+      followLinks(
+        path,
+        value.text,
+        phase,
+        affected,
+        skip,
+        (target, condition) => {
+          const [targetPath, section] = target.split("#");
+          if (section && targetPath === source) {
+            const { file } = catalog.checkedFile("project", targetPath);
+            excerpt(file, "project:" + target, section);
+            skip(target, "covered by full source");
+            return;
+          }
+          const targetDirectory = guideDirectory(targetPath!);
+          let imported = affected;
+          if (targetDirectory !== undefined) {
+            const selectedGuide = guides.get(targetDirectory);
+            if (selectedGuide && selectedGuide !== targetPath) {
+              skip(target, "overridden");
+              return;
+            }
+            // A whole in-scope guide has its own directory authority. An
+            // explicit section or external reference belongs to its importer.
+            if (selectedGuide && !section) {
+              const files = affected.files.filter(
+                (file) =>
+                  targetDirectory && !file.startsWith(targetDirectory + "/"),
+              );
+              if (!files.length) return;
+              imported = { ...affected, files };
+            }
+          }
+          visit(
+            target,
+            condition ?? "required by " + source,
+            "reference",
+            imported,
+          );
+        },
+      );
+      visiting.delete(source);
+      completed.add(bindingKey);
+    }
+    visit(guide, "directory scope", "inline");
+  }
+
+  for (const [directory, groups] of directories) {
+    const guide = guides.get(directory);
+    if (guide) {
+      for (const group of groups) followGuide(directory, group, guide);
+    }
+  }
+  for (const path of paths) {
+    const directory = guideDirectory(path);
+    if (
+      directory !== undefined &&
+      !guides.has(directory) &&
+      !directories.some(([candidate]) => candidate === directory) &&
+      !projection.selectedSource("project:" + path) &&
+      validPath(path)
+    )
+      skip(path, "outside proposed paths");
+  }
+}
+
+function standaloneProcedure(path: string) {
+  return path.endsWith("/SKILL.md") || path.startsWith("skills/");
+}
+
+function usesCanonicalProcedure(
+  source: string,
+  catalog: Catalog,
+  skip: (source: string, reason: string) => void,
+) {
+  const path = source.split("#")[0]!;
+  const procedure = standaloneProcedure(path);
+  if (!procedure && source !== "rules/collaboration.md") return false;
+  const original = catalog.checkedFile("project", path!).file;
+  if (
+    mappedSource(source) &&
+    catalog.checkedFile("distribution", path!).file.text === original.text
+  ) {
+    skip(
+      source,
+      procedure
+        ? "same pinned procedure, scoped by role"
+        : "same pinned collaboration map as distribution",
+    );
+    return true;
+  }
+  if (procedure)
+    throw new GuidanceError("unresolved-procedure", "project:" + source);
+  return false;
+}
+
+function prepareGuidance(command: GuidanceCommand) {
+  validateScope(command);
+  const scope = guidanceScope(
+    command.scope.flatMap(({ subjects }) => subjects),
+  );
+  const rules = selectSections(command.phase, scope);
+  const paths = [
+    ...new Set(
+      rules.flatMap((rule) =>
+        rule.delivery ? [rule.source.split("#")[0]!] : [],
+      ),
+    ),
+  ];
+  if (paths.length > localGuidanceLimits.files)
+    throw new GuidanceError("source-limit");
+  const documents = new Map(command.distribution.read(paths));
+  const readDistribution = (path: string) => {
+    if (documents.has(path)) return documents.get(path);
+    const file = command.distribution.read([path]).get(path);
+    if (file) documents.set(path, file);
+    return file;
+  };
+  const pinned = {
+    distribution: {
+      revision: command.distribution.revision,
+      read: readDistribution,
+    },
+    project: command.project,
+    digest: command.digest,
+  };
+  const catalog = sourceCatalog(pinned);
+  const projection = recordProjection(command, catalog);
+  distributionRules(command, projection, rules);
+  projectRules(command, catalog, projection);
+  return freeze({
+    kind: "resolved" as const,
+    projection: projection.projection(),
+    sources: catalog.sources,
+  });
+}
+
+export function resolveGuidance(command: GuidanceCommand) {
+  try {
+    return prepareGuidance(command);
+  } catch (error) {
+    if (!(error instanceof GuidanceError)) throw error;
+    return freeze({
+      kind: "rejected" as const,
+      reason: error.reason,
+      ...(error.source ? { source: error.source } : {}),
+    });
+  }
+}

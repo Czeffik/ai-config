@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  symlinkSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { projectCli } from "../../fixtures/project-cli.js";
@@ -12,6 +18,26 @@ const assignment =
   "skills/implement-change/references/implement-one-assignment.md";
 const sha = (text: string) =>
   "sha256:" + createHash("sha256").update(text).digest("hex");
+
+it("refuses an inaccessible override instead of falling back to ordinary guidance", ({
+  onTestFinished,
+}) => {
+  // given: an applicable override outside the regular Git inventory
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  symlinkSync("../AGENTS.md", join(f.repo, "src/AGENTS.override.md"));
+  f.git("add", "src");
+  f.git("commit", "-qm", "Record an inaccessible override");
+  // when: preview needs this directory
+  const result = f.cli("preview", orders);
+  // then: it identifies the inaccessible instruction
+  expect(result.data).toMatchObject({
+    kind: "rejected",
+    reason: "unreadable-source",
+    source: "src/AGENTS.override.md",
+  });
+  expect(result.status).toBe(1);
+});
 
 it("pins the same launcher settings for a task and the offline preview", ({
   onTestFinished,
@@ -315,3 +341,39 @@ it("resolves the full subject map and skips a broken guide outside the proposed 
     });
   }
 });
+
+it.each([true, false])(
+  "reads only applicable regular directory guides with a root override present: %s",
+  (override) => {
+    // given: an inaccessible ordinary guide at root and another in an unrelated subtree
+    const f = projectCli();
+    onTestFinished(f.dispose);
+    f.git("rm", "-q", "AGENTS.md");
+    symlinkSync("src/input.ts", join(f.repo, "AGENTS.md"));
+    mkdirSync(join(f.repo, "outside"));
+    symlinkSync("../src/input.ts", join(f.repo, "outside/AGENTS.md"));
+    if (override)
+      writeFileSync(
+        join(f.repo, "AGENTS.override.md"),
+        "Follow the approved scope.",
+      );
+    f.git("add", ".");
+    f.git("commit", "-qm", "Record linked directory guidance");
+    // when: preview resolves the declared paths
+    const result = f.cli("preview", orders);
+    // then: only a required linked guide is an error
+    if (override) {
+      expect(result.status).toBe(0);
+      expect(result.data.sources["project:AGENTS.override.md"].text).toBe(
+        "Follow the approved scope.",
+      );
+      expect(result.data.sources["project:AGENTS.md"]).toBeUndefined();
+    } else {
+      expect(result.data).toMatchObject({
+        kind: "rejected",
+        reason: "unreadable-source",
+        source: "AGENTS.md",
+      });
+    }
+  },
+);
