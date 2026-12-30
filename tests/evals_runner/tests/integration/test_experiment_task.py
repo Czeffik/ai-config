@@ -28,6 +28,7 @@ class ExperimentTask(unittest.TestCase):
         roles = ("planner", "planReviewer", "implementer", "corrector", "codeReviewer")
         choice = {"model": "gpt-6.1-terra", "effort": "low"}
         return {
+            "launcher": {"revision": "a" * 40, "path": "config/models.json", "digest": "sha256:" + "b" * 64},
             "requested": {"provider": "openai", "service_tier": "standard", **choice},
             "recipe": {
                 "setup": [], "checks": [["trusted-wallet-check", "public"], ["trusted-wallet-check", "submitted"]],
@@ -85,6 +86,8 @@ class ExperimentTask(unittest.TestCase):
                 self.assertTrue(captured["clean"])
                 self.assertEqual(1, captured["commits"])
                 self.assertEqual(captured["revision"], json.loads(result["handoff"])["head"])
+                self.assertEqual(self.plan(parallelism)["launcher"], json.loads(result["handoff"])["launcher"])
+                self.assertEqual("sha256:" + "c" * 64, json.loads(result["handoff"])["guidanceDigest"])
                 self.assertEqual("Wallet delivery\n", (root / "candidate" / "README.md").read_text())
 
     def test_plan_and_approval_evidence_gate_execution(self):
@@ -92,6 +95,8 @@ class ExperimentTask(unittest.TestCase):
         for mode, actions in {
             "scope": ["plan", "report"], "recipe": ["plan", "report"], "team": ["plan", "report"],
             "base": ["plan", "report"], "approval": ["plan", "approve", "report"],
+            "launcher": ["plan", "report"], "missing-guidance": ["plan", "report"],
+            "approval-guidance": ["plan", "approve", "report"],
         }.items():
             with self.subTest(mode=mode):
                 # When the adapter evaluates the evidence.
@@ -176,7 +181,7 @@ class ExperimentTask(unittest.TestCase):
 
     def test_changed_task_target_cannot_bind_a_candidate(self):
         # Given a redirected worktree, changed branch, moved HEAD, or stale approval reference.
-        for mode in ("redirect", "different-branch", "wrong-tip", "reported-ref"):
+        for mode in ("redirect", "different-branch", "wrong-tip", "reported-ref", "execute-guidance", "report-guidance"):
             with self.subTest(mode=mode):
                 # When the workflow reports completion.
                 _, _, result = self.invoke(mode)

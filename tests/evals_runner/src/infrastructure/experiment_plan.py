@@ -1,5 +1,6 @@
 """Resolve the trusted case, actual guidance, fixed check commands and role assignments."""
 
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -11,7 +12,7 @@ from domain.parsing import parse_answer
 from domain.trials import digest
 from infrastructure.artifacts import REPO, RUNNER, file_digest, fixture_file
 from infrastructure.comparison_project import prepare
-from infrastructure.delivery_project import tree_hash, write_json
+from infrastructure.delivery_project import git, tree_hash, write_json
 from infrastructure.runtime_inputs import copy_shared_inputs, copy_skill_inputs
 from infrastructure.wallet_comparison import ADAPTERS, shared_case
 
@@ -67,7 +68,14 @@ def participant_request(shared):
             + json.dumps(packet, sort_keys=True))
 
 
-def variant_inputs(directory, variant, shared):
+def task_launcher():
+    revision = git(REPO, "rev-parse", "--verify", "HEAD^{commit}").decode().strip()
+    path = "config/models.json"
+    models = git(REPO, "cat-file", "blob", f"{revision}:{path}")
+    return {"revision": revision, "path": path, "digest": "sha256:" + hashlib.sha256(models).hexdigest()}
+
+
+def variant_inputs(directory, variant, shared, *, launcher=None):
     adapter = variant["adapter"]
     prepare_guidance(directory, adapter, variant["requested"])
     task = adapter == "task"
@@ -84,6 +92,9 @@ def variant_inputs(directory, variant, shared):
                 "rules": capability["rules"], "skills": capability["skills"],
                 "worktree": "linked" if task else "primary",
                 "recipe": task_recipe(shared, variant) if task else None}
+    if task:
+        # Share one pin across the preview. Recompute it for each actual attempt.
+        material["launcher"] = launcher or task_launcher()
     return {**material, "variant_sha256": digest(material)}
 
 
@@ -110,12 +121,13 @@ def runtime_inputs(task):
 
 def preview(config):
     expanded = expand(config)
+    task = any(v["adapter"] == "task" for v in expanded["variants"].values())
+    launcher = task_launcher() if task else None
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp).resolve()
         shared = case_inputs(prepare(root, linked=False), config)
-        variants = {name: variant_inputs(root / f"arm-{i}", v, shared)
+        variants = {name: variant_inputs(root / f"arm-{i}", v, shared, launcher=launcher)
                     for i, (name, v) in enumerate(expanded["variants"].items())}
-    task = any(v["adapter"] == "task" for v in variants.values())
     client = Path.home() / ".local/bin/codex"
     plan = {**expanded, "config": config, "shared": shared, "variants": variants,
             "codex_sha256": file_digest(client) if client.is_file() else None,

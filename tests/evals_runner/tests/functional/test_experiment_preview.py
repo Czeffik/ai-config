@@ -1,5 +1,6 @@
 """Verify the plan through the same public interface used for later dispatch."""
 
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -9,7 +10,7 @@ import tempfile
 import unittest
 
 from domain.trials import digest
-from infrastructure.artifacts import RUNNER, SUITE
+from infrastructure.artifacts import REPO, RUNNER, SUITE
 
 
 class ExperimentPreview(unittest.TestCase):
@@ -46,6 +47,12 @@ class ExperimentPreview(unittest.TestCase):
         self.assertEqual(plan["shared_sha256"], digest(subset["shared"]))
         serial = plan["variants"]["serial"]
         self.assertEqual(serial, subset["variants"]["another"])
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
+        models = subprocess.check_output(["git", "show", f"{revision}:config/models.json"], cwd=REPO)
+        self.assertEqual({"revision": revision, "path": "config/models.json",
+                          "digest": "sha256:" + hashlib.sha256(models).hexdigest()}, serial["launcher"])
+        self.assertEqual(serial["launcher"], plan["variants"]["parallel"]["launcher"])
+        self.assertNotIn("launcher", plan["variants"]["plain"])
         recipe = serial["recipe"]
         self.assertEqual(dict(recipe, parallel=2), plan["variants"]["parallel"]["recipe"])
         self.assertEqual(5, len(recipe["models"]))

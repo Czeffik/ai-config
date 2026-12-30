@@ -19,6 +19,7 @@ from infrastructure.delivery_project import git
 ROLES = ("planner", "planReviewer", "implementer", "corrector", "codeReviewer")
 TASK_ID = re.compile(r"[0-9a-f]{12}")
 PLAN_REF = re.compile(r"[0-9a-f]{64}")
+GUIDANCE_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 REVISION = re.compile(r"[0-9a-f]{40}")
 REPORT_SECONDS = 10
 
@@ -90,6 +91,7 @@ def _matches(data, variant, binding, task_id, expected_team):
         and data.get("id") == task_id
         and data.get("repo") == str(binding.project)
         and data.get("base") == binding.base
+        and data.get("launcher") == variant["launcher"]
         and data.get("request") == variant["prompt"]
         and data.get("instructions") == []
         and _counter(data.get("revision")) == 1
@@ -101,6 +103,9 @@ def _matches(data, variant, binding, task_id, expected_team):
 
 
 def _reviewed(data, binding):
+    guidance = data.get("guidanceDigest")
+    if not isinstance(guidance, str) or not GUIDANCE_DIGEST.fullmatch(guidance):
+        return False
     if (data.get("phase") != "reviewed" or "pending" not in data or data["pending"] is not None
             or "approval" not in data or data["approval"] is not None or data.get("head") != binding.base):
         return False
@@ -251,7 +256,12 @@ def run_task(root: Path, binding: Binding, variant: dict, env: dict, deadline: f
     gaps = []
     stage, task_id, approved, executed = "preflight", None, None, False
     current = Invocation(stop="error")
-    known_ref = None
+    reviewed = None
+
+    def matches(data):
+        return (_matches(data, variant, binding, task_id, expected_team)
+                and (reviewed is None or (data["ref"], data.get("guidanceDigest")) == reviewed))
+
     try:
         _verify_source(binding)
         stage = "plan"
@@ -259,19 +269,18 @@ def run_task(root: Path, binding: Binding, variant: dict, env: dict, deadline: f
         task_id = _task_id(store)
         plan = current.data
         if current.code == 0:
-            if task_id is None or not _matches(plan, variant, binding, task_id, expected_team):
-                gaps.append("Task plan did not match the frozen source, request, recipe and team")
+            if task_id is None or not matches(plan):
+                gaps.append("Task plan did not match the frozen launcher, source, request, recipe and team")
             elif not _reviewed(plan, binding):
-                gaps.append("Task plan did not have a passing review and Wallet-scoped editable files")
+                gaps.append("Task plan needs a passing review, pinned guidance and Wallet-scoped editable files")
             else:
-                known_ref = plan["ref"]
+                reviewed = (plan["ref"], plan["guidanceDigest"])
                 _verify_source(binding)
                 stage = "approve"
                 current = invoke(stage, task_id, "--ref", plan["ref"], "--delegated")
                 approved = current.data
                 if current.code == 0:
-                    if (not _matches(approved, variant, binding, task_id, expected_team)
-                            or approved.get("ref") != plan["ref"] or approved.get("approval") != "delegated"
+                    if (not matches(approved) or approved.get("approval") != "delegated"
                             or approved.get("phase") != "approved" or approved.get("pending", True) is not None
                             or approved.get("plan") != plan["plan"] or approved.get("review") != plan["review"]):
                         gaps.append("Task approval did not match the reviewed plan and delegated policy")
@@ -287,8 +296,7 @@ def run_task(root: Path, binding: Binding, variant: dict, env: dict, deadline: f
     if task_id is not None:
         # Collection is read-only and has its own short bound after execution stops.
         receipt = invoke("report", task_id, until=time.monotonic() + REPORT_SECONDS)
-        if (receipt.code == 0 and _matches(receipt.data, variant, binding, task_id, expected_team)
-                and (known_ref is None or receipt.data.get("ref") == known_ref)):
+        if receipt.code == 0 and matches(receipt.data):
             report = receipt.data
         elif receipt.data is not None:
             conflicting_report = True
@@ -298,6 +306,9 @@ def run_task(root: Path, binding: Binding, variant: dict, env: dict, deadline: f
     else:
         gaps.append("No private task identity was available")
 
+    if executed and current.data is not None and not matches(current.data):
+        conflicting_report = True
+        gaps.append("Task execution did not match the reviewed task and guidance")
     checkpoint = report or current.data or {}
     pending = checkpoint.get("pending", True if executed else None) is not None
     uncertain = current.uncertain or pending
@@ -308,8 +319,7 @@ def run_task(root: Path, binding: Binding, variant: dict, env: dict, deadline: f
 
     target, handoff = None, None
     if executed and not uncertain and not conflicting_report:
-        if (_matches(checkpoint, variant, binding, task_id, expected_team)
-                and checkpoint.get("approval") == "delegated" and checkpoint.get("ref") == approved["ref"]
+        if (matches(checkpoint) and checkpoint.get("approval") == "delegated"
                 and checkpoint.get("plan") == approved["plan"] and checkpoint.get("review") == approved["review"]):
             try:
                 target = _linked_binding(binding, store, task_id, checkpoint)
@@ -320,6 +330,7 @@ def run_task(root: Path, binding: Binding, variant: dict, env: dict, deadline: f
         if target is not None and report is not None:
             handoff = json.dumps({key: report.get(key) for key in (
                 "id", "phase", "ref", "head", "plan", "review", "committedSteps", "verification", "codeReviews", "stop",
+                "launcher", "guidanceDigest",
             )}, indent=2, ensure_ascii=False) + "\n"
 
     sessions, usage_complete = _sessions(report or {}, expected_team)

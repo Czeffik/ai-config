@@ -53,6 +53,8 @@ def main():
         path = "src/test/java/PublicChecks.java" if mode == "scope" else "README.md"
         report = {
             "id": TASK_ID, "repo": str(project), "base": base, "head": base, "request": prompt,
+            "launcher": {"revision": "a" * 40, "path": "config/models.json", "digest": "sha256:" + "b" * 64},
+            "guidanceDigest": "sha256:" + "c" * 64,
             "instructions": [], "revision": 1, "ref": REFERENCE, "plan": {
                 "summary": "Wallet change", "criteria": ["Exercise the Wallet flow"], "questions": [],
                 "steps": [{"id": "wallet", "files": [path]}],
@@ -68,15 +70,21 @@ def main():
             report["team"] = {**team, "planner": {"model": "unexpected", "effort": "low"}}
         if mode == "base":
             report["base"] = "0" * 40
+        if mode == "launcher":
+            report["launcher"]["revision"] = "0" * 40
+        if mode == "missing-guidance":
+            report["guidanceDigest"] = None
         if mode == "no-output":
             stop = "Codex exec returned invalid output."
-            report.update(phase="planning", stop=stop, plan=None, review=None)
+            report.update(phase="planning", stop=stop, plan=None, review=None, guidanceDigest=None)
             report["calls"] = [{**call("planner", 1, stop), "sessionId": None, "usage": None}]
     else:
         report = json.loads(snapshot.read_text())
         if action == "approve":
             assert operands == [TASK_ID, "--ref", REFERENCE, "--delegated"]
             report.update(approval="operator" if mode == "approval" else "delegated", phase="approved")
+            if mode == "approval-guidance":
+                report["guidanceDigest"] = "sha256:" + "d" * 64
         elif action == "execute":
             assert operands == [TASK_ID, "--live", "--trust-project"]
             git("worktree", "add", "-qb", BRANCH, str(target), report["base"])
@@ -118,6 +126,8 @@ def main():
                 report["calls"][-1]["sessionId"] = report["calls"][0]["sessionId"]
         elif action == "report":
             assert operands == [TASK_ID]
+            if mode == "report-guidance":
+                report["guidanceDigest"] = "sha256:" + "d" * 64
             report["callCount"] = len(report["calls"])
             print(json.dumps(report))
             return 0
@@ -128,6 +138,8 @@ def main():
         role_call["requested"] = report["project"]["models"][role_call["role"]]
     report["callCount"] = len(report["calls"])
     snapshot.write_text(json.dumps(report))
+    if action == "execute" and mode == "execute-guidance":
+        report["guidanceDigest"] = "sha256:" + "d" * 64
     print(json.dumps({key: value for key, value in report.items() if key != "calls"}))
     return int(bool(report["stop"]))
 
