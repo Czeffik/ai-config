@@ -457,6 +457,14 @@ for (const [label, invalid] of [
     () => '{"version":1,"operation":"help","operation":"help"}',
   ],
   [
+    "duplicate nested JSON keys with escaped spelling",
+    (request: ReturnType<typeof planRequest>) =>
+      JSON.stringify(request).replace(
+        '"expect":{',
+        '"expect":{"\\u0062ase":"ignored",',
+      ),
+  ],
+  [
     "model-supplied authority",
     (request: ReturnType<typeof planRequest>) => ({ ...request, owner: true }),
   ],

@@ -21,6 +21,7 @@ import {
   type OperatorRequest,
   type OperatorResponse,
 } from "../../interfaces/cli/task-operator-contract.js";
+import { parseUniqueKeyJson } from "./guidance-input.js";
 import { configuration, projectCommand } from "./project.js";
 import {
   assertOperatorInputs,
@@ -44,20 +45,6 @@ function invalidJson(): never {
   );
 }
 
-function uniqueJsonKeys(input: string) {
-  const tokens = input.match(/"(?:[^"\\]|\\.)*"|[{}:]/gsu) ?? [];
-  const objects: Set<string>[] = [];
-  for (const [index, token] of tokens.entries()) {
-    if (token === "{") objects.push(new Set());
-    else if (token === "}") objects.pop();
-    else if (token.startsWith('"') && tokens[index + 1] === ":") {
-      const key = JSON.parse(token) as string;
-      if (objects.at(-1)?.has(key)) invalidJson();
-      objects.at(-1)?.add(key);
-    }
-  }
-}
-
 async function readRequest() {
   let length = 0;
   const chunks: Buffer[] = [];
@@ -71,8 +58,7 @@ async function readRequest() {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(
       Buffer.concat(chunks),
     );
-    input = JSON.parse(text) as unknown;
-    uniqueJsonKeys(text);
+    input = parseUniqueKeyJson(text);
   } catch {
     invalidJson();
   }
