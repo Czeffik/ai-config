@@ -47,6 +47,7 @@ export function executionPolicy() {
       "../../domain/project-policy.js",
       "../../domain/project-gates.js",
       "../../domain/project-verification.js",
+      "../../domain/project-review.js",
       "../../domain/project-evidence.js",
       "../../domain/contract-values.js",
       "../codex/policy.js",

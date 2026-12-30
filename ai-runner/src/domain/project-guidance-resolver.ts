@@ -76,7 +76,7 @@ const ambiguity = {
   correcting:
     "Report unresolved guidance ambiguity or missing evidence in guidanceIssue and stop.",
   "code-review":
-    "Report unresolved guidance ambiguity or missing evidence in blocking findings.",
+    "Report source or policy violations in blocking findings. Request missing check evidence in evidenceQuestions.",
   committing:
     "Stop commit preparation on unresolved guidance ambiguity or missing evidence.",
 } satisfies Record<GuidancePhase, string>;

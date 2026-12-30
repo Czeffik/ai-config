@@ -182,8 +182,19 @@ export const reviewSchema = z.strictObject({
   blocking: messages,
   risks: messages,
 });
+const evidenceQuestion = z
+  .strictObject({
+    check: z.int().min(1).max(16),
+    fact: z.enum(["result", "exit", "input", "log", "suite"]),
+    suite: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{1,48}$/)
+      .nullable(),
+  })
+  .refine(({ fact, suite }) => (fact === "suite") === (suite !== null));
+export type EvidenceQuestion = DeepReadonly<z.infer<typeof evidenceQuestion>>;
 export const codeReviewSchema = reviewSchema.extend({
-  evidenceQuestions: messages.default([]),
+  evidenceQuestions: z.array(evidenceQuestion).max(20).default([]),
   subjectIssue: text.nullable().default(null),
 });
 export const testDraftSchema = z.strictObject({
@@ -317,6 +328,8 @@ export type ProjectTask = DeepReadonly<
     tree: string | null;
     checks: readonly TaskCheck[];
     feedback: string[];
+    evidenceRequests?: readonly EvidenceQuestion[];
+    reconsideration?: "evidence" | null;
     pending: string | null;
     stop: string | null;
     calls: readonly TaskCall[];

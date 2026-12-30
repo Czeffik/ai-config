@@ -696,7 +696,10 @@ it("answers a reviewer's evidence question from the receipts without another wri
   const task = plannedTask({ phase: "approved", approval: "operator" });
   const h = taskHarness([
     edit,
-    { ...review, evidenceQuestions: ["Which suite passed?"] },
+    {
+      ...review,
+      evidenceQuestions: [{ check: 1, fact: "suite", suite: "test" }],
+    },
     review,
   ]);
   // when: the independent reviewer receives the bound observation
@@ -738,7 +741,10 @@ it.each(["draft", "draft-or-title"] as const)(
 
 it("keeps a second unanswered evidence request on the corrected attempt inspection-only", async () => {
   // given: the initial test failed and a fresh correction passed
-  const question = { ...review, evidenceQuestions: ["Which input ran?"] };
+  const question = {
+    ...review,
+    evidenceQuestions: [{ check: 1, fact: "input", suite: null }],
+  };
   const task = plannedTask({ phase: "approved", approval: "operator" });
   const h = taskHarness([edit, edit, question, question], [false, true]);
   // when: the fresh reviewer cannot resolve the question from the records
@@ -948,4 +954,200 @@ it.each([
     task: { stop: expect.stringMatching(/evidence/i) },
   });
   expect(h.effects).toEqual([]);
+});
+
+const publicChecks = { check: 1, fact: "suite", suite: "PublicChecks" };
+const askForProof = {
+  ...review,
+  summary: "Existing wallet finding closed. " + walletQuestion,
+  evidenceQuestions: [publicChecks],
+};
+
+it("returns the independently observed Wallet probe for fresh review at the correction limit", async () => {
+  // given: an approved probe identifies PublicChecks independently of ambiguous stdout
+  const h = walletRun(askForProof, review);
+  const env = h.task.project.environment!;
+  const task = {
+    ...h.task,
+    project: {
+      ...h.task.project,
+      corrections: 1,
+      checkInitiation: "runner" as const,
+      environment: {
+        ...env,
+        suites: [{ ...env.suites[0]!, id: "PublicChecks" }],
+      },
+    },
+  };
+  // when: both writes request runner-owned checks
+  const out = await driveTask(task, {
+    ...h.ports,
+    ask: async (...args) => {
+      const turn = await h.ports.ask(...args);
+      return turn.files
+        ? { ...turn, answer: { ...(turn.answer as object), checks: [] } }
+        : turn;
+    },
+  });
+  // then: the same corrected tree and exact recorded proof are reconsidered independently
+  expect(h.roles).toEqual([
+    "implementer",
+    "finalReviewer",
+    "corrector",
+    "finalReviewer",
+    "finalReviewer",
+  ]);
+  expect(h.effects).toEqual([
+    "branch",
+    "edit",
+    "check",
+    "edit",
+    "check",
+    "commit",
+  ]);
+  const second = h.states.filter((t) => t.pending === "finalReviewer").at(-1)!;
+  expect(second).toMatchObject({
+    tree: "basexx",
+    attempt: 2,
+    correction: 1,
+    feedback: [expect.stringMatching(/basexx.*approved probe PublicChecks/)],
+  });
+  expect(out).toMatchObject({ kind: "changed", task: { phase: "ready" } });
+  expect(h.states.at(-1)?.history.at(-1)?.evidence).toMatchObject({
+    attempt: 2,
+    reviewSession: "5",
+    tree: "basexx",
+  });
+});
+
+it("stops Wallet for the adapter owner if the passed wrapper did not attest PublicChecks", async () => {
+  // given: the same stdout but only an unrelated approved probe
+  const h = walletRun(askForProof, review);
+  // when: the reviewer closes the defect and asks only for suite identity
+  const out = await driveTask(h.task, h.ports);
+  // then: no unsupported reviewer assertion, extra writer or replay can authorize Git
+  if (out.kind !== "changed") throw Error();
+  expect(out.task).toMatchObject({
+    phase: "blocked",
+    correction: 1,
+    stop: expect.stringMatching(/Check 1.*basexx.*PublicChecks.*adapter owner/),
+  });
+  expect((await driveTask(out.task, h.ports)).kind).toBe("rejected");
+  expect(h.roles).toHaveLength(4);
+  expect(h.effects).toEqual(["branch", "edit", "check", "edit", "check"]);
+});
+
+it.each([
+  { output: "", reason: "unavailable" },
+  { output: "password=private-value", reason: "withheld" },
+  { output: "x".repeat(9000), reason: "truncated" },
+])(
+  "rejects a request for a complete log when it is $reason",
+  async ({ output, reason }) => {
+    const h = taskHarness([
+      edit,
+      {
+        ...review,
+        evidenceQuestions: [{ check: 1, fact: "log", suite: null }],
+      },
+      review,
+    ]);
+    const out = await driveTask(
+      plannedTask({ phase: "approved", approval: "operator" }),
+      {
+        ...h.ports,
+        check: async (...args) => ({
+          ...(await h.ports.check(...args)),
+          logStatus: "available",
+          output,
+        }),
+      },
+    );
+    expect(out).toMatchObject({
+      kind: "changed",
+      task: { phase: "blocked", stop: expect.stringContaining(reason) },
+    });
+    expect(h.effects).toEqual(["branch", "edit", "check"]);
+  },
+);
+
+it("preserves mixed proof requests across a correction before considering a clean verdict", async () => {
+  const h = taskHarness([
+    edit,
+    { ...askForProof, blocking: [walletDefect] },
+    walletFix,
+    review,
+  ]);
+  const out = await driveTask(
+    plannedTask({ phase: "approved", approval: "delegated" }),
+    h.ports,
+  );
+  expect(h.roles).toEqual([
+    "implementer",
+    "finalReviewer",
+    "corrector",
+    "finalReviewer",
+  ]);
+  expect(h.effects).toEqual(["branch", "edit", "check", "edit", "check"]);
+  expect(
+    h.states.filter((t) => t.pending === "finalReviewer").at(-1)?.feedback,
+  ).toEqual([expect.stringMatching(/basexx.*PublicChecks/)]);
+  expect(out).toMatchObject({
+    kind: "changed",
+    task: { phase: "blocked", stop: expect.stringContaining("PublicChecks") },
+  });
+});
+
+it("returns a known result, exit and log without spending a code correction", async () => {
+  const task = plannedTask({ phase: "approved", approval: "operator" });
+  const h = taskHarness([
+    edit,
+    {
+      ...review,
+      evidenceQuestions: ["result", "exit", "log"].map((fact) => ({
+        check: 1,
+        fact,
+        suite: null,
+      })),
+    },
+    review,
+  ]);
+  const out = await driveTask(
+    { ...task, project: { ...task.project, corrections: 0 } },
+    {
+      ...h.ports,
+      check: async (...args) => ({
+        ...(await h.ports.check(...args)),
+        logStatus: "available",
+      }),
+    },
+  );
+  expect(
+    h.states.filter((t) => t.pending === "finalReviewer").at(-1)?.feedback,
+  ).toEqual([
+    expect.stringContaining("passed"),
+    expect.stringContaining("exit status 0"),
+    expect.stringContaining("sanitized log"),
+  ]);
+  expect(out).toMatchObject({ kind: "changed", task: { phase: "ready" } });
+  expect(h.effects).toEqual(["branch", "edit", "check", "commit"]);
+});
+
+it("keeps the call ceiling between a recorded answer and fresh review", async () => {
+  const task = plannedTask({ phase: "approved", approval: "operator" });
+  const h = taskHarness([
+    edit,
+    { ...review, evidenceQuestions: [{ check: 1, fact: "exit", suite: null }] },
+    review,
+  ]);
+  const out = await driveTask(
+    { ...task, project: { ...task.project, maxCalls: 2 } },
+    h.ports,
+  );
+  expect(out).toMatchObject({
+    kind: "changed",
+    task: { phase: "code-review", stop: expect.stringMatching(/budget/) },
+  });
+  expect(h.roles).toHaveLength(2);
+  expect(h.effects).not.toContain("commit");
 });

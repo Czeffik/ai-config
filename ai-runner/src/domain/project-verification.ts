@@ -87,6 +87,9 @@ export function verifiedCheckpoint(t: ProjectTask) {
     return true;
   return (
     passedGates(t, t.project.environment!, t.attempt) &&
-    (t.phase !== "committing" || validateClearedReview(t))
+    (t.phase !== "committing" ||
+      (!t.reconsideration &&
+        !t.evidenceRequests?.length &&
+        validateClearedReview(t)))
   );
 }

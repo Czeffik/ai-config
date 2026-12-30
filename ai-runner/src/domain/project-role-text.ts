@@ -22,7 +22,7 @@ const roleText = {
   "code-review":
     instructions.review +
     evidenceContext +
-    " Review the checked candidate, proposed commit subject and test results. Resolve evidence questions using results and feedback. If evidence is still missing, use evidenceQuestions instead of asking the author to change code. Otherwise return evidenceQuestions: []. Report a mismatched commit subject or unmet commit policy in subjectIssue, otherwise return null. Reserve blocking for changes to the candidate itself, including unrelated changes or an unclear purpose. On the final step verify the cumulative change against the complete request.",
+    " Review the checked candidate, proposed commit subject and test results. Resolve evidence questions using results and feedback. In evidenceQuestions request facts by one-based check number in recipe order. Use fact result, exit, input, log (complete sanitized diagnostic) or suite. Supply the exact independent probe ID in suite only for fact suite, otherwise null. Do not request code changes as proof. Otherwise return evidenceQuestions: []. Report a mismatched commit subject or unmet commit policy in subjectIssue, otherwise return null. Reserve blocking for changes to the candidate itself, including unrelated changes or an unclear purpose. On the final step verify the cumulative change against the complete request.",
   implementing: instructions.edit,
   correcting: instructions.edit + evidenceContext,
 };

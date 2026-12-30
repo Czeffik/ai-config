@@ -781,3 +781,103 @@ it("runs through the terminal approval and correction and stops before acceptanc
     expect.objectContaining({ source: "project:titles.md" }),
   );
 }, 90_000);
+
+it.for(["test", "PublicChecks"])(
+  "resolves only the independently recorded probe for %s on the corrected tree",
+  { timeout: 90000 },
+  (suite, { onTestFinished }) => {
+    // given: two passing candidates and a source finding closed by a stronger test
+    const f = projectCli();
+    onTestFinished(f.dispose);
+    f.configure({ ...f.recipe, corrections: 1 });
+    const finding = "Exercise the existing value before accepting the change.";
+    const test = "src/input.test.cjs";
+    const writer = {
+      summary: "Update input",
+      checks: ["test"],
+      guidanceIssue: null,
+    };
+    f.script([
+      f.plan,
+      review,
+      {
+        ...writer,
+        writes: { "src/input.ts": "new", [test]: "process.stdout.write('ok')" },
+      },
+      { ...review, blocking: [finding] },
+      {
+        ...writer,
+        summary: "Test the updated value",
+        writes: {
+          [test]:
+            "require('node:assert').equal(require('node:fs').readFileSync('src/input.ts','utf8'),'new');process.stdout.write('ok')",
+        },
+      },
+      {
+        ...review,
+        summary: "The earlier issue is resolved.",
+        evidenceQuestions: [{ check: 1, fact: "suite", suite }],
+      },
+      review,
+    ]);
+    const plan = f.ok("plan", "Change old to new", "--live");
+    f.ok("approve", plan.id, "--ref", plan.ref);
+    // when: the final reviewer wants proof after the last allowed edit
+    const execution = f.cli("execute", plan.id, "--live", "--trust-project");
+    const report = f.ok("report", plan.id);
+    const [before, after] = report.verification;
+    expect(before.tree).not.toBe(after.tree);
+    expect(after).toMatchObject({
+      attempt: 2,
+      argv: f.recipe.checks[0],
+      passed: true,
+      exitCode: 0,
+      verifiedSuites: ["test"],
+    });
+    const author = JSON.parse(f.prompt(4).split("\n").at(-1)!);
+    expect(author).toMatchObject({
+      role: "corrector",
+      feedback: [finding],
+      results: [{ tree: before.tree, passed: true }],
+    });
+    const resubmission = JSON.parse(f.prompt(5).split("\n").at(-1)!);
+    expect(resubmission).toMatchObject({
+      role: "finalReviewer",
+      results: [{ tree: after.tree, output: "ok" }],
+      historicalResults: [{ tree: before.tree }],
+    });
+    expect(f.submission(5).schema).toMatchObject({
+      properties: {
+        evidenceQuestions: { items: { required: ["check", "fact", "suite"] } },
+      },
+    });
+    // then: a missing suite leaves the original ref untouched and no extra launch is allowed
+    if (suite === "PublicChecks") {
+      expect(execution.status).toBe(1);
+      expect(report).toMatchObject({
+        phase: "blocked",
+        head: plan.base,
+        changes: [],
+        stop: expect.stringMatching(/PublicChecks.*adapter owner/),
+      });
+      expect(f.git("rev-parse", report.branch)).toBe(plan.base);
+      expect(
+        f.cli("execute", plan.id, "--live", "--trust-project").status,
+      ).toBe(1);
+      expect(existsSync(join(f.home, "call-6"))).toBe(false);
+      return;
+    }
+    // then: a fresh independent reviewer accepts the same tree and only that verdict authorizes Git
+    expect(execution.status).toBe(0);
+    expect(JSON.parse(f.prompt(6).split("\n").at(-1)!)).toMatchObject({
+      role: "finalReviewer",
+      tree: after.tree,
+      feedback: [expect.stringContaining("approved probe test")],
+    });
+    expect(report).toMatchObject({
+      phase: "ready",
+      changes: [{ tree: after.tree, attempt: 2, reviewSession: "offline-6" }],
+    });
+    expect(f.git("rev-parse", report.head + "^{tree}")).toBe(after.tree);
+  },
+);

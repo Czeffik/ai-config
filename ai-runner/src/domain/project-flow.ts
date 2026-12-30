@@ -1,3 +1,4 @@
+import { correction, reviewedCode, carriedAnswers } from "./project-review.js";
 import { checkSummary } from "./project-evidence.js";
 import { verifiedCheckpoint } from "./project-verification.js";
 import { prepareTaskCommit, reviewedChange } from "./project-commit.js";
@@ -193,20 +194,6 @@ function decodeAnswer(t: ProjectTask, answer: unknown) {
   }
 }
 
-function correction(task: ProjectTask, feedback: readonly string[]): Patch {
-  return {
-    phase: "correcting",
-    feedback,
-    reviewed: null,
-    reviewedChange: null,
-    subject: null,
-    stop:
-      task.correction >= task.project.corrections
-        ? "Correction limit reached. Inspect the worktree and report."
-        : null,
-  };
-}
-
 function reviewedPlan(t: ProjectTask, review: TaskReview): Patch {
   if (!review.blocking.length)
     return { review, phase: "reviewed", feedback: [] };
@@ -293,52 +280,14 @@ function afterTurns(
       const patch = reviewedPlan(t, first);
       return { ...patch, ref: planReference({ ...t, ...patch }, ports.digest) };
     }
-    if (
-      "evidenceQuestions" in first &&
-      Array.isArray(first.evidenceQuestions) &&
-      first.evidenceQuestions.length
-    ) {
-      if (t.feedback.length)
-        return {
-          phase: "blocked",
-          stop: "Unresolved evidence questions. Inspect the report before requesting changes.",
-          feedback: first.evidenceQuestions,
-        };
-      return {
-        feedback: [
-          ...first.evidenceQuestions,
-          ...t.checks.map((check) =>
-            JSON.stringify({ ...check, output: check.output.slice(-4000) }),
-          ),
-        ],
-      };
-    }
-    if (
-      !first.blocking.length &&
-      "subjectIssue" in first &&
-      typeof first.subjectIssue === "string"
-    ) {
-      const title = t.plan!.steps[t.cursor]!.title;
-      if (
-        t.project.commitSubject === "draft-or-title" &&
-        t.subject &&
-        t.subject !== title
-      )
-        return { phase: "code-review", subject: null, feedback: [] };
-      return {
-        phase: "blocked",
-        stop: "Commit subject rejected. Inspect the review and approved title.",
-        feedback: [first.subjectIssue],
-      };
-    }
-    return first.blocking.length
-      ? correction(t, first.blocking)
-      : {
-          phase: "committing",
-          feedback: [],
+    const patch = reviewedCode(t, first);
+    return patch.phase === "committing"
+      ? {
+          ...patch,
           reviewedChange: reviewedChange(t, diff!, ports.digest),
           reviewed: binding(t, ports),
-        };
+        }
+      : patch;
   }
   if ("draft" in first) return { phase: "implementing", draft: first.draft };
   if ("subject" in first)
@@ -478,6 +427,7 @@ async function workspaceEffect(
         patch: {
           phase: "checking",
           tree: result.tree,
+          reconsideration: null,
           feedback: [],
           checks: [],
           frozen: null,
@@ -514,6 +464,9 @@ async function workspaceEffect(
       const patch: Patch = check.passed
         ? {
             checks,
+            ...(checks.length === t.project.checks.length
+              ? carriedAnswers({ ...t, checks })
+              : {}),
             phase:
               checks.length === t.project.checks.length
                 ? t.project.commitSubject === "title"
