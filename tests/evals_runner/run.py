@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compatibility entry point for the research run command."""
+"""Run a single research diagnostic."""
 
 from pathlib import Path
 import sys

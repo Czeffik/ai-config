@@ -10,7 +10,7 @@ import unittest
 RUNNER = Path(__file__).resolve().parents[2] / "src"
 LAYERS = {"domain", "interfaces", "infrastructure"}
 # Entrypoint scripts compose adapters and intentionally live at runner root.
-ENTRYPOINTS = {"account_usage", "decision_matrix", "evaluate", "grading", "matrix", "run"}
+ENTRYPOINTS = {"account_usage", "evaluate", "grading", "matrix", "run"}
 # Domain calculations may use the standard library, but effectful modules
 # belong in infrastructure. datetime and pathlib are not banned wholesale:
 # their value types can be used without performing an external operation.

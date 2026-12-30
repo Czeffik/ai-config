@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compatibility entry point for the research matrix command."""
+"""Compare research scenarios and collect their results."""
 
 from pathlib import Path
 import sys
