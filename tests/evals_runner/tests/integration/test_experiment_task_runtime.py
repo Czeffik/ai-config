@@ -8,6 +8,8 @@ import unittest
 from unittest.mock import patch
 
 from infrastructure import experiment_task_runtime
+from infrastructure.artifacts import file_digest
+from infrastructure.delivery_project import git
 from infrastructure.experiment_task_runtime import dependency_digest, require_private_build
 
 
@@ -46,6 +48,54 @@ class TaskBuild(unittest.TestCase):
         self.package.parent.chmod(0o777)
         with self.assertRaisesRegex(ValueError, "owner"):
             require_private_build(self.package)
+
+
+class TaskSource(unittest.TestCase):
+    def test_hidden_working_source_changes_cannot_pass_runtime_preflight(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        app = root / "ai-runner"
+        files = {
+            "bin/ai-runner": "#!/bin/sh\nexit 0\n",
+            "ai-runner/.nvmrc": "26.15.1\n",
+            "ai-runner/package-lock.json": '{"packages": {}}',
+            "ai-runner/tests/fixtures/project-offline.mjs": "export {};\n",
+            "ai-runner/src/main.ts": "export {};\n",
+            ".gitignore": "/ai-runner/dist/\n/ai-runner/node_modules/\n/node\n",
+        }
+        for name, content in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+        launcher = root / "bin/ai-runner"
+        launcher.chmod(0o700)
+        git(root, "init", "--quiet", "--template=")
+        git(root, "add", "--all")
+        git(root, "commit", "--quiet", "--no-gpg-sign", "-m", "Prepare the Wallet runtime fixture")
+        for name in ("infrastructure/config/main.js", "task-helper.bind", "task-helper.manifest"):
+            path = app / "dist" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        (app / "node_modules/typescript").mkdir(parents=True)
+        node = root / "node"
+        node.write_text("#!/bin/sh\nprintf 'v26.15.1\\n'\n")
+        node.chmod(0o700)
+
+        with (
+            patch.object(experiment_task_runtime, "REPO", root),
+            patch.object(experiment_task_runtime.shutil, "which", return_value=str(node)),
+            patch.object(experiment_task_runtime, "_verify_build"),
+        ):
+            baseline = experiment_task_runtime.task_runtime()
+            for name in ("bin/ai-runner", "ai-runner/tests/fixtures/project-offline.mjs", "ai-runner/src/main.ts"):
+                with self.subTest(name=name):
+                    git(root, "update-index", "--assume-unchanged", "--", name)
+                    (root / name).write_text(files[name] + "# hidden edit\n")
+                    self.assertEqual(b"", git(root, "status", "--porcelain", "--untracked-files=all"))
+                    with self.assertRaisesRegex(ValueError, "match the inspected checkout HEAD"):
+                        experiment_task_runtime.task_runtime()
+                    (root / name).write_text(files[name])
+            self.assertEqual(file_digest(launcher), baseline["launcher_sha256"])
+            self.assertEqual(baseline, experiment_task_runtime.task_runtime())
 
 
 class TaskCheckerEndpoint(unittest.TestCase):

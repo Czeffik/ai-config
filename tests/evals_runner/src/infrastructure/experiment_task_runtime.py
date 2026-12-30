@@ -80,10 +80,28 @@ def _verify_build(app, node, build_sha256, *_input_fingerprints):
             raise ValueError("Build the current Wallet task launcher from the inspected checkout")
 
 
+def _verify_working_sources(inventory):
+    # Index hints can hide working changes from status. Hash the raw files the
+    # launcher and compiler will actually read, independently of the index.
+    paths, blobs = [], []
+    for entry in inventory.rstrip(b"\0").split(b"\0"):
+        metadata, name = entry.split(b"\t", 1)
+        mode, _, blob = metadata.split()
+        if mode not in (b"100644", b"100755"):
+            raise ValueError("Wallet task source inputs must be regular files")
+        path = os.fsdecode(name)
+        fixture_file(REPO, path)
+        paths.append(path)
+        blobs.append(blob)
+    if git(REPO, "hash-object", "--no-filters", "--", *paths).splitlines() != blobs:
+        raise ValueError("Working Wallet task source inputs must match the inspected checkout HEAD")
+
+
 def task_runtime():
     revision = git(REPO, "rev-parse", "HEAD").decode().strip()
     app = REPO / "ai-runner"
-    source_sha256 = digest(git(REPO, "ls-tree", "-r", revision, "--", *SOURCE_INPUTS).decode())
+    inventory = git(REPO, "ls-tree", "-r", "-z", revision, "--", *SOURCE_INPUTS)
+    source_sha256 = digest(inventory.decode())
     pin = {"revision": revision, "source_sha256": source_sha256, "launcher": None}
     entry = app / "dist/infrastructure/config/main.js"
     node = shutil.which("node")
@@ -96,6 +114,7 @@ def task_runtime():
         return pin
     if git(REPO, "status", "--porcelain", "--untracked-files=all", "--", *SOURCE_INPUTS):
         raise ValueError("Use the Wallet task launcher built from clean inputs at the inspected checkout HEAD")
+    _verify_working_sources(inventory)
     launcher = fixture_file(REPO, "bin/ai-runner")
     compiler = app / "node_modules/typescript"
     for path in (launcher, app / "dist", compiler):
@@ -104,11 +123,14 @@ def task_runtime():
         raise ValueError("The Wallet task launcher must be executable")
     for name in ("task-helper.bind", "task-helper.manifest"):
         fixture_file(app / "dist", name)
+    launcher_sha256 = file_digest(launcher)
     build_sha256 = tree_hash(app / "dist", exclude=("task-helper.bind", "task-helper.manifest"))
     dependencies_sha256 = dependency_digest(app)
     node_sha256 = file_digest(node)
-    _verify_build(app, str(node), build_sha256, source_sha256, dependencies_sha256, node_sha256, tree_hash(compiler))
-    return {**pin, "launcher": str(launcher), "build_sha256": build_sha256, "node": str(node),
+    _verify_build(app, str(node), build_sha256, launcher_sha256, source_sha256, dependencies_sha256,
+                  node_sha256, tree_hash(compiler))
+    return {**pin, "launcher": str(launcher), "launcher_sha256": launcher_sha256,
+            "build_sha256": build_sha256, "node": str(node),
             "node_sha256": node_sha256, "node_version": version, "dependencies_sha256": dependencies_sha256}
 
 
