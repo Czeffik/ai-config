@@ -2,28 +2,12 @@
 
 import json
 from pathlib import Path
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import unittest
 
 from infrastructure.matrix_checkpoint import load, save
-from functional.test_evaluate import ATTEMPTS, CASES, Fixture
-
-
-class MatrixFixture(Fixture):
-    def invoke(self, *args):
-        return subprocess.run([sys.executable, "-B", "tests/evals_runner/evaluate.py", "matrix", *args],
-                              cwd=self.repo, env=self.env, text=True, capture_output=True, timeout=30)
-
-    def prices(self, rates):
-        path = self.bin / "prices.json"
-        path.write_text(json.dumps({"openai": {"basis": "Fixture USD, 2026-10-01", "rates": rates}}))
-        return str(path)
-
-    @staticmethod
-    def batch(run):
-        return Path(next(line.split(": ", 1)[1] for line in run.stdout.splitlines() if line.startswith("Raw runs: ")))
+from fixtures.decision_cli import MatrixFixture, SMALL_CATALOG
+from functional.test_evaluate import ATTEMPTS, CASES
 
 
 class MatrixCLI(unittest.TestCase):
@@ -168,7 +152,8 @@ class MatrixCLI(unittest.TestCase):
         self.assertEqual(4, len(self.fixture.calls()))
 
     def test_complete_run_preserves_published_scores_and_reprices_verified_traces_offline(self):
-        # Given a single-agent CLI reporting a known cache split but no supplied model prices.
+        # Given one rules and one skill case, a known cache split and no model prices.
+        self.fixture.use_decision_cases(*SMALL_CATALOG)
         stub = self.fixture.bin / "codex"
         stub.write_text(stub.read_text().replace('"input_tokens": 31', '"input_tokens": 31, "cached_input_tokens": 7'))
         prices = self.fixture.prices({})
@@ -178,11 +163,11 @@ class MatrixCLI(unittest.TestCase):
         root = self.fixture.batch(run)
         summary = (root / "summary.md").read_text()
         # Then all conditions appear with the failed answers, no fabricated cost and no new trend.
-        self.assertEqual(ATTEMPTS, len(self.fixture.calls()))
+        self.assertEqual(5, len(self.fixture.calls()))
         self.assertIn("| rules | Rules |", summary)
         self.assertNotIn("| rules | Rules + skill |", summary)
         self.assertIn("| implement-change | Rules + skill |", summary)
-        self.assertIn("| rules / review-scope | Rules |", summary)
+        self.assertIn("| rules / architecture | Rules |", summary)
         self.assertIn("| — | — |", summary)
         self.assertIn("No qualifying comparison.", summary)
         self.assertEqual("Published comparison\n", self.fixture.latest.read_text())
@@ -194,8 +179,7 @@ class MatrixCLI(unittest.TestCase):
         replay = self.fixture.invoke("--collect", root, "--rates-file", override)
         # Then cached tokens are priced once and zero passes leave the denominator undefined.
         self.assertEqual(0, replay.returncode, replay.stderr)
-        n = sum(p.parent.name == "rules" for p in CASES)
-        self.assertIn(f"| {38 * n} | {0.0000415 * n:.8f} | — |", replay.stdout)
+        self.assertIn("| 38 | 0.00004150 | — |", replay.stdout)
         self.assertIn("Fixture USD, 2026-10-01", replay.stdout)
         self.assertEqual(summary, (root / "summary.md").read_text())
         self.assertEqual("Published comparison\n", self.fixture.latest.read_text())
@@ -206,8 +190,8 @@ class MatrixCLI(unittest.TestCase):
         self.assertNotEqual(0, self.fixture.invoke("--collect", root).returncode)
 
     def test_collection_checks_the_complete_grid_and_detects_edited_timings(self):
-        # Given two verified comparisons on the same rules cases.
-        run = self.fixture.invoke("--live", "--suite", "rules", "--tier", "standard",
+        # Given two verified comparisons on the same rules case.
+        run = self.fixture.invoke("--live", "--suite", "rules", "--case", "architecture", "--tier", "standard",
                                   "--effort", "low", "--effort", "high")
         self.assertEqual(0, run.returncode, run.stderr)
         root = self.fixture.batch(run)

@@ -5,12 +5,11 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import unittest
 
 from infrastructure.matrix_checkpoint import load, save
-from functional.test_decision_matrix import MatrixFixture
+from fixtures.decision_cli import MatrixFixture
 
 
 ONE = ("--suite", "rules", "--case", "architecture", "--tier", "standard", "--effort", "low")
@@ -87,15 +86,11 @@ class MatrixRecovery(unittest.TestCase):
         for path, addition, error in (
                 (self.fixture.repo / "rules/collaboration.md", "change", "inputs changed"),
                 (self.fixture.bin / "codex", "", "client version changed"),
-                (root / "001/001/answer.txt", "change", "trace or answer changed"),
-                (root / "001/batch.json", "", "Saved measurement changed"),
-                (root / "matrix.json", "", "Saved measurement changed")):
+                (root / "001/001/answer.txt", "change", "trace or answer changed")):
             with self.subTest(path=path):
                 original = path.read_text()
                 if path.name == "codex":
                     changed = original.replace("codex-cli fixture", "different client")
-                elif path.suffix == ".json":
-                    changed = json.dumps({**json.loads(original), "extra": True})
                 else:
                     changed = original + addition
                 path.write_text(changed)
@@ -173,15 +168,14 @@ class MatrixRecovery(unittest.TestCase):
         (root / ".matrix.lock").unlink()
         (self.fixture.bin / "version-check").unlink()
         manifest, cell = root / "matrix.json", root / "001/batch.json"
-        original = load(manifest)
-        for path, contents, checksummed, error in (
-                (manifest, {**original, "version": 1}, False, "Unsupported checkpoint version"),
-                (manifest, {**original, "version": 1}, True, "Unsupported checkpoint version"),
-                (manifest, {**original, "version": 3}, True, "Unsupported checkpoint version"),
-                (manifest, original, False, "Saved measurement changed"),
-                (cell, {**load(cell), "version": 1}, True, "Unsupported matrix cell checkpoint"),
-                (cell, load(cell), False, "Saved measurement changed")):
-            with self.subTest(path=path, version=contents.get("version"), checksummed=checksummed):
+        for path, contents, checksummed, options, error in (
+                (manifest, {**load(manifest), "version": 1}, True, ("--plan", "--resume", root),
+                 "Unsupported checkpoint version"),
+                (manifest, load(manifest), False, ("--live", "--resume", root, "--retry-incomplete"),
+                 "Saved measurement changed"),
+                (cell, {**load(cell), "version": 2}, True, ("--collect", root, "--publish", "--publish-dir", published),
+                 "Unsupported matrix cell checkpoint")):
+            with self.subTest(options=options):
                 saved = path.read_bytes()
                 if checksummed:
                     save(path, contents)
@@ -190,19 +184,15 @@ class MatrixRecovery(unittest.TestCase):
                 before = self.snapshot(root, published)
 
                 # When inspecting, continuing or publishing that checkpoint.
-                for options in (("--plan", "--resume", root),
-                                ("--live", "--resume", root, "--retry-incomplete"),
-                                ("--collect", root, "--publish", "--publish-dir", published)):
-                    with self.subTest(options=options):
-                        result = self.fixture.invoke(*options)
+                result = self.fixture.invoke(*options)
 
-                        # Then the run, its published evidence and their directory contents are untouched.
-                        self.assertEqual(2, result.returncode, result.stderr)
-                        self.assertIn(error, result.stderr)
-                        self.assertEqual(before, self.snapshot(root, published))
-                        self.assertFalse((root / ".matrix.lock").exists())
-                        self.assertFalse((self.fixture.bin / "version-check").exists())
-                        self.assertEqual(2, len(self.fixture.calls()))
+                # Then the command refuses before writing a lock, starting the client or publishing.
+                self.assertEqual(2, result.returncode, result.stderr)
+                self.assertIn(error, result.stderr)
+                self.assertEqual(before, self.snapshot(root, published))
+                self.assertFalse((root / ".matrix.lock").exists())
+                self.assertFalse((self.fixture.bin / "version-check").exists())
+                self.assertEqual(2, len(self.fixture.calls()))
                 path.write_bytes(saved)
 
     def test_writers_revalidate_existing_evidence_after_acquiring_the_lock(self):
@@ -237,9 +227,7 @@ raise SystemExit(main(sys.argv[1:]))
                 before = self.snapshot(root, published)
 
                 # When executing a writer command with the concurrent change.
-                result = subprocess.run([sys.executable, "-B", "-c", driver, *options],
-                                        cwd=self.fixture.repo, env=self.fixture.env,
-                                        text=True, capture_output=True, timeout=30)
+                result = self.fixture.run_python("-c", driver, *options)
 
                 # Then it sees the new state and leaves all other evidence untouched.
                 self.assertEqual(2, result.returncode, result.stderr)

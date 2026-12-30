@@ -5,11 +5,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from functional.test_decision_matrix import MatrixFixture
-from functional.test_evaluate import ATTEMPTS, CASES
+from fixtures.decision_cli import MatrixFixture
+from functional.test_evaluate import ATTEMPTS
 
 
-RULES = sorted(p.stem for p in CASES if p.parent.name == "rules")
+RULES = ("architecture", "booking-verification", "collection-recovery")
 OPTIONS = ("--live", "--suite", "rules", "--tier", "standard", "--effort", "low", "--jobs", "2")
 
 # Hold the first rules case until the second case's first result is durable.
@@ -51,6 +51,7 @@ class ParallelMatrix(unittest.TestCase):
         self.fixture = MatrixFixture(Path(directory.name).resolve())
 
     def gate_participants(self):
+        self.fixture.use_decision_cases(*(f"rules/{name}.json" for name in RULES))
         stub = self.fixture.bin / "codex"
         marker = '    if (directory / "fail").exists():'
         self.assertIn(marker, stub.read_text())

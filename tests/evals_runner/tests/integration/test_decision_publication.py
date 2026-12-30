@@ -9,7 +9,7 @@ import unittest
 
 from domain.metric_fields import thaw_metrics
 from domain.report_data import decode
-from functional.test_decision_matrix import MatrixFixture
+from fixtures.decision_cli import MatrixFixture
 
 
 ARCHITECTURE = ("--suite", "rules", "--case", "architecture", "--tier", "standard", "--effort", "low")

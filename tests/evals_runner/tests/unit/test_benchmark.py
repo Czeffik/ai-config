@@ -3,6 +3,7 @@
 import unittest
 
 from domain.benchmark import build_case, grade
+from domain.trials import trials
 
 
 class Scenario:
@@ -36,6 +37,17 @@ class RubricTests(unittest.TestCase):
         self.assertEqual((80, "fail"), (required["score"], required["status"]))
         self.assertEqual((80, "pass"), (optional["score"], optional["status"]))
 
+    def test_passing_every_critical_check_at_79_points_still_fails(self):
+        # Given a critical check worth one point below the threshold and a wrong optional answer.
+        data = Scenario.contract()
+        data["checks"][0].update(weight=79, critical=True)
+        data["checks"][1].update(weight=21, critical=False)
+        case = build_case("sample", "count", data)
+
+        # When grading the response, then critical checks alone cannot meet the threshold.
+        result = grade(case, '{"amount":null,"unit":["requests",1]}')
+        self.assertEqual((79, "fail"), (result["score"], result["status"]))
+
     def test_missing_null_field_and_bad_contracts_earn_no_unjustified_points(self):
         # Given an omitted field, an unknown claim, or invalid JSON.
         for answer, points in [('{"unit":["events",1]}', 20), ('{"amount":null,"more":1}', 0),
@@ -66,3 +78,21 @@ class RubricTests(unittest.TestCase):
         for key in ("../escape.txt", "/tmp/file.txt", ".hidden.txt"):
             with self.assertRaises(ValueError):
                 build_case("sample", "count", Scenario.contract() | {"sources": {key: "x"}})
+
+
+class TrialOrder(unittest.TestCase):
+    def test_adjacent_comparisons_reverse_control_order_within_each_case(self):
+        # Given two rules cases and two skill cases, including a repeated case name across suites.
+        cases = [build_case(suite, name, Scenario.contract())
+                 for suite, name in (("rules", "count"), ("rules", "limit"),
+                                     ("sample", "count"), ("sample", "limit"))]
+
+        # When expanding the trials, then rules use two controls and skills include the treatment.
+        self.assertEqual([(cases[0], "plain"), (cases[0], "rules"),
+                          (cases[1], "rules"), (cases[1], "plain"),
+                          (cases[2], "plain"), (cases[2], "rules"), (cases[2], "skill"),
+                          (cases[3], "skill"), (cases[3], "rules"), (cases[3], "plain")], list(trials(cases)))
+
+    def test_no_cases_schedule_no_trials(self):
+        # Given an empty selection, when expanding trials, then there is nothing to run.
+        self.assertEqual([], list(trials([])))

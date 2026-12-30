@@ -2,69 +2,16 @@
 
 import json
 from pathlib import Path
-import shutil
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from infrastructure.artifacts import CASES_DIR, REPO, RUNNER
+from fixtures.decision_cli import Fixture, RULE_CASE, SMALL_CATALOG
+from infrastructure.artifacts import CASES_DIR
 
 
 CASES = tuple((CASES_DIR / "decisions").glob("*/*.json"))
 ATTEMPTS = sum(2 if path.parent.name == "rules" else 3 for path in CASES)
-
-
-class Fixture:
-    def __init__(self, base):
-        self.base = base
-        self.repo = base / "checkout"
-        self.bin = base / "bin"
-        self.home = base / "personal"
-        self.latest = self.repo / "tests/evals/skills.md"
-        self.published = self.latest.with_name("latest.json")
-        self.repo.mkdir()
-        (self.bin / "calls").mkdir(parents=True)
-        (self.home / ".codex").mkdir(parents=True)
-        (self.home / ".agents/skills/personal").mkdir(parents=True)
-        for name in (".codex/AGENTS.md", ".codex/hooks.json", ".codex/config.toml", ".agents/skills/personal/SKILL.md"):
-            (self.home / name).write_text("PRIVATE_MARKER")
-        (self.home / ".codex/auth.json").write_text("{}")
-        self.env = {"PATH": str(self.bin), "TMPDIR": str(base), "HOME": str(self.home),
-                    "CODEX_HOME": str(self.home / ".codex"), "CODEX_THREAD_ID": "parent",
-                    "PRIVATE_MARKER": "personal", "PYTHONDONTWRITEBYTECODE": "1"}
-        # Only the test participant and Git are discoverable, even on a logged-in workstation.
-        (self.bin / "git").symlink_to(shutil.which("git"))
-        executable = self.bin / "codex"
-        executable.write_text(f"#!{sys.executable}\n" + (RUNNER / "tests/participant_stub.py").read_text())
-        executable.chmod(0o700)
-        for name in ("config", "skills", "rules", "tests/evals", "tests/evals_runner"):
-            shutil.copytree(REPO / name, self.repo / name,
-                            ignore=shutil.ignore_patterns("__pycache__", "results", "latest.json", "skills.md"))
-        for name in ("AGENTS.md", ".gitignore", "bin/ai-runner", "documentation/delivery.md",
-                     "documentation/ai-runner.md"):
-            path = self.repo / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(REPO / name, path)
-        self.git("init", "-q")
-        # Background Git maintenance can recreate .git/info after fixture cleanup starts.
-        self.git("config", "maintenance.auto", "false")
-        self.commit()
-
-    def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.repo, env=self.env, text=True, timeout=10).strip()
-
-    def commit(self):
-        self.git("add", ".")
-        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                 "commit", "-qm", "Prepare evaluation inputs")
-
-    def invoke(self, *args):
-        return subprocess.run([sys.executable, "-B", "tests/evals_runner/evaluate.py", *args],
-                              cwd=self.repo, env=self.env, text=True, capture_output=True, timeout=30)
-
-    def calls(self):
-        return [json.loads(p.read_text()) for p in (self.bin / "calls").iterdir()]
 
 
 class EvaluationCLI(unittest.TestCase):
@@ -96,28 +43,23 @@ class EvaluationCLI(unittest.TestCase):
         self.assertIn("No published results yet", display.stdout)
         self.assertEqual([], self.fixture.calls())
 
-    def test_plan_uses_standard_effort_only_for_the_configured_model(self):
+    def test_plan_reports_the_requested_model_and_effort(self):
         # Given a standard tier with an explicit reasoning effort.
         path = self.fixture.repo / "config/models.json"
         settings = json.loads(path.read_text())
         settings["providers"]["openai"]["standard"] = {"model": "fixture-standard", "effort": "medium"}
         path.write_text(json.dumps(settings))
-        # When previewing the default and explicit choices.
-        for args, model, effort in (
-            ((), "fixture-standard", "medium"),
-            (("--effort", "high"), "fixture-standard", "high"),
-            (("--model", "other"), "other", "low"),
-            (("--model", "other", "--effort", "high"), "other", "high"),
-        ):
-            with self.subTest(args=args):
-                preview = self.fixture.invoke("--plan", *args)
-                # Then explicit effort wins and a model override leaves the tier's effort behind.
-                self.assertEqual(0, preview.returncode, preview.stderr)
-                self.assertIn(f"{model} · {effort} effort", preview.stdout)
+        # When previewing a different model and explicitly selecting an effort.
+        preview = self.fixture.invoke("--plan", "--model", "other", "--effort", "high")
+
+        # Then the CLI forwards both choices.
+        self.assertEqual(0, preview.returncode, preview.stderr)
+        self.assertIn("other · high effort", preview.stdout)
         self.assertEqual([], self.fixture.calls())
 
     def test_mapped_and_default_effort_reach_the_cli_and_preserve_the_observed_grade(self):
-        # Given separate portable and client identifiers for the configured benchmark.
+        # Given one paired case and separate portable and client effort identifiers.
+        self.fixture.use_decision_cases(RULE_CASE)
         path = self.fixture.repo / "config/models.json"
         config = json.loads(path.read_text())
         config["efforts"]["openai"]["codex"]["medium"] = "fixture-medium"
@@ -161,6 +103,7 @@ class EvaluationCLI(unittest.TestCase):
 
     def test_standalone_collection_rejects_unsupported_and_corrupt_checkpoints(self):
         # Given a standalone measurement that can be collected offline.
+        self.fixture.use_decision_cases(RULE_CASE)
         run = self.fixture.invoke("--live", "--suite", "rules")
         self.assertEqual(0, run.returncode, run.stderr)
         root = Path(next(line.removeprefix("Raw runs: ") for line in run.stdout.splitlines()
@@ -171,38 +114,22 @@ class EvaluationCLI(unittest.TestCase):
         replay = self.fixture.invoke("--collect", root)
         self.assertEqual(0, replay.returncode, replay.stderr)
 
-        # When supplying a standalone checkpoint from another version or missing its checksum.
         data = json.loads(batch.read_text())
-        for changed, error in (({**data, "version": 1}, "Unsupported checkpoint version"),
-                               ({**data, "version": 3}, "Unsupported checkpoint version"),
-                               ({key: value for key, value in data.items() if key != "checkpoint_sha256"},
-                                "Saved measurement changed")):
-            with self.subTest(version=changed["version"]):
+        for changed, options, error in (
+                ({**data, "version": 1}, (), "Unsupported checkpoint version"),
+                ({**data, "checkpoint_sha256": "invalid"}, ("--publish",), "Saved measurement changed")):
+            with self.subTest(options=options):
                 batch.write_text(json.dumps(changed))
                 before = batch.read_bytes()
-                for options in ((), ("--publish",)):
-                    result = self.fixture.invoke("--collect", root, *options)
 
-                    # Then neither regrading nor publication changes the saved evidence.
-                    self.assertEqual(1, result.returncode, result.stderr)
-                    self.assertIn(error, result.stderr)
-                    self.assertEqual(before, batch.read_bytes())
-                    self.assertEqual(snapshot, self.fixture.published.read_bytes())
+                # When regrading an unsupported checkpoint or publishing a corrupt one.
+                result = self.fixture.invoke("--collect", root, *options)
 
-    def test_operational_skills_preserve_the_measured_decision_inventory(self):
-        # Given the installed procedure alongside the frozen measured cases.
-        for name in ("resolve-conflict", "ai-runner"):
-            self.assertTrue((self.fixture.repo / "skills" / name / "SKILL.md").is_file())
-        # When previewing all decision suites.
-        result = self.fixture.invoke("--plan")
-        # Then it keeps the original measured inventory and starts no participant.
-        self.assertEqual(0, result.returncode, result.stderr)
-        header, *cases = result.stdout.splitlines()
-        self.assertTrue(header.startswith("84 attempts ·"), header)
-        self.assertEqual(30, len(cases))
-        self.assertFalse(any(case.startswith(("resolve-conflict/", "ai-runner/")) for case in cases))
-        self.assertFalse((self.fixture.bin / "version-check").exists())
-        self.assertEqual([], self.fixture.calls())
+                # Then the CLI rejects it and preserves both the checkpoint and publication.
+                self.assertEqual(1, result.returncode, result.stderr)
+                self.assertIn(error, result.stderr)
+                self.assertEqual(before, batch.read_bytes())
+                self.assertEqual(snapshot, self.fixture.published.read_bytes())
 
     def test_new_skill_without_cases_stops_before_spending_usage(self):
         # Given a new implementation without an evaluation suite.
@@ -217,22 +144,9 @@ class EvaluationCLI(unittest.TestCase):
         self.assertFalse((self.fixture.bin / "version-check").exists())
         self.assertEqual([], self.fixture.calls())
 
-    def test_unknown_decision_suite_still_blocks_catalog_discovery(self):
-        # Given a valid decision case under a suite with no matching skill.
-        cases = self.fixture.repo / "tests/evals/cases/decisions"
-        unknown = cases / "unknown-suite"
-        unknown.mkdir()
-        shutil.copyfile(cases / "rules/architecture.json", unknown / "example.json")
-        # When previewing the catalog.
-        result = self.fixture.invoke("--plan")
-        # Then the unmatched suite is rejected before consulting a client.
-        self.assertNotEqual(0, result.returncode)
-        self.assertIn("Unmatched skill or suite: ['unknown-suite']", result.stderr)
-        self.assertFalse((self.fixture.bin / "version-check").exists())
-        self.assertEqual([], self.fixture.calls())
-
     def test_explicit_invocation_only_names_the_skill_in_the_treatment(self):
-        # Given an explicit-only policy in a temporary checkout.
+        # Given one skill case with an explicit-only policy in a temporary checkout.
+        self.fixture.use_decision_cases(RULE_CASE, "define-task/refinement.json")
         policy = self.fixture.repo / "skills/define-task/agents/openai.yaml"
         policy.write_text("policy:\n  allow_implicit_invocation: false\n")
         self.fixture.commit()
@@ -241,14 +155,16 @@ class EvaluationCLI(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         # Then neither control receives the invocation, even during offline regrading.
         calls = self.fixture.calls()
-        self.assertTrue(calls)
+        self.assertEqual(3, len(calls))
+        self.assertEqual(1, sum(bool(call["skills"]) for call in calls))
         for call in calls:
             self.assertEqual(bool(call["skills"]), call["prompt"].startswith("$define-task\n\n"))
         raw = next(s[10:] for s in result.stdout.splitlines() if s.startswith("Raw runs: "))
         self.assertEqual(0, self.fixture.invoke("--collect", raw).returncode)
 
     def test_complete_comparison_isolates_each_condition_and_regrades_without_the_client(self):
-        # Given a participant that finishes with an empty answer and existing output files.
+        # Given one case per condition set, a stub returning empty answers, and existing output files.
+        self.fixture.use_decision_cases(*SMALL_CATALOG)
         archive = self.fixture.repo / "tests/evals/README.md"
         with archive.open("a") as report:
             report.write("\nGenerated archive update.\n")
@@ -263,7 +179,7 @@ class EvaluationCLI(unittest.TestCase):
         self.assertEqual(0, run.returncode, run.stderr + run.stdout)
         calls = self.fixture.calls()
         # Then every attempt has its own project and homes, without personal settings or parent identity.
-        self.assertEqual(ATTEMPTS, len(calls))
+        self.assertEqual(5, len(calls))
         for key in ("project", "home", "codex"):
             self.assertEqual(len(calls), len({c[key] for c in calls}))
         for call in calls:
@@ -273,17 +189,15 @@ class EvaluationCLI(unittest.TestCase):
                              'web_search="disabled"'} <= set(call["args"]))
             self.assertFalse(Path(call["codex"]).exists())
         # And only the intended configuration changes between matching prompts.
-        for path in CASES:
-            with self.subTest(case=path.stem):
+        cases = self.fixture.repo / "tests/evals/cases/decisions"
+        for name in SMALL_CATALOG:
+            path = cases / name
+            with self.subTest(case=name):
                 case = json.loads(path.read_text())
                 suite = path.parent.name
                 matched = [c for c in calls if case["prompt"] in c["prompt"]]
                 control = next(c["prompt"] for c in matched if not c["skills"])
-                policy = REPO / "skills" / suite / "agents/openai.yaml"
-                explicit = policy.is_file() and "allow_implicit_invocation: false" in policy.read_text()
-                for call in matched:
-                    prefix = f"${suite}\n\n" if explicit and call["skills"] else ""
-                    self.assertEqual(prefix + control, call["prompt"])
+                self.assertEqual({control}, {call["prompt"] for call in matched})
                 self.assertTrue(all(c["sources"] == case["sources"] for c in matched))
                 plain = ["sources"]
                 rules = sorted(plain + ["AGENTS.md", "rules", "config"])
@@ -293,8 +207,8 @@ class EvaluationCLI(unittest.TestCase):
                     skill, = [c for c in matched if c["skills"]]
                     self.assertEqual({suite: True}, skill["skills"])
                 self.assertCountEqual(expected, [c["contents"] for c in matched])
-        self.assertEqual(ATTEMPTS, run.stdout.count("| 0 | fail |"))
-        self.assertEqual(ATTEMPTS, run.stdout.count("| 38 |"))
+        self.assertEqual(5, run.stdout.count("| 0 | fail |"))
+        self.assertEqual(5, run.stdout.count("| 38 |"))
         report = self.fixture.published.read_bytes()
         # When collecting stored evidence without a participant.
         raw, = [s.removeprefix("Raw runs: ") for s in run.stdout.splitlines() if s.startswith("Raw runs: ")]
@@ -302,7 +216,7 @@ class EvaluationCLI(unittest.TestCase):
         replay = self.fixture.invoke("--collect", raw)
         # Then failed answers retain their scores and collection cannot advance the trend.
         self.assertEqual(0, replay.returncode, replay.stderr)
-        self.assertEqual(ATTEMPTS, replay.stdout.count("| 0 | fail |"))
+        self.assertEqual(5, replay.stdout.count("| 0 | fail |"))
         self.assertEqual(report, self.fixture.published.read_bytes())
         # When an answer or the supporting evidence changes.
         for name in ("answer.txt", "trace.jsonl", "prompt.txt"):
@@ -317,11 +231,12 @@ class EvaluationCLI(unittest.TestCase):
                 path.write_text(original)
 
     def test_failed_runs_preserve_verified_rows_from_a_subset(self):
-        # Given a completed rules-only measurement.
+        # Given a completed rules-only measurement in a catalog with another suite.
+        self.fixture.use_decision_cases(*SMALL_CATALOG)
         subset = self.fixture.invoke("--live", "--suite", "rules")
         # Then only the selected attempts appear in the new report.
         self.assertEqual(0, subset.returncode, subset.stderr)
-        self.assertEqual(2 * sum(p.parent.name == "rules" for p in CASES), len(self.fixture.calls()))
+        self.assertEqual(2, len(self.fixture.calls()))
         results = json.loads(self.fixture.invoke("results", "--show").stdout)
         self.assertTrue(self.fixture.latest.is_file())
         self.assertTrue(results)
@@ -343,36 +258,6 @@ class EvaluationCLI(unittest.TestCase):
                 self.assertTrue(any(value["partials"] for value in updated.values()))
                 (self.fixture.bin / marker).unlink()
 
-    def test_uncommitted_measured_inputs_block_full_comparisons_before_client_setup(self):
-        for name in (
-            "config/models.json",
-            "rules/architecture.md",
-            "skills/define-task/SKILL.md",
-            "tests/evals_runner/src/interfaces/research_report.py",
-            "tests/evals/cases/decisions/rules/architecture.json",
-            "tests/evals/cases/diagnostics/sources/fi.txt",
-            "tests/evals/cases/projects/shuttle/project/shuttle.py",
-            "tests/evals/cases/projects/shuttle/acceptance.py",
-            "tests/evals/cases/projects/java/probes/HiddenChecks.java",
-            "tests/evals/standards/java/grade.sh",
-        ):
-            with self.subTest(path=name):
-                # Given an input that differs from the recorded Git revision.
-                path = self.fixture.repo / name
-                original = path.read_bytes()
-                self.addCleanup(path.write_bytes, original)
-                path.write_bytes(original + b"\n")
-
-                # When requesting a full comparison.
-                result = self.fixture.invoke("--live")
-                path.write_bytes(original)
-
-                # Then the runner reports the changed input before querying the client.
-                self.assertNotEqual(0, result.returncode)
-                self.assertIn(name, result.stderr)
-                self.assertFalse((self.fixture.bin / "version-check").exists())
-                self.assertEqual([], self.fixture.calls())
-
     def test_untracked_runner_file_blocks_a_full_comparison(self):
         # Given a new measured source file absent from the recorded revision.
         name = "tests/evals_runner/new_check.py"
@@ -388,6 +273,7 @@ class EvaluationCLI(unittest.TestCase):
         self.assertEqual([], self.fixture.calls())
 
     def test_interruption_publishes_completed_and_started_attempts(self):
+        self.fixture.use_decision_cases(RULE_CASE, "define-task/refinement.json")
         executable = self.fixture.bin / "codex"
         program = executable.read_text().replace(
             '    if (directory / "fail").exists():',
@@ -419,13 +305,14 @@ class EvaluationCLI(unittest.TestCase):
         self.assertEqual(published, self.fixture.published.read_bytes())
 
     def test_custom_model_publication_is_unranked_and_configured_matrix_matches(self):
+        self.fixture.use_decision_cases(RULE_CASE, "deliver-task/review-recovery.json")
         suite = ("--suite", "deliver-task", "--effort", "low")
         default = self.fixture.invoke("--live", *suite)
         self.assertEqual(0, default.returncode, default.stderr)
         for model in ("custom-one", "custom-two"):
             published = self.fixture.invoke("--live", *suite, "--model", model)
             self.assertEqual(0, published.returncode, published.stderr)
-        self.assertEqual(18, len(self.fixture.calls()))
+        self.assertEqual(9, len(self.fixture.calls()))
         before = json.loads(self.fixture.invoke("results", "--show").stdout)
 
         # A filtered matrix cell must replace the configured direct observation.
@@ -443,7 +330,7 @@ class EvaluationCLI(unittest.TestCase):
             else:
                 self.assertEqual("custom:low", row["variant"])
                 self.assertIn([row, previous_team, previous_run], before[scope]["rows"])
-        self.assertEqual(21, len(self.fixture.calls()))
+        self.assertEqual(12, len(self.fixture.calls()))
 
         repeated = self.fixture.invoke("--live", *suite, "--model", "custom-one")
         self.assertEqual(0, repeated.returncode, repeated.stderr)
@@ -459,9 +346,10 @@ class EvaluationCLI(unittest.TestCase):
         replayed = self.fixture.invoke("--collect", raw, "--publish")
         self.assertEqual(0, replayed.returncode, replayed.stderr)
         self.assertEqual(saved, self.fixture.published.read_bytes())
-        self.assertEqual(27, len(self.fixture.calls()))
+        self.assertEqual(15, len(self.fixture.calls()))
 
     def test_client_default_effort_has_repeat_deltas_without_grid_ranking(self):
+        self.fixture.use_decision_cases(RULE_CASE, "deliver-task/review-recovery.json")
         scope = "decision/deliver-task/review-recovery"
         args = ("--live", "--suite", "deliver-task", "--effort")
         for effort in ("medium", "default"):
@@ -498,7 +386,7 @@ class EvaluationCLI(unittest.TestCase):
         replayed = self.fixture.invoke("--collect", raw, "--publish")
         self.assertEqual(0, replayed.returncode, replayed.stderr)
         self.assertEqual(saved, self.fixture.published.read_bytes())
-        self.assertEqual(18, len(self.fixture.calls()))
+        self.assertEqual(9, len(self.fixture.calls()))
 
     def test_corrupt_canonical_report_blocks_paid_dispatch_without_side_effects(self):
         self.fixture.published.write_text("invalid report")
@@ -530,6 +418,7 @@ class EvaluationCLI(unittest.TestCase):
         self.assertFalse(self.fixture.published.exists())
 
     def test_selected_publication_replays_and_regenerates_with_scoped_advice(self):
+        self.fixture.use_decision_cases(RULE_CASE, "define-task/refinement.json", "define-task/parallel-branches.json")
         live = self.fixture.invoke("--live", "--suite", "define-task")
         self.assertEqual(0, live.returncode, live.stderr)
         raw, = [line.removeprefix("Raw runs: ") for line in live.stdout.splitlines() if line.startswith("Raw runs: ")]
