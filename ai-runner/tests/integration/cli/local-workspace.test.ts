@@ -350,8 +350,11 @@ test("also refuses tracked file symlinks, oversized files and invalid UTF-8", (c
 });
 
 const jdk = process.env.AI_RUNNER_LOCAL_JDK;
+// Each opt-in runs real containers with separate compilation or repeated checks.
+const javaTimeout = { timeout: 10_000 };
 test.runIf(jdk)(
   "fails a Wallet candidate that omits its SubmissionTests source",
+  javaTimeout,
   (context) => {
     // Given a Wallet candidate without the required test main
     const { repo } = javaRepository(context, "nested");
@@ -372,6 +375,7 @@ test.runIf(jdk)(
 
 test.runIf(jdk)(
   "runs only the public checks against the clean Wallet baseline",
+  javaTimeout,
   (context) => {
     // Given the original Wallet project with no submitted tests
     const { repo, git } = javaRepository(context, "nested");
@@ -390,6 +394,7 @@ test.runIf(jdk)(
 
 test.runIf(jdk)(
   "keeps the public results when Wallet submitted test compilation fails",
+  javaTimeout,
   (context) => {
     // Given a clean Wallet project and an invalid submitted test
     const { repo } = javaRepository(context, "nested");
@@ -408,6 +413,7 @@ test.runIf(jdk)(
 
 test.runIf(jdk)(
   "checks Wallet's separately compiled submission against the Java 21 product",
+  javaTimeout,
   (context) => {
     // Given the original Wallet project and a test that uses its public helpers
     const { repo, git } = javaRepository(context, "nested");
@@ -445,6 +451,7 @@ test.runIf(jdk)(
 
 test.runIf(jdk)(
   "runs Java assertions against a copy, preserving a failed result",
+  javaTimeout,
   (context) => {
     // given: an existing assertion and an approved local JDK image
     const { repo, write, git } = javaRepository(context);
