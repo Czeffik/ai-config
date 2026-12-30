@@ -1,0 +1,64 @@
+"""Verify the plan through the same public interface used for later dispatch."""
+
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from domain.trials import digest
+from infrastructure.artifacts import RUNNER, SUITE
+
+
+class ExperimentPreview(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        (self.home / "git").symlink_to(shutil.which("git"))
+        self.config = json.loads((SUITE / "experiments/java-wallet.json").read_text())
+
+    def preview(self, *args, reject=False):
+        config = self.home / "config.json"
+        config.write_text(json.dumps(self.config))
+        result = subprocess.run([sys.executable, "-B", RUNNER / "evaluate.py", "experiment", "preview", config, *args],
+                                cwd=self.home, env={"PATH": str(self.home), "HOME": str(self.home)},
+                                text=True, capture_output=True, timeout=30)
+        if reject:
+            self.assertNotEqual(0, result.returncode)
+            self.assertEqual("", result.stdout)
+            return result.stderr
+        self.assertEqual(0, result.returncode, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_preview_freezes_actual_material_without_docker_or_clients(self):
+        # Given PATH contains Git alone.
+        plan = self.preview()
+        # When repeating and selecting the two task profiles with different labels.
+        self.assertEqual(plan, self.preview())
+        self.config["variants"] = self.config["variants"][3:]
+        self.config["variants"][0]["name"] = "another"
+        subset = self.preview()
+        # Then labels and schedules change the plan, while the case and role inputs stay fixed.
+        self.assertEqual(15, plan["planned_attempts"])
+        self.assertEqual(6, subset["planned_attempts"])
+        self.assertNotEqual(plan["plan_sha256"], subset["plan_sha256"])
+        self.assertEqual(plan["shared_sha256"], digest(subset["shared"]))
+        serial = plan["variants"]["serial"]
+        self.assertEqual(serial, subset["variants"]["another"])
+        recipe = serial["recipe"]
+        self.assertEqual(dict(recipe, parallel=2), plan["variants"]["parallel"]["recipe"])
+        self.assertEqual(5, len(recipe["models"]))
+        self.assertEqual(["public", "submitted"], [argv[-1] for argv in recipe["checks"]])
+        self.assertEqual(5, len({v["variant_sha256"] for v in plan["variants"].values()}))
+        for variant in plan["variants"].values():
+            self.assertIn(plan["shared"]["request"], variant["prompt"])
+            self.assertIn("PublicChecks", variant["prompt"])
+            self.assertNotIn("HiddenChecks", variant["prompt"])
+        self.assertEqual(plan["plan_sha256"], digest({k: v for k, v in plan.items() if k != "plan_sha256"}))
+
+    def test_reject_live_and_commands_in_preview(self):
+        # Given a preview, when a caller tries to add permissions, then reject at both boundaries.
+        self.assertIn("unrecognized arguments", self.preview("--live", reject=True))
+        self.config["environment"]["setup"] = [["make"]]
+        self.assertIn("no setup", self.preview(reject=True))

@@ -69,6 +69,19 @@ With the default image and both JARs, verify controls and permuted labels throug
 AI_WALLET_DOCKER=1 uv run python -m unittest discover -s tests/evals_runner/tests/functional -t tests/evals_runner -p test_comparison.py
 ```
 
+## Configure a matched experiment
+
+Use the [version-one example](../tests/evals/experiments/java-wallet.json) to check a comparison before authorizing any usage. Run from the checkout root with Git, uv and Python 3.12. Preview needs no client, login, JARs or running Docker daemon.
+
+```sh
+config=tests/evals/experiments/java-wallet.json
+uv run tests/evals_runner/evaluate.py experiment preview "$config"
+```
+
+Expect 15 original attempts across three rounds. Each round rotates the starting position by one from the zero-based `start`, alternating a pair. The JSON shows the order, changed dimensions, case and variant fingerprints and maximum session starts including configured retries. A skill can launch children. Neither a provider response count nor a token or cost ceiling can be inferred from session starts. Unknown estimates are null.
+
+Copy the file outside the checkout to edit it. Keep just the named variants you need. Use `factor: "parallelism"` with only task entries to compare one to four parallel workers. To compare `model`, `effort` or `service_tier`, use that field name as the factor, keep the same adapter and parallelism and add a distinct `value` to each variant. All roles request the resulting settings. Workflow bundles support descriptive comparisons only.
+
 ## What the architecture results mean
 
 The trusted [ArchUnit rules](../tests/evals/standards/java/ArchitectureChecks.java) import the entire compiled production tree without adding those classes to the grader classpath. Empty required selections fail. Missing, duplicate or contradictory rule results cannot establish a pass. Inspect `architecture.log` in the private run for the failing types and accesses.

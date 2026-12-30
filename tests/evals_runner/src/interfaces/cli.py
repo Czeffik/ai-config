@@ -99,6 +99,9 @@ def main(argv=None):
     if argv[:1] == ["matrix"]:
         from interfaces.decision_matrix import main as compare_settings
         return compare_settings(argv[1:])
+    if argv[:1] == ["experiment"]:
+        from interfaces.experiment import main as experiment
+        return experiment(argv[1:])
     if argv[:1] == ["compare"]:
         from interfaces.comparison import main as compare_offline
         return compare_offline(argv[1:])
