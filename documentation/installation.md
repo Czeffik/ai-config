@@ -1,6 +1,6 @@
 # Install, update and remove ai-config
 
-Clone or copy the complete checkout to a stable location on your Mac. Run the lifecycle commands from its root using the built-in Bash and macOS utilities. The scripts need no package manager or additional runtime. The optional [delivery workflow](delivery.md) has its own prerequisites.
+Clone or copy the complete checkout to a stable location on your Mac. Run the lifecycle commands from its root using the built-in Bash and macOS utilities. The scripts need no package manager or additional runtime. The optional [local runner](ai-runner.md#build-and-preview-models) has its own build and prerequisites.
 
 ## Preview and apply
 
@@ -36,7 +36,7 @@ Both clients receive links to `agents/openai.yaml` and immediate Markdown files 
 
 Codex scans a regular `SKILL.md` containing the source YAML frontmatter and instructions to load the live procedure. The adjacent `SKILL.md.ai-config` records the absolute source path on line one and the SHA-256 digest of the installed file on line two. Use a checkout path without newlines. Keep rules, skills and config together so relative references and `ai-runner` resolve from the source directory. Procedure edits are live. After changing frontmatter, run an update to refresh Codex discovery.
 
-The lifecycle scripts preserve credentials, plugins and the clients' main configuration.
+The lifecycle scripts preserve credentials, plugins and the clients' main configuration. Install the optional [agent-temp plugin](codex.md#disposable-agent-files) separately to discover its Codex skill and stop hooks.
 
 ## Migrate existing skill links
 
@@ -52,7 +52,7 @@ From the same checkout path that installed them, preview `/bin/bash update.sh sk
 
 ## Verify discovery
 
-Start a fresh session in your target project. In Claude Code, inspect `/memory` or `/context` and the skill menu. In Codex, open the skill picker, for example `/skills` in the CLI. Expect all nine [skills](contributing.md#skills), including explicit-only ones such as `$deliver-task` and `$resolve-conflict`. Check [agent roles](codex.md#delegate-a-role) separately. For a real task, check the instructions actually read, expected artifacts and applicable review and test evidence.
+Start a fresh session in your target project. In Claude Code, inspect `/memory` or `/context` and the skill menu. In Codex, open the skill picker, for example `/skills` in the CLI. After installing `all`, expect nine [shared skills](contributing.md#skills), including explicit-only ones such as `$deliver-task` and `$resolve-conflict`. Check [agent roles](codex.md#delegate-a-role) separately. For a real task, check the instructions actually read, expected artifacts and applicable review and test evidence.
 
 A remote or cloud session needs its own supported way to load the package. For another Mac, copy or clone the full checkout and preview there.
 

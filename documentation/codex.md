@@ -1,6 +1,6 @@
 # Codex agents, profiles and skill discovery
 
-The optional Codex package supplies reusable roles for delegation and CLI profiles for common working environments. Keep this checkout available for role instructions and linked profiles. The [shared installation](installation.md) and its `all` selector manage the collaboration contract, rules, model settings and skills separately.
+The optional `codex` package supplies six [roles](#delegate-a-role) and three [CLI profiles](#choose-a-profile). The [agent-temp plugin](#disposable-agent-files) has a separate installation. Keep this checkout available for role instructions and linked profiles. The [shared installation](installation.md) and its `all` selector manage the collaboration contract, rules, model settings and skills separately.
 
 ## Install or remove the optional package
 
@@ -50,7 +50,9 @@ model=$(plutil -extract "providers.openai.$tier" raw -expect string "$settings")
 codex --profile development --model "$model" '$implement-change Implement the retry card in documentation/checkout/plan.md.'
 ```
 
-For a delivery tracked by the optional application, use the [local runner guide](ai-runner.md#choose-a-delivery-mode) to save or inspect the draft. A [trusted external plan-review integration](ai-runner.md#independent-plan-review-prerequisite) must supply the passing receipt before the owner can approve the plan and initiate execution. For a standalone planned change, invoke `$implement-change` with the agreed task in an existing or fresh execution session. Changing the JSON alone cannot switch a running model. To keep the current coordinator, request it explicitly or set the role to `session` and omit the model lookup and `--model`. For other selection modes or object assignments with effort, follow the [selection guide](../config/agent-tiers.md).
+Invoke `$implement-change` with the agreed task in an existing or fresh execution session. Changing the JSON alone cannot switch a running model. To keep the current coordinator, request it explicitly or set the role to `session` and omit the model lookup and `--model`. For other selection modes or object assignments with effort, follow the [selection guide](../config/agent-tiers.md).
+
+If you want the CLI to manage delivery, [project tasks](project-tasks.md) include plan review and run approved checks on the host. [Registered delivery](ai-runner.md#choose-a-delivery-mode) requires an external plan review receipt before approval and a separate runtime for execution.
 
 ## Delegate a role
 
@@ -122,7 +124,7 @@ python3.12 -B -m unittest discover -s tests -p test_agent_temp.py
 python3.12 -B -m unittest discover -s tests -p test_codex_discovery.py
 ```
 
-The first suite exercises disposable directories and simulated events. The second uses the installed Codex CLI to check discovery of the skill and both hooks in a fresh home without trusting them or starting a model session. The helper suite ran on macOS and in a Linux Python 3.12 container with a temporary filesystem. Linux requires readable mount IDs under `/proc/self/fdinfo` and user extended attributes on `/tmp`. Plugin discovery was checked on macOS with Codex CLI 0.177.4.
+The first suite exercises disposable directories and simulated events. The second checks [shared package discovery](contributing.md#check-a-change) and, in a separate fresh home, uses the installed Codex CLI to discover the plugin skill and both hooks without trusting them or starting a model session. The helper suite ran on macOS and in a Linux Python 3.12 container with a temporary filesystem. Linux requires readable mount IDs under `/proc/self/fdinfo` and user extended attributes on `/tmp`. Plugin discovery was checked on macOS with Codex CLI 0.177.4.
 
 To opt in for a separate local Codex home, start in this checkout and set `CODEX_HOME` to a new dedicated directory before using the [local marketplace](../clients/codex/.agents/plugins/marketplace.json). Keep that same variable set for the client that uses the plugin.
 

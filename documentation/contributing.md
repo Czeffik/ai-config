@@ -10,7 +10,8 @@ Start with the [repository instructions](../AGENTS.md). Use English for project 
 | Standards for a specific kind of work | [Rules](../rules/). Follow the [shared requirements process](../rules/requirements.md#shared-requirements) when proposing a project pattern as a shared standard. |
 | Task selection and procedures | [Skills](#skills). |
 | Model defaults and delegated roles | [Model settings](../config/models.json) and the [selection guide](../config/agent-tiers.md). |
-| Client-specific settings and packaging | [Clients](../clients/README.md) and [installation](installation.md). |
+| Client-specific settings and packaging | [Codex roles, profiles and optional plugin](codex.md) and [installation](installation.md). |
+| Optional local runner | [Build and workflows](ai-runner.md), [design](runner-design.md) and [package guidance](../ai-runner/AGENTS.md). |
 
 Keep explanations of purpose, consumers, design rationale and operational tradeoffs with the affected capability. Use a decision record when a lasting decision needs a separate explanation. Preserve historical decisions and label proposals as such. Keep working plans, task cards, proposals and run history outside version control unless the user or target project requires a tracked document. See the [documentation rules](../rules/documentation.md), [decision records](../rules/decision-records.md) and [shared requirements](../rules/requirements.md#shared-requirements).
 
@@ -20,11 +21,11 @@ The root installer entry points share [CLI orchestration](../install/interfaces.
 
 ## Skills
 
-Choose the skill for the result you want. Use `$name` in Codex or `/name` in Claude Code, followed by the brief. For example, run `$implement-change Implement the retry card in documentation/checkout/plan.md.` in the target project after the card is agreed. Announce the skill when using it.
+The shared installer provides the skills below. The optional [agent-temp plugin](codex.md#disposable-agent-files) adds a separate Codex skill for disposable files. Use `$name` in Codex or `/name` in Claude Code, followed by the brief. For example, run `$implement-change Implement the retry card in documentation/checkout/plan.md.` in the target project after the card is agreed. Announce the skill when using it.
 
 | Skill | Result | Invocation |
 | --- | --- | --- |
-| [define-task](../skills/define-task/SKILL.md) | An agreed plan for an initiative or selected services. See the [requirements](define-task-requirements.md) and [task-plan format](../skills/define-task/references/task-plan.md). | Explicit or automatic |
+| [define-task](../skills/define-task/SKILL.md) | An agreed plan for an initiative or selected services. See the [task-plan format](../skills/define-task/references/task-plan.md) and [original decisions](define-task-requirements.md). | Explicit or automatic |
 | [deliver-task](../skills/deliver-task/SKILL.md) | A reviewed and approved delivery plan with its next authorized operation. See the [delivery guide](delivery.md). | Explicit |
 | [design-test-cases](../skills/design-test-cases/SKILL.md) | Test scenarios mapped to acceptance criteria, with coverage gaps. | Explicit |
 | [explore-architecture](../skills/explore-architecture/SKILL.md) | A documented design with options, decisions and relevant diagrams. | Explicit |
@@ -47,6 +48,7 @@ Instructions guide agent behavior. Use project tests, CI and runtime permissions
 ## Check a change
 
 - For lifecycle behavior, package contents or skill entry points, run `/bin/bash tests/test_install.sh` from the checkout root. The suite uses temporary homes and fixtures to check selection, ownership, failure recovery, relative references and each skill's completion and blocked criteria. After changing package contents, also run it from a fresh checkout of the commit to check the advertised files are tracked.
-- With Python 3.9+ and Codex CLI 0.177.4, run `python3 tests/test_codex_discovery.py` from the checkout root. Set `CODEX_BIN` to an absolute executable path to check another client. The test installs both packages in a disposable home and checks the skill picker, automatic invocation policies, global instructions and custom roles without starting a model session. Role discovery requires a client with delegation support in its offline model catalog.
+- With Python 3.9+ and Codex CLI 0.177.4, run `python3 tests/test_codex_discovery.py` from the checkout root. Set `CODEX_BIN` to an absolute executable path to check another client. The suite checks shared skills, invocation policies, global instructions and custom roles in a disposable home. In another home it installs the local `agent-temp` plugin and checks discovery of its skill and both untrusted stop hooks. Neither test starts a model session. Role discovery requires a client with delegation support in its offline model catalog.
+- For the optional application, [build and verify the runner](ai-runner.md#verify-the-package). For changes to the README diagram, [render its Mermaid source](diagrams/README.md) and check the SVG.
 - For workflow, rule or model comparisons, use the [evaluation guide](evaluations.md) and its offline checks first. Compare teams on identical inputs and evaluate automatic selection, research and review separately when roles differ. Record observed model assignments, scope, limitations, retries and delegated work with any recommendation.
 - Check [review scope](../rules/review-scope.md) before implementation or handoff. Obtain [independent review](../rules/review.md) when required and follow the [atomic commit rules](../rules/commits.md).
