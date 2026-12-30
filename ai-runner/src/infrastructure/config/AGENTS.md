@@ -4,7 +4,7 @@ Read the [infrastructure guidance](../AGENTS.md) and [operator guide](../../../.
 
 ## Task snapshots
 
-[Task storage](project-state.ts) loads only version 2 snapshots with a launcher pin, structured pending evidence requests and no replacement queue. Validate the existing record read-only before opening a writer lock. Read the checkpoint again under that lock before opening the writable database. Listing marks unreadable tasks unavailable, and the scoped helper omits them. Exercise the format boundary with the [local launcher tests](../../../tests/integration/cli/project-tasks.test.ts).
+[Task storage](project-state.ts) loads only version 2 snapshots with a launcher pin, structured pending evidence requests and no replacement queue. Validate the existing record read-only before opening a writer lock. Read the checkpoint again under that lock before opening the writable database. Listing marks unreadable tasks unavailable, and the scoped helper omits them. Exercise the supported and archived formats with the [SQLite adapter tests](../../../tests/integration/project-state.test.ts). The [local launcher tests](../../../tests/integration/cli/project-tasks.test.ts) verify the operator-visible refusal and preserved store for a representative archive.
 
 ## Trusted project worktrees
 
