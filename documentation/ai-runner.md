@@ -4,7 +4,7 @@ The optional TypeScript CLI runs from a local checkout, independently of the [sh
 
 | Goal | Start here | Verification and result |
 | --- | --- | --- |
-| Change a trusted Git project | [`task doctor`, then `task plan` or `task run`](project-tasks.md) | Codex reviews the plan and code. Project commands run on the host. Inspect verified commits on a local branch. |
+| Change a trusted Git project | [`task doctor`, then `task plan` or `task run`](project-tasks.md) | Codex reviews the plan and code. Project commands run on the host. Inspect verified commits on a local branch. For interrupted tasks, see [inspection and recovery](project-tasks.md#inspection-and-recovery). |
 | Measure a small Java change | [`local --preview`](#preview-the-local-iteration-budget) and [`local`](#run-a-local-java-experiment) | Fixed Java checks run in offline Docker. Inspect edits in place or use a [task branch](local-java-branches.md). |
 | Track delivery with trusted receipts | [Disposable draft](#try-a-disposable-draft) or [offline rehearsal](#rehearse-a-delivery-offline) | A new installation can inspect drafts. Live work needs [an external review issuer and a trusted runtime](#prepare-for-live-delivery). The owner decides whether to accept the verified HEAD. |
 
