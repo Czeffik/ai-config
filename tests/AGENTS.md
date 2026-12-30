@@ -15,7 +15,7 @@ uv run python -m unittest discover -s tests/evals_runner
 uv run tests/evals_runner/evaluate.py --plan
 ```
 
-The decision preview includes 30 cases and 84 attempts. Use `--plan --suite SUITE` to inspect one decision suite and `matrix --plan` to preview the full model and effort grid. Use the [evaluation guide](../documentation/evaluations.md#run-evaluations) for project, diagnostic and scripted workflow checks. A live measurement requires an explicit request.
+The decision preview includes 30 cases and 84 attempts. Use `--plan --suite SUITE` to inspect one decision suite and `matrix --plan` to preview the full model and effort grid. Use the [evaluation guide](../documentation/evaluations.md#run-evaluations) for project, diagnostic and scripted workflow checks. For [matched Wallet experiments](../documentation/java-evaluations.md#run-and-replay-an-offline-experiment), build the task launcher before enabling the Docker-backed adapter test. A live measurement requires an explicit request.
 
 Read the matched conditions and individual criteria before interpreting a score difference. A decision attempt passes with at least 80 points and every critical check passing. Missing evidence is unverified and a client error has no grade. Compare scores and costs only where the cases, conditions and evidence support the comparison. See [how to resume an interrupted matrix](../documentation/evaluations.md#resume-an-interrupted-matrix) using the original revision when snapshots are incompatible.
 

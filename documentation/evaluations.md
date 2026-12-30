@@ -30,6 +30,8 @@ uv run python -m unittest discover -s tests/evals_runner/tests/functional -t tes
 
 Preview the [model and effort matrix](#compare-decision-settings), [Shuttle booking project](#shuttle-booking-project) or [Java wallet](java-evaluations.md#preview-and-qualify-the-grader) for team and setting comparisons. Use the [scripted delivery workflow](#evaluate-the-delivery-workflow) for transition and recovery checks and [research diagnostics](research-topic-evals.md) for experiments on delegation and cost.
 
+To compare execution workflows, role settings or task parallelism on the same Wallet starter, [preview a matched experiment](java-evaluations.md#configure-a-matched-experiment). Its private reports can be regenerated offline without touching the published series.
+
 ## Measurement design
 
 - **Plain** uses a fresh project without the shared instructions or skills.

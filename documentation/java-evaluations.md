@@ -82,6 +82,62 @@ Expect 15 original attempts across three rounds. Each round rotates the starting
 
 Copy the file outside the checkout to edit it. Keep just the named variants you need. Use `factor: "parallelism"` with only task entries to compare one to four parallel workers. To compare `model`, `effort` or `service_tier`, use that field name as the factor, keep the same adapter and parallelism and add a distinct `value` to each variant. All roles request the resulting settings. Workflow bundles support descriptive comparisons only.
 
+### Run and replay an offline experiment
+
+The [December Wallet](../tests/evals/wallet-workflows-2026-12-29.md) and [Orders](../tests/evals/orders-workflows-2026-12-29.md) comparisons used different evidence and grading scales. This experiment uses Wallet's existing categorical rubric. It starts a separate private series and never publishes, updates historical grades or changes the HEAD-based `delivery` command.
+
+Use the [local image and verified JARs](#preview-and-qualify-the-grader). For any task entry, [build the launcher](ai-runner.md#build-and-preview-models) and keep its pinned Node version on PATH. The offline protocol supplies synthetic Codex responses to the real task CLI and standalone adapters. No Codex installation or authentication is needed. The task CLI's internal live switches target only the isolated fixture executable in this mode. The offline task fixture returns a one-step plan, so it tests the serial and parallel settings without measuring a concurrency speedup.
+
+```sh
+config=tests/evals/experiments/java-wallet.json
+private=$(mktemp -d)
+uv run tests/evals_runner/evaluate.py experiment preview "$config" > "$private/preview.json"
+plan=$(uv run python -c 'import json,sys; print(json.load(open(sys.argv[1]))["plan_sha256"])' "$private/preview.json")
+uv run tests/evals_runner/evaluate.py experiment run "$config" "$private/run" --offline --expect "$plan" > "$private/first.json"
+uv run tests/evals_runner/evaluate.py experiment collect "$private/run" > "$private/replay.json"
+cmp "$private/first.json" "$private/replay.json"
+uv run tests/evals_runner/evaluate.py experiment collect "$private/run" --regrade > "$private/regraded.json"
+```
+
+Keep the new run directory outside Git and under exclusive owner control. Both operations write `report.json` and `report.md` there. Collection reads the journal, frozen source, commit history, handoff and any assessments. It needs no Git, Docker or model client. Regrading reruns the independent checks in Docker and updates grading times. Use the original grader and image. If a previously complete grade becomes incomplete, the journal retains the old grades and the attempt directory receives `failed-regrade.json`. A checksum detects accidental changes but cannot authenticate the owner. Never share raw worktrees, task databases, answers, reports or logs as public results.
+
+The following controls are optional in a private copy of the JSON. Set `"fixtures": {"r1-1": "no-output", "r1-2": "dirty"}` to stop the first participant and leave the second reference patch uncommitted. Keys identify positions in the expanded matrix. Standalone fixtures also include `reference`, `timeout`, `starter`, `tampered`, `weak-tests`, `known-bad`, `incomplete`, `mismatch` and, for skills, `denied`. Task fixtures use the reference. A timeout actually waits for the configured deadline. To exercise one retry use `"retry": {"limit": 1, "on": ["no-output"]}`. A fixture retry uses a fresh reference control. Each retry retains its original round and attempt ID in `retry_of`. Only explicitly listed `timeout`, `error` or `no-output` stops can trigger new attempts.
+
+The attempt journal is written before launch and after freeze. A hard interruption can leave an interrupted entry with no verified snapshot. Check the original processes and private store before doing any further work. Collection never resumes a participant or reconstructs a missing snapshot from a mutable checkout. An unsettled task writer blocks capture and further dispatch. Use a fresh directory for a separately authorized replacement experiment. Exit code 2 with a report indicates incomplete grading or uncertain execution. Inspect each stop and evidence gap even after exit code 0.
+
+### Review a candidate and read the report
+
+Give an independent assessor the anonymous `candidate/source` and `candidate/commits.txt` under the attempt directory and the frozen rubric in `report.json` under `plan.shared.rubric`. Review the handoff separately against the exact revision and checks. Only edit `assessment.json`. Preserve its target, including the snapshot, revision, run, attempt and evidence hashes. Fill in `reviewer`, attest `independent: true` only for an assessor outside the participant team and its internal review, and give concrete evidence for every `pass` or `fail`. Use `unverified` for missing judgments. Supply an explicit independent `decision` under `criteria`. The six criteria and all automated release gates still apply. The separate `human` entry records a name, status and evidence. Set `approval.human_release` before the run to require human sign-off in addition to independent acceptance. These are local attestations. Neither runner readiness nor an approval of the plan grants release credit.
+
+Run `collect` again to incorporate the decisions. The following **synthetic example** illustrates two rows of the summary for one matched round with the default prices. The first variant retries a no-output attempt and receives a passing independent review on its clean reference. The second delivers the same source with uncommitted changes.
+
+| Variant | Product passes / planned originals | Accepted / rounds | Retries | Session starts | Model responses | Participant API-equivalent USD | USD per acceptance |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| plain | 0/1 | 1/1 | 1 | 2 | 2 | 0.000262 | 0.000262 |
+| rules | 1/1 | 0/1 | 0 | 1 | 1 | 0.000131 | unavailable |
+
+Rates use planned rounds. Paired differences and median [minimum, maximum] use observed original samples with a count for each metric. The report lists each attempt including retries, then individual suites, release gates, roles and sessions. Timing uses elapsed wall time less known approval wait for active time. Session times can overlap. External grading is separate and identical snapshots reuse one grade per invocation. Cached tokens are part of input, reasoning is part of output. Estimates use the dated standard USD rates per million tokens, with requested settings labeled where observations are missing. Priority service has no standard estimate. Incomplete costs and zero acceptances leave unit cost unavailable. All comparable attempts, including stops and retries, contribute to the numerator. Actual charges and external grading costs remain unknown.
+
+To run the public adapter test with real checks, use the same local setup and pinned Node version.
+
+```sh
+AI_WALLET_DOCKER=1 uv run python -m unittest discover -s tests/evals_runner/tests/functional -t tests/evals_runner -p test_experiment.py
+```
+
+### Authorize a separate live run
+
+**Only after separate authorization for model usage**, use a trusted disposable host with the standalone client at `~/.local/bin/codex`, an existing file-backed ChatGPT login, a trusted checkout, built launcher and qualified Docker environment. Inspect a fresh preview on that host. Supply its exact fingerprint. The following unmeasured command uses the variables above and a new destination. The host flag is the operator's attestation. A Git worktree alone cannot isolate host execution.
+
+```sh
+uv run tests/evals_runner/evaluate.py experiment run "$config" "$private/live" --live --isolated-host --expect "$plan"
+```
+
+Live mode rejects fixture overrides. Both task configurations share the same named role assignments, selected inline rules and fixed recipe. The [task CLI](project-tasks.md#script-individual-decisions) receives a private store, reviewed-scope delegated approval and isolated public and submitted commands. A launch receipt checks each actual role request against its frozen guidance. It cannot prove reading, compliance or effective settings. Standalone sessions receive separate homes and restricted shell permissions. A local helper offers the same two checks without exposing the Docker socket. No setup command is allowed. Only after capture does the external grader see the anonymous source. The [Java isolation limits](#run-one-authorized-trial) apply to all candidates.
+
+The skills variant requires a terminal and a human to verify passing independent review and authorize the displayed plan fingerprint. Refusal stops before the second session. The actor and approval rules differ between workflows, which limits causal interpretation. Use `low`, `medium` or `high` effort, a [known model](../tests/evals_runner/src/domain/pricing.py), and `standard` or `priority` service. The [Codex service option](https://developers.openai.com/codex/config-reference) requests default or fast service respectively. The launcher checks the frozen executable hash and requests these settings on standalone roots and each task role. Standalone children receive assignments through the skill prompt and role configuration. They can diverge from the request. An account or policy may reject the selection. Inspect observed settings and gaps before comparing.
+
+`attempt_seconds` bounds one attempt including approval, and `call_seconds` bounds a standalone session or individual task role or command. Process cleanup and reporting can take additional time. `task_calls` limits runner role starts, including corrections. A non-null `task_token_threshold` stops new runner batches at the configured measured token threshold. A batch can cross it. There is no enforceable per-response, hard token or currency cap. Do not authorize a live run requiring such a guarantee.
+
 ## What the architecture results mean
 
 The trusted [ArchUnit rules](../tests/evals/standards/java/ArchitectureChecks.java) import the entire compiled production tree without adding those classes to the grader classpath. Empty required selections fail. Missing, duplicate or contradictory rule results cannot establish a pass. Inspect `architecture.log` in the private run for the failing types and accesses.
