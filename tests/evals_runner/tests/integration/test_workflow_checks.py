@@ -12,12 +12,14 @@ from domain.workflow_checks import workflow_checks
 
 class Trial:
     def __init__(self, case):
-        self.meta = {"case": case, "provider": "lab", "requested_model": "primary", "requested_effort": "low",
+        self.meta = {"case": case, "provider": "lab", "client_kind": "codex",
+                     "requested_model": "primary", "requested_effort": "low",
                      "answer": '{"count":[48,"sources/fi.txt:3","sources/sv.txt:3"]}'}
         self.skill = {"roles": {"researcher": "small", "source_reviewer": "reviewer"},
                       "recommendations": {"lab": {"researcher": "large", "source_reviewer": "large"}}}
         self.config = {"skills": {"research-topic": self.skill},
                        "defaults": {"selection": "configured", "reviewer": "large", "worker": "inherit"},
+                       "efforts": {"lab": {"codex": {"low": "low", "high": "high"}}},
                        "providers": {"lab": {"small": "reader", "large": {"model": "expert", "effort": "high"}}}}
         self.events = [{"time": 12, "final_answer": True}]
         self.root = {"role": "root", "model": "primary", "effort": "low", "events": self.events,
@@ -91,14 +93,14 @@ assert "fixtures" not in sys.modules
                 # Then only the fallback uses the provider's role and default.
                 self.assertEqual("pass", trial.grade()["routing"])
 
-    def test_scoped_recommendation_and_configured_fallback_resolve_legacy_worker_roles(self):
+    def test_scoped_recommendation_and_configured_fallback_resolve_researcher_roles(self):
         for condition, expected in (("present", "expert"), ("absent", "primary")):
             with self.subTest(condition=condition):
-                # Given old role names in a provider recommendation and the fallback.
+                # Given a research recommendation and a fallback that inherits from the coordinator.
                 trial = Trial("routing")
                 trial.meta.update(recommendation=condition, requested_child_effort="high")
-                trial.skill["roles"] = {"language_researcher": "worker", "source_reviewer": "reviewer"}
-                trial.skill["recommendations"]["lab"] = {"language_researcher": "large", "source_reviewer": "large"}
+                trial.skill["roles"] = {"researcher": "worker", "source_reviewer": "reviewer"}
+                trial.skill["recommendations"]["lab"] = {"researcher": "large", "source_reviewer": "large"}
                 trial.editions(expected)
                 # When the coordinator delegates and obtains approval for its final draft.
                 checks = trial.grade()
@@ -148,11 +150,11 @@ assert "fixtures" not in sys.modules
                 # When comparing all assignments, then unknown data stays distinct from a mismatch.
                 self.assertEqual(verdict, trial.grade()["routing"])
 
-    def test_explicit_worker_selection_overrides_legacy_and_configuration_effort(self):
-        # Given the current role maps to the session, while a legacy role maps elsewhere.
+    def test_explicit_child_effort_overrides_configured_effort(self):
+        # Given the researcher uses the session and both roles have an explicit effort request.
         trial = Trial("routing")
         trial.meta.update(recommendation="absent", requested_child_effort="low")
-        trial.skill["roles"].update(researcher="session", language_researcher="small")
+        trial.skill["roles"]["researcher"] = "session"
         trial.editions("primary")
         for actor in trial.actors:
             actor["effort"] = "low"

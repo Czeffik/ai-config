@@ -90,29 +90,21 @@ function validateTeamConfiguration(command: TeamCommand) {
   const providerDefaults = object(provider.defaults);
   const providerRoles = object(object(provider.roles)[skill ?? ""]);
   const specialists = object(cfg.review_specialists);
-  const requestedRoles = object(
-    requestedSkill ? object(skills[requestedSkill]).roles : settings.roles,
-  );
-  const roleName = (role: string) =>
-    (requestedSkill ?? skill) === "research-topic" &&
-    role === "language_researcher"
-      ? "researcher"
-      : role;
-  const roles = [
-    ...new Set(
-      [
-        ...(command.roles?.length
-          ? command.roles
-          : Object.keys(requestedRoles).length
-            ? Object.keys(requestedRoles)
-            : groups),
-        ...(command.specialists ?? []),
-      ].map(roleName),
+  const requestedRoles = Object.keys(
+    object(
+      requestedSkill ? object(skills[requestedSkill]).roles : settings.roles,
     ),
+  );
+  const baseRoles = command.roles?.length ? command.roles : requestedRoles;
+  const roles = [
+    ...new Set([
+      ...(baseRoles.length ? baseRoles : groups),
+      ...(command.specialists ?? []),
+    ]),
   ];
   const overrides = new Map<string, z.infer<typeof roleOverride>>();
   for (const override of command.overrides ?? []) {
-    const role = roleName(override.role);
+    const { role } = override;
     if (
       (!roles.includes(role) && role !== "coordinator") ||
       overrides.has(role) ||
@@ -225,30 +217,22 @@ function roleEntries(
   } = selection;
   if (command.specialists?.includes(role))
     return entry(specialists, role, "review_specialists");
-  const roleEntry = (mapping: Obj, path: string): Entry[] => {
-    const key =
-      skill === "research-topic" &&
-      role === "researcher" &&
-      !Object.hasOwn(mapping, role)
-        ? "language_researcher"
-        : role;
-    return entry(mapping, key, path);
-  };
-  const recommended = recommend
-    ? roleEntry(
-        recommendation,
-        `skills.${skill}.recommendations.${command.provider}`,
-      )
-    : [];
-  return recommended.length
-    ? recommended
-    : [
-        ...roleEntry(
-          providerRoles,
-          `provider_overrides.${command.provider}.roles.${skill}`,
-        ),
-        ...roleEntry(sharedRoles, `skills.${skill}.roles`),
-      ];
+  if (recommend) {
+    const recommended = entry(
+      recommendation,
+      role,
+      `skills.${skill}.recommendations.${command.provider}`,
+    );
+    if (recommended.length) return recommended;
+  }
+  return [
+    ...entry(
+      providerRoles,
+      role,
+      `provider_overrides.${command.provider}.roles.${skill}`,
+    ),
+    ...entry(sharedRoles, role, `skills.${skill}.roles`),
+  ];
 }
 
 function providerModel(selection: TeamSelection, tier: string) {
@@ -318,7 +302,6 @@ function mappedEffort(command: TeamCommand, effort: Setting | undefined) {
   if (!effort || effort.value === "default") return null;
   if (!["low", "medium", "high"].includes(effort.value))
     throw new Error("Unknown effort");
-  if (command.config.efforts === undefined) return effort.value;
   const client =
     command.client ??
     (command.provider === "openai"

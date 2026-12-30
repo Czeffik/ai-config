@@ -242,35 +242,42 @@ class ClientProtocols(unittest.TestCase):
         self.assertNotIn("reported_total_cost_usd", observed)
         self.assertIsNone(observed["effective_root_model"])
 
-    def test_legacy_researcher_tier_is_used_only_when_the_new_key_is_absent(self):
-        # Given a custom role map and recommendation from the language-only skill.
+    def test_present_arm_requires_a_researcher_recommendation_before_launch(self):
+        # Given a recommendation for the reviewer and a differently named role.
         skill = self.config["skills"]["research-topic"]
         recommendation = skill["recommendations"]["openai"]
-        self.config.pop("efforts", None)
-        self.config["defaults"].update(worker="advanced", reviewer="advanced")
-        self.config["providers"]["openai"]["advanced"] = {"model": "legacy-worker", "effort": "high"}
-        recommendation.update(researcher="standard", source_reviewer="standard")
-        for mapping in (skill["roles"], recommendation):
-            mapping["language_researcher"] = mapping.pop("researcher")
-        settings = self.temp / "legacy.json"
+        assignment = recommendation.pop("researcher")
+        recommendation["language_researcher"] = assignment
+        settings = self.temp / "settings.json"
         settings.write_text(json.dumps(self.config))
         args = ["routing", "--model", "test", "--models-config", str(settings), "--recommendation", "present"]
 
-        # When the older configuration is used, then the original assignment reaches the client.
+        # When preparing the present arm, then a research assignment is required before client setup.
         result = self.invoke(args, [])
-        self.assertEqual(0, result.returncode, result.stderr)
-        copied = json.loads((self.run_dir / "project/config/models.json").read_text())
-        self.assertEqual(skill, copied["skills"]["research-topic"])
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("Specify a researcher and source reviewer", result.stderr)
+        self.assertFalse((self.temp / "client-started").exists())
 
-        # When the explicit new tier is invalid, then the legacy value cannot mask the error.
+        # When the researcher recommendation has an unknown tier, then preparation still stops.
         recommendation["researcher"] = "missing-tier"
         settings.write_text(json.dumps(self.config))
-        self.run_dir = self.temp / "conflicting"
+        self.run_dir = self.temp / "unknown-tier"
         self.args[-1] = str(self.run_dir)
         result = self.invoke(args, [])
         self.assertNotEqual(0, result.returncode)
         self.assertIn("missing-tier", result.stderr)
-        self.assertFalse((self.run_dir / "received.json").exists())
+        self.assertFalse((self.temp / "client-started").exists())
+
+        # When both recommendations resolve, then the active assignments reach the fixture client.
+        recommendation["researcher"] = assignment
+        del recommendation["language_researcher"]
+        settings.write_text(json.dumps(self.config))
+        self.run_dir = self.temp / "valid"
+        self.args[-1] = str(self.run_dir)
+        result = self.invoke(args, [])
+        self.assertEqual(0, result.returncode, result.stderr)
+        copied = json.loads((self.run_dir / "project/config/models.json").read_text())
+        self.assertEqual(skill, copied["skills"]["research-topic"])
 
     def test_claude_maps_portable_effort_and_omits_an_explicit_default(self):
         self.config["efforts"]["anthropic"]["claude"] = {"low": "fixture-low"}

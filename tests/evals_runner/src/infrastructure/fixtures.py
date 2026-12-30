@@ -28,7 +28,7 @@ def routing_config(config, provider, recommendation):
         if (not isinstance(assignment, dict) or not isinstance(assignment.get("scope"), str)
                 or not assignment["scope"].strip()):
             raise ValueError(f"Missing recommendation scope for {provider!r}")
-        if not ({"researcher", "language_researcher"} & assignment.keys()) or "source_reviewer" not in assignment:
+        if not {"researcher", "source_reviewer"}.issubset(assignment):
             raise ValueError(f"Specify a researcher and source reviewer in the recommendation for {provider!r}")
     else:
         recommendations.pop(provider, None)

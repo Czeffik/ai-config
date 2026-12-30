@@ -396,6 +396,9 @@ it("lists no tasks before the first plan", ({ onTestFinished }) => {
 });
 
 const packagedModels = {
+  efforts: {
+    openai: { codex: { low: "low", medium: "medium", high: "high" } },
+  },
   defaults: { coordinator: "frontier" },
   providers: {
     openai: {

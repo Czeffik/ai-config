@@ -135,9 +135,6 @@ def _mapped_effort(config, provider, client, setting):
         return None
     if setting.value not in EFFORTS:
         raise _InvalidSelection(f"Unknown effort {setting.value!r} at {setting.source}")
-    if "efforts" not in config:
-        # External configurations written before client mappings used portable values directly.
-        return setting.value
     client = client or DEFAULT_CLIENTS.get(provider)
     efforts = _object(config, "efforts", "efforts")
     supported = _object(efforts, provider, f"efforts.{provider}")
@@ -172,17 +169,6 @@ def _named(mapping, key, path):
     raise _InvalidSelection(f"Unknown skill {key!r}")
 
 
-def _role_key(mapping, skill, role):
-    if skill == "research-topic" and role == "researcher" and role not in mapping:
-        return "language_researcher"
-    return role
-
-
-def _role_entries(mapping, skill, role, path):
-    key = _role_key(mapping, skill, role)
-    return _entries(mapping, key, path)
-
-
 def _entries(mapping, key, path):
     return ((mapping[key], f"{path}.{key}"),) if key in mapping else ()
 
@@ -211,7 +197,7 @@ def _first_setting(entries, field, defaults, tiers, *, in_defaults=False, aliase
     effort_aliases = []
     for entry, path in entries:
         tier = _field(entry, path, "tier")
-        # Legacy role lookups use defaults first, then interpret a default's value as a provider tier.
+        # A group name in the defaults can refer directly to a provider tier.
         is_alias = tier and tier.value in DEFAULT_GROUPS and not (in_defaults and tier.value in tiers)
         if field == "tier":
             setting = _alias_setting(tier, field, defaults, tiers, aliases) if is_alias else tier
@@ -256,14 +242,12 @@ class _TeamResolver:
         self.provider_roles = _object(provider_roles, self.skill, self.provider_roles_path)
         self.specialists = _object(config, "review_specialists", "review_specialists")
 
-        role_skill = command.skill if command.skill is not None else self.skill
-        requested_roles = _object(requested, "roles", f"skills.{role_skill}.roles") if command.skill else self.shared_roles
+        requested_roles = _object(requested, "roles", f"skills.{command.skill}.roles") if command.skill else self.shared_roles
         roles = command.roles or tuple(requested_roles) or DEFAULT_GROUPS
-        self.roles = tuple(dict.fromkeys(self.canonical_role(role, role_skill)
-                                         for role in (*roles, *command.specialists)))
+        self.roles = tuple(dict.fromkeys((*roles, *command.specialists)))
         self.overrides = {}
         for override in command.overrides:
-            role = self.canonical_role(override.role, role_skill)
+            role = override.role
             if role not in self.roles and role != "coordinator":
                 raise _InvalidSelection(f"No assignment requested for role {role!r}")
             if role in self.overrides:
@@ -286,12 +270,6 @@ class _TeamResolver:
             if "scope" in self.recommendation:
                 self.scope = _text(self.recommendation["scope"], f"{self.recommendation_path}.scope")
 
-    @staticmethod
-    def canonical_role(role, skill):
-        if skill == "research-topic" and role == "language_researcher":
-            return "researcher"
-        return role
-
     def effective_default(self, group):
         return (_entries(self.provider_defaults, group, f"{self.provider_path}.defaults")
                 + _entries(self.shared_defaults, group, "defaults"))
@@ -300,11 +278,11 @@ class _TeamResolver:
         if role in self.command.specialists:
             return _entries(self.specialists, role, "review_specialists")
         if use_recommendation:
-            recommendation = _role_entries(self.recommendation, self.skill, role, self.recommendation_path)
+            recommendation = _entries(self.recommendation, role, self.recommendation_path)
             if recommendation:
                 return recommendation
-        return (_role_entries(self.provider_roles, self.skill, role, self.provider_roles_path)
-                + _role_entries(self.shared_roles, self.skill, role, f"skills.{self.skill}.roles"))
+        return (_entries(self.provider_roles, role, self.provider_roles_path)
+                + _entries(self.shared_roles, role, f"skills.{self.skill}.roles"))
 
     def assignment(self, role, use_recommendation):
         override = self.overrides.get(role, RoleOverride(role))
@@ -313,7 +291,7 @@ class _TeamResolver:
                     if value is not None}
         entries = (((explicit, request),) if explicit else ()) + self.role_entries(role, use_recommendation)
         defaults = self.effective_default(_default_group(role, self.command.specialists))
-        model, legacy = None, None
+        model, tier_effort = None, None
         model_state = "model"
         if override.model is not None:
             model = _text(override.model, f"{request}.model")
@@ -331,10 +309,10 @@ class _TeamResolver:
                 model_state = tier
                 model = self.command.session_model if tier == "session" or role == "coordinator" else None
             else:
-                model, legacy = _model_entry(self.tiers, self.command.provider, tier)
+                model, tier_effort = _model_entry(self.tiers, self.command.provider, tier)
         effort = (_first_setting(entries, "effort", self.effective_default, self.tiers)
                   or _first_setting(defaults, "effort", self.effective_default, self.tiers, in_defaults=True)
-                  or legacy)
+                  or tier_effort)
         mapped = _mapped_effort(self.command.config, self.command.provider, self.command.client, effort)
         return RoleAssignment(role, tier, model, mapped, tier_source, effort.source if effort else "client default",
                               model_state, effort.value if effort else None)

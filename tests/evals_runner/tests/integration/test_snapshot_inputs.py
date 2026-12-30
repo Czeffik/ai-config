@@ -17,7 +17,7 @@ class ComparisonSettings(unittest.TestCase):
         self.path = Path(directory.name) / "models.json"
         self.config = {"defaults": {"selection": "recommended", "worker": "inherit"},
                        "providers": {"one": {"standard": "worker"}},
-                       "skills": {"research-topic": {"recommendations": {"one": {"language_researcher": "standard"},
+                       "skills": {"research-topic": {"recommendations": {"one": {"researcher": "standard"},
                                                                          "two": {"source_reviewer": "standard"}}}}}
 
     def save_and_hash(self, settings, condition):

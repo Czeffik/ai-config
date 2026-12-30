@@ -112,11 +112,11 @@ describe("team selection", () => {
   });
 });
 
-it("uses the historical research role alias independently at each precedence level", () => {
-  // given: shared settings use the modern name while provider overrides use the legacy alias
+it("resolves a researcher from the provider override", () => {
+  // given: a provider and a shared assignment for the researcher
   const customized = structuredClone(config);
   customized.provider_overrides.openai = {
-    roles: { "research-topic": { language_researcher: "lightweight" } },
+    roles: { "research-topic": { researcher: "lightweight" } },
   };
   // when: the researcher is resolved
   const result = resolveTeam({
@@ -131,6 +131,71 @@ it("uses the historical research role alias independently at each precedence lev
     configured: [{ tier: "lightweight" }],
   });
 });
+
+it("looks up researcher settings under the requested name", () => {
+  // given: another role name in each of the researcher settings maps
+  const customized = structuredClone(config);
+  const skill = customized.skills["research-topic"];
+  customized.defaults.selection = "recommended";
+  skill.roles = { language_researcher: "lightweight" };
+  skill.recommendations.openai = {
+    coordinator: "standard",
+    language_researcher: "lightweight",
+  };
+  customized.provider_overrides.openai = {
+    roles: { "research-topic": { language_researcher: "lightweight" } },
+  };
+  // when: requesting the researcher in both teams
+  const result = resolveTeam({
+    config: customized,
+    provider: "openai",
+    skill: "research-topic",
+    roles: ["researcher"],
+    scopeMatches: true,
+  });
+  // then: both teams fall back to the worker default for the researcher
+  const expected = [
+    {
+      role: "researcher",
+      tier: "advanced",
+      tierSource: "defaults.worker.tier",
+    },
+  ];
+  expect(result).toMatchObject({
+    configured: expected,
+    recommendation: expected,
+  });
+});
+
+it.each(["openai", "anthropic"])(
+  "requires an effort mapping for %s",
+  (provider) => {
+    // given: a tier with no effort and no provider/client effort mappings
+    const settings = {
+      providers: config.providers,
+      defaults: { worker: "advanced" },
+    };
+    const request = { config: settings, provider, roles: ["worker"] };
+    // when: requesting a portable effort or letting the client choose
+    const explicit = resolveTeam({
+      ...request,
+      overrides: [{ role: "worker", effort: "low" }],
+    });
+    const clientDefault = resolveTeam({
+      ...request,
+      overrides: [{ role: "worker", effort: "default" }],
+    });
+    const omitted = resolveTeam(request);
+    // then: only selections without a concrete effort resolve
+    expect(explicit.kind).toBe("rejected");
+    expect(clientDefault).toMatchObject({
+      configured: [{ effort: null, portableEffort: "default" }],
+    });
+    expect(omitted).toMatchObject({
+      configured: [{ effort: null, effortSource: "client default" }],
+    });
+  },
+);
 
 it("rejects cycles and unsupported client effort mappings", () => {
   // given: a cyclic alias and an unmapped client
@@ -171,21 +236,13 @@ it("applies direct role effort before the aliased group default", () => {
     configured: [{ tier: "advanced", effort: "low" }],
   });
 });
-it("rejects null mode and honors authority skill role aliases", () => {
+it("rejects a null selection mode", () => {
   const invalid = structuredClone(config);
   invalid.defaults.selection = null;
   expect(
     resolveTeam({ config: invalid, provider: "openai", skill: "deliver-task" })
       .kind,
   ).toBe("rejected");
-  expect(
-    resolveTeam({
-      config,
-      provider: "openai",
-      authoritySkill: "research-topic",
-      roles: ["language_researcher"],
-    }),
-  ).toMatchObject({ kind: "resolved", configured: [{ role: "researcher" }] });
 });
 it("applies Anthropic research override with authority skill alone", () => {
   expect(
@@ -193,7 +250,7 @@ it("applies Anthropic research override with authority skill alone", () => {
       config,
       provider: "anthropic",
       authoritySkill: "research-topic",
-      roles: ["language_researcher"],
+      roles: ["researcher"],
     }),
   ).toMatchObject({
     kind: "resolved",

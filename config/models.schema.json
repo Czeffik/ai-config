@@ -21,6 +21,7 @@
       }
     },
     "efforts": {
+      "description": "Provider and client mappings required to select low, medium, or high effort.",
       "type": "object",
       "additionalProperties": {
         "type": "object",

@@ -97,7 +97,7 @@ class ModelSelectionTest(unittest.TestCase):
         # When an explicit tier overrides the provider tier and explicit default overrides effort.
         explicit = RoleOverride("implementer", tier="frontier", effort="default")
         member, = resolve_team(replace(command, overrides=(explicit,))).selected
-        # Then legacy tier effort and the client mapping are bypassed.
+        # Then tier effort and the client mapping are bypassed.
         self.assertEqual((member.model, member.portable_effort, member.effort), ("gpt-6.3-astra", "default", None))
         self.assertEqual(member.effort_source, "request.implementer.effort")
         # When only the model is requested explicitly, then the provider role still controls effort.
@@ -122,9 +122,10 @@ class ModelSelectionTest(unittest.TestCase):
         member, = resolve_team(command).selected
         self.assertEqual((member.model, member.effort), ("gpt-6.2-sol", "medium"))
 
-    def test_legacy_tier_names_can_match_default_groups(self):
+    def test_tier_names_can_match_default_groups(self):
         # Given direct provider tiers whose names also name optional default groups.
         config = {
+            "efforts": {"lab": {"codex": {"low": "low", "high": "high"}}},
             "providers": {"lab": {
                 "coordinator": "lead", "worker": {"model": "builder", "effort": "high"}, "reviewer": "expert",
             }},
@@ -132,7 +133,7 @@ class ModelSelectionTest(unittest.TestCase):
                 "coordinator": "coordinator", "implementer": "worker", "reviewer": "reviewer",
             }}},
         }
-        command = TeamSelection(config, "lab", "deliver-task")
+        command = TeamSelection(config, "lab", "deliver-task", client="codex")
         # When the defaults are absent, then the names resolve as direct tiers.
         team = by_role(resolve_team(command).selected)
         self.assertEqual([(member.tier, member.model) for member in team.values()],
@@ -291,30 +292,74 @@ class ModelSelectionTest(unittest.TestCase):
         self.assertEqual((recommended.model, recommended.effort), ("gpt-6.1-terra", "low"))
         self.assertIsNone(resolve_team(replace(command, scope_matches=False)).recommendation)
 
-    def test_legacy_recommendation_and_research_role_use_an_external_provider(self):
-        # Given a legacy external configuration with no coordinator or stored scope.
+    def test_recommendation_and_research_role_use_an_external_provider(self):
+        # Given an external configuration with a provider override and a scoped recommendation.
         config = {
             "defaults": {"selection": "recommended", "reviewer": "large"},
             "providers": {"lab": {"small": "reader", "large": {"model": "expert", "effort": "high"}}},
-            "provider_overrides": {"lab": {"roles": {"research-topic": {"language_researcher": "large"}}}},
+            "efforts": {"lab": {"codex": {"high": "native-high"}}},
+            "provider_overrides": {"lab": {"roles": {"research-topic": {"researcher": "large"}}}},
             "skills": {"research-topic": {
-                "roles": {"language_researcher": "small", "source_reviewer": "reviewer"},
-                "recommendations": {"lab": {"language_researcher": "small", "source_reviewer": "large"}},
+                "roles": {"researcher": "small", "source_reviewer": "reviewer"},
+                "recommendations": {"lab": {"scope": "Fixture scope", "researcher": "small",
+                                             "source_reviewer": "large"}},
             }},
         }
-        command = TeamSelection(config, "lab", "research-topic", scope_matches=True)
+        command = TeamSelection(config, "lab", "research-topic", client="codex", scope_matches=True)
         # When choosing the scoped recommendation in the evaluation fixture.
         result = resolve_team(command)
-        # Then legacy provider overrides affect the configured alternative only.
+        # Then provider overrides affect the configured alternative only.
         self.assertEqual(by_role(result.configured)["researcher"].model, "expert")
         self.assertEqual(by_role(result.selected)["researcher"].model, "reader")
-        self.assertEqual(by_role(result.selected)["source_reviewer"].effort, "high")
-        # When the current role key exists in the same map, then the legacy name cannot hide its error.
+        reviewer = by_role(result.selected)["source_reviewer"]
+        self.assertEqual((reviewer.effort, reviewer.effort_source), ("native-high", "providers.lab.large.effort"))
+        # When the recommended tier is unknown, then the selection is rejected.
         config["skills"]["research-topic"]["recommendations"]["lab"]["researcher"] = "unknown"
         self.assertEqual(resolve_team(command), SelectionRejected("Unknown tier 'unknown' for provider 'lab'"))
 
+    def test_researcher_settings_are_looked_up_under_the_requested_name(self):
+        # Given a differently named role in each settings map.
+        config = settings()
+        config["defaults"]["selection"] = "recommended"
+        skill = config["skills"]["research-topic"]
+        skill["roles"] = {"language_researcher": "lightweight"}
+        skill["recommendations"]["openai"] = {"coordinator": "standard", "language_researcher": "lightweight"}
+        config["provider_overrides"]["openai"] = {
+            "roles": {"research-topic": {"language_researcher": "lightweight"}},
+        }
+        # When requesting the researcher in both teams.
+        result = resolve_team(TeamSelection(config, "openai", "research-topic", roles=("researcher",),
+                                            scope_matches=True))
+        # Then the worker default governs the researcher in both teams.
+        for (member,) in (result.configured, result.recommendation):
+            self.assertEqual((member.role, member.tier, member.tier_source),
+                             ("researcher", "advanced", "defaults.worker.tier"))
+
+    def test_portable_effort_requires_an_explicit_provider_client_mapping(self):
+        # Given both providers' tiers with no effort mappings.
+        config = {"providers": settings()["providers"], "defaults": {"worker": "advanced"}}
+        for provider in ("openai", "anthropic"):
+            with self.subTest(provider=provider):
+                team = TeamSelection(config, provider, roles=("worker",))
+                tier = TierSelection(config, provider, "advanced")
+                for effort in (None, "default", "low"):
+                    with self.subTest(effort=effort):
+                        # When selecting a team member or a tier with the same effort.
+                        selected = resolve_team(replace(team, overrides=(RoleOverride("worker", effort=effort),)))
+                        direct = resolve_tier(replace(tier, effort=effort))
+                        # Then the client default resolves but a portable effort requires a mapping.
+                        if effort == "low":
+                            for rejected in (selected, direct):
+                                self.assertIsInstance(rejected, SelectionRejected)
+                                self.assertIn("Unsupported effort", rejected.message)
+                        else:
+                            member, = selected.configured
+                            for assignment in (member, direct):
+                                self.assertIsNone(assignment.effort)
+                                self.assertEqual(assignment.portable_effort, effort)
+
     def test_requested_effort_is_validated_against_provider_and_client(self):
-        # Given a legacy tier with medium effort and a provider/client pair supporting only low.
+        # Given a tier with medium effort and a provider/client pair supporting only low.
         config = settings()
         config["efforts"] = {"openai": {"other": {"low": "light"}}}
         command = TierSelection(config, "openai", "standard", effort="low")
