@@ -1,5 +1,6 @@
 import {
   gateRequest,
+  observedSuite,
   passedGates,
   type GateRequest,
   type GateResult,
@@ -56,43 +57,79 @@ function validateClearedReview(t: ProjectTask) {
 
 // Count only the ordered batch after the last stage, even when two attempts
 // have identical file contents. Failed prefixes are useful to a corrector.
-export function verifiedCheckpoint(t: ProjectTask) {
+export function verificationStop(t: ProjectTask) {
+  function missing(what: string) {
+    return (
+      "Missing or stale independent evidence for " +
+      what +
+      " on tree " +
+      t.tree +
+      " attempt " +
+      t.attempt +
+      ". The operator must reconcile the private journal and worktree before starting a new task."
+    );
+  }
   const stage = t.history.map((row) => row.event).lastIndexOf("staging");
   const staged = t.history[stage]?.evidence as
     { tree: string; attempt: number } | undefined;
   if (!t.tree || staged?.tree !== t.tree || staged.attempt !== t.attempt)
-    return false;
+    return missing("the staged candidate");
   let index = 0;
   for (let i = stage + 1; i < t.history.length; i++) {
     const row = t.history[i]!;
+    const label = "check " + (index + 1);
+    if (row.event === "reserved") {
+      const intent = row.evidence as Reservation;
+      if (!intent?.pending || t.history[i + 1]?.event !== intent.pending)
+        return missing(
+          intent?.pending === "checking"
+            ? label + " settlement"
+            : "an unsettled reservation",
+        );
+    }
     if (row.event !== "checking") continue;
     const saved = t.checks[index] as GateResult | undefined;
-    if (!saved || index >= t.project.checks.length) return false;
+    if (!saved || index >= t.project.checks.length) return missing(label);
     const gate = gateRequest(t, t.project.environment!, t.attempt, index);
     const expected = JSON.stringify(gate);
     if (
       JSON.stringify(reservation(t, i)?.gate) !== expected ||
       JSON.stringify(saved.request) !== expected ||
       JSON.stringify(saved.argv) !== JSON.stringify(gate.argv) ||
-      JSON.stringify(row.evidence) !== JSON.stringify(saved) ||
-      (!saved.passed &&
-        (t.phase !== "correcting" || index + 1 !== t.checks.length))
+      JSON.stringify(row.evidence) !== JSON.stringify(saved)
     )
-      return false;
+      return missing(label + " receipt");
+    if (
+      saved.passed !==
+      (saved.exit === 0 && observedSuite(gate.suite, saved.observation))
+    )
+      return missing(label + " command and probe observations");
+    if (
+      !saved.passed &&
+      (t.phase !== "correcting" || index + 1 !== t.checks.length)
+    )
+      return missing(label + " passing result");
     index++;
   }
-  if (index !== t.checks.length) return false;
-  if (t.phase === "checking") return index < t.project.checks.length;
+  if (index !== t.checks.length)
+    return missing("check " + (index + 1) + " settlement");
+  if (t.phase === "checking")
+    return index < t.project.checks.length
+      ? null
+      : missing("the next approved check");
   if (t.phase === "correcting" && t.checks.at(-1)?.passed === false)
-    return true;
-  return (
-    passedGates(t, t.project.environment!, t.attempt) &&
-    (t.phase !== "committing" ||
-      (!t.answeredEvidence &&
-        !t.rebutted &&
-        !t.evidenceRequests?.length &&
-        validateClearedReview(t)))
-  );
+    return null;
+  if (!passedGates(t, t.project.environment!, t.attempt))
+    return missing("check " + (index + 1) + " in the approved batch");
+  if (
+    t.phase === "committing" &&
+    (t.answeredEvidence ||
+      t.rebutted ||
+      t.evidenceRequests?.length ||
+      !validateClearedReview(t))
+  )
+    return missing("a resolved review");
+  return null;
 }
 
 export function disputedFinding(t: ProjectTask) {

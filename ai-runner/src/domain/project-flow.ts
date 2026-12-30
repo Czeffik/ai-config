@@ -5,7 +5,7 @@ import {
   reconsiderFinding,
 } from "./project-review.js";
 import { checkSummary } from "./project-evidence.js";
-import { verifiedCheckpoint } from "./project-verification.js";
+import { verificationStop } from "./project-verification.js";
 import { prepareTaskCommit, reviewedChange } from "./project-commit.js";
 import type { GuidanceEvidence } from "./project-instructions.js";
 import { validateWriter } from "./project-policy.js";
@@ -581,14 +581,18 @@ async function advance(t: ProjectTask, ports: TaskPorts): Promise<ProjectTask> {
       "committing",
     ].includes(t.phase)
   ) {
+    const reason = verificationStop(t);
+    if (reason) return freeze({ ...t, stop: reason });
     if (
-      !verifiedCheckpoint(t) ||
       (t.phase === "committing" && t.reviewed !== binding(t, ports)) ||
       (t.phase === "committing" &&
         t.project.commitSubject === "draft" &&
         !t.subject)
     )
-      return freeze({ ...t, stop: "Missing or stale independent evidence." });
+      return freeze({
+        ...t,
+        stop: "Missing or stale independent evidence for the approved subject or candidate. The operator must inspect the review and private journal.",
+      });
   }
   const requests = assignments(t, candidate);
   const stop = stopReason(t, requests);

@@ -1371,3 +1371,55 @@ it.each(["cleared", "repeated question", "repeated finding"])(
     ]);
   },
 );
+
+it.each([
+  "orphaned reservation",
+  "missing receipt",
+  "wrong attempt",
+  "incomplete probe",
+])(
+  "identifies the affected check and prevents replay after recovery (%s)",
+  async (problem) => {
+    // given: the journal and the mutable summary no longer agree after recovery
+    const h = taskHarness([edit, review]);
+    await driveTask(
+      plannedTask({ phase: "approved", approval: "operator" }),
+      h.ports,
+    );
+    const saved =
+      problem === "orphaned reservation"
+        ? h.states.find((t) => t.pending === "checking")!
+        : h.states.find((t) => t.phase === "code-review" && !t.pending)!;
+    const history = [...saved.history];
+    const checks = [...saved.checks];
+    if (problem === "missing receipt") history.pop();
+    if (problem === "wrong attempt")
+      history[history.length - 2] = {
+        ...history.at(-2)!,
+        evidence: { ...(history.at(-2)!.evidence as object), attempt: 7 },
+      };
+    if (problem === "incomplete probe") {
+      const invalid = { ...checks[0]!, observation: null };
+      checks[0] = invalid;
+      history[history.length - 1] = { ...history.at(-1)!, evidence: invalid };
+    }
+    h.effects.length = 0;
+    h.roles.length = 0;
+    // when: a nominally idle snapshot is opened
+    const out = await driveTask(
+      { ...saved, history, checks, pending: null },
+      h.ports,
+    );
+    // then: preserve both the reservation and tree for investigation
+    expect(out).toMatchObject({
+      kind: "changed",
+      task: {
+        stop: expect.stringMatching(
+          /evidence.*check 1.*basex.*attempt 1.*operator/i,
+        ),
+      },
+    });
+    expect(h.effects).toEqual([]);
+    expect(h.roles).toEqual([]);
+  },
+);
