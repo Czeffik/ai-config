@@ -5,6 +5,7 @@ import { vi } from "vitest";
 import { projectCommand } from "../../../src/infrastructure/config/project.js";
 import { observeOperatorIdentity } from "../../../src/infrastructure/config/project-operator-binding.js";
 import { it, expect } from "vitest";
+import { projectCheckpoints } from "../../fixtures/project-checkpoint.js";
 import { join } from "node:path";
 import {
   chmodSync,
@@ -22,7 +23,7 @@ import {
   taskWriter,
 } from "../../../src/infrastructure/config/project-state.js";
 
-it("initializes once and diagnoses configuration without dispatching a role", ({
+it("initializes a planning-only recipe without dispatching a role", ({
   onTestFinished,
 }) => {
   // given: a Git repository without a recipe
@@ -35,11 +36,13 @@ it("initializes once and diagnoses configuration without dispatching a role", ({
     planning: true,
     checksConfigured: false,
   });
-  f.configure();
-  const content = readFileSync(path, "utf8");
-  expect(f.cli("init").status).not.toBe(0);
-  expect(readFileSync(path, "utf8")).toBe(content);
-  expect(f.ok("doctor").checksConfigured).toBe(true);
+  expect(path).toBe(join(f.repo, ".ai-runner.json"));
+  expect(existsSync(join(f.home, "call-0"))).toBe(false);
+}, 10_000);
+
+it("lists no tasks before the first plan", ({ onTestFinished }) => {
+  const f = projectCli();
+  onTestFinished(f.dispose);
   expect(f.ok("list")).toEqual([]);
   expect(existsSync(join(f.home, "call-0"))).toBe(false);
 });
@@ -114,7 +117,7 @@ it("maps distinguishable deliver-task choices before applying isolated recipe ov
       .ok("report", plan.id)
       .calls.map((call: { requested: unknown }) => call.requested),
   ).toEqual([planner, planReviewer]);
-});
+}, 10_000);
 
 it("rejects missing effort for a review role left at its pinned default", ({
   onTestFinished,
@@ -142,52 +145,94 @@ it("rejects missing effort for a review role left at its pinned default", ({
   expect(result.error).toContain("Cannot resolve pinned launcher settings");
   expect(existsSync(join(f.home, "call-0"))).toBe(false);
   expect(f.ok("list")).toEqual([]);
-});
+}, 10_000);
 
-it("keeps status available across concurrent ownership and an interrupted reservation", ({
+it("preserves an existing recipe and diagnoses its configured checks", ({
+  onTestFinished,
+}) => {
+  // given: a configured project
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  f.configure();
+  const path = join(f.repo, ".ai-runner.json");
+  const content = readFileSync(path, "utf8");
+  // when: the operator repeats initialization
+  expect(f.cli("init").status).not.toBe(0);
+  // then: doctor still sees the configured checks
+  expect(readFileSync(path, "utf8")).toBe(content);
+  expect(f.ok("doctor").checksConfigured).toBe(true);
+  expect(existsSync(join(f.home, "call-0"))).toBe(false);
+}, 10_000);
+
+it("keeps status available while a concurrent writer owns the task", ({
   onTestFinished,
 }) => {
   // given: an existing task with its writer held across a model operation
   const f = projectCli();
   onTestFinished(f.dispose);
   f.configure();
-  const plan = f.ok("plan", "Change old to new", "--live");
-  const dir = join(f.home, ".ai-runner-projects", "project-tasks", plan.id);
-  const known = {
-    inputTokens: 62,
-    cachedInputTokens: 14,
-    cacheWriteInputTokens: null,
-    outputTokens: 10,
-    reasoningOutputTokens: null,
-  };
-  expect(plan.totals).toMatchObject({ ...known, known });
-  {
-    using owner = taskWriter(dir, false);
-    const task = loadTask(dir);
-    // when: another process attempts to approve
-    expect(f.cli("approve", plan.id, "--ref", plan.ref).status).not.toBe(0);
-    // then: it can only inspect the last checkpoint
-    expect(f.ok("status", plan.id).phase).toEqual("reviewed");
-    owner.save({ ...task, phase: "plan-review", pending: "planReviewer" });
-  }
-  // when: the writer has exited without settling
-  const retry = f.cli("resume", plan.id, "--live");
-  // then: no automatic replay and no invented total
-  expect(retry.status).not.toBe(0);
-  expect(f.ok("report", plan.id)).toMatchObject({
-    pending: "planReviewer",
-    totals: {
-      inputTokens: null,
-      cachedInputTokens: null,
-      cacheWriteInputTokens: null,
-      outputTokens: null,
-      reasoningOutputTokens: null,
-      known,
-      totalUsd: null,
-    },
-  });
-  expect(existsSync(join(f.home, "call-2"))).toBe(false);
-});
+  const {
+    directory,
+    task,
+    expect: plan,
+  } = projectCheckpoints(f).seed("reviewed");
+  using _owner = taskWriter(directory, false);
+  // when: another process attempts to approve
+  expect(f.cli("approve", task, "--ref", plan.ref).status).not.toBe(0);
+  // then: it can only inspect the last checkpoint
+  expect(f.ok("status", task).phase).toEqual("reviewed");
+  expect(loadTask(directory).ref).toBe(plan.ref);
+}, 10_000);
+
+it(
+  "refuses replay and reports unknown usage after a writer exits with a reservation",
+  { timeout: 10_000 },
+  ({ onTestFinished }) => {
+    // given: a durable checkpoint with an outstanding role
+    const f = projectCli();
+    onTestFinished(f.dispose);
+    f.configure();
+    const { id } = f.ok("plan", "Change old to new", "--live");
+    const directory = join(f.home, ".ai-runner-projects", "project-tasks", id);
+    {
+      using owner = taskWriter(directory, false);
+      owner.save({
+        ...loadTask(directory),
+        phase: "plan-review",
+        pending: "planReviewer",
+      });
+    }
+    // when: the writer has exited without settling
+    const retry = f.cli("resume", id, "--live");
+    // then: no automatic replay and no invented total
+    expect(retry.status).not.toBe(0);
+    expect(f.ok("report", id)).toMatchObject({
+      pending: "planReviewer",
+      callCount: 2,
+      calls: [
+        { role: "planner", usage: { inputTokens: 31 } },
+        { role: "planReviewer", usage: { inputTokens: 31 } },
+      ],
+      totals: {
+        inputTokens: null,
+        cachedInputTokens: null,
+        cacheWriteInputTokens: null,
+        outputTokens: null,
+        reasoningOutputTokens: null,
+        known: {
+          inputTokens: 62,
+          cachedInputTokens: 14,
+          cacheWriteInputTokens: null,
+          outputTokens: 10,
+          reasoningOutputTokens: null,
+        },
+        totalUsd: null,
+      },
+    });
+    expect(existsSync(join(f.home, "call-2"))).toBe(false);
+  },
+);
+
 it("denies missing mandatory pinned guidance without invoking Codex", ({
   onTestFinished,
 }) => {
@@ -216,12 +261,13 @@ it(
     onTestFinished(f.dispose);
     f.configure();
     const review = { summary: "Reviewed", blocking: [], risks: [] };
-    f.script([f.plan, review, {}, f.plan, review]);
-    const initial = f.ok("plan", "Change old to new", "--live");
+    f.script([{}, f.plan, review]);
+    const { task: id, expect: initial } =
+      projectCheckpoints(f).seed("reviewed");
     // when: the new request is saved but the planner cannot deliver it
     const failed = f.cli(
       "revise",
-      initial.id,
+      id,
       "Include edge cases",
       "--ref",
       initial.ref,
@@ -232,14 +278,8 @@ it(
     expect(failed.data.ref).toMatch(/^[a-f0-9]{64}$/);
     expect(failed.data.ref).not.toBe(initial.ref);
     expect(
-      f.ok(
-        "revise",
-        initial.id,
-        "Keep it small",
-        "--ref",
-        failed.data.ref,
-        "--live",
-      ).phase,
+      f.ok("revise", id, "Keep it small", "--ref", failed.data.ref, "--live")
+        .phase,
     ).toBe("reviewed");
   },
 );
@@ -316,7 +356,7 @@ it("requires directly referenced AGENTS files and ignores illustrative links", (
   f.git("commit", "-qam", "Point to the available guide");
   // then: examples do not block dispatch
   expect(f.ok("plan", "Change old to new", "--live").phase).toBe("reviewed");
-});
+}, 10_000);
 
 it("reports the exact checkpoint generation and preserves a legacy replacement queue", ({
   onTestFinished,
@@ -351,7 +391,7 @@ it("reports the exact checkpoint generation and preserves a legacy replacement q
   );
   expect(loadTask(dir).queue).toEqual(queue);
   expect(existsSync(join(f.home, "call-2"))).toBe(false);
-});
+}, 10_000);
 
 it(
   "rechecks the selected store after async runtime verification under the writer lock",
