@@ -210,14 +210,9 @@ export function validateDraft(value: unknown): TaskPlan | null {
     if (seen.has(id) || dependsOn.some((d) => !seen.has(d))) return null;
     if (!validScope(scope, files)) return null;
     for (const file of files) {
-      if (file.toLowerCase() === ".ai-runner.json") return null;
       let prefix = "";
       for (const part of file.split("/")) {
-        if (
-          /^(?:\.git|git~1)$/i.test(part) ||
-          part.endsWith(".") ||
-          paths.has(prefix)
-        )
+        if (/^git~1$/i.test(part) || part.endsWith(".") || paths.has(prefix))
           return null;
         prefix = prefix ? prefix + "/" + part : part;
         const key = prefix.toLowerCase();
@@ -241,7 +236,6 @@ type Phase =
   | "approved"
   | "setup"
   | "implementing"
-  | "applying"
   | "test-draft"
   | "staging"
   | "subject-draft"
