@@ -12,7 +12,8 @@ from domain.parsing import parse_answer
 from domain.trials import digest
 from infrastructure.artifacts import REPO, RUNNER, file_digest, fixture_file
 from infrastructure.comparison_project import prepare
-from infrastructure.delivery_project import git, tree_hash, write_json
+from infrastructure.delivery_project import tree_hash, write_json
+from infrastructure.experiment_task_runtime import task_runtime, task_source
 from infrastructure.runtime_inputs import copy_shared_inputs, copy_skill_inputs
 from infrastructure.wallet_comparison import ADAPTERS, shared_case
 
@@ -21,14 +22,14 @@ ROLES = ("planner", "planReviewer", "implementer", "corrector", "codeReviewer")
 TASK_RULES = ("clean-code", "testing", "commits")
 
 
-def prepare_guidance(directory, adapter, requested):
+def prepare_guidance(directory, adapter, requested, runtime):
     directory.mkdir()
     if adapter == "plain":
         return
     if adapter == "task":
         for name in TASK_RULES:
-            path = fixture_file(REPO / "rules", name + ".md")
-            shutil.copyfile(path, directory / path.name)
+            filename = name + ".md"
+            (directory / filename).write_bytes(task_source(runtime, "rules/" + filename))
         return
     copy_shared_inputs(REPO, directory)
     models = directory / "config/models.json"
@@ -68,17 +69,16 @@ def participant_request(shared):
             + json.dumps(packet, sort_keys=True))
 
 
-def task_launcher():
-    revision = git(REPO, "rev-parse", "--verify", "HEAD^{commit}").decode().strip()
+def task_launcher(runtime):
     path = "config/models.json"
-    models = git(REPO, "cat-file", "blob", f"{revision}:{path}")
-    return {"revision": revision, "path": path, "digest": "sha256:" + hashlib.sha256(models).hexdigest()}
+    models = task_source(runtime, path)
+    return {"revision": runtime["revision"], "path": path, "digest": "sha256:" + hashlib.sha256(models).hexdigest()}
 
 
-def variant_inputs(directory, variant, shared, *, launcher=None):
+def variant_inputs(directory, variant, shared, *, runtime=None):
     adapter = variant["adapter"]
-    prepare_guidance(directory, adapter, variant["requested"])
     task = adapter == "task"
+    prepare_guidance(directory, adapter, variant["requested"], runtime)
     capability = ADAPTERS["task-serial" if task else adapter]
     prompt = participant_request(shared)
     if task:
@@ -93,8 +93,7 @@ def variant_inputs(directory, variant, shared, *, launcher=None):
                 "worktree": "linked" if task else "primary",
                 "recipe": task_recipe(shared, variant) if task else None}
     if task:
-        # Share one pin across the preview. Recompute it for each actual attempt.
-        material["launcher"] = launcher or task_launcher()
+        material["launcher"] = task_launcher(runtime)
     return {**material, "variant_sha256": digest(material)}
 
 
@@ -112,25 +111,23 @@ def runtime_inputs(task):
     for path in ("wallet_codex_stub.py", "wallet_role_stub.py"):
         sources[path] = file_digest(RUNNER / "tests/fixtures" / path)
     if task:
-        dist = REPO / "ai-runner/dist"
-        sources["runner"] = tree_hash(dist) if dist.is_dir() else None
-        for path in ("bin/ai-runner", "ai-runner/package-lock.json", "config/models.json"):
-            sources[path] = file_digest(REPO / path)
+        sources["task_runtime"] = task_runtime()
     return sources
 
 
 def preview(config):
     expanded = expand(config)
     task = any(v["adapter"] == "task" for v in expanded["variants"].values())
-    launcher = task_launcher() if task else None
+    runtime = runtime_inputs(task)
+    task_pin = runtime.get("task_runtime")
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp).resolve()
         shared = case_inputs(prepare(root, linked=False), config)
-        variants = {name: variant_inputs(root / f"arm-{i}", v, shared, launcher=launcher)
+        variants = {name: variant_inputs(root / f"arm-{i}", v, shared, runtime=task_pin)
                     for i, (name, v) in enumerate(expanded["variants"].items())}
     client = Path.home() / ".local/bin/codex"
     plan = {**expanded, "config": config, "shared": shared, "variants": variants,
             "codex_sha256": file_digest(client) if client.is_file() else None,
             "shared_sha256": digest(shared), "grader_sha256": digest(shared["grader"]),
-            "price_sha256": digest(shared["price"]), "runtime_sha256": digest(runtime_inputs(task))}
+            "price_sha256": digest(shared["price"]), "runtime_sha256": digest(runtime), "task_runtime": task_pin}
     return {**plan, "plan_sha256": digest(plan)}

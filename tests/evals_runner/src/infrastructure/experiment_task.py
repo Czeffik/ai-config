@@ -9,7 +9,6 @@ import signal
 import subprocess
 import time
 
-from infrastructure.artifacts import REPO
 from infrastructure.comparison_project import (
     Binding, SCOPE, _directory_identity, _editable, _location, _regular_file, _safe_path, _verify_binding,
 )
@@ -234,7 +233,7 @@ def _stop(invocation, checkpoint):
 
 
 def run_task(root: Path, binding: Binding, variant: dict, env: dict, deadline: float, *,
-             runner: Path = REPO / "bin/ai-runner") -> dict:
+             runner: Path) -> dict:
     """Approve one reviewed scope under the delegated policy and execute its frozen recipe."""
     evidence = root / "task"
     evidence.mkdir(mode=0o700)

@@ -12,7 +12,7 @@ from infrastructure.experiment_task import run_task
 from infrastructure.participant import isolated_home
 
 
-def launch_task(root, binding, variant, auth, deadline, endpoint, offline, client_sha256):
+def launch_task(root, binding, variant, auth, deadline, endpoint, offline, client_sha256, *, runner):
     with isolated_home(auth) as env:
         home = Path(env["HOME"])
         binary = home / ".local/bin/codex"
@@ -29,7 +29,7 @@ def launch_task(root, binding, variant, auth, deadline, endpoint, offline, clien
         shim = [sys.executable, "-I", "-B", str(RUNNER / "src/infrastructure/experiment_role.py")]
         binary.write_text('#!/bin/sh\nexec ' + shlex.join(shim) + ' "$@"\n')
         binary.chmod(0o700)
-        outcome = run_task(root, binding, variant, env, deadline)
+        outcome = run_task(root, binding, variant, env, deadline, runner=runner)
         # Dispatch demonstrates delivery to a client. It cannot establish reading or compliance.
         for log in ("dispatch.jsonl", "wallet-roles.jsonl"):
             path = home / log

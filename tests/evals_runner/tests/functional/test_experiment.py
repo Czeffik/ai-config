@@ -55,6 +55,21 @@ else:
 """)
         stub.chmod(0o700)
 
+    def test_task_matrix_requires_a_pinned_v1_launcher_before_any_attempt(self):
+        # Given the default matrix includes both standalone and replacement-based task variants.
+        plan = self.cli("preview", self.path)
+        self.assertIsNone(plan["task_runtime"]["launcher"])
+        # When no compatible runtime was supplied, reject even the first standalone launch.
+        error = self.cli("run", self.path, self.run_dir, "--offline", "--expect", plan["plan_sha256"], status=None)
+        self.assertIn("AI_CONFIG_WALLET_V1_ROOT", error)
+        self.assertFalse(self.run_dir.exists())
+        # The evaluator checkout cannot serve as the separate pinned runtime.
+        self.env["AI_CONFIG_WALLET_V1_ROOT"] = str(RUNNER.parents[1])
+        self.assertIn("pinned", self.cli("preview", self.path, status=None))
+        # Standalone-only variants do not depend on either task build.
+        self.config["variants"] = self.config["variants"][:2]
+        self.assertIsNone(self.cli("preview", self.path)["task_runtime"])
+
     def test_explicit_mode_and_fresh_fingerprint_are_required_before_dispatch(self):
         # Given a plan with no permission to spend.
         plan = self.cli("preview", self.path)
@@ -114,12 +129,15 @@ else:
     def test_matched_reference_grades_task_roles_and_synthetic_acceptance(self):
         # Given the real task CLI and JDK, a permuted starting label and a failed original.
         self.env.update({key: os.environ[key] for key in ("HOME", "DOCKER_CONFIG", "DOCKER_CONTEXT",
-                                                         "AI_CONFIG_JAVA_LIBS", "GRADLE_USER_HOME") if key in os.environ})
+                                                         "AI_CONFIG_WALLET_V1_ROOT", "AI_CONFIG_JAVA_LIBS", "GRADLE_USER_HOME") if key in os.environ})
         self.env["PATH"] = str(self.home) + os.pathsep + os.environ["PATH"]
         self.config.update(retry={"limit": 1, "on": ["no-output"]}, fixtures={"r1-1": "no-output", "r1-2": "dirty"})
         self.config["variants"][0]["name"] = "parallel-label"
         self.config["variants"][4]["name"] = "plain-label"
         # When both real task recipes and the standalone sessions receive the same patch.
+        runtime = self.cli("preview", self.path)["task_runtime"]
+        self.assertEqual("a781e5cc3975069743be91155b3d173c72fa4e6d", runtime["revision"])
+        self.assertEqual(str(Path(self.env["AI_CONFIG_WALLET_V1_ROOT"]) / "bin/ai-runner"), runtime["launcher"])
         result = self.offline()
         empty, retry, dirty, skills, serial, parallel = result["attempts"]
         # Then workflow and labels do not change the anonymous grade.
@@ -136,11 +154,22 @@ else:
             evidence = self.run_dir / task["id"] / "task"
             self.assertEqual(4, len((evidence / "dispatch.jsonl").read_text().splitlines()))
             self.assertEqual(4, len((evidence / "wallet-roles.jsonl").read_text().splitlines()))
-            report = json.loads((evidence / "report.stdout.json").read_text())
+            checkpoints = [json.loads((evidence / f"{action}.stdout.json").read_text())
+                           for action in ("plan", "approve", "execute", "report")]
+            report = checkpoints[-1]
             self.assertTrue(Path(report["worktree"]).is_dir())
+            launcher = result["plan"]["variants"][task["variant"]]["launcher"]
+            for checkpoint in checkpoints:
+                self.assertEqual(launcher, checkpoint["launcher"])
+                self.assertEqual(report["ref"], checkpoint["ref"])
+                self.assertEqual(report["guidanceDigest"], checkpoint["guidanceDigest"])
+            self.assertRegex(report["guidanceDigest"], r"^sha256:[0-9a-f]{64}$")
             self.assertEqual(["planning", "plan-review", "implementing", "code-review"],
                              [call["guidance"]["phase"] for call in report["calls"]])
             self.assertEqual(["runner"], [change["guidance"]["role"] for change in report["changes"]])
+            for field in [call["guidance"] for call in report["calls"]] + [report["changes"][0]["guidance"]]:
+                for key in ("templateDigest", "deliveredDigest"):
+                    self.assertRegex(field[key], r"^sha256:[0-9a-f]{64}$")
         # And a synthetic independent decision includes spending on both original and retry.
         path = self.run_dir / retry["id"] / "assessment.json"
         form = json.loads(path.read_text())
