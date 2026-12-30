@@ -321,9 +321,7 @@ export async function operatorEntry(
     return result.kind === "result" ? result.exit : 1;
   } catch (error) {
     const code =
-      error instanceof CliError && error.category !== "untrusted-evidence"
-        ? error.category
-        : "recovery-required";
+      error instanceof CliError ? error.category : "recovery-required";
     const next: OperatorInspection[] =
       code === "usage" || code === "unsupported"
         ? ["help"]

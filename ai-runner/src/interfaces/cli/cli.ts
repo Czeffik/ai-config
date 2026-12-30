@@ -37,7 +37,7 @@ const booleans = new Set([
 ]);
 export type Operation = keyof typeof synopsis;
 export type Request = Readonly<{
-  operation: string;
+  operation: Operation;
   args: readonly string[];
   flags: Readonly<Record<string, string | boolean | undefined>>;
 }>;
@@ -45,7 +45,6 @@ export type Request = Readonly<{
 type Category =
   | "usage"
   | "legacy-only"
-  | "untrusted-evidence"
   | "store"
   | "unauthorized"
   | "not-found"
@@ -67,8 +66,7 @@ export class CliError extends Error {
 }
 const usage = (message: string) => new CliError("usage", message, 2);
 
-type Command = Request & { operation: Operation };
-export function decode(argv: readonly string[]): Command {
+export function decode(argv: readonly string[]): Request {
   const prefix: string[] = [];
   let offset = 0;
   while (
@@ -144,16 +142,8 @@ export function required(request: Request, key: string): string {
   return value;
 }
 
-export function confirmation(request: Request) {
-  if (request.flags.authorize !== true)
-    throw new CliError(
-      "unauthorized",
-      "This operation requires explicit authorization from the local run owner. Supply --authorize to confirm the decision.",
-    );
-}
-
 type Output = Readonly<{ data: unknown; text?: string; exit?: number }>;
-export type Execute = (request: Command) => Promise<Output>;
+export type Execute = (request: Request) => Promise<Output>;
 
 export async function runCli(
   argv: readonly string[],

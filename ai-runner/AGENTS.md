@@ -18,16 +18,9 @@ Keep a rule at the nearest common parent. A child guide explains the problem, ex
 
 ### Scope for a runner assignment
 
-[Role guidance](src/infrastructure/config/composition-role-context.ts) comes from the approved Git revision. A role can read up to 32 guidance files, up to 16 KiB each. The 64 KiB total includes the instruction, headings and linked rules. Review the union of all card paths before approving a stage. Splitting cards within one stage leaves the same combined scope for its reviewer.
+[Role guidance](src/domain/project-guidance-resolver.ts) comes from the approved Git revisions. Each resolution can read up to [32 files of 16 KiB each](src/domain/guidance-limits.ts). The 64 KiB total includes the instruction, bindings, headings and linked rules. Review the combined scope as well as each proposed step.
 
-For example, plan two independently verifiable stages when persistence and usage import can ship separately. The paths below are relative to `ai-runner/`.
-
-| Stage                             | Production scope                                            | Test scope                                                 |
-| --------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------- |
-| Store a record and prove rollback | `src/infrastructure/sqlite/**`                              | `tests/integration/sqlite/**`                              |
-| Reconcile imported charges        | `src/domain/usage/**`, `src/infrastructure/usage-import/**` | `tests/unit/usage/**`, `tests/integration/usage-import/**` |
-
-Include any affected shared files explicitly. Recheck the combined guidance whenever a path or rule changes. A scope such as `ai-runner/**` exceeds the file limit here. If the context cannot fit, keep the required evidence and ask the owner to approve smaller stages. Keep a single invariant and its tests together. Never omit instructions or raise the limits to make a review fit.
+For example, pair a token estimate change with its [unit checks](tests/unit/usage/api-equivalent.test.ts) and [report case](tests/integration/cli/project-tasks.test.ts). Preview the proposed paths before approving the task. When the combined review cannot fit, narrow the assignments with the owner. Never omit required rules or raise limits to make them fit.
 
 ## Build and verification
 
