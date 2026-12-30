@@ -12,8 +12,8 @@ For planning alone, use [define-task](../skills/define-task/SKILL.md). Standalon
 
 ## Recovery
 
-Keep [registered runs with their original TypeScript installation](runner-recovery.md#preserve-a-registered-typescript-delivery). Keep [legacy runs on their pinned launcher and original Docker volume](runner-recovery.md#keep-legacy-runs-on-the-pinned-launcher). For `ai-runner task`, follow [project task recovery](project-tasks.md#inspection-and-recovery).
+For a runner-managed task, use the [project recovery guide](runner-recovery.md#recover-a-project-task). Keep [earlier runs on their original installations](runner-recovery.md#preserve-earlier-runs).
 
 ## Evaluate the workflow
 
-Use the runner's [offline tests](ai-runner.md#verify-the-package) for current behavior. The [historical evaluation workflow](evaluations.md#evaluate-the-delivery-workflow) uses a frozen Python compatibility fixture. Live evaluations require separate human authorization.
+Use the runner's [offline tests](ai-runner.md#verify-the-package) for current behavior. See the [evaluation guide](evaluations.md#run-evaluations) for skill and model comparisons. Live evaluations require separate human authorization.

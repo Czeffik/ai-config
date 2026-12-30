@@ -46,10 +46,6 @@ From the original checkout, preview with `/bin/bash update.sh all`. Look for `MI
 
 Only exact checkout-owned links migrate. Install can also convert individual Codex entry links. Whole-directory links require update. Removal unlinks legacy entries or removes owned procedure files and receipts, preserving existing directories and unrelated files.
 
-### Reconcile retired delivery runtime links
-
-From the same checkout path that installed them, preview `/bin/bash update.sh skill deliver-task`. Expect `REMOVE` for owned `run.sh`, `state.py`, `execution.py` and `loop.py` links in either client. Apply with `/bin/bash update.sh skill deliver-task --apply`, using the original home options. An exact source link can be removed even when its target is absent. Personal files and foreign links survive; removal of the skill applies the same ownership rule. Install leaves stale links for an explicit update or removal. If apply fails, the installer attempts to recreate links removed during that invocation. Preserve [legacy operational runs](runner-recovery.md#keep-legacy-runs-on-the-pinned-launcher) at their pinned original checkout and volume.
-
 ## Verify discovery
 
 Start a fresh session in your target project. In Claude Code, inspect `/memory` or `/context` and the skill menu. In Codex, open the skill picker, for example `/skills` in the CLI. After installing `all`, expect ten [shared skills](contributing.md#skills), including explicit-only ones such as `$ai-runner` and `$deliver-task`. Check [agent roles](codex.md#delegate-a-role) separately. For a real task, check the instructions actually read, expected artifacts and applicable review and test evidence.

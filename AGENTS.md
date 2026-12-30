@@ -15,4 +15,4 @@ Use the guidance for the area you change.
 - [Documentation](documentation/AGENTS.md) for contributor and user guides.
 - [Runner](ai-runner/AGENTS.md) for the optional application.
 
-The optional application starts at `bin/ai-runner`. See the [build and operator guide](documentation/ai-runner.md), [runner design](documentation/runner-design.md) and [legacy recovery](documentation/runner-recovery.md#keep-legacy-runs-on-the-pinned-launcher). The installer publishes procedures and rules independently of the application.
+The optional application starts at `bin/ai-runner`. See the [operator guide](documentation/ai-runner.md), [runner design](documentation/runner-design.md) and [task recovery guide](documentation/runner-recovery.md). The [installation guide](documentation/installation.md) covers shared skills and rules.

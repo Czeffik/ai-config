@@ -2,7 +2,7 @@
 
 The optional TypeScript CLI runs from a local checkout, independently of the [shared skills installer](installation.md). Use [project tasks](project-tasks.md) to plan, review and execute a change in a trusted Git project. Run `bin/ai-runner --help` or `bin/ai-runner --json help` for the supported commands. Use `--home` with an absolute private path to select a task store and `--json` for structured output.
 
-Before upgrading, preserve [registered TypeScript deliveries](runner-recovery.md#preserve-a-registered-typescript-delivery) and [Python runs](runner-recovery.md#keep-legacy-runs-on-the-pinned-launcher) with their own launchers. For a stopped in-place experiment or Java branch, preserve the original installation and follow [Java inspection and recovery](runner-recovery.md#inspect-a-stopped-java-experiment).
+Before upgrading, save the [original installations and evidence for earlier runs](runner-recovery.md#preserve-earlier-runs).
 
 ## Build and preview models
 
@@ -19,7 +19,7 @@ bin/ai-runner --json models deliver-task --provider anthropic
 
 The build replaces the generated `ai-runner/dist/` directory before compiling and recording the task helper inventory. Keep private data outside it. After updating the checkout repeat the locked install and build. Preserve any historical installation separately before updating.
 
-The preview shows configured assignments, effort and selection sources for both providers. It starts zero sessions and needs Node only after the locked build. Use the launcher by absolute path from another working directory. To use `ai-runner` by name in your current shell, run `export PATH="$PWD/bin:$PATH"` from the checkout root and check `command -v ai-runner`. Use the explicit original launcher path for legacy runs. See [the legacy rollback route](runner-recovery.md#keep-legacy-runs-on-the-pinned-launcher).
+The preview shows configured assignments, effort and selection sources for both providers. It starts zero sessions and needs Node only after the locked build. Use the launcher by absolute path from another working directory. To use `ai-runner` by name in your current shell, run `export PATH="$PWD/bin:$PATH"` from the checkout root and check `command -v ai-runner`.
 
 ## Use the installed operator skill
 
@@ -45,7 +45,7 @@ npm --prefix ai-runner run test:e2e
 
 From the target project root, use the absolute launcher path. Start with `task preview --recipe` for offline settings. Use `task doctor` to check the local login. Follow [planning and execution](project-tasks.md) for the exact consent, approval, trust and acceptance steps. Keep model assignments separate from Git authority.
 
-Use `task list`, `task status ID` and `task report ID` with the original project and store. The full report includes recorded turns, reviews, verification, commits and history. Treat it as private. For token usage and estimates, see [task accounting](runner-design.md#usage). A missing amount stays unknown.
+Use the [inspection commands](project-tasks.md#inspection-and-recovery) with the original project and private store. Treat the full report as private. For token usage and estimates, see [task accounting](runner-design.md#usage).
 
 ## Verify the package
 
@@ -64,8 +64,7 @@ For complete verification, follow the [local image instructions](#rehearse-a-del
 
 ## Troubleshooting
 
-- If the build is missing, use the launcher's local install and build instructions. The rules installer never provisions the application.
-
-- For an absent task, check the ID, account, project and original store. For earlier workflows, use [pinned recovery](runner-recovery.md).
+- If the build is missing, follow the [local build instructions](#build-and-preview-models).
+- For an absent task, check the ID, account, project and original store. See [how snapshot versions are handled](project-tasks.md#inspection-and-recovery).
 - If login or check setup fails, inspect the recipe, image, trust decision and [project prerequisites](project-tasks.md). Keep a pending reservation intact until the owner accounts for the effect.
 - For a stale reference or changed tree, compare the [report and Git evidence](runner-recovery.md#recover-a-project-task). Keep credentials, private stores and unredacted project data out of tracked files and public reports.

@@ -12,7 +12,9 @@ The helper `doctor` inspects the recipe offline and leaves login unverified. The
 
 ## Typed requests
 
-The sample paths and identifiers stand for observed values. Use `preview` for the base and proposed settings fingerprint, and `status` or `report` for the task version, generation, full reference and HEAD. For a revision, preview the proposed recipe with the exact `task` ID in the same project and private store. That preview resolves the recipe against the task’s original launcher and returns its base and settings fingerprint for `expect.base` and `expect.settings`. Pending reservations and legacy checkpoints remain inspectable.
+Set the helper request’s `version` to `1`. When the request binds an existing task, set `expect.version` to `2`. Replace the sample paths and identifiers with observed values. Use `status` or `report` for the task generation, full reference and HEAD.
+
+Use `preview` for `expect.base` and `expect.settings`. Before revising, preview the proposed recipe with the exact `task` ID in the same project and private store. The preview uses the task’s pinned launcher settings. Inspect the report for any pending reservation. Unsupported snapshots return a `store` error. Follow the [preservation guide](../../../documentation/runner-recovery.md#preserve-earlier-runs) for those tasks.
 
 ### Helper operation `help`
 

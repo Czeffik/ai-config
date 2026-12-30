@@ -1,6 +1,6 @@
 # Local runner design
 
-The [operator guide](ai-runner.md) covers the optional TypeScript launcher. The installer publishes skills and rules independently. Keep [earlier workflows](runner-recovery.md) on the installations that created them.
+The [operator guide](ai-runner.md) covers the optional TypeScript launcher. Keep [earlier workflows](runner-recovery.md#preserve-earlier-runs) on the installations that created them.
 
 ## Public interface
 
@@ -111,7 +111,7 @@ At initial selection on 2026-12-24, `typescript-eslint` 8.77.0 required TypeScri
 
 ## Direct project tasks
 
-The foreground [project workflow](../ai-runner/src/domain/project-flow.ts) controls planning, independent review, checks and one verified increment per step. A separate [project store](../ai-runner/src/infrastructure/config/project-state.ts) uses SQLite to retain the task, history and next action together. A writer lock covers effect admission through completion. Reads see the latest saved checkpoint. Every effect records its reservation first. A missing or ambiguous observation leaves the reservation pending for [owner inspection](runner-recovery.md#recover-a-project-task). Each direct task has a version 2 record. Version 1 retains its replacement queue and original recovery path.
+The foreground [project workflow](../ai-runner/src/domain/project-flow.ts) controls planning, independent review, checks and one verified increment per step. A separate [project store](../ai-runner/src/infrastructure/config/project-state.ts) uses SQLite to retain the task, history and next action together. A writer lock covers effect admission through completion. Reads see the latest saved checkpoint. Every effect records its reservation first. A missing or ambiguous observation leaves the reservation pending for [owner inspection](runner-recovery.md#recover-a-project-task). The store admits only version 2 snapshots with a launcher pin and no queue field. Commands check the saved format when loading it, before allowing any effect. The writer revalidates the checkpoint under lock.
 
 The approval reference binds the original Git snapshot, launcher revision, model configuration digest, [role guidance](project-guidance.md), project and requirements, ordered exact paths and plan, resolved activity assignments and provenance, limits, check recipes and execution policy. The [operator helper](../skills/ai-runner/references/operations.md) uses the same transitions as the foreground CLI. An owner confirms the exact helper request in a trusted terminal. Effect admission revalidates the operation, project, store, generation, full reference and expected HEAD, or the creation base and proposed inputs, under the relevant lock. The helper passes typed argv to the trusted launcher. Worker sessions receive only the scoped check-request interface.
 
