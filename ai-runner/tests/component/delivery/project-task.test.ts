@@ -1,7 +1,3 @@
-import {
-  loadTask,
-  taskWriter,
-} from "../../../src/infrastructure/config/project-state.js";
 import { joinCleanup } from "../../fixtures/cli/children.js";
 import { approveProjectRun } from "../../fixtures/project-terminal.js";
 import { projectLauncher } from "../../fixtures/project-launcher.js";
@@ -69,8 +65,22 @@ it("keeps a dirty checkout untouched through correction, independent review and 
   expect(f.prompt(3)).toContain("src/input.test.cjs");
   expect(f.prompt(4)).toContain("finalReviewer");
   expect(report.totals.inputTokens).toBe(155);
+
+  // when: the operator supplies a stale ref or changes the verified worktree
   expect(f.cli("accept", plan.id, "--ref", base).status).not.toBe(0);
-  expect(f.ok("accept", plan.id, "--ref", ready.head).phase).toBe("accepted");
+  const file = join(ready.worktree, "src/input.ts");
+  writeFileSync(file, "changed");
+  expect(f.cli("accept", plan.id, "--ref", ready.head).status).not.toBe(0);
+  // then: the original evidence is preserved
+  expect(f.ok("report", plan.id)).toEqual(report);
+
+  // when: the owner restores the exact verified tree
+  writeFileSync(file, "new");
+  // then: acceptance needs no new role call
+  expect(f.ok("accept", plan.id, "--ref", ready.head)).toMatchObject({
+    phase: "accepted",
+    callCount: ready.callCount,
+  });
 }, 90000);
 
 it("asks a question before planning and accepts a later recipe only after fresh review", ({
@@ -266,6 +276,14 @@ it.each(["implementer", "staging", "checking", "committing"])(
       evidence: { resource: expect.stringMatching(/^[0-9a-f]{64}$/) },
     });
     expect(retry.status).not.toBe(0);
+    if (effect === "committing") {
+      // when: the operator tries to accept the commit made before interruption
+      const head = f.git("rev-parse", report.branch);
+      const accept = f.cli("accept", plan.id, "--ref", head);
+      // then: the open reservation prevents acceptance of that physical commit
+      expect(accept.status).not.toBe(0);
+      expect(accept.error).toContain("Unsettled task effect");
+    }
     expect(f.ok("status", plan.id).generation).toBe(report.generation);
     expect(f.git("rev-list", "--count", plan.base + ".." + report.branch)).toBe(
       effect === "committing" ? "1" : "0",
@@ -947,57 +965,3 @@ it("passes an unchanged measured writer rebuttal to a fresh final reviewer", ({
   );
   expect(fresh.tree).toBe(f.git("rev-parse", ready.head + "^{tree}"));
 }, 90000);
-
-it(
-  "accepts a pinned ready task only at its clean verified HEAD with no pending effect",
-  { timeout: 90000 },
-  ({ onTestFinished }) => {
-    // given: a pinned task which has verified its change
-    const f = projectCli();
-    onTestFinished(f.dispose);
-    f.configure();
-    const { id, ref, base } = f.ok("plan", "Change old to new", "--live");
-    f.ok("approve", id, "--ref", ref);
-    const ready = f.ok("execute", id, "--live", "--trust-project");
-    expect(ready.phase).toBe("ready");
-    const directory = join(f.home, ".ai-runner-projects", "project-tasks", id);
-    const verified = loadTask(directory);
-    function seed(pending: string | null) {
-      using writer = taskWriter(directory, false);
-      writer.save({ ...verified, pending });
-    }
-    seed("committing");
-
-    // when: a reservation is still open
-    const pending = f.cli("accept", id, "--ref", ready.head);
-    // then: inspection stays available without settling the effect
-    expect(pending.error).toContain("Unsettled task effect");
-    expect(f.ok("report", id)).toMatchObject({
-      pending: "committing",
-      launcher: verified.launcher,
-    });
-
-    // given: a separate snapshot with no unresolved effect
-    seed(null);
-    // when: the operator supplies a stale reference
-    const stale = f.cli("accept", id, "--ref", base);
-    // then: the task remains ready
-    expect(stale.status).not.toBe(0);
-    expect(f.ok("status", id).phase).toBe("ready");
-
-    // when: the checked file changes under the verified HEAD
-    const file = join(ready.worktree, "src/input.ts");
-    writeFileSync(file, "changed");
-    const changed = f.cli("accept", id, "--ref", ready.head);
-    // then: the original evidence is preserved
-    expect(changed.status).not.toBe(0);
-    expect(loadTask(directory)).toEqual(verified);
-
-    // when: the owner restores the exact verified tree
-    writeFileSync(file, "new");
-    const accepted = f.ok("accept", id, "--ref", ready.head);
-    // then: acceptance needs no new role call
-    expect(accepted.phase).toBe("accepted");
-    expect(accepted.callCount).toBe(ready.callCount);
-  },
-);
