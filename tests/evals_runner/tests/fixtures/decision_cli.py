@@ -78,16 +78,25 @@ class Fixture:
 
     def run_python(self, *args):
         command = [sys.executable, "-B", *args]
-        # Supervising the process group keeps a test timeout from leaving a participant behind.
-        with subprocess.Popen(command, cwd=self.repo, env=self.env, text=True, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, start_new_session=True) as process:
+        # A private process group lets cleanup stop both the CLI and its participants.
+        process = subprocess.Popen(command, cwd=self.repo, env=self.env, text=True, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, start_new_session=True)
+        try:
+            stdout, stderr = process.communicate(timeout=30)
+        except BaseException as error:
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
             try:
-                stdout, stderr = process.communicate(timeout=60)
-            except subprocess.TimeoutExpired as error:
-                with suppress(ProcessLookupError):
-                    os.killpg(process.pid, signal.SIGKILL)
-                stdout, stderr = process.communicate()
-                raise AssertionError(f"CLI timed out: {args}\n{stdout}{stderr}") from error
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired as cleanup_error:
+                error.add_note(str(cleanup_error))
+            if isinstance(error, subprocess.TimeoutExpired):
+                output = (error.stdout or b"") + (error.stderr or b"")
+                raise AssertionError(f"CLI timed out: {args}\n{output.decode(errors='replace')}") from error
+            raise
+        finally:
+            process.stdout.close()
+            process.stderr.close()
         return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
     def invoke(self, *args):
