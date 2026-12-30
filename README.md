@@ -15,7 +15,7 @@ Follow the [installation guide](documentation/installation.md) and start a fresh
 
 [Build the CLI](documentation/ai-runner.md#build-and-preview-models), then [preview settings in your Git project](documentation/project-tasks.md#start-in-ai-config). Project tasks use your ChatGPT login for model work and run approved checks in offline Docker.
 
-![Preview settings offline and approve an independently reviewed plan. Authorize live execution and project trust, then run offline checks and independent review before each local commit. Inspect the result and accept the verified HEAD.](documentation/diagrams/delivery-workflow.svg)
+![Preview settings offline. Authorize live planning, then approve the independently reviewed plan. Authorize live execution and trust the project checks. Run offline checks and independent review before each local commit. Inspect the result and accept the verified HEAD.](documentation/diagrams/delivery-workflow.svg)
 
 ## Further reading
 

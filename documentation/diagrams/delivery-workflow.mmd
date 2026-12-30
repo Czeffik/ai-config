@@ -1,8 +1,9 @@
 flowchart TD
     accTitle: Plan and verify a local project task
-    accDescr: Inspect settings offline. Approve an independently reviewed plan. Authorize live execution and trust the project checks. Each isolated change needs passing checks and independent review. An unresolved or uncertain result stops execution. The owner accepts the verified HEAD.
+    accDescr: Inspect settings offline. Authorize live planning, then approve the independently reviewed plan. Authorize live execution and trust the project checks. Each isolated change needs passing checks and independent review. An unresolved or uncertain result stops execution. The owner accepts the verified HEAD.
 
-    preview["Preview settings offline"] --> plan["Plan from committed files<br/>and review independently"]
+    preview["Preview settings offline"] --> planningConsent["Authorize live planning"]
+    planningConsent --> plan["Plan from committed files<br/>and review independently"]
     plan --> approve["Approve the exact plan"]
     approve --> consent["Authorize live execution<br/>and trust project checks"]
     consent --> edit["Prepare an isolated change"]
