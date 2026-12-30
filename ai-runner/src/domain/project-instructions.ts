@@ -58,6 +58,7 @@ export function taskInstructions(
       const { revision, digest, excerptDigest } = sources[entry.source]!;
       return { ...entry, revision, digest, excerptDigest };
     }),
+    templateDigest: "sha256:" + command.digest(roleInstruction),
     deliveredDigest: "sha256:" + command.digest(content),
     observedSettings: null,
     observedUse: null,

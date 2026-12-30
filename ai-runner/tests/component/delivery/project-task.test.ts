@@ -465,3 +465,58 @@ it("submits Orders changes and repeats both fresh cases after correction", ({
   expect(report.calls).toHaveLength(5);
   expect(ready.phase).toBe("ready");
 }, 60000);
+
+it("stops before plan review on oversized newly discovered guidance", ({
+  onTestFinished,
+}) => {
+  // given: the input path first becomes known in the root answer
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  writeFileSync(join(f.repo, "src/AGENTS.md"), "a".repeat(16385));
+  f.git("commit", "-qam", "Require an oversized nested guide");
+  f.configure();
+  // when: the runner checks the returned scope
+  const denied = f.cli("plan", "Change old to new", "--live");
+  // then: no dependent submission or approval is possible
+  expect(denied.status).toBe(1);
+  expect(denied.data).toMatchObject({
+    callCount: 1,
+    approval: null,
+    stop: expect.stringMatching(/file-limit.*src\/AGENTS.md/),
+  });
+  expect(() => f.prompt(1)).toThrow(/ENOENT/);
+  expect(
+    f.cli("approve", denied.data.id, "--ref", denied.data.ref).status,
+  ).not.toBe(0);
+}, 30000);
+
+it("rejects a proposed directory before review can miss its nested rules", ({
+  onTestFinished,
+}) => {
+  // given: a planner proposes the directory that holds the target
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  const step = f.plan.steps[0]!;
+  f.script([
+    {
+      ...f.plan,
+      steps: [
+        {
+          ...step,
+          files: ["src"],
+          scope: [{ files: ["src"], subjects: ["code"] }],
+        },
+      ],
+    },
+    review,
+  ]);
+  // when: the first draft is available
+  const denied = f.cli("plan", "Change old to new", "--live");
+  // then: scope must be a set of possible file paths
+  expect(denied.data).toMatchObject({
+    callCount: 1,
+    approval: null,
+    stop: expect.stringMatching(/guidance invalid-scope/),
+  });
+  expect(() => f.prompt(1)).toThrow(/ENOENT/);
+}, 30000);

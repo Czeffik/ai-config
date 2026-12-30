@@ -26,7 +26,7 @@ import {
 import { taskLogin } from "../codex/project-task.js";
 import { hash, normalizedHome } from "./repository.js";
 import { projectSettings } from "./project-sources.js";
-import { projectRole } from "./project-roles.js";
+import { projectRoles } from "./project-roles.js";
 import { projectReport, taskTarget } from "./project-report.js";
 import {
   projectDirectory,
@@ -125,7 +125,7 @@ function taskPorts(directory: string, save: TaskPorts["save"]): TaskPorts {
     now: Date.now,
     digest: hash,
     save,
-    ask: (t, a) => projectRole(t, a, directory),
+    ...projectRoles(directory),
     branch: (t) => createTaskBranch(taskTarget(t, directory)),
     inspect: (t) => inspectTaskBranch(taskTarget(t, directory)),
     edit: (t, step, proposal) =>
@@ -154,6 +154,19 @@ function requireChange(outcome: TaskOutcome) {
 }
 function decide(t: ProjectTask, decision: Decision, ports: TaskPorts) {
   const updated = requireChange(decideTask(t, decision));
+  if (decision.action === "approve") {
+    const verified = ports.guidance(t);
+    if (verified.kind === "rejected")
+      throw new CliError("preflight", verified.reason);
+    if (
+      t.guidanceDigest !== verified.digest ||
+      t.ref !== planReference(t, ports.digest)
+    )
+      throw new CliError(
+        "conflict",
+        "Pinned guidance or the reviewed plan changed. Revise before approval.",
+      );
+  }
   const next =
     decision.action === "revise"
       ? { ...updated, ref: planReference(updated, ports.digest) }

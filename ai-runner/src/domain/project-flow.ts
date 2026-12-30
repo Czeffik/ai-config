@@ -28,6 +28,10 @@ export type Assignment = Readonly<{
 export type TaskPorts = Readonly<{
   now(): number;
   digest(value: string): string;
+  guidance(
+    task: ProjectTask,
+  ):
+    { kind: "verified"; digest: string } | { kind: "rejected"; reason: string };
   save(task: ProjectTask): void;
   ask(task: ProjectTask, assignment: Assignment): Promise<TaskTurn>;
   branch(task: ProjectTask): void;
@@ -70,6 +74,7 @@ export function planReference(t: ProjectTask, digest: TaskPorts["digest"]) {
     JSON.stringify({
       version,
       launcher: t.launcher,
+      guidanceDigest: t.guidanceDigest,
       id,
       repo,
       base,
@@ -169,6 +174,7 @@ function reviewedPlan(t: ProjectTask, review: TaskReview): Patch {
     phase: "planning",
     feedback: review.blocking,
     planRound: t.planRound + 1,
+    guidanceDigest: null,
     detailed: 0,
   };
 }
@@ -188,7 +194,11 @@ function afterTurns(
     return {
       phase,
       plan: first,
-      ref: planReference({ ...t, plan: first }, ports.digest),
+      guidanceDigest: null,
+      ref: planReference(
+        { ...t, plan: first, guidanceDigest: null },
+        ports.digest,
+      ),
     };
   }
   if ("approach" in first) {
@@ -207,7 +217,10 @@ function afterTurns(
     };
   }
   if ("blocking" in first) {
-    if (t.phase === "plan-review") return reviewedPlan(t, first);
+    if (t.phase === "plan-review") {
+      const patch = reviewedPlan(t, first);
+      return { ...patch, ref: planReference({ ...t, ...patch }, ports.digest) };
+    }
     return first.blocking.length
       ? correction(t, first.blocking)
       : { phase: "committing", feedback: [] };
@@ -455,6 +468,31 @@ export async function driveTask(
     return rejectTask("Missing or stale approval for this plan and recipe.");
   let current = task;
   do {
+    if (
+      current === task ||
+      current.phase === "planning" ||
+      !current.guidanceDigest
+    ) {
+      const verified = ports.guidance(current);
+      if (verified.kind === "rejected") {
+        current = freeze({ ...current, stop: verified.reason });
+        ports.save(current);
+        return changedTask(current);
+      }
+      if (current.phase !== "planning") {
+        if (current.guidanceDigest === null && isPlanning(current)) {
+          const pinned = { ...current, guidanceDigest: verified.digest };
+          current = freeze({
+            ...pinned,
+            ref: planReference(pinned, ports.digest),
+          });
+        } else if (current.guidanceDigest !== verified.digest) {
+          return rejectTask(
+            "Pinned plan guidance changed. Inspect the original launcher and task.",
+          );
+        }
+      }
+    }
     current = await advance(current, ports);
     ports.save(current);
   } while (!current.stop && !terminal.includes(current.phase));

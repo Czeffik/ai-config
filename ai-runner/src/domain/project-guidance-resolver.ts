@@ -31,7 +31,10 @@ export type GuidanceCommand = Readonly<{
     revision: string;
     read: (paths: readonly string[]) => ReadonlyMap<string, Document>;
   }>;
-  project: Snapshot & { paths: readonly string[] };
+  project: Snapshot & {
+    paths: readonly string[];
+    validatePaths?: (paths: readonly string[]) => void;
+  };
   digest: (text: string) => string;
   phase: GuidancePhase;
   scope: Scope;
@@ -536,6 +539,9 @@ function usesCanonicalProcedure(
 
 function prepareGuidance(command: GuidanceCommand) {
   validateScope(command);
+  command.project.validatePaths?.(
+    command.scope.flatMap((group) => group.files),
+  );
   const scope = guidanceScope(
     command.scope.flatMap(({ subjects }) => subjects),
   );

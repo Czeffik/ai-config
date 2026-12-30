@@ -59,6 +59,7 @@ export function plannedTask(overrides: Partial<ProjectTask> = {}): ProjectTask {
   return {
     ...task,
     phase: "reviewed",
+    guidanceDigest: "instructions",
     ref: "ref",
     plan: draft,
     review,

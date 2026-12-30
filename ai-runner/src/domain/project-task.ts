@@ -252,6 +252,7 @@ export type ProjectTask = DeepReadonly<
     instructions: readonly string[];
     plan: TaskPlan | null;
     review: TaskReview | null;
+    guidanceDigest: string | null;
     planRound: number;
     detailed: number;
     cursor: number;
@@ -278,6 +279,7 @@ export function startTask(start: Start): ProjectTask {
     approval: null,
     head: start.base,
     instructions: [],
+    guidanceDigest: null,
     plan: null,
     review: null,
     planRound: 0,
@@ -349,6 +351,7 @@ export function decideTask(task: ProjectTask, decision: Decision): TaskOutcome {
   if (decision.action === "approve") {
     if (
       task.phase !== "reviewed" ||
+      !task.guidanceDigest ||
       !task.plan ||
       !task.review ||
       task.review.blocking.length
@@ -388,6 +391,7 @@ export function decideTask(task: ProjectTask, decision: Decision): TaskOutcome {
     ...task,
     phase: "planning",
     revision: task.revision + 1,
+    guidanceDigest: null,
     approval: null,
     ref: "",
     review: null,

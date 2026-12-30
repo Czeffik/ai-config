@@ -1,3 +1,4 @@
+import { taskInstructions } from "../../src/domain/project-instructions.js";
 import { expect, it } from "vitest";
 import { previewInputs } from "../fixtures/project-guidance.js";
 import {
@@ -447,4 +448,19 @@ it("keeps a required reference bound to its importer when a second group edits t
       ...docs,
     });
   }
+});
+
+it("binds the role template even when selected sources are identical", () => {
+  // given: a single selection under two launcher templates
+  const { command } = inputs({});
+  // when: only the role template changes
+  const first = taskInstructions(command, "First template");
+  const second = taskInstructions(command, "Second template");
+  // then: the approval manifest can detect a change outside the pinned excerpts
+  if (first.kind !== "prepared" || second.kind !== "prepared")
+    throw Error("Missing delivery");
+  expect(first.evidence.selected).toEqual(second.evidence.selected);
+  expect(first.evidence.templateDigest).not.toEqual(
+    second.evidence.templateDigest,
+  );
 });

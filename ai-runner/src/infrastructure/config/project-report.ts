@@ -61,6 +61,7 @@ export function projectReport(
     repo: t.repo,
     base: t.base,
     launcher: t.launcher ?? null,
+    guidanceDigest: t.guidanceDigest ?? null,
     source: "Committed Git snapshot only. Local changes excluded.",
     ref: t.ref,
     revision: t.revision,

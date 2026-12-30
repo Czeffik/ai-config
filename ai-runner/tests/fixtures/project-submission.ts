@@ -96,6 +96,9 @@ export function expectSubmission(
     selected,
     skipped: projection.skipped,
     digest: projection.digest,
+    templateDigest: sha(
+      prompt.slice(0, prompt.indexOf(projection.instruction) - 2),
+    ),
     deliveredDigest: sha(delivered),
     observedUse: null,
     observedSettings: null,

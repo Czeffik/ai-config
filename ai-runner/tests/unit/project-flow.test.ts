@@ -1,3 +1,4 @@
+import { guidanceRequests } from "../../src/domain/project-scope.js";
 import { decideTask } from "../../src/domain/project-task.js";
 import { it, expect } from "vitest";
 import { driveTask } from "../../src/domain/project-flow.js";
@@ -324,4 +325,72 @@ it("keeps an unresolved author conflict private and applies no edit", async () =
     { guidanceIssue },
   ]);
   expect(h.effects).toEqual(["branch"]);
+});
+
+it("stops a draft before dependent calls when any planned role lacks guidance", async () => {
+  // given: an unreadable author guide for a proposed step
+  const h = taskHarness([draft, review]);
+  const ports: typeof h.ports = {
+    ...h.ports,
+    guidance: (t) =>
+      t.phase === "planning"
+        ? h.ports.guidance(t)
+        : {
+            kind: "rejected" as const,
+            reason: "Role guidance file-limit at src/AGENTS.md",
+          },
+  };
+  // when: the initial planner discovers scope
+  const result = await driveTask(
+    plannedTask({ phase: "planning", plan: null, guidanceDigest: null }),
+    ports,
+  );
+  // then: review and approval never start
+  expect(result).toMatchObject({
+    kind: "changed",
+    task: {
+      phase: "plan-review",
+      stop: expect.stringContaining("file-limit"),
+      guidanceDigest: null,
+    },
+  });
+  expect(h.roles).toEqual(["planner"]);
+  expect(h.effects).toEqual([]);
+});
+
+it("refuses a different delivered instruction set before approved work", async () => {
+  // given: the recorded plan was approved under different guidance
+  const h = taskHarness([edit, review]);
+  const task = plannedTask({
+    phase: "approved",
+    approval: "delegated",
+    guidanceDigest: "old",
+  });
+  // when: a later invocation cannot reproduce that delivery
+  const result = await driveTask(task, h.ports);
+  // then: it neither allocates a branch nor calls an author
+  expect(result).toMatchObject({
+    kind: "rejected",
+    reason: expect.stringContaining("guidance"),
+  });
+  expect(h.effects).toEqual([]);
+  expect(h.roles).toEqual([]);
+});
+
+it("does not require a disabled corrector or an unused detail planner", () => {
+  // given: no corrections allowed and exactly one step
+  const task = plannedTask();
+  // when: the reachable assignments are pinned
+  const requests = guidanceRequests({
+    ...task,
+    project: { ...task.project, corrections: 0 },
+  });
+  // then: missing instructions for unreachable phases cannot block the plan
+  expect(requests.map((r) => r.phase)).toEqual([
+    "planning",
+    "plan-review",
+    "implementing",
+    "code-review",
+    "committing",
+  ]);
 });

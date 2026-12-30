@@ -15,6 +15,7 @@ export function taskHarness(
   const ports: TaskPorts = {
     now: () => now++,
     digest: () => "ref",
+    guidance: () => ({ kind: "verified", digest: "instructions" }),
     save: (task) => {
       states.push(task);
     },

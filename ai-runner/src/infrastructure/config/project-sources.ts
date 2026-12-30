@@ -16,6 +16,7 @@ import {
   treeOf,
   type ObjectReader,
 } from "../git/objects.js";
+import { safeInventory } from "../git/files.js";
 import { text } from "../git/repository.js";
 import { localContextMarkdown } from "./local-context-markdown.js";
 import { projectGit, readProjectHead } from "./project-git.js";
@@ -81,9 +82,27 @@ function snapshot(repo: string, revision: string) {
     }
     return cache;
   }
+  const paths = [...files.keys(), ...omitted];
+  const validated = new Set<string>();
+  function validatePaths(proposed: readonly string[]) {
+    const key = JSON.stringify(proposed);
+    if (validated.has(key)) return;
+    const link = proposed.find((file) => omitted.includes(file));
+    if (link) throw new GuidanceError("unreadable-source", link);
+    try {
+      safeInventory([...paths, ...proposed]);
+    } catch {
+      throw new GuidanceError(
+        "invalid-scope",
+        "file or directory collision in proposed paths",
+      );
+    }
+    validated.add(key);
+  }
   return {
     revision,
-    paths: [...files.keys(), ...omitted],
+    paths,
+    validatePaths,
     read,
     readDistribution,
   };
