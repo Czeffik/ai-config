@@ -302,28 +302,7 @@ The first command exercises Git and SQLite locally with a stand-in for the Docke
 
 Both commands run the historical Python launcher from the [versioned compatibility inventory](../tests/evals_runner/legacy_runtime/inventory.json). The evaluator verifies the recorded SHA-256 fingerprints and executable modes before loading or copying those inputs. The inventory records the revision that supplied each file. Prepared workflow runtimes copy only the designated subset, retaining the relative paths required by legacy commands and `runpy` replay. Offline role resolution also loads the frozen Python resolver. Current decision and model matrix previews still read the checkout's shared `config/models.json`.
 
-Use the original committed evaluation source to import or reproduce a measurement created there. Keep [operational legacy runs](runner-recovery.md#keep-legacy-runs-on-the-pinned-launcher) on their pinned checkout and original volume. The TypeScript store has its own data and reporting.
-
-### Verify legacy runner fixtures
-
-The [fixture manifest](../tests/runner-contract/manifest.json) records five files of synthetic observations captured at `86a64f09254a415a2f90b835dcef5b4f2af6acbe` with Python 3.9.6 and Apple Git 2.54.0, before the launcher moved to `bin/`. The evaluator inventory above comes from the later revision `c85db90321b7f2ac17865d447c4e50f558ccaaa6`. The [TypeScript contract replay](../ai-runner/tests/contracts/legacy-replay.test.ts) checks the selected run, candidate and events. Legacy check and review strings confer no authority on current deliveries.
-
-From the checkout root with Python 3, verify the recorded digests, canonical snapshots, rollback and rejection of altered observations. The two test files also check missing results, exit codes, candidate selection and event ownership.
-
-```sh
-python3 -B tests/runner-contract/verify.py
-python3 -B tests/runner-contract/test_verify.py
-python3 -B tests/runner-contract/test_capture_support.py
-```
-
-To reproduce the observations, replace the source below with a clean checkout at the manifest revision and choose a new or empty output directory outside both checkouts. Replay creates disposable Git repositories and SQLite state, uses a Docker stub and starts no models. It serializes two concurrent inputs for reproducibility. Compare output before interpreting differences as regressions.
-
-```sh
-python3 -B tests/runner-contract/replay.py --source /path/to/clean-legacy-checkout --output /tmp/runner-contract-observations
-python3 -B tests/runner-contract/verify.py --actual /tmp/runner-contract-observations
-```
-
-The [historical migration record](https://github.com/Czeffik/ai-config/blob/d02417dfc44a37802e971139d4540bff30394b87/documentation/runner-parity.md) preserves the original review receipts, case counts, normalization details and scenario cross-checks. Use the [current test suites](../ai-runner/tests/AGENTS.md) to assess coverage today.
+Use the original committed evaluation source to import or reproduce a measurement created there. See [task recovery](runner-recovery.md) before upgrading an installation.
 
 ### Prepare a measured Shuttle workflow
 
