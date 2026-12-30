@@ -29,7 +29,7 @@ ADAPTER_IMPORTS = {
         "pathlib", "re", "infrastructure.research_roles", "infrastructure.snapshots", "domain.workflow_checks",
     },
     "evaluate": {"interfaces.cli", "subprocess", "sys", "pathlib"},
-    "interfaces.cli": {"domain.decision_publication",  "domain.trials",
+    "interfaces.cli": {"interfaces.comparison", "domain.decision_publication",  "domain.trials",
         "argparse", "infrastructure.artifacts", "infrastructure.decision_collection", "infrastructure.decision_inputs", "interfaces.decision_matrix", "interfaces.report_pages", "infrastructure.cli_io",
         "infrastructure.decision_publication", "interfaces.delivery", "domain.parsing", "json", "domain.measurements", "domain.parsing",
         "infrastructure.decision_evaluation", "infrastructure.model_settings", "os", "pathlib", "infrastructure.report_store",

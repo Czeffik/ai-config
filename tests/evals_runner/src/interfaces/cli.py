@@ -99,11 +99,14 @@ def main(argv=None):
     if argv[:1] == ["matrix"]:
         from interfaces.decision_matrix import main as compare_settings
         return compare_settings(argv[1:])
+    if argv[:1] == ["compare"]:
+        from interfaces.comparison import main as compare_offline
+        return compare_offline(argv[1:])
     if argv[:1] == ["delivery"]:
         from interfaces.delivery import main as compare_projects
         return compare_projects(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
-                                     epilog="Use workflow plan for Shuttle teams, matrix --plan for settings or results --help for reporting.")
+                                     epilog="Use compare --plan for offline Wallet comparisons, workflow plan for Shuttle teams, matrix --plan for settings or results --help for reporting.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--plan", action="store_true", help="Validate the catalog and show the trial count offline")
     mode.add_argument("--live", action="store_true", help="Spend model usage on the selected comparisons")
