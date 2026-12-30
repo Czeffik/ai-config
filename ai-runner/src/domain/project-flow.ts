@@ -1,3 +1,4 @@
+import { checkSummary } from "./project-evidence.js";
 import { verifiedCheckpoint } from "./project-verification.js";
 import { prepareTaskCommit, reviewedChange } from "./project-commit.js";
 import type { GuidanceEvidence } from "./project-instructions.js";
@@ -537,7 +538,7 @@ async function workspaceEffect(
                   input: gate.suite!.input,
                   image: gate.image,
                 },
-                diagnostics: check.output.slice(-6000),
+                diagnostics: checkSummary(check).output.slice(-6000),
               }),
             ]),
           };

@@ -24,25 +24,38 @@ export function gateRequest(
   });
 }
 export type GateRequest = ReturnType<typeof gateRequest>;
+export type CheckLogStatus =
+  "available" | "unavailable" | "truncated" | "withheld";
 export type GateObservation = Readonly<{
   exit: number;
   durationMs: number;
   output: string;
+  logStatus?: CheckLogStatus;
   observation: Readonly<{
     exit: number;
     digest: string;
     commandDigest: string;
   }> | null;
 }>;
+export function observedSuite(
+  suite: GateRequest["suite"],
+  observation: GateObservation["observation"] | undefined,
+) {
+  return (
+    !!suite &&
+    observation?.exit === 0 &&
+    observation.commandDigest === suite.commandDigest &&
+    observation.digest === suite.expectedDigest
+  );
+}
+
 export function observeGate(request: GateRequest, result: GateObservation) {
   const { suite } = request;
   const passed =
     result.exit === 0 &&
     (suite === null
       ? result.observation === null
-      : result.observation?.exit === 0 &&
-        result.observation.commandDigest === suite.commandDigest &&
-        result.observation.digest === suite.expectedDigest);
+      : observedSuite(suite, result.observation));
   return freeze({ ...result, request, argv: request.argv, passed });
 }
 export type GateResult = ReturnType<typeof observeGate>;
@@ -62,9 +75,7 @@ export function passedGates(
         result.exit === 0 &&
         JSON.stringify(request) === JSON.stringify(result.request) &&
         JSON.stringify(request.argv) === JSON.stringify(check.argv) &&
-        result.observation?.exit === 0 &&
-        result.observation.commandDigest === request.suite?.commandDigest &&
-        result.observation.digest === request.suite?.expectedDigest
+        observedSuite(request.suite, result.observation)
       );
     })
   );

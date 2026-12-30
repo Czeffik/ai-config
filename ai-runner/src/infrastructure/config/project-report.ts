@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import type { ProjectTask } from "../../domain/project-task.js";
+import { checkSummary } from "../../domain/project-evidence.js";
+import type { ProjectTask, TaskCheck } from "../../domain/project-task.js";
 import { estimateLocalUsage } from "../../domain/usage/api-equivalent.js";
 import { turnTotals } from "../../domain/usage/turn-totals.js";
 import { nextCommand, taskText } from "../../interfaces/cli/project.js";
@@ -100,16 +101,10 @@ export function projectReport(
     verification: t.history
       .filter((h) => h.event === "checking" || h.event === "setup")
       .map((h) => {
-        const check = h.evidence as {
-          argv: string[];
-          passed: boolean;
-          durationMs: number;
-        };
-        return {
-          argv: check.argv,
-          passed: check.passed,
-          durationMs: check.durationMs,
-        };
+        const { output: _output, ...summary } = checkSummary(
+          h.evidence as TaskCheck,
+        );
+        return summary;
       }),
     codeReviews: t.history
       .filter((h) => h.event === "codeReviewer" || h.event === "finalReviewer")

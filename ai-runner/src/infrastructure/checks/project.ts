@@ -5,6 +5,7 @@ import { tmpdir, userInfo } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual, stripVTControlCharacters } from "node:util";
 import { z } from "zod";
+import type { GateObservation } from "../../domain/project-gates.js";
 import { interruption, runProcess, type ProcessResult } from "./process.js";
 
 const outputBytes = 64 * 1024;
@@ -68,17 +69,6 @@ export type ProjectGate = Readonly<{
     commandDigest: string;
   }>;
   timeoutSeconds: number;
-}>;
-
-type GateResult = Readonly<{
-  exit: number;
-  output: string;
-  durationMs: number;
-  observation: null | Readonly<{
-    exit: number;
-    digest: string;
-    commandDigest: string;
-  }>;
 }>;
 
 type Docker = (
@@ -268,8 +258,8 @@ function decode<T>(
   throw new Error(`Project check could not verify ${operation}.`);
 }
 
-function diagnostics(stdout: Buffer, stderr: Buffer, suffix = ""): string {
-  const text = stripVTControlCharacters(
+function diagnosticText(stdout: Buffer, stderr: Buffer) {
+  return stripVTControlCharacters(
     Buffer.concat([stdout, Buffer.from("\n"), stderr]).toString("utf8"),
   )
     .replace(/[\p{Cc}\p{Cf}]/gu, (character) =>
@@ -291,10 +281,18 @@ function diagnostics(stdout: Buffer, stderr: Buffer, suffix = ""): string {
       /\b(?:sk-[\w-]{8,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|xox[baprs]-[\w-]{8,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[\w-]{35}|eyJ[\w-]+\.[\w-]+\.[\w-]+)\b/gu,
       "[redacted]",
     )
-    .replace(/(https?:\/\/)[^\s/@:]+:[^\s/@]+@/giu, "$1[redacted]@");
-  const bytes = Buffer.from(text.trim());
-  const limit = outputBytes - Buffer.byteLength(suffix) - 3;
-  return bytes.subarray(0, limit).toString() + suffix;
+    .replace(/(https?:\/\/)[^\s/@:]+:[^\s/@]+@/giu, "$1[redacted]@")
+    .trim();
+}
+
+function boundDiagnostic(text: string, limit: number, keepEnd = false) {
+  const bytes = Buffer.from(text);
+  if (bytes.length <= limit) return { output: text, truncated: false };
+  const kept = keepEnd ? bytes.subarray(-limit) : bytes.subarray(0, limit);
+  return {
+    output: kept.toString("utf8").replace(/\uFFFD/gu, "?"),
+    truncated: true,
+  };
 }
 
 async function runContainer(
@@ -509,7 +507,7 @@ async function runContainer(
 export async function runProjectGate(
   gate: ProjectGate,
   signal?: AbortSignal,
-): Promise<GateResult> {
+): Promise<GateObservation> {
   checkRequest(gate, signal);
   const started = performance.now();
   const deadline = started + gate.timeoutSeconds * 1000;
@@ -605,8 +603,9 @@ export async function runProjectGate(
       phase: "command",
       stdin: Buffer.alloc(0),
     });
-    let observation: GateResult["observation"] = null;
+    let observation: GateObservation["observation"] = null;
     let suffix = "";
+    let probeLog = { output: "", truncated: false };
     if (command.exit === 0 && gate.suite !== null) {
       const observed = await runContainer({
         ...common,
@@ -631,14 +630,30 @@ export async function runProjectGate(
           "\nRequired command output was missing or differed from the approval.";
 
       if (observed.exit !== 0 || digest !== gate.suite.expectedDigest) {
-        suffix += `\nRequired suite observation did not match the approval (probe exit ${observed.exit}).\n${diagnostics(observed.stdout, observed.stderr).slice(-4096)}`;
+        probeLog = boundDiagnostic(
+          diagnosticText(observed.stdout, observed.stderr),
+          4096,
+          true,
+        );
+        suffix += `\nRequired suite observation did not match the approval (probe exit ${observed.exit}).\n${probeLog.output}`;
       }
     }
     const stopped = interruption(deadline, signal);
     if (stopped) throw new Error(`Project check stopped (${stopped}).`);
+    const commandLog = boundDiagnostic(
+      diagnosticText(command.stdout, command.stderr),
+      outputBytes - Buffer.byteLength(suffix),
+    );
+    const logStatus =
+      commandLog.truncated || probeLog.truncated
+        ? "truncated"
+        : commandLog.output || probeLog.output
+          ? "available"
+          : "unavailable";
     return {
       exit: command.exit,
-      output: diagnostics(command.stdout, command.stderr, suffix),
+      output: commandLog.output + suffix,
+      logStatus,
       durationMs: Math.round(performance.now() - started),
       observation,
     };

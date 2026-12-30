@@ -288,6 +288,7 @@ describe.runIf(enabled)(
         // then: the independent observation cannot hide the missing primary bytes
         expect(result).toMatchObject({
           exit: 0,
+          logStatus: "unavailable",
           observation: {
             exit: 0,
             digest: digest("42"),
@@ -295,6 +296,41 @@ describe.runIf(enabled)(
           },
         });
         expect(result.output).toContain("Required command output");
+        f.assertClean();
+      },
+    );
+
+    it(
+      "marks retained primary and probe excerpts as truncated",
+      { timeout: 45_000 },
+      async () => {
+        // given: two contained commands with diagnostics near their retained output limits
+        using f = fixture();
+        const stdout = "語".repeat(21_600);
+        const suite = {
+          id: "test",
+          expectedDigest: digest("approved"),
+          commandDigest: digest(stdout),
+          input: "",
+          probe: [
+            node,
+            "-e",
+            'process.stderr.write("probe clue\\n".repeat(600));',
+          ],
+        };
+        // when: both commands stop, but the probe does not return the approved assertion
+        const observed = await runProjectGate({
+          ...f.options,
+          argv: [node, "-e", 'process.stdout.write("語".repeat(21_600));'],
+          suite,
+        });
+        // then: the partial diagnostics stay within the byte cap and say they are incomplete
+        expect(observed.logStatus).toBe("truncated");
+        expect(observed.output).toContain("Required suite observation");
+        expect(observed.output).toContain("probe clue");
+        expect(Buffer.byteLength(observed.output)).toBeLessThanOrEqual(
+          64 * 1024,
+        );
         f.assertClean();
       },
     );
@@ -317,7 +353,11 @@ describe.runIf(enabled)(
           ],
         });
         // then: the author receives a bounded diagnostic and no raw credential values
-        expect(observed).toMatchObject({ exit: 7, observation: null });
+        expect(observed).toMatchObject({
+          exit: 7,
+          logStatus: "available",
+          observation: null,
+        });
         expect(observed.output).toContain("Invariant failed at source.cjs:7");
         expect(observed.output).not.toContain("synthetic-token");
         expect(observed.output).not.toContain("\u001B");
