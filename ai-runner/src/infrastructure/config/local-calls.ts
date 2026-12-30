@@ -16,13 +16,12 @@ import {
   historyLimits,
 } from "../../domain/review/history/bounds.js";
 import type { PrivateReportWriter } from "../review-history/store.js";
-import { localUsageFields } from "../../domain/local-review-history.js";
 import type { Ports, Request, Role } from "../../domain/local.js";
 import {
   estimateLocalUsage,
   type RateSnapshot,
 } from "../../domain/usage/api-equivalent.js";
-import { addAmounts } from "../../domain/usage/decimal.js";
+import { turnTotals } from "../../domain/usage/turn-totals.js";
 import { localBudgetText } from "../../interfaces/cli/local.js";
 import { runLocalCodex } from "../codex/local.js";
 import type { TokenUsage } from "../codex/protocol.js";
@@ -62,43 +61,6 @@ type Call = Partial<Projection> & {
   exit: number | null;
   signal: NodeJS.Signals | null;
 };
-
-export function localTotals(
-  calls: readonly (Pick<Call, "usage" | "apiEquivalent"> &
-    Partial<Pick<Call, "status">>)[],
-) {
-  const started = calls.filter(
-    ({ status }) => status !== "not-started" && status !== "reserved",
-  );
-  const known = Object.fromEntries(
-    localUsageFields.map((field) => {
-      const values = started.flatMap(({ usage }) =>
-        usage?.[field] == null ? [] : [usage[field]],
-      );
-      const sum = values.reduce((total, value) => total + value, 0);
-      return [field, values.length && Number.isSafeInteger(sum) ? sum : null];
-    }),
-  ) as TokenUsage;
-  function total(field: keyof TokenUsage) {
-    return started.every(({ usage }) => usage?.[field] != null)
-      ? known[field]
-      : null;
-  }
-  const amounts = started.flatMap(({ apiEquivalent: price }) =>
-    price?.kind === "estimated" ? [price.amountUsd] : [],
-  );
-  const knownUsd = amounts.length ? addAmounts(amounts) : null;
-  return {
-    inputTokens: total("inputTokens"),
-    cachedInputTokens: total("cachedInputTokens"),
-    cacheWriteInputTokens: total("cacheWriteInputTokens"),
-    outputTokens: total("outputTokens"),
-    reasoningOutputTokens: total("reasoningOutputTokens"),
-    known,
-    knownUsd,
-    totalUsd: amounts.length === started.length ? knownUsd : null,
-  };
-}
 
 export function localContextRequests(
   context: Pick<LocalContext, "prepared" | "verifyInitial" | "verifyHead">,
@@ -213,7 +175,7 @@ export function localCalls(
           promptBytes,
         });
       }
-      const totals = localTotals(calls);
+      const totals = turnTotals(calls);
       process.stderr.write(
         `\n${boundary ? localBudgetText(boundary.budget) : "Local task branch"}\nInput tokens ${totals.inputTokens ?? "unknown"} · output tokens ${totals.outputTokens ?? "unknown"} · API-equivalent USD ${totals.totalUsd ?? "unknown"}\n${role} · ${call.requested.model} / ${call.requested.effort ?? "client default"}\n`,
       );

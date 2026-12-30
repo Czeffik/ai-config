@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { containsCredential } from "../../domain/contract-values.js";
 import { maxLocalTasks } from "../../domain/local-budget.js";
+import { turnTotals } from "../../domain/usage/turn-totals.js";
 import { type Check, type Outcome, type Ports } from "../../domain/local.js";
 import { containsHistoryCredential } from "../../domain/review/history/bounds.js";
 import { verifyPolicyEvidence } from "../../domain/review/history/workflow.js";
@@ -31,7 +32,7 @@ import { bundledRates } from "./api-pricing.js";
 import { reportPrices } from "./comparison-prices.js";
 import { privateReports } from "../review-history/store.js";
 import { captureLocalHistory, runLocalWorkflow } from "./local-history.js";
-import { localCalls, localTotals, type LocalTeam } from "./local-calls.js";
+import { localCalls, type LocalTeam } from "./local-calls.js";
 import { prepareLocalExperimentContext } from "./local-context.js";
 import { localConfiguration } from "./local-settings.js";
 import { localWorkspace } from "./local-workspace.js";
@@ -302,7 +303,7 @@ export async function localExperiment(
     patchComplete,
     diff,
     calls,
-    totals: localTotals(calls),
+    totals: turnTotals(calls),
     reportPath,
   };
   const text = (feature ? localTaskText(feature) : "") + localText(data);
@@ -520,7 +521,7 @@ export async function executeLocalExperiment(
     failure,
     ...changes,
     calls,
-    totals: localTotals(calls),
+    totals: turnTotals(calls),
     reportPath,
   };
   if (containsHistoryCredential(data))

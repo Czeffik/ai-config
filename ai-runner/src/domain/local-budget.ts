@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { freeze, type DeepReadonly } from "./contract-values.js";
 import {
-  localUsageFields,
   type LocalRole,
   type LocalUsage,
   type ReviewAttempt,
   type ReviewPhase,
 } from "./local-review-history.js";
 import type { ReviewProgressFacts } from "./local-review-policy.js";
+import { tokenFields, tokenTotals } from "./usage/turn-totals.js";
 
 export type { LocalUsage } from "./local-review-history.js";
 
@@ -124,7 +124,7 @@ function normalizeUsage(
   usage: z.output<typeof observedUsage> | null | undefined,
 ) {
   return Object.fromEntries(
-    localUsageFields.map((field) => {
+    tokenFields.map((field) => {
       const value = usage?.[field];
       return [
         field,
@@ -133,7 +133,7 @@ function normalizeUsage(
           : null,
       ] as const;
     }),
-  ) as Record<(typeof localUsageFields)[number], number | null>;
+  ) as Record<(typeof tokenFields)[number], number | null>;
 }
 
 export function reconcileLocalAttempts(input: unknown) {
@@ -177,28 +177,7 @@ export function reconcileLocalAttempts(input: unknown) {
 }
 
 function usageTotals(attempts: readonly ReviewAttempt[]) {
-  const started = attempts.filter(({ status }) => status !== "not-started");
-  const known = Object.fromEntries(
-    localUsageFields.map((field) => {
-      const values = started.flatMap(({ usage }) =>
-        usage?.[field] == null ? [] : [usage[field]],
-      );
-      const sum = values.reduce((total, value) => total + value, 0);
-      return [
-        field,
-        values.length && Number.isSafeInteger(sum) ? sum : null,
-      ] as const;
-    }),
-  );
-  const total = Object.fromEntries(
-    localUsageFields.map((field) => [
-      field,
-      started.every(({ usage }) => usage?.[field] != null)
-        ? known[field]
-        : null,
-    ]),
-  );
-  return { known, total };
+  return tokenTotals(attempts.filter(({ status }) => status !== "not-started"));
 }
 
 export type LocalStopReason =

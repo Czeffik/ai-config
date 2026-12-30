@@ -15,6 +15,8 @@ import {
   type RateSnapshot,
 } from "../../../src/domain/usage/api-equivalent.js";
 
+import { turnTotals } from "../../../src/domain/usage/turn-totals.js";
+
 const rate: RateSnapshot = {
   version: 1,
   priceDate: "2026-12-27",
@@ -467,4 +469,90 @@ it("prices local counters without constructing a production usage identity", () 
       bundledRates,
     ).kind,
   ).toBe("unavailable");
+});
+
+it("sums exact estimates and known counters only for started turns", () => {
+  // given: one measured failed turn, an observed zero and evidence excluded by admission
+  const usage = {
+    inputTokens: 9,
+    cachedInputTokens: 5,
+    cacheWriteInputTokens: null,
+    outputTokens: 4,
+    reasoningOutputTokens: 2,
+  };
+  const zeroUsage = {
+    ...usage,
+    inputTokens: 0,
+    cachedInputTokens: 0,
+    outputTokens: 0,
+    reasoningOutputTokens: 0,
+  };
+  const estimate = (counts: typeof usage) =>
+    estimateLocalUsage(
+      {
+        segment: {
+          input: counts.inputTokens,
+          cachedInput: counts.cachedInputTokens,
+          output: counts.outputTokens,
+        },
+        requestedModel: rate.model,
+        observedModel: null,
+        attemptStartedAt: "2026-12-27T12:00:00.000Z",
+      },
+      [rate],
+    );
+  const measured = { usage, apiEquivalent: estimate(usage) };
+  const zero = { usage: zeroUsage, apiEquivalent: estimate(zeroUsage) };
+  // when: projecting measured and excluded calls
+  const settled = [
+    { ...measured, status: "failed" },
+    measured,
+    { ...zero, status: "completed" },
+    { ...measured, status: "reserved" },
+    { ...measured, status: "not-started" },
+  ] as const;
+  const totals = turnTotals(settled);
+  const partial = turnTotals([
+    ...settled,
+    { usage: null, apiEquivalent: null },
+  ]);
+  // then: exclude unstarted evidence and preserve exact prices and known subtotals
+  const known = {
+    inputTokens: 18,
+    cachedInputTokens: 10,
+    cacheWriteInputTokens: null,
+    outputTokens: 8,
+    reasoningOutputTokens: 4,
+  };
+  expect(totals).toEqual({
+    ...known,
+    known,
+    knownUsd: "0.000097",
+    totalUsd: "0.000097",
+  });
+  expect(Object.isFrozen(totals)).toBe(true);
+  expect(Object.isFrozen(totals.known)).toBe(true);
+  expect(partial).toEqual({
+    inputTokens: null,
+    cachedInputTokens: null,
+    cacheWriteInputTokens: null,
+    outputTokens: null,
+    reasoningOutputTokens: null,
+    known,
+    knownUsd: "0.000097",
+    totalUsd: null,
+  });
+  expect(turnTotals([zero])).toMatchObject({
+    inputTokens: 0,
+    outputTokens: 0,
+    knownUsd: "0",
+    totalUsd: "0",
+  });
+  expect(turnTotals(settled.slice(-2))).toEqual(turnTotals([]));
+  expect(turnTotals([])).toMatchObject({
+    inputTokens: null,
+    outputTokens: null,
+    knownUsd: null,
+    totalUsd: null,
+  });
 });

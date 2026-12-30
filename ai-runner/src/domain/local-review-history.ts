@@ -1,4 +1,5 @@
 import { type DeepReadonly, freeze } from "./contract-values.js";
+import type { TurnUsage } from "./usage/turn-totals.js";
 
 export type ReviewPhase = "plan" | "code";
 export type LocalRole =
@@ -8,16 +9,7 @@ export type LocalRole =
   | "implementer"
   | "codeReviewer"
   | "corrector";
-export const localUsageFields = [
-  "inputTokens",
-  "cachedInputTokens",
-  "cacheWriteInputTokens",
-  "outputTokens",
-  "reasoningOutputTokens",
-] as const;
-export type LocalUsage = Readonly<
-  Partial<Record<(typeof localUsageFields)[number], number | null>>
->;
+export type LocalUsage = TurnUsage;
 export type ReviewAttempt = Readonly<{
   attemptId: string;
   role: LocalRole;

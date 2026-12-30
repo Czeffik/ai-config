@@ -1,9 +1,9 @@
+import { join } from "node:path";
 import type { ProjectTask } from "../../domain/project-task.js";
 import { estimateLocalUsage } from "../../domain/usage/api-equivalent.js";
+import { turnTotals } from "../../domain/usage/turn-totals.js";
 import { nextCommand, taskText } from "../../interfaces/cli/project.js";
 import { bundledRates } from "./api-pricing.js";
-import { localTotals } from "./local-calls.js";
-import { join } from "node:path";
 
 export function taskTarget(t: ProjectTask, directory: string) {
   return {
@@ -40,7 +40,7 @@ export function projectReport(
     ),
   }));
   const target = taskTarget(t, directory);
-  const totals = localTotals(calls);
+  const totals = turnTotals(calls);
   const complete = t.pending
     ? {
         ...totals,

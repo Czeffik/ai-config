@@ -127,6 +127,14 @@ it("keeps status available across concurrent ownership and an interrupted reserv
   f.configure();
   const plan = f.ok("plan", "Change old to new", "--live");
   const dir = join(f.home, ".ai-runner-projects", "project-tasks", plan.id);
+  const known = {
+    inputTokens: 62,
+    cachedInputTokens: 14,
+    cacheWriteInputTokens: null,
+    outputTokens: 10,
+    reasoningOutputTokens: null,
+  };
+  expect(plan.totals).toMatchObject({ ...known, known });
   {
     using owner = taskWriter(dir, false);
     const task = loadTask(dir);
@@ -142,7 +150,15 @@ it("keeps status available across concurrent ownership and an interrupted reserv
   expect(retry.status).not.toBe(0);
   expect(f.ok("report", plan.id)).toMatchObject({
     pending: "planReviewer",
-    totals: { inputTokens: null },
+    totals: {
+      inputTokens: null,
+      cachedInputTokens: null,
+      cacheWriteInputTokens: null,
+      outputTokens: null,
+      reasoningOutputTokens: null,
+      known,
+      totalUsd: null,
+    },
   });
   expect(existsSync(join(f.home, "call-2"))).toBe(false);
 });
