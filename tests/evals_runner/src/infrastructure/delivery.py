@@ -194,18 +194,27 @@ def input_protocol():
                 "team": evidence_digest([team, tree_hash(root)])}
 
 
+def java_inputs():
+    """Fingerprint the existing Wallet inventory independently of the execution workflow."""
+    return {
+        "acceptance": fixture_hash(java_delivery.FIXTURE / "probes", ("HiddenChecks.java",)),
+        "expected_starter": fixture_hash(java_delivery.STARTER, java_delivery.STARTER_FILES),
+        "archunit": {"checks": fixture_hash(java_delivery.STANDARDS, java_delivery.STANDARD_FILES),
+                     "jars": java_delivery.JARS},
+    }
+
+
 def measure(teams, effort_map, prices, image, project, *, publish_results=False, pages=None):
     if publish_results:
         validate_current()
     revision = measured_revision()
     if project == "java":
         pinned = java_delivery.preflight(image)
-        acceptance = fixture_hash(java_delivery.FIXTURE / "probes", ("HiddenChecks.java",))
-        starter = fixture_hash(java_delivery.STARTER, java_delivery.STARTER_FILES)
+        inputs = java_inputs()
     else:
         pinned = preflight(image)
-        acceptance = file_digest(fixture_file(FIXTURE, "acceptance.py"))
-        starter = fixture_hash(FIXTURE / "project", SHUTTLE_FILES)
+        inputs = {"acceptance": file_digest(fixture_file(FIXTURE, "acceptance.py")),
+                  "expected_starter": fixture_hash(FIXTURE / "project", SHUTTLE_FILES)}
     auth = login()
     client = subprocess.check_output(["codex", "--version"], text=True, timeout=15).strip()
     root = Path(tempfile.mkdtemp(prefix="delivery-")).resolve()
@@ -214,12 +223,9 @@ def measure(teams, effort_map, prices, image, project, *, publish_results=False,
     batch = {"version": 2, "project": project, "utc": datetime.now(timezone.utc).isoformat(),
              "revision": revision, "image": pinned, "client": client, "teams": teams, "efforts": list(effort_map),
              "effort_map": effort_map,
-             "acceptance": acceptance, "expected_starter": starter, "rubric_sha256": evidence_digest(rubric(project)),
+             **inputs, "rubric_sha256": evidence_digest(rubric(project)),
              "input_protocol": input_protocol(),
              "prices": file_digest(root / "rates.json"), "runs": []}
-    if project == "java":
-        batch["archunit"] = {"checks": fixture_hash(java_delivery.STANDARDS, java_delivery.STANDARD_FILES),
-                            "jars": java_delivery.JARS}
     checkpoint(root, batch)
     try:
         for effort in effort_map:
