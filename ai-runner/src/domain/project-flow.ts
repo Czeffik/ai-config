@@ -570,6 +570,15 @@ function stopReason(t: ProjectTask, requests: Assignment[]) {
   return null;
 }
 
+function blockVerification(t: ProjectTask, ports: TaskPorts, stop: string) {
+  return recordTask(
+    { ...t, phase: "blocked", stop },
+    ports.now(),
+    "stopped",
+    stop,
+  );
+}
+
 async function advance(t: ProjectTask, ports: TaskPorts): Promise<ProjectTask> {
   const candidate = inspectCandidate(t, ports);
   if (
@@ -582,17 +591,18 @@ async function advance(t: ProjectTask, ports: TaskPorts): Promise<ProjectTask> {
     ].includes(t.phase)
   ) {
     const reason = verificationStop(t);
-    if (reason) return freeze({ ...t, stop: reason });
+    if (reason) return blockVerification(t, ports, reason);
     if (
       (t.phase === "committing" && t.reviewed !== binding(t, ports)) ||
       (t.phase === "committing" &&
         t.project.commitSubject === "draft" &&
         !t.subject)
     )
-      return freeze({
-        ...t,
-        stop: "Missing or stale independent evidence for the approved subject or candidate. The operator must inspect the review and private journal.",
-      });
+      return blockVerification(
+        t,
+        ports,
+        "Missing or stale independent evidence for the approved subject or candidate. The operator must inspect the review and private journal.",
+      );
   }
   const requests = assignments(t, candidate);
   const stop = stopReason(t, requests);
@@ -618,7 +628,8 @@ async function advance(t: ProjectTask, ports: TaskPorts): Promise<ProjectTask> {
     t.phase === "committing"
       ? prepareTaskCommit(t, candidate!, ports.commitGuidance(t), ports.digest)
       : null;
-  if (commit?.kind === "rejected") return freeze({ ...t, stop: commit.reason });
+  if (commit?.kind === "rejected")
+    return blockVerification(t, ports, commit.reason);
   const pending = requests.length ? requests[0]!.role : t.phase;
   const resource = ports.digest(
     JSON.stringify([

@@ -467,7 +467,7 @@ it.each([
   expect(result).toMatchObject({
     kind: "changed",
     task: {
-      phase: "committing",
+      phase: "blocked",
       pending: null,
       stop: expect.stringMatching(/commit|evidence/i),
     },
@@ -1414,11 +1414,14 @@ it.each([
     expect(out).toMatchObject({
       kind: "changed",
       task: {
+        phase: "blocked",
         stop: expect.stringMatching(
           /evidence.*check 1.*basex.*attempt 1.*operator/i,
         ),
       },
     });
+    if (out.kind !== "changed") throw Error();
+    expect((await driveTask(out.task, h.ports)).kind).toBe("rejected");
     expect(h.effects).toEqual([]);
     expect(h.roles).toEqual([]);
   },

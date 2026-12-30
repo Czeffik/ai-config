@@ -119,3 +119,29 @@ it("quotes the explicit task home in suggested commands", async () => {
   );
   expect(command?.endsWith(` --ref ${reviewedRef}`)).toBe(true);
 });
+
+it("offers inspection alone when the checked task has lost a reserved receipt", async () => {
+  // given: a stopped writer's journal no longer settles its check
+  const { plannedTask, edit, review } =
+    await import("../fixtures/project-task.js");
+  const { taskHarness } = await import("../fixtures/project-flow.js");
+  const { driveTask } = await import("../../src/domain/project-flow.js");
+  const { nextCommand } = await import("../../src/interfaces/cli/project.js");
+  const h = taskHarness([edit, review]);
+  await driveTask(
+    plannedTask({ phase: "approved", approval: "operator" }),
+    h.ports,
+  );
+  const saved = h.states.find((t) => t.phase === "code-review" && !t.pending)!;
+  // when: resumption detects the missing receipt
+  const out = await driveTask(
+    { ...saved, history: saved.history.slice(0, -1) },
+    h.ports,
+  );
+  if (out.kind !== "changed") throw Error();
+  // then: the same checkpoint cannot safely offer execution or replanning
+  expect(nextCommand(out.task)).toMatch(
+    /^Inspect the unresolved review evidence/,
+  );
+  expect(nextCommand(out.task)).not.toMatch(/--live|task (resume|revise)/);
+});
