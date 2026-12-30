@@ -170,22 +170,37 @@ export function parents(paths: Iterable<string>) {
   return result;
 }
 
-export function scan(root: string, linked = false) {
+export function scan(
+  root: string,
+  linked = false,
+  limits?: { bytes: number; entries: number },
+) {
+  let remaining = limits?.bytes ?? Infinity;
   directory(root);
   const files = new Map<string, File>();
   const directories = new Set<string>();
   function visit(base: string) {
     for (const name of readdirSync(join(root, base))) {
+      requireGit(
+        !limits || files.size + directories.size < limits.entries,
+        "Excess worktree entries",
+      );
       if (linked && base === "" && name === ".git") continue;
       const path = base ? `${base}/${name}` : name;
       requireGit(safePath(path), "Unsupported worktree path");
       const absolute = join(root, path);
-      if (stat(absolute)?.isDirectory()) {
+      const entry = stat(absolute);
+      if (entry?.isDirectory()) {
         directory(absolute);
         directories.add(path);
         visit(path);
       } else {
-        files.set(path, readRegular(absolute, linked));
+        requireGit(
+          entry && entry.size <= remaining,
+          "Worktree exceeds its byte limit",
+        );
+        remaining -= entry.size;
+        files.set(path, readRegular(absolute, linked || !!limits));
       }
     }
   }
