@@ -519,6 +519,74 @@ it("keeps status available while a concurrent writer owns the task", ({
   expect(loadTask(directory).ref).toBe(plan.ref);
 }, 10_000);
 
+it("reports the exact dated comparison for a task without inventing a charge", ({
+  onTestFinished,
+}) => {
+  // given: a settled turn with cached input on a day covered by the bundled rates
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  f.configure({
+    ...f.recipe,
+    models: { planner: { model: "gpt-6.2-sol", effort: "medium" } },
+  });
+  const { directory, task: id } = projectCheckpoints(f).seed("reviewed");
+  {
+    using writer = taskWriter(directory, false);
+    const saved = loadTask(directory);
+    writer.save({
+      ...saved,
+      calls: [
+        {
+          role: "planner",
+          requested: saved.team.planner,
+          step: null,
+          sessionId: "offline",
+          started: Date.parse("2026-12-27T23:59:59Z"),
+          durationMs: 1,
+          error: null,
+          usage: {
+            inputTokens: 1000,
+            cachedInputTokens: 400,
+            outputTokens: 200,
+            reasoningOutputTokens: 20,
+          },
+        },
+      ],
+    });
+  }
+  // when: a new process reads the persisted checkpoint
+  const report = f.ok("report", id);
+  // then: 600 uncached inputs, 400 cached inputs and 200 outputs at the recorded rates
+  expect(report).toMatchObject({
+    calls: [
+      {
+        actualModel: null,
+        apiEquivalent: {
+          kind: "estimated",
+          amountUsd: "0.00324",
+          modelBasis: "requested",
+          rateSnapshot: {
+            priceDate: "2026-12-27",
+            model: "gpt-6.2-sol",
+            tier: "standard-short-context",
+            acquiredAt: "2026-12-27T15:41:04.000Z",
+            evidenceDigest:
+              "6afeb283f6b6c552a91a5157be8b1c81dc9090d0f189e1f7ad8988fbf4917030",
+          },
+        },
+      },
+    ],
+    totals: {
+      inputTokens: 1000,
+      cachedInputTokens: 400,
+      outputTokens: 200,
+      knownUsd: "0.00324",
+      totalUsd: "0.00324",
+    },
+    chargedUsd: null,
+  });
+});
+
 it(
   "refuses replay and reports unknown usage after a writer exits with a reservation",
   { timeout: 10_000 },
