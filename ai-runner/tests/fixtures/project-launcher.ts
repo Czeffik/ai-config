@@ -41,6 +41,8 @@ export function projectLauncher(cleanup: (dispose: () => void) => void) {
         HOME: f.home,
         TMPDIR: f.root,
         PATH: dirname(process.execPath) + ":/usr/bin:/bin",
+        NODE_OPTIONS:
+          "--import=" + new URL("./project-offline.mjs", import.meta.url).href,
         GIT_CONFIG_NOSYSTEM: "1",
       },
       encoding: "utf8",

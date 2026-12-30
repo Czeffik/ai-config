@@ -81,6 +81,8 @@ setInterval(check,25).unref();
         PATH: process.env.PATH,
         HOME: fixture.home,
         TMPDIR: fixture.root,
+        NODE_OPTIONS:
+          "--import=" + new URL("./project-offline.mjs", import.meta.url).href,
         GIT_CONFIG_NOSYSTEM: "1",
       },
       signal,

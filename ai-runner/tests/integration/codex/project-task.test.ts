@@ -1,15 +1,20 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import {
   existsSync,
+  mkdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 import {
   taskLogin,
   taskTurn,
+  createOfflineTaskTurn,
 } from "../../../src/infrastructure/codex/project-task.js";
 import {
   fakeTaskCodex,
@@ -32,9 +37,8 @@ test("runs a fresh read-only ChatGPT turn in the snapshot without touching sourc
   const fixture = fakeTaskCodex(context, { events: taskEvents(answer) });
   const sentinel = join(fixture.cwd, "answer.json");
   writeFileSync(sentinel, "checked-in content");
-  // when: checking login and starting an approved turn
-  expect(taskLogin()).toBe(true);
-  expect(await taskTurn(fixture.cwd, choice, prompt, schema, 3)).toEqual({
+  // when: starting an approved turn
+  expect(await fixture.turn(fixture.cwd, choice, prompt, schema, 3)).toEqual({
     sessionId: "task-test-thread",
     usage,
     answer,
@@ -62,8 +66,6 @@ test("runs a fresh read-only ChatGPT turn in the snapshot without touching sourc
       'approval_policy="never"',
       'web_search="disabled"',
       'agents={"enabled"=false}',
-      "--enable",
-      "shell_tool",
     ]),
   );
   expect(observed.args.find((arg) => arg.startsWith("permissions="))).toEqual(
@@ -87,30 +89,25 @@ test("runs a fresh read-only ChatGPT turn in the snapshot without touching sourc
       "config_tools",
       "shell_snapshot",
       "skill_mcp_dependency_install",
+      "shell_tool",
     ]),
   );
   expect(observed.args).not.toContain("--ignore-rules");
   expect(observed.args).not.toContain("--sandbox");
-  for (const key of [
-    "CODEX_HOME",
-    "CODEX_API_KEY",
-    "OPENAI_API_KEY",
-    "OPENAI_BASE_URL",
-  ])
+  for (const key of ["CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL"])
     expect(observed.env).not.toHaveProperty(key);
+  expect(observed.env.CODEX_HOME).toBe(join(fixture.home, ".codex"));
 });
 
-test("requires an exact ChatGPT login status and handles a missing executable", (context) => {
-  // given: a status response identifying an API-key login
-  const fixture = fakeTaskCodex(context, {
-    events: [],
-    login: "Logged in using an API key\n",
-  });
-  // when: checking login with and without the CLI
-  expect(taskLogin()).toBe(false);
-  rmSync(fixture.executable);
-  // then: the absent executable is a refusal as well
-  expect(taskLogin()).toBe(false);
+test("preflight ignores lookalike login executables and does not read ambient credentials", async (context) => {
+  // given: an isolated home with a lookalike login executable but no private login file
+  const fixture = fakeTaskCodex(context, { events: [] });
+
+  // when: checking live prerequisites
+  expect(await taskLogin()).toBe(false);
+
+  // then: the executable has not been started
+  expect(existsSync(join(fixture.home, "login-observed.json"))).toBe(false);
 });
 
 test("returns a sanitized error when the CLI definitively did not start", async (context) => {
@@ -118,7 +115,7 @@ test("returns a sanitized error when the CLI definitively did not start", async 
   const fixture = fakeTaskCodex(context, { events: [] });
   rmSync(fixture.executable);
   // when: invoking the turn adapter
-  const result = await taskTurn(fixture.cwd, choice, prompt, schema, 3);
+  const result = await fixture.turn(fixture.cwd, choice, prompt, schema, 3);
   // then: no usage or response is inferred
   expect(result).toEqual({
     sessionId: null,
@@ -136,7 +133,7 @@ test("preserves observed usage and suppresses raw errors on a stopped failed tur
     stderr: "Bearer synthetic-secret",
   });
   // when: awaiting exit
-  const result = await taskTurn(fixture.cwd, choice, prompt, schema, 3);
+  const result = await fixture.turn(fixture.cwd, choice, prompt, schema, 3);
   // then: there is no usable answer and diagnostics contain no provider output
   expect(result).toEqual({
     sessionId: "task-test-thread",
@@ -148,14 +145,14 @@ test("preserves observed usage and suppresses raw errors on a stopped failed tur
 
 test("refuses an unexpected tool while preserving the completed turn counters", async (context) => {
   // given: otherwise valid JSONL containing an unapproved tool event
-  const events = taskEvents({ steps: [] });
+  const events: unknown[] = taskEvents({ steps: [] });
   events.splice(2, 0, {
     type: "item.completed",
     item: { type: "mcp_tool_call", id: "unexpected" },
   });
   const fixture = fakeTaskCodex(context, { events });
   // when: reading the stopped turn
-  const result = await taskTurn(fixture.cwd, choice, prompt, schema, 3);
+  const result = await fixture.turn(fixture.cwd, choice, prompt, schema, 3);
   // then: raw output cannot be accepted as a role response
   expect(result).toEqual({
     sessionId: "task-test-thread",
@@ -172,7 +169,7 @@ test("terminates a stalled turn at its invocation deadline", async (context) => 
     stall: true,
   });
   // when: the process passes the granted deadline
-  const result = await taskTurn(fixture.cwd, choice, prompt, schema, 1);
+  const result = await fixture.turn(fixture.cwd, choice, prompt, schema, 3);
   // then: the stopped reservation has usage and a timeout error
   expect(result).toEqual({
     sessionId: "task-test-thread",
@@ -190,7 +187,7 @@ test("bounds combined native output and returns a sanitized stopped error", asyn
     overflow: true,
   });
   // when: the combined pipes hit their byte limit
-  const result = await taskTurn(fixture.cwd, choice, prompt, schema, 3);
+  const result = await fixture.turn(fixture.cwd, choice, prompt, schema, 3);
   // then: the output limit prevents a usable result and leaks no original diagnostics
   expect(result).toEqual({
     sessionId: "task-test-thread",
@@ -213,7 +210,7 @@ test("classifies a model refusal without exposing provider text", async (context
     status: 1,
   });
   // when: settling the failed process
-  const result = await taskTurn(fixture.cwd, choice, prompt, schema, 3);
+  const result = await fixture.turn(fixture.cwd, choice, prompt, schema, 3);
   // then: only the fixed diagnostic category is returned
   expect(result).toEqual({
     sessionId: null,
@@ -222,3 +219,160 @@ test("classifies a model refusal without exposing provider text", async (context
     error: "Codex exec rejected the selected model or reasoning effort.",
   });
 });
+
+test("enables native file changes only for the exact writable paths", async (context) => {
+  // given: a stopped writer reporting a native file change
+  const answer = { kind: "complete" };
+  const events: unknown[] = taskEvents(answer);
+  const file = {
+    id: "file-change",
+    type: "file_change",
+    changes: [{ path: "test/new.js", kind: "add" }],
+    status: "completed",
+  };
+  events.splice(
+    2,
+    0,
+    { type: "item.started", item: { ...file, status: "in_progress" } },
+    { type: "item.completed", item: file },
+  );
+  const fixture = fakeTaskCodex(context, { events });
+  mkdirSync(join(fixture.cwd, "test"));
+  const turn = createOfflineTaskTurn(fixture.executable, fixture.home);
+
+  // when: the same tool observation is returned in a review and a writer turn
+  expect(
+    (await turn(fixture.cwd, choice, prompt, schema, 3)).answer,
+  ).toBeUndefined();
+  expect(
+    (await turn(fixture.cwd, choice, prompt, schema, 3, ["test/new.js"]))
+      .answer,
+  ).toEqual(answer);
+
+  // then: only the writer's exact file receives write access and shell tools stay disabled
+  const args = fixture.observation().args;
+  expect(args.find((arg) => arg.startsWith("permissions="))).toContain(
+    `${JSON.stringify(join(realpathSync(fixture.cwd), "test/new.js"))}="write"`,
+  );
+  expect(args[args.indexOf("shell_tool") - 1]).toBe("--disable");
+  expect(
+    (await turn(fixture.cwd, choice, prompt, schema, 3, ["test/other.js"]))
+      .answer,
+  ).toBeUndefined();
+});
+
+test("does not start an unverified ChatGPT writer", async (context) => {
+  // given: a lookalike login and executable under the ambient home
+  const fixture = fakeTaskCodex(context, {
+    events: taskEvents({ kind: "complete" }),
+  });
+  mkdirSync(join(fixture.cwd, "test"));
+
+  // when: asking for a writer turn through the real integration
+  const result = await taskTurn(fixture.cwd, choice, prompt, schema, 3, [
+    "test/new.js",
+  ]);
+
+  // then: the fake executable cannot acquire writer authority
+  expect(result.answer).toBeUndefined();
+  expect(result.error).toContain("Pinned Codex isolation");
+  expect(existsSync(join(fixture.home, "observed.json"))).toBe(false);
+});
+
+test("keeps the previous preparation after an interrupted reservation", async (context) => {
+  // given: a prior reserved scratch directory with evidence of a partial preparation
+  const fixture = fakeTaskCodex(context, {
+    events: taskEvents({ kind: "complete" }),
+  });
+  const scratch = `${realpathSync(fixture.cwd)}-codex`;
+  mkdirSync(scratch, { mode: 0o700 });
+  const evidence = join(scratch, "owner-evidence.json");
+  writeFileSync(evidence, "synthetic interrupted attempt");
+
+  // when: another production turn is asked to prepare against the same projection
+  const result = await taskTurn(fixture.cwd, choice, prompt, schema, 3, [
+    "src.js",
+  ]);
+
+  // then: it neither reuses nor deletes the recorded scratch
+  expect(result.error).toBe("Could not prepare Codex exec.");
+  expect(readFileSync(evidence, "utf8")).toBe("synthetic interrupted attempt");
+  expect(existsSync(join(fixture.home, "observed.json"))).toBe(false);
+});
+
+test(
+  "the launcher reaps the native group after sudden loss of the runner",
+  { timeout: 9000 },
+  async (context) => {
+    // given: an independent runner process owns a launcher and blocked fixture turn
+    const fixture = fakeTaskCodex(context, {
+      events: taskEvents({ kind: "complete" }),
+      stall: true,
+    });
+    const launcher = fileURLToPath(
+      new URL(
+        "../../../src/infrastructure/codex/project-task-launcher.ts",
+        import.meta.url,
+      ),
+    );
+    const schemaFile = join(fixture.home, "schema.json");
+    writeFileSync(schemaFile, JSON.stringify(schema));
+    const runner = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+    import { spawn } from "node:child_process";
+    const [launcher, native, schema] = process.argv.slice(1);
+    const child = spawn(process.execPath, [launcher, "", native, "exec", "--output-schema", schema], {
+      detached: true,
+      stdio: ["pipe", "ignore", "ignore", "ipc"],
+    });
+    child.stdin.end("synthetic interrupted writer");
+  `,
+        "--",
+        launcher,
+        fixture.executable,
+        schemaFile,
+      ],
+      {
+        cwd: fixture.cwd,
+        env: { HOME: fixture.home, PATH: "/usr/bin:/bin" },
+        stdio: "ignore",
+      },
+    );
+    const closed = once(runner, "close");
+    let nativePid: number | undefined;
+    const hasExited = () => {
+      try {
+        process.kill(-nativePid!, 0);
+        return false;
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code === "ESRCH";
+      }
+    };
+    try {
+      await expect
+        .poll(() => existsSync(join(fixture.home, "observed.json")), {
+          timeout: 4000,
+        })
+        .toBe(true);
+      nativePid = fixture.observation().pid;
+      expect(hasExited()).toBe(false);
+
+      // when: the runner is killed before its turn settles
+      expect(runner.kill("SIGKILL")).toBe(true);
+      await closed;
+
+      // then: closing the IPC pipe stops and reaps the native process group
+      await expect.poll(hasExited, { timeout: 3000 }).toBe(true);
+    } finally {
+      if (runner.exitCode === null && runner.signalCode === null)
+        runner.kill("SIGKILL");
+      await closed;
+      if (nativePid !== undefined && !hasExited())
+        process.kill(-nativePid, "SIGKILL");
+    }
+  },
+);

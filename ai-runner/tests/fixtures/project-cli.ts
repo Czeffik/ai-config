@@ -97,7 +97,17 @@ emit({type:"turn.completed",usage:{input_tokens:31,cached_input_tokens:7,output_
       const result = spawnSync(
         resolve("../bin/ai-runner"),
         ["--json", "task", ...args],
-        { cwd: repo, env, encoding: "utf8", timeout: 20000 },
+        {
+          cwd: repo,
+          env: {
+            ...env,
+            NODE_OPTIONS:
+              "--import=" +
+              new URL("./project-offline.mjs", import.meta.url).href,
+          },
+          encoding: "utf8",
+          timeout: 20000,
+        },
       );
       return {
         status: result.status,

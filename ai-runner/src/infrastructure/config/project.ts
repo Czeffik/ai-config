@@ -79,7 +79,10 @@ function configuration(
   const project = recipe(repo, config);
   return { project, ...projectSettings(project.models, pin) };
 }
-function preflight(action: "init" | "doctor", config: string | undefined) {
+async function preflight(
+  action: "init" | "doctor",
+  config: string | undefined,
+) {
   const repo = realpathSync(".");
   const base = projectHead(repo);
   if (action === "init") {
@@ -104,7 +107,7 @@ function preflight(action: "init" | "doctor", config: string | undefined) {
     };
   }
   const { project, team } = configuration(repo, config);
-  const login = taskLogin();
+  const login = await taskLogin();
   return {
     data: {
       repo,
@@ -199,11 +202,11 @@ async function runInteractive(start: ProjectTask, ports: TaskPorts) {
   return task;
 }
 
-function requireLogin() {
-  if (!taskLogin())
+async function requireLogin() {
+  if (!(await taskLogin()))
     throw new CliError(
       "preflight",
-      "ChatGPT login required. Check ~/.local/bin/codex login status.",
+      "The pinned native runtime and a private ChatGPT login file are required.",
     );
 }
 type Command = ReturnType<typeof decodeTask>;
@@ -268,7 +271,7 @@ async function mutate(task: ProjectTask, command: Command, ports: TaskPorts) {
         "Source HEAD moved. Start a fresh plan at the new base.",
       );
   }
-  requireLogin();
+  await requireLogin();
   const result = requireChange(await driveTask(task, ports));
   return action === "run" ? runInteractive(result, ports) : result;
 }

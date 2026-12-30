@@ -8,6 +8,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { vi, type TestContext } from "vitest";
+import { createOfflineTaskTurn } from "../../../src/infrastructure/codex/project-task.js";
 
 const fake = `
 const fs = require('node:fs');
@@ -15,12 +16,13 @@ const path = require('node:path');
 const args = process.argv.slice(2);
 const script = JSON.parse(fs.readFileSync(path.join(process.env.HOME, 'script.json'), 'utf8'));
 if (args.includes('login') && args.includes('status')) {
+  fs.writeFileSync(path.join(process.env.HOME, 'login-observed.json'), 'started');
   process.stderr.write(script.login ?? 'Logged in using ChatGPT\\n');
 } else {
   const schemaFile = args[args.indexOf('--output-schema') + 1];
   const prompt = fs.readFileSync(0, 'utf8');
   fs.writeFileSync(path.join(process.env.HOME, 'observed.json'), JSON.stringify({
-    cwd: process.cwd(), args, schemaFile, prompt,
+    pid: process.pid, cwd: process.cwd(), args, schemaFile, prompt,
     schema: JSON.parse(fs.readFileSync(schemaFile, 'utf8')),
     env: process.env,
   }));
@@ -41,11 +43,6 @@ export const taskUsage = {
 export const taskEvents = (answer: unknown) => [
   { type: "thread.started", thread_id: "task-test-thread" },
   { type: "turn.started" },
-  { type: "item.started", item: { id: "command", type: "command_execution" } },
-  {
-    type: "item.completed",
-    item: { id: "command", type: "command_execution" },
-  },
   {
     type: "item.completed",
     item: { id: "answer", type: "agent_message", text: JSON.stringify(answer) },
@@ -82,9 +79,12 @@ export function fakeTaskCodex(context: TestContext, script: Script) {
   mkdirSync(cwd);
   return {
     cwd,
+    home,
     executable,
+    turn: createOfflineTaskTurn(executable, home),
     observation: () =>
       JSON.parse(readFileSync(join(home, "observed.json"), "utf8")) as {
+        pid: number;
         cwd: string;
         args: string[];
         schemaFile: string;

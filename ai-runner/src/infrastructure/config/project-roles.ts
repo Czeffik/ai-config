@@ -50,13 +50,12 @@ function objectReader(repo: string): ObjectReader {
     operate: (args, options) => projectGit(repo, args, [0], options?.input),
   };
 }
-// Small assigned files avoid repeated shell turns. Larger files remain
-// available for selective reading in the same immutable snapshot.
+// No role needs shell access. Supply bounded sources alongside pinned guidance.
 function scopedSources(
   scope: readonly string[],
   files: ReturnType<typeof readBlobs>,
 ) {
-  let remaining = 32 * 1024;
+  let remaining = 128 * 1024;
   const selected = new Map<string, string>();
   for (const path of new Set(scope)) {
     const bytes = files.get(path)?.bytes;
@@ -119,7 +118,13 @@ function prepareSubmission(
   const context = {
     role: a.role,
     omittedLinks: view.omitted,
-    currentFiles: scopedSources(scope, files),
+    currentFiles: scopedSources(
+      scope.length
+        ? scope
+        : [...files.keys()].filter((path) => !/\.md$/i.test(path)),
+      files,
+    ),
+    inventory: t.phase === "planning" ? [...files.keys()] : undefined,
     request: t.request,
     knownScope: t.project.scope,
     ownerInput: t.instructions,

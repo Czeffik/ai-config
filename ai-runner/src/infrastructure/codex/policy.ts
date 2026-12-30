@@ -1,6 +1,10 @@
 export const permissionProfile = "runner-role";
 
-export function permissionConfig(directory: string, access: "read" | "write") {
+export function permissionConfig(
+  directory: string,
+  access: "read" | "write",
+  writableFiles: readonly string[] = [],
+) {
   return {
     default_permissions: permissionProfile,
     permissions: {
@@ -11,6 +15,7 @@ export function permissionConfig(directory: string, access: "read" | "write") {
           ":slash_tmp": "deny",
           ":tmpdir": "deny",
           [directory]: access,
+          ...Object.fromEntries(writableFiles.map((path) => [path, "write"])),
         },
         network: { enabled: false },
       },

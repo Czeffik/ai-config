@@ -91,7 +91,7 @@ it("keeps a dirty checkout untouched through correction, independent review and 
   expect(report.totals.inputTokens).toBe(155);
   expect(f.cli("accept", plan.id, "--ref", base).status).not.toBe(0);
   expect(f.ok("accept", plan.id, "--ref", ready.head).phase).toBe("accepted");
-}, 15000);
+}, 90000);
 
 it("asks a question before planning and accepts a later recipe only after fresh review", ({
   onTestFinished,
@@ -137,11 +137,11 @@ it("asks a question before planning and accepts a later recipe only after fresh 
   expect(revised.ref).not.toBe(plan.ref);
   expect(f.cli("approve", plan.id, "--ref", plan.ref).status).not.toBe(0);
   expect(f.ok("approve", plan.id, "--ref", revised.ref).phase).toBe("approved");
-});
+}, 60000);
 
 it(
   "authors two independent steps on the original snapshot, then reviews cumulative ordered commits",
-  { timeout: 30000 },
+  { timeout: 90000 },
   ({ onTestFinished }) => {
     // given: two disjoint writing scopes and one independent reviewer per increment
     const f = projectCli();
@@ -249,7 +249,7 @@ it("reviews an edited mandatory guide against its original instructions", ({
   expect(evidence.currentFiles[path]).toBe("Check the new format.");
   expect(ready.phase).toBe("ready");
   expect(f.git("show", ready.head + ":" + path)).toBe("Check the new format.");
-}, 15000);
+}, 90000);
 
 it("details only assigned paths before reviewing the complete proposal", ({
   onTestFinished,

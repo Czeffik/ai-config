@@ -7,10 +7,31 @@ interface RequestRecord {
     call_id?: string;
     output?: unknown;
   }[];
-  readonly tools?: readonly { type: string; name?: string }[];
+  readonly tools?: readonly {
+    type: string;
+    name?: string;
+    tools?: readonly { name?: string }[];
+  }[];
 }
 
 export async function loopbackResponses(command: string, output: object) {
+  return responsesFixture(
+    [
+      {
+        type: "function_call",
+        name: "exec_command",
+        call_id: "fixture-call",
+        arguments: JSON.stringify({ cmd: command, login: false }),
+      },
+    ],
+    { result: output },
+  );
+}
+
+export async function responsesFixture(
+  calls: readonly object[],
+  output: object,
+) {
   const requests: RequestRecord[] = [];
   const sse = (...events: object[]) =>
     events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
@@ -37,23 +58,17 @@ export async function loopbackResponses(command: string, output: object) {
       return;
     }
     response.setHeader("Content-Type", "text/event-stream");
-    if (requests.length === 1) {
+    const call = calls[requests.length - 1];
+    if (call) {
+      const id = `fixture-tool-${requests.length}`;
       response.end(
         sse(
-          { type: "response.created", response: { id: "fixture-tool" } },
-          {
-            type: "response.output_item.done",
-            item: {
-              type: "function_call",
-              name: "exec_command",
-              call_id: "fixture-call",
-              arguments: JSON.stringify({ cmd: command, login: false }),
-            },
-          },
-          done("fixture-tool"),
+          { type: "response.created", response: { id } },
+          { type: "response.output_item.done", item: call },
+          done(id),
         ),
       );
-    } else if (requests.length === 2) {
+    } else if (requests.length === calls.length + 1) {
       response.end(
         sse(
           { type: "response.created", response: { id: "fixture-complete" } },
@@ -67,7 +82,7 @@ export async function loopbackResponses(command: string, output: object) {
               content: [
                 {
                   type: "output_text",
-                  text: JSON.stringify({ result: output }),
+                  text: JSON.stringify(output),
                 },
               ],
             },
