@@ -90,9 +90,10 @@ async function preflight(
   action: "init" | "doctor" | "preview",
   config: string | undefined,
   offline: boolean,
+  pinned?: ProjectTask,
 ) {
   const repo = realpathSync(".");
-  const base = projectHead(repo);
+  const base = pinned?.base ?? projectHead(repo);
   if (action === "init") {
     const path = join(repo, filename);
     try {
@@ -114,11 +115,21 @@ async function preflight(
       },
     };
   }
-  const resolved = configuration(repo, config);
+  const resolved = configuration(repo, config, pinned?.launcher);
   const { project, team, launcher } = resolved;
   const settings = projectSettingsReference(resolved);
   if (action === "preview")
-    return { data: { repo, base, project, team, launcher, settings } };
+    return {
+      data: {
+        repo,
+        base,
+        project,
+        team,
+        launcher,
+        settings,
+        ...(pinned ? { task: pinned.id } : {}),
+      },
+    };
   const login = offline ? null : await taskLogin();
   return {
     data: {
@@ -311,6 +322,7 @@ async function mutate(
 export async function projectCommand(
   request: Request,
   binding?: OperatorBinding,
+  previewTask?: string,
 ) {
   const command = decodeTask(request);
   const { action } = command;
@@ -332,7 +344,11 @@ export async function projectCommand(
       "unauthorized",
       "An owner must confirm the exact operation in a separate trusted terminal.",
     );
-  if (action === "init" || action === "doctor" || action === "preview")
+  if (
+    action === "init" ||
+    action === "doctor" ||
+    (action === "preview" && !previewTask)
+  )
     return preflight(action, command.config, !!binding);
   const create = action === "plan" || action === "run";
   if (create && !validInstruction(command.text))
@@ -388,6 +404,22 @@ export async function projectCommand(
     };
   }
   if (!root) throw new CliError("not-found", "Task not found.");
+  if (action === "preview") {
+    if (!binding || !previewTask || !/^[a-f0-9]{12}$/.test(previewTask))
+      throw new CliError(
+        "usage",
+        "Select an exact task for recipe preview.",
+        2,
+      );
+    const task = loadTask(join(root, previewTask));
+    assertOperatorProject(task, repo);
+    if (task.id !== previewTask || task.version !== 2 || !task.launcher)
+      throw new CliError(
+        "legacy-only",
+        "Use the original pinned launcher to inspect this task.",
+      );
+    return preflight(action, command.config, true, task);
+  }
   function allocate(store: string) {
     using _admission = projectAdmission(store);
     if (binding?.effect) assertOperatorIdentity(binding);

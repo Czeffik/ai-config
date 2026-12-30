@@ -4,7 +4,7 @@ Use `ai-runner task` to turn a request into an independently reviewed plan and v
 
 ## Preview guidance offline
 
-Use `task preview FILE` for one proposed step and `task preview --recipe` for the execution settings of a project. The installed helper's `preview` operation selects the recipe.
+Use `task preview FILE` for one proposed step and `task preview --recipe` for the execution settings of a project. The installed helper's `preview` operation selects the recipe. Before revising a plan, include the task ID and use the same project and private store so the preview uses the task's pinned launcher settings.
 
 Use the preview to see which instructions a proposed step would receive before spending credits or granting access to a project. From an ai-config Git checkout with the [launcher built](ai-runner.md#build-and-preview-models), run the [Orders example](../ai-runner/examples/orders.json).
 

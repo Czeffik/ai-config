@@ -132,7 +132,8 @@ function taskArgv(
   const { operation } = request;
   const argv = ["--json", "--home", home, "task", operation];
   if (operation === "preview") argv.push("--recipe");
-  if ("task" in request) argv.push(request.task);
+  if (request.operation !== "preview" && "task" in request)
+    argv.push(request.task);
   if ("text" in request) {
     if (!validInstruction(request.text) || request.text.startsWith("-"))
       throw new CliError(
@@ -177,10 +178,15 @@ function exactEffect(
   const task = loadTask(join(store, bound.task));
   assertOperatorTask(task, bound);
   const identity = observeOperatorIdentity(bound, home);
+  if (bound.operation === "revise" && !task.launcher)
+    throw new CliError(
+      "legacy-only",
+      "This task predates pinned launcher guidance. Use its original launcher or start a new task.",
+    );
   const recipe =
     bound.operation === "revise"
-      ? configuration(project, config)
-      : { project: task.project, team: task.team };
+      ? configuration(project, config, task.launcher)
+      : { project: task.project, team: task.team, launcher: task.launcher };
   assertOperatorInputs(bound, task.base, recipe);
   return {
     bound,
@@ -278,7 +284,9 @@ async function dispatch(
     };
   }
   process.chdir(project);
-  const outcome = await projectCommand(cmd, binding);
+  const previewTask =
+    request.operation === "preview" ? request.task : undefined;
+  const outcome = await projectCommand(cmd, binding, previewTask);
   return {
     ...result,
     exit: "exit" in outcome ? outcome.exit : 0,

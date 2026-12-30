@@ -12,9 +12,12 @@ it("publishes a strict request and example for each noninteractive operation", (
   // when: callers use its examples or add untrusted authorization flags
   // then: every documented request decodes without granting any owner privilege
   expect(Object.keys(contract.operations).sort()).toEqual(
-    operatorExamples.map((row) => row.operation).sort(),
+    [...new Set(operatorExamples.map((row) => row.operation))].sort(),
   );
   for (const example of operatorExamples) {
+    expect(contract.operations[example.operation]!.examples).toContainEqual(
+      example,
+    );
     expect(decodeOperatorRequest(example)).toEqual(example);
     expect(() => decodeOperatorRequest({ ...example, owner: true })).toThrow();
   }
@@ -54,4 +57,22 @@ it("rejects a changed decision action, missing checkpoint or executable next act
       validateOperatorResponse({ ...decision, ...change }),
     ).toThrow();
   }
+});
+
+it("selects a pinned task for recipe preview without authorizing effects", () => {
+  const preview = operatorExamples.find(
+    (row) => row.operation === "preview" && !("task" in row),
+  )!;
+  const task = "0123456789ab";
+  const pinned = { ...preview, task };
+  expect(decodeOperatorRequest(pinned)).toEqual(pinned);
+  expect(operatorContract().operations.preview).toMatchObject({
+    ownerDecision: false,
+    examples: [preview, pinned],
+  });
+  expect(() => decodeOperatorRequest({ ...pinned, task: "latest" })).toThrow();
+  expect(() => decodeOperatorRequest({ ...pinned, live: true })).toThrow();
+  expect(() =>
+    decodeOperatorRequest({ ...pinned, operation: "doctor" }),
+  ).toThrow();
 });

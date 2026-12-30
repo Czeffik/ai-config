@@ -12,7 +12,7 @@ The helper `doctor` inspects the recipe offline and leaves login unverified. The
 
 ## Typed requests
 
-The sample paths and identifiers stand for observed values. Use `preview` for the base and proposed settings fingerprint, and `status` or `report` for the task version, generation, full reference and HEAD. A revision `expect.base` comes from the task. Its `expect.settings` comes from previewing the proposed recipe. Pending reservations and legacy checkpoints remain inspectable.
+The sample paths and identifiers stand for observed values. Use `preview` for the base and proposed settings fingerprint, and `status` or `report` for the task version, generation, full reference and HEAD. For a revision, preview the proposed recipe with the exact `task` ID in the same project and private store. That preview resolves the recipe against the task’s original launcher and returns its base and settings fingerprint for `expect.base` and `expect.settings`. Pending reservations and legacy checkpoints remain inspectable.
 
 ### Helper operation `help`
 
@@ -30,6 +30,12 @@ The sample paths and identifiers stand for observed values. Use `preview` for th
 
 ```json
 {"version":1,"project":"/workspace/project","home":"/private/task-store","operation":"preview","config":"/private/project-recipe.json"}
+```
+
+### Helper operation `preview` for a pinned task
+
+```json
+{"version":1,"project":"/workspace/project","home":"/private/task-store","operation":"preview","config":"/private/project-recipe.json","task":"0123456789ab"}
 ```
 
 ### Helper operation `list`

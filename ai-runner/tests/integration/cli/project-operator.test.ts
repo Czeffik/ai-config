@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { recordTask } from "../../../src/domain/project-flow.js";
+import { planReference, recordTask } from "../../../src/domain/project-flow.js";
 import { projectSettingsReference } from "../../../src/infrastructure/config/project-operator-binding.js";
 import {
   taskWriter,
@@ -71,7 +71,7 @@ function installedHelper(home: string, client: "codex" | "claude") {
   expect(examples).toContain("[Task helper](../../../bin/ai-runner-task)");
   const documented = [
     ...examples.matchAll(
-      /^### Helper operation `([^`]+)`\s+```json\n([^\n]+)\n```/gmu,
+      /^### Helper operation `([^`]+)`(?: for a pinned task)?\s+```json\n([^\n]+)\n```/gmu,
     ),
   ].map(([, operation, json]) => {
     const request = decodeOperatorRequest(JSON.parse(json!));
@@ -186,17 +186,19 @@ for (const client of ["codex", "claude"] as const)
       f = operatorFixture(projectCli());
     });
     afterAll(() => f?.fixture.dispose());
-    for (const example of operatorExamples)
+    for (const [index, example] of operatorExamples.entries())
       it(
-        `executes the documented ${example.operation} helper operation`,
+        `executes the documented ${example.operation} helper operation${
+          example.operation === "preview" && "task" in example
+            ? " for a pinned task"
+            : ""
+        }`,
         { timeout: 10_000 },
         async () => {
           const { fixture, cwd, config, home, base, settings, seed, marker } =
             f;
           const helper = installedHelper(fixture.home, client);
-          const documented = helper.documented.find(
-            (row) => row.operation === example.operation,
-          )!;
+          const documented = helper.documented[index]!;
           const checkpoint =
             "task" in documented
               ? seed(
@@ -256,7 +258,9 @@ for (const client of ["codex", "claude"] as const)
                 "task",
                 request.operation,
                 ...(request.operation === "preview" ? ["--recipe"] : []),
-                ...("task" in request ? [request.task] : []),
+                ...(request.operation !== "preview" && "task" in request
+                  ? [request.task]
+                  : []),
                 ...("config" in request ? ["--config", config] : []),
               ]);
             if (
@@ -267,6 +271,11 @@ for (const client of ["codex", "claude"] as const)
                 repo: fixture.repo,
                 base,
                 ...settings,
+              });
+            if (request.operation === "preview" && request.task)
+              expect(response.data).toMatchObject({
+                task: request.task,
+                settings: projectSettingsReference(settings),
               });
             if (request.operation === "list")
               expect(
@@ -290,6 +299,63 @@ for (const client of ["codex", "claude"] as const)
         },
       );
   });
+
+it(
+  "refuses a recipe preview or revision when the task launcher pin cannot be verified",
+  { timeout: 10_000 },
+  async ({ onTestFinished }) => {
+    const f = projectCli();
+    onTestFinished(f.dispose);
+    const test = operatorFixture(f);
+    const checkpoint = test.seed("reviewed");
+    let ref: string;
+    {
+      using writer = taskWriter(checkpoint.directory, false);
+      const task = loadTask(checkpoint.directory);
+      const invalid = {
+        ...task,
+        launcher: { ...task.launcher, digest: "sha256:" + "0".repeat(64) },
+      };
+      ref = planReference(invalid, hash);
+      writer.save({ ...invalid, ref });
+    }
+    const helper = installedHelper(f.home, "codex").path;
+    const target = {
+      version: 1,
+      project: f.repo,
+      home: test.home,
+      config: test.config,
+      task: checkpoint.task,
+    } as const;
+    expect(
+      (
+        await helperRun(f, test.cwd, helper, {
+          ...target,
+          operation: "preview",
+        })
+      ).response,
+    ).toMatchObject({ kind: "error", code: "preflight" });
+    expect(
+      (
+        await helperRun(f, test.cwd, helper, {
+          ...target,
+          operation: "revise",
+          text: "Include the empty case.",
+          expect: {
+            ...checkpoint.expect,
+            ref,
+            base: test.base,
+            settings: projectSettingsReference(test.settings),
+          },
+        })
+      ).response,
+    ).toMatchObject({ kind: "error", code: "preflight" });
+    expect(loadTask(checkpoint.directory).history).toHaveLength(
+      checkpoint.expect.generation,
+    );
+    expect(existsSync(join(f.home, "call-0"))).toBe(false);
+  },
+);
 
 function planRequest(test: ReturnType<typeof operatorFixture>) {
   return {

@@ -54,6 +54,7 @@ const usages = {
   preview: z.strictObject({
     ...selection,
     ...config,
+    task: task.optional(),
     operation: z.literal("preview"),
   }),
   list: z.strictObject({ ...selection, operation: z.literal("list") }),
@@ -158,6 +159,7 @@ export const operatorExamples = [
   { version, operation: "help" },
   { ...sample, operation: "doctor", config: sampleConfig },
   { ...sample, operation: "preview", config: sampleConfig },
+  { ...sample, operation: "preview", config: sampleConfig, task: sampleTask },
   { ...sample, operation: "list" },
   { ...sample, operation: "status", task: sampleTask },
   { ...sample, operation: "report", task: sampleTask },
@@ -243,13 +245,18 @@ const resolution = z.looseObject({
   base: objectId,
   project: z.record(z.string(), z.unknown()),
   team: z.record(z.string(), z.unknown()),
+  launcher: z.strictObject({
+    revision: objectId,
+    path: z.literal("config/models.json"),
+    digest: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
+  }),
 });
 const resultData = {
   help: z.looseObject({
     version: selection.version,
     operations: z.record(z.string(), z.unknown()),
   }),
-  preview: resolution.extend({ settings: digest }),
+  preview: resolution.extend({ settings: digest, task: task.optional() }),
   doctor: resolution.extend({
     login: z.boolean().nullable(),
     checksConfigured: z.boolean(),
@@ -319,6 +326,9 @@ export function operatorContract() {
           request: z.toJSONSchema(usages[operation]),
           result: z.toJSONSchema(resultData[operation]),
           example: operatorExamples.find((row) => row.operation === operation),
+          examples: operatorExamples.filter(
+            (row) => row.operation === operation,
+          ),
         },
       ]),
     ),
