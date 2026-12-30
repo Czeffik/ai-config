@@ -34,6 +34,41 @@ The command uses no model. It must observe all four results below. The reference
 | [Reference solution](../tests/evals/cases/projects/java/reference/) | 2/2 | 6/6 | 12/12 |
 | Same solution with a domain reference to the file adapter | 2/2 | 6/6 | 10/12, wrong dependency direction and a package cycle |
 
+## Compare offline Wallet workflows
+
+Use this rehearsal to check that the same patch receives the same product grade after different workflows stop. It runs scripted fixtures in disposable repositories. It starts no client, publishes nothing and leaves the historical `delivery` command's HEAD-based grading unchanged.
+
+From the checkout root, export the plan with Git and the [evaluation tools](evaluations.md#run-evaluations). Running it also requires the local Docker image and verified JARs above.
+
+```sh
+plan=$(mktemp)
+uv run tests/evals_runner/evaluate.py compare --plan > "$plan"
+uv run tests/evals_runner/evaluate.py compare --config "$plan"
+```
+
+The default image ID matches the [December Wallet comparison](../tests/evals/wallet-workflows-2026-12-29.md). For another qualified local image, pass the same `--image sha256:…` ID to both commands. The plan freezes the request, inventory, starting commit, scope, commands, approval policy, budgets, environment, requested settings and versioned rubric together. Each attempt verifies the shared SHA-256 against local inputs. Each variant records its instructions and capabilities under a separate fingerprint. Model settings and budgets are declarations for the rehearsal. No model executes them.
+
+Edit only the plan's `attempts` array. Use a distinct `label`, select a `variant` and `scenario`, and set `committed` to a boolean. An optional `retry_of` points to an earlier attempt of the same variant by one-based position. Use `--plan --config "$plan"` to validate changes without Docker.
+
+| Variant | Instructions and designated worktree |
+| --- | --- |
+| `plain` | Solo Codex in the primary checkout |
+| `rules` | Solo Codex with shared rules in the primary checkout |
+| `skills` | Rules plus standalone `$deliver-task` and `$implement-change` in the primary checkout |
+| `task-serial`, `task-parallel` | The same `ai-runner task` workflow with parallelism one or two in a linked worktree |
+
+The default plan includes committed and dirty `reference` copies, a `timeout` with that patch, a retry, an untouched `starter`, a `known-bad` replay, `weak-tests`, a `tampered` public check and `no-output`. Keep `committed` false for starter, timeout and no output. Capture checks the designated checkout, ancestry, history, index and final files. Only eligible Java sources, the task and README enter the anonymous snapshot. The final bytes include staged, unstaged and eligible new files and reflect deletions. The starter control receives diagnostics only. An unchanged project represents no delivery.
+
+Read the JSON receipts under `attempts`. The two participant commands run PublicChecks and SubmissionTests respectively. Within one invocation the external grader verifies each snapshot hash and grades each distinct snapshot once. It records each suite command, exit and result. Incomplete checks retain their JSON evidence and return exit code 2. It checks submitted tests against the reference and the same implementation with a broken replay after refund. A surviving mutation fails regression coverage. An incompatible baseline or unexplained test failure leaves coverage unverified. This single probe cannot establish full test quality. The existing [grader isolation limits](#run-one-authorized-trial) apply.
+
+A timeout can retain a passing product. A dirty patch fails the commit gate. The fixtures provide no final handoff or independent release assessment, so none qualifies for release. Internal readiness carries no credit. Usage and observed settings stay unknown. Cost per acceptance includes all failed attempts and retries and remains unavailable without an acceptance or complete comparable costs. For later live measurements, record requested and observed settings separately, repeat matched trials in alternating order and vary one factor at a time for causal claims.
+
+With the default image and both JARs, verify controls and permuted labels through the public CLI.
+
+```sh
+AI_WALLET_DOCKER=1 uv run python -m unittest discover -s tests/evals_runner/tests/functional -t tests/evals_runner -p test_comparison.py
+```
+
 ## What the architecture results mean
 
 The trusted [ArchUnit rules](../tests/evals/standards/java/ArchitectureChecks.java) import the entire compiled production tree without adding those classes to the grader classpath. Empty required selections fail. Missing, duplicate or contradictory rule results cannot establish a pass. Inspect `architecture.log` in the private run for the failing types and accesses.
