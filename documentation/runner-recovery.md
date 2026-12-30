@@ -1,8 +1,8 @@
-# Recover a registered delivery
+# Recover a runner task
 
-Use this guide for runs created with `ai-runner start`. Keep the original account, runner checkout, Node version, [runtime](../ai-runner/src/interfaces/application/README.md) and private SQLite store. Other workflows have their own recovery procedures.
+Use this guide for runs created with `ai-runner start`. Keep the original account, runner checkout, Node version, [runtime](../ai-runner/src/interfaces/application/README.md) and private SQLite store. Use the separate procedures below for other workflows.
 
-- [Project tasks](project-tasks.md#inspection-and-recovery) use `task status` and `task report`. **`task resume ID --live` can start paid sessions.**
+- [Direct project tasks and version 1 project queues](#recover-a-project-task) use `task status` and `task report`.
 - [Local Java branches](local-java-branches.md#recover-an-interrupted-task) use `local-status` and `local-recover`. For [in-place Java experiments](ai-runner.md#run-a-local-java-experiment), inspect the files and private report manually.
 - [Legacy deliveries](#keep-legacy-runs-on-the-pinned-launcher) stay with their original launcher and Docker volume.
 
@@ -126,6 +126,41 @@ bin/ai-runner --home "$backup" --json status "$run"
 Expect `backed-up` and the selected destination, then the saved checkpoint for the run. The [SQLite snapshot](../ai-runner/src/infrastructure/sqlite/storage.ts) includes committed write-ahead log (WAL) data for the whole store. Preserve the Git repositories, worktrees, runtime files and other private artifacts separately. Read commands can update SQLite coordination files while leaving the database contents and schema unchanged.
 
 Before using the copy for recovery, stop all writers for the affected runs and preserve the original store and WAL. Select the backup with `--home` and repeat the [checkpoint inspection](#inspect-the-checkpoint) against the actual Git state. If effects may have occurred since the snapshot, keep execution stopped until you can account for them. Never run both copies against the same worktrees. A missing run, owner mismatch or unsupported schema requires investigation. The CLI does not fall back to another store.
+
+## Recover a project task
+
+From the original target project root, inspect with the [project task launcher](project-tasks.md#inspection-and-recovery) and the original private store. Replace the paths and task ID with values from that task. These inspection commands require no model or Docker access.
+
+```sh
+runner='/absolute/path/to/ai-config/bin/ai-runner'
+store='/absolute/path/to/private/task-store'
+task='your-task-id'
+"$runner" --home "$store" --json task status "$task"
+"$runner" --home "$store" --json task report "$task"
+```
+
+For a direct task with `pending: null`, inspect the saved phase, stop, exact reference and remaining limits. When the interrupted effect is accounted for, an authorized owner may use `task resume ID --live` for a confirmed stopped task. Add `--trust-project` for execution. A failed setup can be retried only through an explicit resume after inspecting its report. Resume can use credits and consumes further reserved call slots when it starts roles.
+
+For a nonempty `pending` effect, find its `reserved` event in the full report. It identifies the resource, expected head and tree, step, attempt and reference. Preserve the private database and artifacts under that task directory. Preserve the task branch, worktree, index, reflog and Git objects. Compare the saved intent to the actual worktree and process state before deciding what to recover.
+
+- For a writer, locate the `view-<resource>-<index>` projection and its `-codex` sibling if present. Keep the candidate private and verify the writer and its process group have stopped. The saved plan has the exact editable paths and pinned governing revision.
+- For a check or setup, inspect `source-<resource>` and Docker containers named `ai-runner-<resource>` and `ai-runner-<resource>-probe` on the same local daemon. Compare the full IDs, `ai-runner.project-check` labels and state to the reservation before any cleanup. Docker may have accepted create before the client lost its reply. A present container or an output line alone establishes no result.
+- For staging or ref advancement, compare the reserved parent and tree to the task worktree index, branch ref and reflog. During commit, the reservation also records the intended subject. Preserve the exact observed commit if the ref advanced. Inspect the ref without starting a second commit.
+
+The CLI keeps an unsettled reservation for inspection and rejects subsequent effects on that task. Preserve the checkpoint even if a process or container is gone. Once the owner has reconciled the actual effects, a new task from a known safe commit is the continuation path when the original checkpoint stays unsettled. Keep the original artifacts for rollback or comparison.
+
+### Keep version 1 project queues on their original launcher
+
+Current `task status` and `task report` can inspect version 1 project records. The full report preserves `legacyQueue`. Use the original checkout and launcher for any continued execution. For records from the pre-direct baseline, that revision is `4e76425c0378c80f1f4cdb8a08529f15133a7674`. Use a separate checkout built with its own locked dependencies and pinned Node. Preserve the original project, private store, task branch, worktree, approval and recorded environment. Keep only one writer on that store and branch. Version 1 uses the original version's host-execution policy.
+
+```sh
+legacy='/absolute/path/to/original-ai-config-checkout'
+git -C "$legacy" rev-parse HEAD
+"$legacy/bin/ai-runner" --home "$store" --json task status "$task"
+"$legacy/bin/ai-runner" --home "$store" --json task report "$task"
+```
+
+Compare the printed launcher revision to the record's original revision before following the [pinned project recovery guide](https://github.com/czeffik/ai-config/blob/4e76425c0378c80f1f4cdb8a08529f15133a7674/documentation/project-tasks.md#inspection-and-recovery). Restoring that exact invocation is the rollback route for those queues. Registered delivery's original Python launcher uses a different store and procedure below.
 
 ## Keep legacy runs on the pinned launcher
 

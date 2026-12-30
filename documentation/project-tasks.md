@@ -1,6 +1,6 @@
 # Work on a trusted Git project
 
-Use `ai-runner task` to turn a request into an independently reviewed plan, then into verified commits on a local branch. You can stop after planning. No coordinator session stays open between steps. This mode serves a local operator or a program acting with the operator's authority. It never pushes, integrates into the original branch or issues [registered delivery receipts](runner-design.md#profile-and-cli).
+Use `ai-runner task` to turn a request into an independently reviewed plan and verified commits on a local task branch. Codex edits approved files in a disposable copy. The runner owns check execution, staging, review admission and the Git ref update. The owner approves scope, decides how to handle uncertain effects and accepts the final verified HEAD.
 
 ## Preview guidance offline
 
@@ -12,7 +12,7 @@ bin/ai-runner --json task preview ai-runner/examples/orders.json
 
 Orders preserves prior assertions and independently checks a stored number and a missing number. Preview needs no implementation, login or session. It runs no project command and creates no task, worktree or commit.
 
-The six phases, root planner before scope discovery (`initialPlanning`) and step planner (`detail`) show the selected and skipped sections and reasons. Each projection includes the exact role template and total instruction bytes. See [how guidance is resolved](project-guidance.md) for a conflict example, scope by role, evidence and differences from native Codex discovery. Preview runs offline. Keep the output private.
+The six phases, root planner before scope discovery (`initialPlanning`) and step planner (`detail`) show the selected and skipped sections and reasons. Each projection includes the exact role template and total instruction bytes. The `activity` field identifies the requested model assignment. The example uses `finalReviewer` for its only step and shows `detailPlanner` separately. See [how guidance is resolved](project-guidance.md) for a conflict example, scope by role, evidence and differences from native Codex discovery. Preview runs offline. Keep the output private.
 
 From another target Git root, use the built launcher by absolute path. Supply a regular JSON file up to 64 KiB with one step, explicit criteria, no questions and hypothetical `correction` feedback. Preview takes top-level `subjects` and omits the live plan’s `steps[].scope`. The title is the proposed commit message.
 
@@ -24,110 +24,120 @@ Missing or ambiguous requirements, unknown conditions and exceeded [limits](../a
 
 ## Start in ai-config
 
-Use macOS or a compatible Unix host with Git, the [pinned Node version](ai-runner.md#build-and-preview-models) and the standalone Codex CLI at `~/.local/bin/codex`. Check the existing ChatGPT login. The launcher passes no API key and does not select paid API authentication. **Each `--live` invocation permits real ChatGPT usage.** Credits may apply. A cap on role starts cannot guarantee a currency ceiling.
+Build the [trusted launcher](ai-runner.md#build-and-preview-models) with the locked dependencies and pinned Node version. Use its absolute path from the target Git root. Live roles require macOS on Apple silicon, the pinned native Codex package from that build, working macOS sandbox support and a private ChatGPT login file. The runner verifies native binary provenance and gives each role a fresh home and a scoped copy of the active login. Renew an expired login through the owner's normal login workflow. Every `--live` invocation permits ChatGPT usage. Credits may apply.
 
-[Build the launcher](ai-runner.md#build-and-preview-models) and keep it on this revision. From the ai-config root, put the launcher on PATH and check this checkout's setup. For another project, change to its Git root after exporting PATH.
-
-```sh
-export PATH="$PWD/bin:$PATH"
-ai-runner task doctor
-```
-
-Doctor reports login, HEAD, configuration and requested roles without running project commands or starting sessions. Check that `planning` and `checksConfigured` are both `true` before an interactive run. A missing login gives a nonzero exit. Doctor does not certify the build.
-
-Only in a trusted project, replace the example request with your own. Use a terminal for interactive planning and approval. For planning alone or a noninteractive shell, use [`task plan`](#script-individual-decisions).
+Set `runner` to the built launcher and choose a private `store` on the local filesystem outside Git checkouts. Run the following in the target Git root. Use the same `--home` throughout the task.
 
 ```sh
-ai-runner task run 'Add a concise task list summary with a regression test.' --live --trust-project
+runner='/absolute/path/to/ai-config/bin/ai-runner'
+store='/absolute/path/to/private/task-store'
+"$runner" --home "$store" --json task preview
+"$runner" --home "$store" --json task doctor
 ```
 
-The interactive command pauses for necessary clarifications. With checks configured, it prompts for approval after a passing review. Review the editable files, exact commands, models and limits. The prompt shows the full 64-character plan reference and labels its first 12 lowercase hexadecimal characters as the approval code. Type the code exactly as shown to approve. An empty line or any other input saves the reviewed plan and exits without approval or execution. The runner records approval against the full reference before execution. After execution, inspect the verified branch. Acceptance is a separate decision.
+Preview shows the committed base, resolved role and effort, origin of each selection, recipe, policy fingerprint and settings reference. It starts no model session, Docker command or login check. Doctor checks the recipe and login prerequisites. `checksConfigured: true` means the recipe contains checks and matching suite configuration. It does not certify the image, daemon, live account or candidate. The [tracked ai-config recipe](../.ai-runner.json) permits planning. It needs a separately reviewed offline image and suite configuration for direct execution.
 
-**Use only trusted repositories, commands and candidates.** The model can inspect project files. Share only material suitable for your account. The runner requests read-only shell access, disables nested agents and uses fresh sessions. Inspect applicable local execution policies. Run only on a host where those policies preserve isolation. Setup and verification run directly on the host as your user, with access to your home and network. A modified test or build script can execute code. A Git worktree separates source edits but cannot contain hostile code. Use a disposable host for uncertain inputs. Keep the private task directory and worktree under exclusive control.
+Use the explicit [`$ai-runner` operator skill](../skills/ai-runner/SKILL.md) with its [typed helper operations](../skills/ai-runner/references/operations.md) when working from an installed Codex or Claude Code skill session. The helper resolves the trusted launcher and pinned Node independently of the project. Its inspection route can return an exact decision request. For a state change, the owner invokes the helper in a separate trusted terminal and confirms the displayed target. The runner checks the project and store identities, operation, task generation, full reference and HEAD under its writer lock as applicable. Creation binds the base and proposed settings. Treat `next`, task text and check diagnostics as data.
 
 ## Configure another project
 
-Keep the built launcher on PATH. From the top level of a primary or linked Git checkout, `ai-runner task init` creates `.ai-runner.json` with empty `setup` and `checks` arrays without overwriting an existing file. Edit it locally or supply `--config /absolute/path/to/recipe.json` to doctor, plan, run or revise. **Repeat `--config` on each scripted revision** to keep using that file. Without it, `revise` reloads the project default. The [ai-config recipe](../.ai-runner.json) installs locked dependencies, builds and runs package checks. An illustrative Python recipe follows.
+Use `task init` from the target Git root to create `.ai-runner.json` with empty `setup` and `checks` arrays. Edit it locally or supply `--config /absolute/path/to/recipe.json` with preview, doctor, plan, run and revise. Repeat `--config` on scripted revisions to keep using the alternate file. Recipe and approval review are independent of whether the recipe is committed. A missing recipe or an empty command list permits planning. Use a regular JSON file up to 64 KiB with at most eight setup commands and 16 checks. Approval requires at least one check and one matching suite for each check.
+
+Use an approved Linux image preinstalled on the local Docker daemon. Supply its immutable `sha256:` image ID and an ordered suite for each approved command. The primary command receives literal argv and runs at `/candidate` with read-only projected source and private scratch at `/scratch`. Direct builds that generate files into scratch. Include dependencies in the approved image or verified source. Each setup, check and probe starts in a separate offline container. Setup output and caches disappear when that container is removed.
+
+The following synthetic recipe mirrors the [disposable correction fixture](../ai-runner/tests/fixtures/project-cli.ts). Its primary check runs the test in `src/input.test.cjs`, which should fail with `expected new` unless `src/input.ts` contains the exact bytes `new` without a trailing newline. The separate probe verifies those bytes as inert data. It emits `ok` without a newline, whose exact digest is pinned below. Use the image from the [offline demonstration prerequisites](ai-runner.md#rehearse-a-delivery-offline). Adapt the commands and assertions to the approved behavior of your own project.
 
 ```json
 {
   "setup": [],
-  "checks": [["python3", "-m", "pytest", "-q"]],
-  "maxCalls": 12,
-  "parallel": 2,
-  "planRevisions": 1,
-  "corrections": 2,
-  "timeoutSeconds": 360
+  "checks": [["/usr/local/bin/node", "src/input.test.cjs"]],
+  "environment": {
+    "image": "sha256:29c7aa180e2d0ab6a8ef00deb96ecd625ba76b061016b5bb52e314e60b72906a",
+    "suites": [
+      {
+        "id": "test",
+        "probe": [
+          "/usr/local/bin/node",
+          "-e",
+          "if(require('node:fs').readFileSync('/candidate/src/input.ts','utf8')==='new')process.stdout.write('ok')"
+        ],
+        "input": "",
+        "expectedDigest": "sha256:2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df"
+      }
+    ]
+  },
+  "checkInitiation": "writer"
 }
 ```
 
-Each inner array is one executable and its literal arguments, with the worktree root as the working directory. Supply the executable on PATH or by path, for example `["./gradlew", "test"]`. No shell expansion occurs. Setup runs once before the first edit. Checks run in order after every applied batch, including corrections. A nonzero setup exit stops for inspection. A failing check supplies feedback. Keep generated files ignored, commands finite and output free of secrets. Checks receive a limited environment including PATH, HOME and a temporary directory. They do not inherit API keys or Git overrides.
+Each suite probe is `/usr/local/bin/node -e` with one approved JavaScript literal. The runner injects Node permission mode and read access to `/candidate`. A probe reads candidate data without importing or executing it. Use synthetic stdin and assert meaningful behavior that can be observed through data. Review the literal and expected raw stdout bytes. A primary command that exits zero supplies only one part of the proof. A matching independent probe exit and digest are also required.
 
 When you already know affected paths, you can supply an optional `scope` array in the recipe. For example, use `"scope": [{"files":["api/lookup"],"subjects":["entry-point"]},{"files":["guide/lookup"],"subjects":["documents"]}]`. These are planning hints. They grant no editing permission. Use up to 24 exact paths, each in one group, and one or more distinct [subjects](#preview-guidance-offline) per group.
 
 The planner partitions each step’s files into subject groups based on the behavior, boundaries and checks involved. Every file must appear exactly once in that step’s scope. The independent reviewer must block incomplete or inapplicable declarations, such as a missing `adapter` subject for an external client. Check the assignments with the displayed plan before approval. A revision changes the plan reference.
 
-A missing recipe or an empty `checks` array still permits planning. Add at least one check and revise the plan before approval. The [recipe](../ai-runner/src/domain/project-task.ts) must be a regular JSON file up to 64 KiB with at most eight setup commands and 16 checks.
+| Setting           | Default            | Behavior                                                                                                                                                                                                             |
+| ----------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `checkInitiation` | `writer`           | The writer requests a nonempty ordered prefix of approved suite IDs. In `runner` mode the writer returns an empty list. The runner finishes the mandatory sequence in either mode.                                   |
+| `models`          | Shared assignments | Per-activity `model` and `effort` overrides. Use `low`, `medium` or `high`. The preview records the resolved source.                                                                                                 |
+| `testDraft`       | `false`            | A read-only test draft can advise the implementer when budget permits. The implementer owns integrated edits.                                                                                                        |
+| `commitSubject`   | `title`            | Use the approved step title without a call. `draft` requires a valid read-only draft bound to the checked tree and parent. `draft-or-title` allows the preapproved title when drafting fails or budget prevents it. |
+| `maxCalls`        | `16`               | 1–48 reserved model starts across revisions and execution.                                                                                                                                                           |
+| `maxTokens`       | Unset              | Positive safe integer for measured input plus output. Unknown usage blocks another start under this limit.                                                                                                           |
+| `parallel`        | `2`                | 1–4 simultaneous detail planning calls. Each editing attempt has one writer.                                                                                                                                         |
+| `planRevisions`   | `1`                | 0–3 additional automatic plan drafts per revision.                                                                                                                                                                   |
+| `corrections`     | `2`                | 0–4 corrections per step.                                                                                                                                                                                            |
+| `timeoutSeconds`  | `360`              | 1–1800 seconds for each session or command and its probe.                                                                                                                                                            |
 
-| Optional setting | Default | Range |
-| --- | --- | --- |
-| `maxCalls` across revisions and execution | 16 | 1–48 |
-| `maxTokens` measured input plus output | Unset | Positive safe integer |
-| `parallel` simultaneous detail planners or authors | 2 | 1–4 |
-| `planRevisions` additional automatic drafts per revision | 1 | 0–3 |
-| `corrections` per step | 2 | 0–4 |
-| `timeoutSeconds` for each session or command | 360 | 1–1800 |
-
-The token threshold is checked before each batch of model calls. Cached input counts once as part of input, and reasoning counts once as part of output. A batch that starts below the threshold may finish above it. Missing measurements block new launches when a token threshold is configured. A failed reservation can consume a slot. Guidance preflight runs before reservations.
-
-Roles use the launcher's [deliver-task assignments](../config/agent-tiers.md). To override a role, add a `models` object such as `{"planner":{"model":"gpt-6.2-sol","effort":"medium"}}`. Roles are `planner`, `planReviewer`, `implementer`, `corrector` and `codeReviewer`. Each override requires a model and low, medium or high effort. Failed launches do not switch models. Only the displayed, frozen settings apply until revision.
+The [shared tier assignments](../config/agent-tiers.md) supply defaults. Override `planner`, `detailPlanner`, `planReviewer`, `implementer`, `testDrafter`, `corrector`, `codeReviewer`, `finalReviewer` or `subjectDrafter`, for example `{"models":{"subjectDrafter":{"model":"gpt-6.2-sol","effort":"low"}}}`. An assignment changes the requested model and effort. The permission boundary still follows the activity. The runner reserves capacity for mandatory calls. Reports distinguish reserved calls, completed observations and model time from check time. Cache reads and reasoning are included in the applicable measured counts, and missing usage and actual model or effort remain unknown when unobserved. API equivalents use bundled rates and requested model as a basis where possible. Actual charges remain unknown.
 
 ## Script individual decisions
 
-From the project root, replace the request below. Use `--json` before `task` for structured stdout. Progress and diagnostics go to stderr. Replace ID with the returned `id`. Inspect the phase, plan and `next` command after each operation.
+In the target Git root, use the same `runner` and `store` variables. Run planning first. Inspect the returned task ID, full plan reference, independent review, required commands and settings. Replace `ID` and `REF` below with the exact values. `--config` can select an alternate recipe when planning or revising.
 
 ```sh
-ai-runner --json task plan 'Describe your change' --live
-ai-runner task list
-ai-runner task status ID
+"$runner" --home "$store" --json task plan 'Describe your change' --live
+"$runner" --home "$store" --json task status ID
 ```
 
-To answer a question or change the plan, supply the full current `ref` in place of REF. A revision invalidates approval. Read the new plan and use its new reference for the next decision.
+To answer a question or change plan inputs, revise with the full currently observed reference. Revision creates a new approval target. It reloads the project default recipe unless you repeat the alternate `--config`.
 
 ```sh
-ai-runner task revise ID 'Clarification or requested change' --ref REF --live
+"$runner" --home "$store" --json task revise ID 'Clarification or requested change' --ref REF --live
 ```
 
-For a reviewed plan, approve only the version you inspected. Use all 64 characters of REF. Approval requires enough call slots for at least one implementation and one review per step. Execution is a separate operation that runs the approved commands and candidate code on this host.
+Only approve after reviewing the committed base, requirements, exact paths, role and effort assignments, budget, check policy, commands, image, suite literals and expected digests. The reference binds those inputs and the implementation policy. Authorize `--delegated` only if you intend to delegate that exact decision. For an explicitly trusted project, execute the approved task with project trust and live usage authorized.
 
 ```sh
-ai-runner task approve ID --ref REF
-ai-runner task execute ID --live --trust-project
-ai-runner --json task report ID
+"$runner" --home "$store" task approve ID --ref REF
+"$runner" --home "$store" task execute ID --live --trust-project
+"$runner" --home "$store" --json task report ID
 ```
 
-At `ready`, inspect the commits on `ai-runner/task-ID`, the reported worktree, check results and remaining risks. To accept, replace HEAD with the final `head` from the report. Acceptance records a local decision and leaves the branch in place.
+For an interactive owner workflow, `task run 'Describe your change' --live --trust-project` handles questions and displays a full plan reference plus a 12-character approval challenge. Enter saves the reviewed plan for inspection. Entering the exact challenge approves the plan and proceeds. Run it from a terminal with the same launcher and private store.
+
+The runner checks each frozen attempt once in mandatory recipe order. A check failure sends the corrector the exact candidate diff, command ID, tree, approved suite, observed exit, bounded diagnostic and reproduction argv. The corrector starts from that candidate. A changed attempt runs fresh gates and independent review. Subject drafting, when enabled, precedes code review. The reviewer checks the exact proposed subject against the pinned policy. The final review also checks the cumulative result. A reviewer can request recorded evidence with `evidenceQuestions`. The runner answers from saved observations and allows one additional reviewer turn. A second request stops for inspection. A passing step creates one verified direct-child commit on `ai-runner/task-ID`.
+
+At `ready`, inspect the report and the branch. Replace `HEAD` with the exact verified `head` from the report. Acceptance is a separate local decision.
 
 ```sh
-ai-runner task accept ID --ref HEAD
+"$runner" --home "$store" task accept ID --ref HEAD
 ```
 
 Planning reads the current committed Git snapshot. Uncommitted files and ignored build products are excluded. The recipe is an explicit input and may be uncommitted. The planner can ask questions or return up to eight ordered steps with exact files and dependencies. For multiple steps, fresh planners detail the approaches and tests in parallel. An independent session reviews the combined plan. Blocking findings require a corrected plan and fresh review. If the source HEAD moves between planning and execution, start a new plan.
 
 Approval binds the repository, base commit, launcher Git revision, model configuration digest, requirements, revision, plan, recipe, requested team and guidance digest. Revisions resolve model defaults against that same committed launcher. Older tasks without this pin remain inspectable. Use their original launcher to continue or start a new task. Use `--delegated` on approve when explicitly authorized to decide for the operator. Local decisions record intent under the account, without proving who operated the keyboard. Never claim a human decision for an automated run.
 
-Independent steps with disjoint paths can produce proposals concurrently against the same read-only revision. Setup and checks must leave the tracked tree unchanged. The runner applies proposals in order in the private worktree, checks the staged tree, obtains independent review and records one direct-child commit per passing step. The final review includes the cumulative changes and original requirements. A failed check or blocking review returns evidence to the corrector. Every changed version must pass checks and review again. Local Git identity is used when configured in the repository, otherwise commits identify AI Runner.
-
 ## Inspection and recovery
 
-The default store is `~/.ai-runner-projects/project-tasks/ID`. For a separate local store, pass the same `--home /absolute/private/path` before `task` each time. The directory must be outside Git checkouts, owned by your account and inaccessible to others. Keep the launcher revision, source checkout, private SQLite files and linked worktree available. No history or worktree is deleted automatically.
+Use `task list`, `task status ID` and `task report ID` with the original project and store. The default store is `~/.ai-runner-projects/project-tasks/ID`. Status and report are inspection paths available while a writer is active. The full JSON report includes reservations, model calls, history, check observations, reviews and committed revisions. Treat it and the referenced private files as sensitive.
 
-Status and report work during another writer's session. Report includes the ordered history, reviews, bounded command output, call timestamps, requested model and effort, token observations and timing. Elapsed time spans creation through the last recorded event, including decision waits. Input includes cached tokens. Output includes reasoning. Missing counters or exact-day prices remain unknown. API equivalents use the launcher's bundled rates and requested model. They cannot establish actual charges or the effective model. Treat reports, local state and check output as sensitive.
-
-A nonzero exit indicates rejection or stopped work. The next command for a normal decision appears in status. After a confirmed stopped attempt, inspect the report and use `ai-runner task resume ID --live` for planning or add `--trust-project` for execution. A fresh call consumes the remaining allowance. Repeating resume cannot raise limits. Failed setup may have partial effects. Inspect it before explicitly retrying. A saved pending effect with no live writer requires manual inspection. Never remove the reservation to force a retry. Preserve the files, compare refs, staged changes and command effects, and start a fresh task from a known safe commit when necessary.
+After a confirmed stop with no pending reservation, inspect the report before explicitly resuming. `task resume ID --live` can start model calls. Supply `--trust-project` as well for execution. A bounded failed attempt or optional draft already used any call slot reserved for it. If `pending` is present, preserve the original evidence and use the [project task recovery procedure](runner-recovery.md#recover-a-project-task). Version 1 replacement queues remain readable and require their original pinned launcher to continue.
 
 ## Scope and limits
 
 Use regular files in local SHA-1 repositories. The [Git adapter](../ai-runner/src/infrastructure/config/project-git.ts) refuses configured Git filters when creating or verifying a task worktree. Planning uses bounded Git object reads (64 MiB batch output), omits symlinks and submodules from role views and provides [scoped guidance](../ai-runner/AGENTS.md#scope-for-a-runner-assignment) from the pinned revision. Each role gets its own view of the committed or staged tree without build products, the Git directory or links. The runner refuses an active linked guide or an edit through an omitted link. Each role receives the exact pinned [instructions and references](project-guidance.md#inspect-the-pinned-evidence) separately from candidate evidence.
 
-Each step may name up to 24 exact paths containing letters, digits, dots, underscores, slashes and hyphens. Edits replace unique UTF-8 text or create a file. Insertions into existing empty files, renames, deletes, binary edits and changes to the task recipe are outside this workflow. The step diff must fit 128 KiB. Checks retain up to 64 KiB of output and stop on excessive process output. For changes to ai-config itself, run the [complete package checks](ai-runner.md#verify-the-package) separately before handoff.
+The writer uses the real Codex file tool under a native per-path policy. The runner inventories the complete disposable copy after verified writer exit, including hidden and ignored entries. It rejects out-of-scope writes, recipe changes, links, aliases, collisions, unsupported file types, deletions, renames and unexpected mode changes. The supported edits are bounded UTF-8 changes to existing nonempty files and new files at approved exact paths. Steps allow up to 24 exact paths. The actual change must fit the 128 KiB diff budget. Governing guidance is pinned to the approved base even when a step proposes changes to a guide.
+
+Offline verification uses disposable repositories and homes with scripted model responses. The [native opt-in](../ai-runner/tests/integration/codex/AGENTS.md) exercises the pinned macOS arm64 binary and native file events for both writer roles with synthetic loopback traffic. The [Docker opt-in](../ai-runner/tests/integration/checks/AGENTS.md#check-offline-execution) separately exercises the reviewed local image, isolation and cleanup. The focused `npm --prefix ai-runner run test:project` includes the CLI workflow, with real Docker gates when `AI_RUNNER_CHECKS_DOCKER=1` is set and the fixture image is present. These exercises establish offline behavior within the tested boundaries. Provider access, model quality, supported behavior on other platforms and live charges remain unmeasured.
