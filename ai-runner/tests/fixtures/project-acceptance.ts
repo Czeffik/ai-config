@@ -466,7 +466,13 @@ export const ordersAcceptance = {
       paths,
       subjects,
       choice: model,
-      schemaRequired: ["summary", "blocking", "risks", "evidenceQuestions"],
+      schemaRequired: [
+        "summary",
+        "blocking",
+        "risks",
+        "evidenceQuestions",
+        "subjectIssue",
+      ],
       sources: [
         ...common,
         reviewScope,

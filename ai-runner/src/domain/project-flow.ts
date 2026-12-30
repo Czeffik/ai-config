@@ -313,6 +313,24 @@ function afterTurns(
         ],
       };
     }
+    if (
+      !first.blocking.length &&
+      "subjectIssue" in first &&
+      typeof first.subjectIssue === "string"
+    ) {
+      const title = t.plan!.steps[t.cursor]!.title;
+      if (
+        t.project.commitSubject === "draft-or-title" &&
+        t.subject &&
+        t.subject !== title
+      )
+        return { phase: "code-review", subject: null, feedback: [] };
+      return {
+        phase: "blocked",
+        stop: "Commit subject rejected. Inspect the review and approved title.",
+        feedback: [first.subjectIssue],
+      };
+    }
     return first.blocking.length
       ? correction(t, first.blocking)
       : {

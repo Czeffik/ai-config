@@ -19,7 +19,7 @@ const roleText = {
     " Review the plan before implementation. Block any proposed title incompatible with applicable project commit policies. Block missing or inapplicable subject assignments for any path. Verify scope, dependencies, requirements, tests and feasibility. Planning can proceed without build configuration.",
   "code-review":
     instructions.review +
-    " Review the checked candidate, proposed commit subject and test results. Resolve evidence questions using results and feedback. If evidence is still missing, use evidenceQuestions instead of asking the author to change code. Otherwise return evidenceQuestions: []. Block unrelated changes, an unclear purpose, a mismatched approved commit title or any unmet project commit policy. On the final step verify the cumulative change against the complete request.",
+    " Review the checked candidate, proposed commit subject and test results. Resolve evidence questions using results and feedback. If evidence is still missing, use evidenceQuestions instead of asking the author to change code. Otherwise return evidenceQuestions: []. Report a mismatched commit subject or unmet commit policy in subjectIssue, otherwise return null. Reserve blocking for changes to the candidate itself, including unrelated changes or an unclear purpose. On the final step verify the cumulative change against the complete request.",
   implementing: instructions.edit,
   correcting: instructions.edit,
 };

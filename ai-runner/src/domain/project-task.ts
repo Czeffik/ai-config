@@ -184,6 +184,7 @@ export const reviewSchema = z.strictObject({
 });
 export const codeReviewSchema = reviewSchema.extend({
   evidenceQuestions: messages.default([]),
+  subjectIssue: text.nullable().default(null),
 });
 export const testDraftSchema = z.strictObject({
   draft: z.string().trim().min(1).max(16000),

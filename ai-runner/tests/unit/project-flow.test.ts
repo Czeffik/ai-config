@@ -558,6 +558,91 @@ it("binds a test draft and subject suggestion to the reviewed candidate", async 
   });
 });
 
+it.each(["title", "draft", "draft-or-title"] as const)(
+  "keeps a subject-only objection out of source corrections in %s mode",
+  async (commitSubject) => {
+    // given: the reviewer accepts the checked files but rejects the wording
+    const task = plannedTask({ phase: "approved", approval: "operator" });
+    const suggestion = {
+      subject: "Unrelated change",
+      tree: "basex",
+      parent: task.head,
+    };
+    const objection = {
+      ...review,
+      subjectIssue: "Subject omits the input change",
+    };
+    const h = taskHarness([
+      edit,
+      ...(commitSubject === "title" ? [] : [suggestion]),
+      objection,
+      review,
+    ]);
+    // when: no source defect needs a new attempt
+    const result = await driveTask(
+      { ...task, project: { ...task.project, commitSubject } },
+      h.ports,
+    );
+    // then: only an approved alternative may be reviewed and committed
+    expect(h.roles).not.toContain("corrector");
+    if (commitSubject === "draft-or-title") {
+      expect(h.roles).toEqual([
+        "implementer",
+        "subjectDrafter",
+        "finalReviewer",
+        "finalReviewer",
+      ]);
+      expect(h.effects).toEqual(["branch", "edit", "check", "commit"]);
+      expect(h.states.at(-1)?.history.at(-1)?.evidence).toMatchObject({
+        subject: step.title,
+      });
+    } else {
+      expect(h.effects).toEqual(["branch", "edit", "check"]);
+      expect(result).toMatchObject({
+        kind: "changed",
+        task: { phase: "blocked", feedback: [objection.subjectIssue] },
+      });
+    }
+  },
+);
+
+it.each([3, 4])(
+  "requires a fresh passing review of a fallback within %i calls",
+  async (maxCalls) => {
+    // given: the draft is rejected and the preapproved title could also fail
+    const task = plannedTask({ phase: "approved", approval: "operator" });
+    const objection = {
+      ...review,
+      subjectIssue: "Title omits the input change",
+    };
+    const h = taskHarness([
+      edit,
+      { subject: "Unrelated change", tree: "basex", parent: task.head },
+      objection,
+      objection,
+    ]);
+    // when: there is room for at most one more review
+    const result = await driveTask(
+      {
+        ...task,
+        project: { ...task.project, commitSubject: "draft-or-title", maxCalls },
+      },
+      h.ports,
+    );
+    // then: neither exhausting the budget nor rejecting both subjects can advance Git
+    expect(h.roles).toHaveLength(maxCalls);
+    expect(h.roles.at(-1)).toBe("finalReviewer");
+    expect(h.effects).toEqual(["branch", "edit", "check"]);
+    expect(result).toMatchObject({
+      kind: "changed",
+      task: {
+        phase: maxCalls === 3 ? "code-review" : "blocked",
+        stop: expect.any(String),
+      },
+    });
+  },
+);
+
 it("reserves token capacity for the writer and reviewer before optional drafts", async () => {
   // given: there is no provable upper bound for optional token consumption
   const task = plannedTask({ phase: "approved", approval: "operator" });
