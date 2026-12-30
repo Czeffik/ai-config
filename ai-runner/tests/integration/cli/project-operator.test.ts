@@ -14,15 +14,10 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { projectRoles } from "../../../src/infrastructure/config/project-roles.js";
-import { startTask } from "../../../src/domain/project-task.js";
-import { planReference, recordTask } from "../../../src/domain/project-flow.js";
-import { configuration } from "../../../src/infrastructure/config/project.js";
+import { recordTask } from "../../../src/domain/project-flow.js";
 import { projectSettingsReference } from "../../../src/infrastructure/config/project-operator-binding.js";
 import {
-  projectDirectory,
   taskWriter,
-  createTaskDirectory,
   loadTask,
 } from "../../../src/infrastructure/config/project-state.js";
 import { hash } from "../../../src/infrastructure/config/repository.js";
@@ -33,7 +28,7 @@ import {
   type OperatorEffect,
   type OperatorResponse,
 } from "../../../src/interfaces/cli/task-operator-contract.js";
-import { review } from "../../fixtures/project-task.js";
+import { projectCheckpoints } from "../../fixtures/project-checkpoint.js";
 import { projectCli } from "../../fixtures/project-cli.js";
 
 const checkout = resolve("..");
@@ -173,49 +168,7 @@ function operatorFixture(f: ReturnType<typeof projectCli>) {
   const config = join(f.root, "A separate recipe.json");
   f.configure();
   copyFileSync(join(f.repo, ".ai-runner.json"), config);
-  const base = f.git("rev-parse", "HEAD");
-  const settings = configuration(f.repo, config);
-  const root = projectDirectory(home, true, f.repo)!;
-  function seed(phase: "reviewed" | "approved" | "ready", repo = f.repo) {
-    const id = createTaskDirectory(root);
-    const directory = join(root, id);
-    using writer = taskWriter(directory, true);
-    const initial = startTask({
-      id,
-      repo,
-      base,
-      ...settings,
-      request: "Update the reader.",
-      created: 1,
-    });
-    const state = {
-      ...initial,
-      phase,
-      plan: f.plan,
-      review,
-      approval: phase === "reviewed" ? null : ("operator" as const),
-    };
-    const guidance = projectRoles(directory).guidance(state);
-    if (guidance.kind !== "verified") throw Error(guidance.reason);
-    const pinned = { ...state, guidanceDigest: guidance.digest };
-    const snapshot = recordTask(
-      { ...pinned, ref: planReference(pinned, hash) },
-      2,
-      "fixture",
-      null,
-    );
-    writer.save(snapshot);
-    return {
-      directory,
-      task: id,
-      expect: {
-        version: 2,
-        generation: snapshot.history.length,
-        ref: snapshot.ref,
-        head: snapshot.head,
-      } as const,
-    };
-  }
+  const { base, settings, seed } = projectCheckpoints(f, home, config);
   const fakeBin = join(f.root, "Untrusted PATH");
   mkdirSync(fakeBin);
   const marker = join(f.root, "picked fake runtime");
