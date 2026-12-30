@@ -36,7 +36,7 @@ def role_answer(context):
     assignment = context.get("assignment")
     if role == "planner":
         if assignment:
-            return {"approach": APPROACH, "tests": TESTS}
+            return {"approach": APPROACH, "tests": TESTS, "guidanceIssue": None}
         return {"summary": APPROACH, "criteria": ["Pass the existing checks and preserve payment keys on replay."],
                 "questions": [], "steps": [{"id": "wallet", "title": "Preserve prepaid payment history across retries",
                                             "dependsOn": [], "files": REFERENCE, "scope": SCOPE, "approach": APPROACH,

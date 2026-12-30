@@ -1,8 +1,51 @@
+import { projectLauncher } from "../../fixtures/project-launcher.js";
 import { it, expect } from "vitest";
 import { join } from "node:path";
-import { writeFileSync, readFileSync } from "node:fs";
+import { symlinkSync, writeFileSync, readFileSync } from "node:fs";
 import { projectCli } from "../../fixtures/project-cli.js";
 import { review } from "../../fixtures/project-task.js";
+import {
+  ordersExample,
+  ordersProject,
+  ordersPlan,
+  ordersStep,
+} from "../../fixtures/project-orders.js";
+import { expectSubmission } from "../../fixtures/project-submission.js";
+
+it("submits the scoped Orders plan with the frozen standalone requirements", ({
+  onTestFinished,
+}) => {
+  // given: an empty-guidance repository and an explicit planning scope
+  const f = ordersProject(onTestFinished);
+  const preview = f.ok("preview", ordersExample);
+  // when: the built entry point plans against the same commit
+  const planned = f.ok("plan", "Look up orders", "--live");
+  const report = f.ok("report", planned.id);
+  // then: inspect the executable's actual stdin and argv, independently of selection
+  expectSubmission(f, 0, "planning", preview, report.calls[0]);
+  expectSubmission(f, 1, "plan-review", preview, report.calls[1]);
+  expect(planned.phase).toBe("reviewed");
+  expect(planned.approval).toBeNull();
+  expect(report.calls).toHaveLength(2);
+}, 30000);
+
+it("ignores a shadowed guidance link in preview and actual planning", ({
+  onTestFinished,
+}) => {
+  // given: the active override is regular and the fallback cannot be read
+  const f = ordersProject(onTestFinished);
+  symlinkSync("absent", join(f.repo, "src/AGENTS.md"));
+  writeFileSync(join(f.repo, "src/AGENTS.override.md"), "Use a fresh store.");
+  f.git("add", ".");
+  f.git("commit", "-qm", "Override the linked fallback");
+  // when: both entry points resolve the same scope
+  const preview = f.ok("preview", ordersExample);
+  const planned = f.ok("plan", "Look up orders", "--live");
+  // then: the omitted fallback does not prevent either role from working
+  expect(planned.phase).toBe("reviewed");
+  expect(preview.phases[0].instruction).toContain("src/AGENTS.override.md");
+  for (const id of [0, 1]) expect(f.prompt(id)).toContain("Use a fresh store.");
+}, 30000);
 
 it("keeps a dirty checkout untouched through correction, independent review and exact acceptance", ({
   onTestFinished,
@@ -107,6 +150,7 @@ it(
       scope: [{ files: ["notes.txt"], subjects: ["documents"] }],
     };
     const detail = {
+      guidanceIssue: null,
       approach: "Update the assigned file",
       tests: "Verify new input",
     };
@@ -193,3 +237,159 @@ it("reviews an edited mandatory guide against its original instructions", ({
   expect(ready.phase).toBe("ready");
   expect(f.git("show", ready.head + ":" + path)).toBe("Check the new format.");
 }, 15000);
+
+it("details only assigned paths before reviewing the complete proposal", ({
+  onTestFinished,
+}) => {
+  // given: two steps with different declarations, in an otherwise empty guidance tree
+  const f = ordersProject(onTestFinished);
+  const preview = f.ok("preview", ordersExample);
+  const notes = {
+    ...ordersStep,
+    id: "docs",
+    files: ["manual/usage"],
+    scope: [{ files: ["manual/usage"], subjects: ["documents"] }],
+  };
+  const detail = {
+    approach: "Verify the split",
+    tests: "Check each criterion",
+    guidanceIssue: null,
+  };
+  f.script([
+    { ...ordersPlan, steps: [ordersStep, notes] },
+    detail,
+    detail,
+    review,
+  ]);
+  // when: both detail planners can run in either order
+  const plan = f.ok("plan", "Look up orders and document the change", "--live");
+  const report = f.ok("report", plan.id);
+  // then: a detail planner receives only the assigned scope and its obligations
+  const lookup = [1, 2].find(
+    (i) =>
+      JSON.parse(f.prompt(i).split("\n").at(-1)!).assignment.id === "lookup",
+  )!;
+  expectSubmission(
+    f,
+    lookup,
+    "detailing",
+    preview,
+    report.calls.find((c: { step: string }) => c.step === "lookup"),
+  );
+  const other = f.prompt(3 - lookup);
+  expect(other).toContain("distribution:rules/documentation.md#documentation");
+  expect(other).not.toContain("distribution:rules/architecture.md#domain");
+  expect(f.prompt(3)).toContain(
+    "distribution:rules/documentation.md#documentation",
+  );
+  expect(f.prompt(3)).toContain("distribution:rules/architecture.md#domain");
+  expect(f.prompt(3)).toContain(
+    "Block missing or inapplicable subject assignments",
+  );
+  expect(plan.phase).toBe("reviewed");
+}, 40000);
+
+it(
+  "uses the original launcher settings and Git guidance through revision and resume",
+  { timeout: 60_000 },
+  ({ onTestFinished }) => {
+    // given: two fixed Git inputs and an offline client that can interrupt revision
+    const f = projectLauncher(onTestFinished);
+    const launcherRevision = f.gitLauncher("rev-parse", "HEAD");
+    const base = f.git("rev-parse", "HEAD");
+    const requested = { model: "gpt-6.2-sol", effort: "high" };
+    const originalRule = "A clear request settles goal and scope.";
+    const originalGuide = "Preserve the nested contract.";
+    const rules = "rules/collaboration.md";
+    const models = "config/models.json";
+    const guide = "src/AGENTS.md";
+    const originalRules = readFileSync(join(f.launcher, rules), "utf8");
+    const originalModels = readFileSync(join(f.launcher, models), "utf8");
+    f.configure({ timeoutSeconds: 5 });
+    f.script([f.plan, review, null, f.plan, review]);
+
+    // when: the first plan discovers the nested scope
+    const planned = f.ok("plan", "Change input", "--live");
+    // then: review can see the approved base guide and planning grants no approval
+    expect(planned).toMatchObject({
+      base,
+      launcher: { revision: launcherRevision },
+      phase: "reviewed",
+      approval: null,
+    });
+    expect(f.prompt(0)).not.toContain(originalGuide);
+    expect(f.prompt(1)).toContain(originalGuide);
+
+    // when: a newer launcher commit and an uncommitted edit change both inputs
+    function changeLauncher(version: string, effort: "medium" | "low") {
+      const settings = JSON.parse(originalModels);
+      settings.providers.openai.advanced = version + "-launcher-model";
+      settings.defaults.worker.effort = effort;
+      settings.defaults.reviewer.effort = effort;
+      writeFileSync(join(f.launcher, models), JSON.stringify(settings));
+      writeFileSync(
+        join(f.launcher, rules),
+        originalRules.replace(originalRule, version + " launcher rule."),
+      );
+    }
+    changeLauncher("new", "medium");
+    f.gitLauncher("add", models, rules);
+    f.gitLauncher("commit", "-qm", "Change launcher settings and rule");
+    changeLauncher("dirty", "low");
+    writeFileSync(join(f.repo, guide), "New project guide.");
+    f.git("add", guide);
+    f.git("commit", "-qm", "Change project guide");
+    writeFileSync(join(f.repo, guide), "Dirty project guide.");
+    expect(f.gitLauncher("rev-parse", "HEAD")).not.toBe(launcherRevision);
+    expect(f.git("rev-parse", "HEAD")).not.toBe(base);
+
+    // and: an invalid answer stops the revised plan before its review
+    const interrupted = f.cli(
+      "revise",
+      planned.id,
+      "Keep input decoding strict",
+      "--ref",
+      planned.ref,
+      "--live",
+    );
+    // then: the planning checkpoint is safe to resume
+    expect(interrupted.status).toBe(1);
+    expect(interrupted.data).toMatchObject({
+      phase: "planning",
+      pending: null,
+      stop: expect.stringContaining("Invalid role output"),
+      callCount: 3,
+    });
+    // when: a fresh process resumes the revised plan
+    const resumed = f.ok("resume", planned.id, "--live");
+    // then: both pins and the requested model survive all actual submissions
+    expect(resumed).toMatchObject({
+      base,
+      launcher: planned.launcher,
+      phase: "reviewed",
+      approval: null,
+      instructions: ["Keep input decoding strict"],
+    });
+    expect(resumed.ref).not.toBe(planned.ref);
+    const report = f.ok("report", planned.id);
+    const roles = [
+      "planner",
+      "planReviewer",
+      "planner",
+      "planner",
+      "planReviewer",
+    ];
+    expect(report.calls).toHaveLength(roles.length);
+    for (const [id, role] of roles.entries()) {
+      const { argv, prompt } = f.submission(id);
+      expect(argv[argv.indexOf("--model") + 1]).toBe(requested.model);
+      expect(argv).toContain('model_reasoning_effort="high"');
+      expect(report.calls[id]).toMatchObject({ role, requested });
+      expect(prompt).toContain(originalRule);
+      if (id > 0) expect(prompt).toContain(originalGuide);
+      expect(prompt).not.toMatch(
+        /(?:new|dirty) launcher rule|(?:New|Dirty) project guide/,
+      );
+    }
+  },
+);

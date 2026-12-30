@@ -62,6 +62,10 @@ for(;;){
  try {fs.writeFileSync(root+"/call-"+id,prompt,{flag:"wx"});break;}
  catch(e){if(e.code!=="EEXIST") throw e;id++;}
 }
+const argv=process.argv.slice(2);
+const schemaFlag=argv.indexOf("--output-schema");
+const schema=schemaFlag===-1?null:JSON.parse(fs.readFileSync(argv[schemaFlag+1],"utf8"));
+fs.writeFileSync(root+"/submission-"+id,JSON.stringify({argv,cwd:process.cwd(),schema}));
 const answers=JSON.parse(fs.readFileSync(root+"/answers.json","utf8"));
 const context=JSON.parse(prompt.trim().split("\\n").at(-1));
 const answer=answers[id]?.byStep?.[context.assignment.id]??answers[id];
@@ -107,6 +111,22 @@ emit({type:"turn.completed",usage:{input_tokens:31,cached_input_tokens:7,output_
     }
     const prompt = (id: number) =>
       readFileSync(join(home, "call-" + id), "utf8");
-    return { repo, home, git, script, plan, configure, cli, ok, prompt };
+    function submission(id: number) {
+      const metadata: { argv: string[]; cwd: string; schema: unknown } =
+        JSON.parse(readFileSync(join(home, "submission-" + id), "utf8"));
+      return { ...metadata, prompt: prompt(id) };
+    }
+    return {
+      repo,
+      home,
+      git,
+      script,
+      plan,
+      configure,
+      cli,
+      ok,
+      prompt,
+      submission,
+    };
   });
 }

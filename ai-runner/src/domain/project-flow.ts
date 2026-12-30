@@ -188,10 +188,11 @@ function afterTurns(
     };
   }
   if ("approach" in first) {
-    const steps = t.plan!.steps.map((s, i) => ({
-      ...s,
-      ...results[i - t.detailed],
-    })) as TaskStep[];
+    const steps = t.plan!.steps.map((step, index) => {
+      const detail = results[index - t.detailed];
+      if (!detail || !("approach" in detail)) return step;
+      return { ...step, approach: detail.approach, tests: detail.tests };
+    });
     const plan = { ...t.plan!, steps };
     const detailed = t.detailed + results.length;
     return {
@@ -225,6 +226,7 @@ async function observeRoles(
       const started = ports.now();
       const turn = await ports.ask(t, request);
       const call: TaskCall = {
+        ...(turn.guidance ? { guidance: turn.guidance } : {}),
         role: request.role,
         step: request.step?.id ?? null,
         requested: t.team[request.role],
@@ -247,6 +249,9 @@ async function observeRoles(
     const answer = decodeAnswer(t.phase, turn.answer);
     const error =
       call.error ??
+      (answer && "guidanceIssue" in answer && answer.guidanceIssue
+        ? "Unresolved guidance. Inspect the private report before continuing."
+        : null) ??
       (!call.sessionId || sessions.has(call.sessionId)
         ? "Missing or repeated role session."
         : !answer

@@ -1,0 +1,104 @@
+import { createHash } from "node:crypto";
+import { expect } from "vitest";
+import type { TaskPreview } from "../../src/domain/project-guidance.js";
+import { ordersAcceptance } from "./project-acceptance.js";
+import type { projectCli } from "./project-cli.js";
+
+const { policy, phases } = ordersAcceptance;
+type Phase = Exclude<keyof typeof phases, "committing">;
+type Fixture = ReturnType<typeof projectCli>;
+const sha = (text: string) =>
+  "sha256:" + createHash("sha256").update(text).digest("hex");
+
+export function expectSubmission(
+  fixture: Fixture,
+  id: number,
+  phase: Phase,
+  preview: TaskPreview,
+  call: { requested: unknown; guidance: unknown },
+) {
+  const expected = phases[phase];
+  const projection =
+    phase === "detailing"
+      ? preview.detail
+      : preview.phases.find((p) => p.phase === phase)!;
+  const { argv, cwd, schema, prompt } = fixture.submission(id);
+  const context = JSON.parse(prompt.trimEnd().split("\n").at(-1)!);
+  expect(context.role).toBe(expected.role);
+  expect(schema).toMatchObject({ required: expected.schemaRequired });
+  if (phase === "planning")
+    expect(schema).toMatchObject({
+      properties: {
+        steps: { items: { required: phases.planning.stepSchemaRequired } },
+      },
+    });
+  expect(argv).toEqual(
+    expect.arrayContaining([...policy.requiredArgs, ...policy.configuration]),
+  );
+  expect(argv[argv.indexOf("--model") + 1]).toBe(expected.choice.model);
+  expect(argv).toContain(
+    'model_reasoning_effort="' + expected.choice.effort + '"',
+  );
+  expect(argv).toContain(
+    "projects={" + JSON.stringify(cwd) + '={"trust_level"="untrusted"}}',
+  );
+  expect(argv).toContain(
+    'permissions={"runner-role"={"filesystem"={":root"="deny",":minimal"="read",":slash_tmp"="deny",":tmpdir"="deny",' +
+      JSON.stringify(cwd) +
+      '="read"},"network"={"enabled"=false}}}',
+  );
+  for (const flag of policy.forbiddenFlags) expect(argv).not.toContain(flag);
+  for (const [flag, features] of [
+    ["--disable", policy.disabledFeatures],
+    ["--enable", policy.enabledFeatures],
+  ] as const)
+    expect(
+      argv.flatMap((arg, i) => (arg === flag ? [argv[i + 1]] : [])),
+    ).toEqual(features);
+  expect(preview.policy).toEqual(policy.preview);
+  expect(projection.requested).toMatchObject(expected.choice);
+  expect(call.requested).toEqual(expected.choice);
+  const delivered = prompt.slice(
+    prompt.indexOf(projection.instruction),
+    prompt.lastIndexOf("\n\n"),
+  );
+  expect(delivered).toContain(projection.instruction);
+  expect(delivered).toContain("Project instructions take precedence");
+  expect(delivered).toContain("Never extend a sibling");
+  expect(delivered).toContain("System, user and enforced runtime constraints");
+  const scope = [{ files: expected.paths, subjects: expected.subjects }];
+  expect(delivered).toContain(JSON.stringify(scope));
+  for (const { source, delivery, fragment } of expected.sources) {
+    expect(projection.selected).toContainEqual(
+      expect.objectContaining({ source, delivery }),
+    );
+    expect(preview.sources[source]!.text).toContain(fragment);
+    expect(delivered).toContain(fragment);
+  }
+  for (const source of expected.exclusions) {
+    expect(projection.selected.map((s) => s.source)).not.toContain(source);
+    expect(delivered).not.toContain("## " + source + "\n");
+  }
+  for (const excluded of policy.promptExclusions)
+    expect(prompt).not.toContain(excluded);
+  const selected = projection.selected.map((entry) => {
+    const { text, revision, digest, excerptDigest } =
+      preview.sources[entry.source]!;
+    expect(delivered).toContain(
+      "## " + entry.source.replace(/^project:/, "") + "\n\n" + text,
+    );
+    expect(sha(text)).toBe(excerptDigest);
+    return { ...entry, revision, digest, excerptDigest };
+  });
+  expect(call.guidance).toMatchObject({
+    phase,
+    scope,
+    selected,
+    skipped: projection.skipped,
+    digest: projection.digest,
+    deliveredDigest: sha(delivered),
+    observedUse: null,
+    observedSettings: null,
+  });
+  return context;
+}

@@ -41,6 +41,7 @@ it("details multiple steps separately and re-reviews a corrected plan", async ()
     ],
   };
   const detail = {
+    guidanceIssue: null,
     approach: "Check the inputs",
     tests: "Include boundary cases",
   };
@@ -280,4 +281,24 @@ it("stops corrections at the configured ceiling and never commits a failing tree
   });
   expect(h.effects).toEqual(["branch", "edit", "check"]);
   expect(h.roles).toEqual(["implementer"]);
+});
+
+it("stops a detail planner's unresolved guidance issue before review", async () => {
+  // given: guidance conflicts within a single assignment
+  const h = taskHarness([
+    {
+      approach: "Blocked",
+      tests: "Blocked",
+      guidanceIssue: "Two equally specific requirements conflict.",
+    },
+  ]);
+  // when: the planner requests resolution
+  const out = await driveTask(plannedTask({ phase: "detailing" }), h.ports);
+  // then: no dependent role or effect starts
+  expect(out).toMatchObject({
+    kind: "changed",
+    task: { phase: "detailing", stop: expect.stringMatching(/guidance/i) },
+  });
+  expect(h.roles).toEqual(["planner"]);
+  expect(h.effects).toEqual([]);
 });

@@ -5,6 +5,7 @@ import {
   type DeepReadonly,
 } from "./contract-values.js";
 import { relativePath } from "./contracts.js";
+import type { GuidanceEvidence } from "./project-instructions.js";
 import { subjects } from "./project-guidance-map.js";
 
 export type TaskChoice = Readonly<{
@@ -12,6 +13,7 @@ export type TaskChoice = Readonly<{
   effort: "low" | "medium" | "high";
 }>;
 export type TaskTurn = Readonly<{
+  guidance?: GuidanceEvidence;
   sessionId: string | null;
   usage: Readonly<{
     inputTokens: number | null;
@@ -138,7 +140,11 @@ export const examplePlanSchema = z.strictObject({
 export const draftSchema = examplePlanSchema.extend({
   steps: z.array(stepSchema.extend({ scope: scopeSchema })).max(8),
 });
-export const detailSchema = z.strictObject({ approach: text, tests: text });
+export const detailSchema = z.strictObject({
+  approach: text,
+  tests: text,
+  guidanceIssue: text.nullable(),
+});
 export const reviewSchema = z.strictObject({
   summary: text,
   blocking: messages,
@@ -225,6 +231,7 @@ type Start = {
   created: number;
 };
 export type TaskCall = Readonly<{
+  guidance?: GuidanceEvidence;
   role: TaskRole;
   step: string | null;
   requested: TaskChoice;
