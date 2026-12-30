@@ -2,7 +2,7 @@
 
 ## Installer checks
 
-From the checkout root, run `bash tests/test_install.sh` for installer or package changes. Use disposable homes and fixture checkouts when testing filesystem effects.
+From the checkout root, run `bash tests/test_install.sh` for installer or package changes. The suite runs two groups at a time. Each process owns its temporary root and each scenario gets a fresh home and checkout. Run one group directly for diagnosis, for example `bash tests/installer/test_locations.sh`.
 
 A good installer test runs the real entry point against a fixture and checks the exit status and affected paths. Avoid tests that apply changes to your actual home or weaken the expected outcome to accommodate a regression.
 
