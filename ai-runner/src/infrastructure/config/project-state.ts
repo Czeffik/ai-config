@@ -7,10 +7,25 @@ import type { ProjectTask } from "../../domain/project-task.js";
 import { CliError } from "../../interfaces/cli/cli.js";
 import { hash, isInside } from "./repository.js";
 
-function privateDirectory(path: string, create: boolean) {
-  if (!lstatSync(path, { throwIfNoEntry: false })) {
+function privateDirectory(path: string, create: boolean, missing = false) {
+  const existing = lstatSync(path, { throwIfNoEntry: false });
+  if (existing && missing)
+    throw new CliError(
+      "stale-state",
+      "The selected private store appeared after confirmation.",
+    );
+  if (!existing) {
     if (!create) return false;
-    mkdirSync(path, { mode: 0o700 });
+    try {
+      mkdirSync(path, { mode: 0o700 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (missing)
+        throw new CliError(
+          "stale-state",
+          "The selected private store appeared during creation.",
+        );
+    }
   }
   const info = lstatSync(path);
   if (
@@ -26,15 +41,34 @@ function privateDirectory(path: string, create: boolean) {
   return true;
 }
 
-export function projectDirectory(root: string, create: boolean, repo?: string) {
-  const home = join(realpathSync(dirname(root)), basename(root));
+export function canonicalProjectHome(root: string) {
+  try {
+    return join(realpathSync(dirname(root)), basename(root));
+  } catch {
+    throw new CliError(
+      "store",
+      "Use a private task home with an existing parent directory.",
+    );
+  }
+}
+
+export function projectDirectory(
+  root: string,
+  create: boolean,
+  repo?: string,
+  absent?: Readonly<{ home: boolean; store: boolean }>,
+) {
+  const home = canonicalProjectHome(root);
   if (repo && (isInside(home, repo) || isInside(repo, home)))
     throw new CliError(
       "store",
       "Keep the task home separate from the target repository.",
     );
   const directory = join(home, "project-tasks");
-  if (!privateDirectory(home, create) || !privateDirectory(directory, create))
+  if (
+    !privateDirectory(home, create, absent?.home) ||
+    !privateDirectory(directory, create, absent?.store)
+  )
     return null;
   return directory;
 }
@@ -93,8 +127,8 @@ export function loadTask(directory: string): ProjectTask {
 
 // A separate SQLite writer lock survives awaits without hiding committed snapshots from status.
 // Process exit releases the lock, never an unsettled reservation in the task database.
-export function taskWriter(directory: string, create: boolean) {
-  const lock = openDatabase(directory, "writer.sqlite", false);
+function writerLock(directory: string, filename: string) {
+  const lock = openDatabase(directory, filename, false);
   try {
     lock.exec("BEGIN IMMEDIATE");
   } catch {
@@ -104,6 +138,15 @@ export function taskWriter(directory: string, create: boolean) {
       "Another foreground process owns this task.",
     );
   }
+  return lock;
+}
+
+export function projectAdmission(root: string) {
+  return writerLock(root, "admission.sqlite");
+}
+
+export function taskWriter(directory: string, create: boolean) {
+  const lock = writerLock(directory, "writer.sqlite");
   try {
     const db = openDatabase(directory, "task.sqlite", false);
     try {

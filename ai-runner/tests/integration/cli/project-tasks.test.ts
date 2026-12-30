@@ -1,6 +1,20 @@
+import * as codex from "../../../src/infrastructure/codex/project-task.js";
+import * as workflow from "../../../src/domain/project-flow.js";
+import { decode } from "../../../src/interfaces/cli/cli.js";
+import { vi } from "vitest";
+import { projectCommand } from "../../../src/infrastructure/config/project.js";
+import { observeOperatorIdentity } from "../../../src/infrastructure/config/project-operator-binding.js";
 import { it, expect } from "vitest";
 import { join } from "node:path";
-import { symlinkSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import {
+  chmodSync,
+  renameSync,
+  cpSync,
+  symlinkSync,
+  readFileSync,
+  writeFileSync,
+  existsSync,
+} from "node:fs";
 import { projectCli } from "../../fixtures/project-cli.js";
 import { projectLauncher } from "../../fixtures/project-launcher.js";
 import {
@@ -193,40 +207,42 @@ it("denies missing mandatory pinned guidance without invoking Codex", ({
   expect(existsSync(join(f.home, "call-0"))).toBe(false);
 });
 
-it("permits another revision after the planner returned invalid output", ({
-  onTestFinished,
-}) => {
-  // given: an approved base and a failed revision
-  const f = projectCli();
-  onTestFinished(f.dispose);
-  f.configure();
-  const review = { summary: "Reviewed", blocking: [], risks: [] };
-  f.script([f.plan, review, {}, f.plan, review]);
-  const initial = f.ok("plan", "Change old to new", "--live");
-  // when: the new request is saved but the planner cannot deliver it
-  const failed = f.cli(
-    "revise",
-    initial.id,
-    "Include edge cases",
-    "--ref",
-    initial.ref,
-    "--live",
-  );
-  // then: a unique reference still allows a fresh revision
-  expect(failed.status).not.toBe(0);
-  expect(failed.data.ref).toMatch(/^[a-f0-9]{64}$/);
-  expect(failed.data.ref).not.toBe(initial.ref);
-  expect(
-    f.ok(
+it(
+  "permits another revision after the planner returned invalid output",
+  { timeout: 10_000 },
+  ({ onTestFinished }) => {
+    // given: an approved base and a failed revision
+    const f = projectCli();
+    onTestFinished(f.dispose);
+    f.configure();
+    const review = { summary: "Reviewed", blocking: [], risks: [] };
+    f.script([f.plan, review, {}, f.plan, review]);
+    const initial = f.ok("plan", "Change old to new", "--live");
+    // when: the new request is saved but the planner cannot deliver it
+    const failed = f.cli(
       "revise",
       initial.id,
-      "Keep it small",
+      "Include edge cases",
       "--ref",
-      failed.data.ref,
+      initial.ref,
       "--live",
-    ).phase,
-  ).toBe("reviewed");
-}, 10_000);
+    );
+    // then: a unique reference still allows a fresh revision
+    expect(failed.status).not.toBe(0);
+    expect(failed.data.ref).toMatch(/^[a-f0-9]{64}$/);
+    expect(failed.data.ref).not.toBe(initial.ref);
+    expect(
+      f.ok(
+        "revise",
+        initial.id,
+        "Keep it small",
+        "--ref",
+        failed.data.ref,
+        "--live",
+      ).phase,
+    ).toBe("reviewed");
+  },
+);
 
 it("checks a required sibling guide at the pinned revision before dispatch", ({
   onTestFinished,
@@ -336,3 +352,81 @@ it("reports the exact checkpoint generation and preserves a legacy replacement q
   expect(loadTask(dir).queue).toEqual(queue);
   expect(existsSync(join(f.home, "call-2"))).toBe(false);
 });
+
+it(
+  "rechecks the selected store after async runtime verification under the writer lock",
+  { timeout: 10_000 },
+  async ({ onTestFinished }) => {
+    // given: an owner binding which was valid when the writer acquired its lock
+    const f = projectCli();
+    onTestFinished(f.dispose);
+    f.configure();
+    const plan = f.ok("plan", "Change input", "--live");
+    const approved = f.ok("approve", plan.id, "--ref", plan.ref);
+    const home = join(f.home, ".ai-runner-projects");
+    const checkpoint = {
+      task: plan.id,
+      directory: join(home, "project-tasks", plan.id),
+      expect: {
+        version: 2,
+        ref: approved.ref,
+        head: approved.head,
+        generation: approved.generation,
+      },
+    } as const;
+    const effect = {
+      version: 1,
+      operation: "execute",
+      project: f.repo,
+      home,
+      task: checkpoint.task,
+      expect: checkpoint.expect,
+    } as const;
+    const identity = observeOperatorIdentity(effect, home);
+    const saved = join(f.root, "original store");
+    const original = process.cwd();
+    const login = vi
+      .spyOn(codex, "taskLogin")
+      .mockImplementationOnce(async () => {
+        renameSync(home, saved);
+        cpSync(saved, home, { recursive: true });
+        chmodSync(home, 0o700);
+        return true;
+      });
+    const drive = vi
+      .spyOn(workflow, "driveTask")
+      .mockRejectedValueOnce(Error("Unexpected dispatch"));
+    try {
+      process.chdir(f.repo);
+      // when: the private store is replaced during asynchronous runtime verification
+      const request = decode([
+        "--json",
+        "--home",
+        home,
+        "task",
+        "execute",
+        checkpoint.task,
+        "--live",
+        "--trust-project",
+      ]);
+      // then: no reservation or dispatch follows
+      await expect(
+        projectCommand(request, {
+          project: f.repo,
+          home,
+          effect,
+          identity,
+        }),
+      ).rejects.toMatchObject({ category: "stale-state" });
+      expect(drive).not.toHaveBeenCalled();
+      expect(login).toHaveBeenCalledOnce();
+      expect(loadTask(checkpoint.directory).history.length).toBe(
+        checkpoint.expect.generation,
+      );
+    } finally {
+      process.chdir(original);
+      drive.mockRestore();
+      login.mockRestore();
+    }
+  },
+);

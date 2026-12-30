@@ -33,12 +33,24 @@ import {
 import { projectReport } from "./project-report.js";
 import {
   projectDirectory,
+  canonicalProjectHome,
+  projectAdmission,
   createTaskDirectory,
   listTasks,
   taskWriter,
   loadTask,
 } from "./project-state.js";
 import { projectHead } from "./project-workspace.js";
+import {
+  assertOperatorIdentity,
+  assertOperatorInputs,
+  assertOperatorProject,
+  assertOperatorTarget,
+  assertOperatorTask,
+  projectSettingsReference,
+  type OperatorBinding,
+} from "./project-operator-binding.js";
+
 const filename = ".ai-runner.json";
 function recipe(repo: string, config: string | undefined) {
   const path = config ? resolve(config) : join(repo, filename);
@@ -77,6 +89,7 @@ export function configuration(
 async function preflight(
   action: "init" | "doctor" | "preview",
   config: string | undefined,
+  offline: boolean,
 ) {
   const repo = realpathSync(".");
   const base = projectHead(repo);
@@ -103,10 +116,10 @@ async function preflight(
   }
   const resolved = configuration(repo, config);
   const { project, team, launcher } = resolved;
-  const settings = hash(JSON.stringify(resolved));
+  const settings = projectSettingsReference(resolved);
   if (action === "preview")
     return { data: { repo, base, project, team, launcher, settings } };
-  const login = await taskLogin();
+  const login = offline ? null : await taskLogin();
   return {
     data: {
       repo,
@@ -185,7 +198,13 @@ async function requireLogin() {
     );
 }
 type Command = ReturnType<typeof decodeTask>;
-async function mutate(task: ProjectTask, command: Command, ports: TaskPorts) {
+async function mutate(
+  task: ProjectTask,
+  command: Command,
+  ports: TaskPorts,
+  directory: string,
+  binding?: OperatorBinding,
+) {
   const { action, ref } = command;
   if (task.version !== 2)
     throw new CliError(
@@ -242,11 +261,10 @@ async function mutate(task: ProjectTask, command: Command, ports: TaskPorts) {
       "Execution requires approval. Use task resume for started work.",
     );
   if (action === "revise") {
-    const { team, project } = configuration(
-      task.repo,
-      command.config,
-      task.launcher,
-    );
+    const settings = configuration(task.repo, command.config, task.launcher);
+    if (binding?.effect)
+      assertOperatorInputs(binding.effect, task.base, settings);
+    const { team, project } = settings;
     task = decide(
       task,
       { action, ref, text: command.text, team, project },
@@ -263,11 +281,37 @@ async function mutate(task: ProjectTask, command: Command, ports: TaskPorts) {
       );
   }
   await requireLogin();
+  // Runtime verification yields to other processes. Recheck the locked target
+  // and the precise checkpoint we are about to drive, including our own revision.
+  if (binding?.effect) {
+    assertOperatorIdentity(binding);
+    const current = loadTask(directory);
+    if (JSON.stringify(current) !== JSON.stringify(task))
+      throw new CliError(
+        "stale-state",
+        "The selected checkpoint changed during preflight.",
+      );
+    if (action === "plan" || action === "revise")
+      assertOperatorInputs(
+        binding.effect,
+        action === "plan" ? projectHead(task.repo) : task.base,
+        configuration(
+          task.repo,
+          command.config,
+          action === "revise" ? task.launcher : undefined,
+        ),
+      );
+  }
+  if (task.phase === "approved" && projectHead(task.repo) !== task.base)
+    throw new CliError("git-state", "Source HEAD moved during preflight.");
   const result = requireChange(await driveTask(task, ports));
   return action === "run" ? runInteractive(result, ports) : result;
 }
 
-export async function projectCommand(request: Request) {
+export async function projectCommand(
+  request: Request,
+  binding?: OperatorBinding,
+) {
   const command = decodeTask(request);
   const { action } = command;
   if (action === "preview" && command.text) {
@@ -279,8 +323,17 @@ export async function projectCommand(request: Request) {
       recipe(repo, command.config).project.models,
     );
   }
+  if (
+    binding &&
+    !binding.effect &&
+    !["doctor", "preview", "list", "status", "report"].includes(action)
+  )
+    throw new CliError(
+      "unauthorized",
+      "An owner must confirm the exact operation in a separate trusted terminal.",
+    );
   if (action === "init" || action === "doctor" || action === "preview")
-    return preflight(action, command.config);
+    return preflight(action, command.config, !!binding);
   const create = action === "plan" || action === "run";
   if (create && !validInstruction(command.text))
     throw new CliError(
@@ -289,51 +342,93 @@ export async function projectCommand(request: Request) {
       2,
     );
   const repo = realpathSync(".");
-  const home = normalizedHome(
-    typeof request.flags.home === "string"
-      ? request.flags.home
-      : join(homedir(), ".ai-runner-projects"),
+  const home = canonicalProjectHome(
+    normalizedHome(
+      typeof request.flags.home === "string"
+        ? request.flags.home
+        : join(homedir(), ".ai-runner-projects"),
+    ),
   );
   const customHome = request.flags.home ? home : undefined;
-  const root = projectDirectory(home, create, create ? repo : undefined);
-  if (action === "list") return { data: root ? listTasks(root) : [] };
-  if (!root) throw new CliError("not-found", "Task not found.");
-  const start = create
-    ? {
-        repo,
-        base: projectHead(repo),
-        request: command.text,
-        ...configuration(repo, command.config),
-      }
-    : null;
-  const id = create ? createTaskDirectory(root) : command.id;
-  const directory = join(root, id);
-  if (action === "status" || action === "report")
-    return projectReport(
-      loadTask(directory),
-      directory,
-      action === "report",
-      customHome,
+  if (binding)
+    assertOperatorTarget(
+      binding,
+      action,
+      repo,
+      home,
+      command.config,
+      command.text,
     );
+  function readStart() {
+    const base = projectHead(repo);
+    const settings = configuration(repo, command.config);
+    if (binding?.effect) assertOperatorInputs(binding.effect, base, settings);
+    return { repo, base, request: command.text, ...settings };
+  }
+  // Check creation inputs before initializing the store, and again while holding
+  // the store admission lock before allocating or recording a task.
+  if (binding?.effect) assertOperatorIdentity(binding);
+  if (create && binding) readStart();
+  const original = binding?.identity;
+  const root = projectDirectory(
+    home,
+    create,
+    create || binding ? repo : undefined,
+    create && original
+      ? { home: original.home === null, store: original.store === null }
+      : undefined,
+  );
+  if (create && binding) binding = assertOperatorIdentity(binding, true);
+  if (action === "list") {
+    const tasks = root ? listTasks(root) : [];
+    return {
+      data: binding
+        ? tasks.filter((task) => "repo" in task && task.repo === repo)
+        : tasks,
+    };
+  }
+  if (!root) throw new CliError("not-found", "Task not found.");
+  function allocate(store: string) {
+    using _admission = projectAdmission(store);
+    if (binding?.effect) assertOperatorIdentity(binding);
+    const start = readStart();
+    const id = createTaskDirectory(store);
+    return { id, start };
+  }
+  const { id, start } = create
+    ? allocate(root)
+    : { id: command.id, start: null };
+  const directory = join(root, id);
+  if (action === "status" || action === "report") {
+    const task = loadTask(directory);
+    if (binding) assertOperatorProject(task, binding.project);
+    return projectReport(task, directory, action === "report", customHome);
+  }
   using writer = taskWriter(directory, create);
+  if (binding?.effect) assertOperatorIdentity(binding);
   const ports = taskPorts(directory, (t) => {
+    if (binding?.effect && t.pending) assertOperatorIdentity(binding);
     writer.save(t);
     if (t.pending) projectProgress(t);
   });
   let task: ProjectTask;
   if (start) {
-    task = startTask({ ...start, id, created: ports.now() });
+    const fresh = binding?.effect ? readStart() : start;
+    task = startTask({ ...fresh, id, created: ports.now() });
     task = recordTask(
       { ...task, ref: planReference(task, hash) },
       task.created,
       "started",
-      start,
+      fresh,
     );
     ports.save(task);
     projectProgress(task);
-  } else task = loadTask(directory);
+  } else {
+    task = loadTask(directory);
+    if (binding?.effect) assertOperatorTask(task, binding.effect);
+  }
   try {
-    const updated = await mutate(task, command, ports);
+    const updated = await mutate(task, command, ports, directory, binding);
     return {
       ...projectReport(updated, directory, false, customHome),
       exit: updated.stop ? 1 : 0,
