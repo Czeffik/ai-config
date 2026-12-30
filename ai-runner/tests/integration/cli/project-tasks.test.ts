@@ -910,27 +910,19 @@ it(
   },
 );
 
+// This probe changes the worker's cwd while the command is in flight.
 it(
   "rechecks the selected store after async runtime verification under the writer lock",
-  { timeout: 10_000 },
+  { concurrent: false, timeout: 10_000 },
   async ({ onTestFinished }) => {
     // given: an owner binding which was valid when the writer acquired its lock
     const f = projectCli();
     onTestFinished(f.dispose);
     f.configure();
-    const plan = f.ok("plan", "Change input", "--live");
-    const approved = f.ok("approve", plan.id, "--ref", plan.ref);
     const home = join(f.home, ".ai-runner-projects");
-    const checkpoint = {
-      task: plan.id,
-      directory: join(home, "project-tasks", plan.id),
-      expect: {
-        version: 2,
-        ref: approved.ref,
-        head: approved.head,
-        generation: approved.generation,
-      },
-    } as const;
+    const checkpoint = projectCheckpoints(f, home).seed("approved");
+    const database = join(checkpoint.directory, "task.sqlite");
+    const bytes = readFileSync(database);
     const effect = {
       version: 1,
       operation: "execute",
@@ -941,7 +933,7 @@ it(
     } as const;
     const identity = observeOperatorIdentity(effect, home);
     const saved = join(f.root, "original store");
-    const original = process.cwd();
+    const originalCwd = process.cwd();
     const login = vi
       .spyOn(codex, "taskLogin")
       .mockImplementationOnce(async () => {
@@ -977,11 +969,14 @@ it(
       ).rejects.toMatchObject({ category: "stale-state" });
       expect(drive).not.toHaveBeenCalled();
       expect(login).toHaveBeenCalledOnce();
-      expect(loadTask(checkpoint.directory).history.length).toBe(
-        checkpoint.expect.generation,
-      );
+      expect(readFileSync(database)).toEqual(bytes);
+      expect(
+        readFileSync(
+          join(saved, "project-tasks", checkpoint.task, "task.sqlite"),
+        ),
+      ).toEqual(bytes);
     } finally {
-      process.chdir(original);
+      process.chdir(originalCwd);
       drive.mockRestore();
       login.mockRestore();
     }
