@@ -11,6 +11,7 @@ from infrastructure.comparison_project import capture, prepare
 from infrastructure.experiment_codex import run_codex
 from infrastructure.experiment_plan import preview, variant_inputs
 from infrastructure.artifacts import SUITE
+from interfaces.experiment import terminal_text
 
 
 class StandaloneTest(unittest.TestCase):
@@ -51,6 +52,10 @@ class StandaloneTest(unittest.TestCase):
         self.assertEqual("approval-withheld", result["workflow"]["stop"])
         self.assertFalse((self.root / "implementation").exists())
         self.assertEqual("unchanged", capture(result["binding"], self.root / "snapshot")["state"])
+
+    def test_terminal_display_escapes_control_sequences_and_direction_overrides(self):
+        # Given a handoff containing terminal commands, when rendering, then show them literally.
+        self.assertEqual("A\n\\x1b[2J\\u202eB", terminal_text("A\n\x1b[2J\u202eB"))
 
     def test_unverified_review_stops_before_implementation(self):
         # Given approval without a passing independent review, when planning finishes, then stop.
