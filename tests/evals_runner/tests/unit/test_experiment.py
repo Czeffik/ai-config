@@ -1,0 +1,58 @@
+"""Exercise the closed, versioned experiment contract with the editable Wallet example."""
+
+import json
+import unittest
+
+from domain.experiment import expand
+from infrastructure.artifacts import SUITE
+
+
+class ExperimentTest(unittest.TestCase):
+    def setUp(self):
+        self.config = json.loads((SUITE / "experiments/java-wallet.json").read_text())
+
+    def test_rotate_five_and_alternate_two_with_a_known_maximum(self):
+        # Given the complete example and a subset starting with parallel.
+        pair = dict(self.config, variants=self.config["variants"][3:], start=1, factor="parallelism",
+                    retry={"limit": 1, "on": ["timeout"]})
+        # When expanding without launching anything.
+        plan, subset = expand(self.config), expand(pair)
+        # Then all 15 originals are distinct, and the pair includes bounded retries.
+        self.assertEqual(15, len({r["id"] for r in plan["matrix"]}))
+        self.assertEqual(["plain", "rules", "skills"], [r["variant"] for r in plan["matrix"][::5]])
+        self.assertIsNone(plan["max_session_calls_including_retries"])
+        self.assertEqual(["parallel", "serial", "serial", "parallel", "parallel", "serial"],
+                         [r["variant"] for r in subset["matrix"]])
+        self.assertEqual({"parallelism": {"serial": 1, "parallel": 2}}, subset["differences"])
+        self.assertEqual(12 * 14, subset["max_session_calls_including_retries"])
+        self.assertIsNone(subset["max_model_responses"])
+
+    def test_one_setting_at_a_time(self):
+        # Given the same named task adapter with two levels of one setting.
+        for factor, other in [("model", "gpt-6.2-sol"), ("effort", "high"), ("service_tier", "priority")]:
+            base = self.config["variants"][-1]
+            variants = [dict(base, value=self.config["settings"][factor]), dict(base, name="other", value=other)]
+            config = dict(self.config, variants=variants, factor=factor)
+            # When expanding, then the comparison rejects an extra change in parallelism.
+            self.assertEqual([factor], list(expand(config)["differences"]))
+            variants[1]["parallelism"] = 1
+            with self.assertRaisesRegex(ValueError, "workflow fixed"):
+                expand(config)
+
+    def test_reject_unsupported_settings_unenforceable_budgets_and_untrusted_inputs(self):
+        # Given caller overrides that a client or grader may not honor.
+        c = self.config
+        for changes in ({"version": True}, {"live": True}, {"case": "../java"}, {"rounds": False},
+                        {"start": 5}, {"settings": dict(c["settings"], model="unknown")},
+                        {"settings": dict(c["settings"], effort="auto")},
+                        {"settings": dict(c["settings"], service_tier="unknown")},
+                        {"budgets": dict(c["budgets"], tokens=1)}, {"budgets": dict(c["budgets"], calls=4)},
+                        {"budgets": dict(c["budgets"], task_calls=49)}, {"retry": {"limit": 1, "on": ["completed"]}},
+                        {"approval": dict(c["approval"], human_release=1)},
+                        {"environment": dict(c["environment"], checks=["hidden"])},
+                        {"environment": dict(c["environment"], setup=[["make"]])},
+                        {"price": {"date": "yesterday", "rates": {}}}, {"variants": [c["variants"][0]] * 2},
+                        {"variants": [{"name": "a", "adapter": "task", "parallelism": True}]}):
+            # When parsing, then reject before any external operation.
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                expand(dict(c, **changes))

@@ -1,0 +1,124 @@
+"""The version-one matched Wallet experiment. No client or file access."""
+
+from datetime import date
+import re
+
+from domain.pricing import RATES, TOKEN_TYPES
+
+
+def fields(obj, *names):
+    if not isinstance(obj, dict) or set(obj) != set(names):
+        raise ValueError(f"Expected exactly {', '.join(names)}")
+
+
+def integer(value, low, high):
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError(f"Expected an integer in {low}..{high}")
+    return value
+
+
+def validate_price(price):
+    fields(price, "date", "rates")
+    if date.fromisoformat(price["date"]).isoformat() != price["date"] or not isinstance(price["rates"], dict):
+        raise ValueError("Supply the rate date as YYYY-MM-DD and a model rate map")
+    for model, rates in price["rates"].items():
+        fields(rates, *TOKEN_TYPES)
+        if model not in RATES or not all(isinstance(rate, str) and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", rate)
+                                         for rate in rates.values()):
+            raise ValueError("Expected known models and nonnegative decimal USD per million tokens")
+
+
+def validate_controls(config):
+    environment = config["environment"]
+    fields(environment, "image", "network", "setup", "checks")
+    if (not re.fullmatch(r"sha256:[0-9a-f]{64}", environment["image"]) or environment["network"] is not False
+            or environment["setup"] != [] or environment["checks"] != ["public", "submitted"]):
+        raise ValueError("Use a pinned offline JDK, no setup and only the Wallet public and submitted checks")
+    approval = config["approval"]
+    fields(approval, "task_plan", "skills_plan", "human_release")
+    if (approval["task_plan"] != "delegated" or approval["skills_plan"] != "human"
+            or type(approval["human_release"]) is not bool):
+        raise ValueError("Require delegated task approval, human skill plan approval and a release policy")
+    budget = config["budgets"]
+    fields(budget, "attempt_seconds", "call_seconds", "task_calls", "task_token_threshold")
+    integer(budget["attempt_seconds"], 1, 86400)
+    integer(budget["call_seconds"], 1, 1800)
+    integer(budget["task_calls"], 1, 48)
+    if budget["task_token_threshold"] is not None:
+        integer(budget["task_token_threshold"], 1, 2**53 - 1)
+    retry = config["retry"]
+    fields(retry, "limit", "on")
+    limit, reasons = integer(retry["limit"], 0, 10), retry["on"]
+    if (not isinstance(reasons, list) or set(reasons) - {"error", "timeout", "no-output"}
+            or len(set(reasons)) != len(reasons) or bool(limit) != bool(reasons)):
+        raise ValueError("Name each retryable stop once and supply a corresponding retry limit")
+    validate_price(config["price"])
+
+
+def validate_settings(request):
+    fields(request, "model", "effort", "service_tier")
+    if (request["model"] not in RATES or request["effort"] not in ("low", "medium", "high")
+            or request["service_tier"] not in ("standard", "priority")):
+        raise ValueError("Unsupported Codex model, effort or service tier")
+
+
+def selections(config):
+    fields(config, "version", "case", "factor", "variants", "settings", "rounds", "start",
+           "environment", "approval", "budgets", "retry", "price")
+    if type(config["version"]) is not int or config["version"] != 1 or config["case"] != "java-wallet":
+        raise ValueError("Expected version 1 and trusted case java-wallet")
+    validate_controls(config)
+    validate_settings(config["settings"])
+    factor, variants = config["factor"], config["variants"]
+    if factor not in ("workflow", "parallelism", *config["settings"]) or not isinstance(variants, list) or not variants:
+        raise ValueError("Select at least one variant and one supported comparison factor")
+    integer(config["rounds"], 1, 1000)
+    integer(config["start"], 0, len(variants) - 1)
+    result = {}
+    for entry in variants:
+        adapter = entry["adapter"]
+        task = adapter == "task"
+        varies_setting = factor in config["settings"]
+        fields(entry, "name", "adapter", *(["parallelism"] if task else []), *(["value"] if varies_setting else []))
+        name = entry["name"]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", name) or name in result:
+            raise ValueError("Choose distinct short variant names")
+        if adapter not in ("plain", "rules", "skills", "task") or (factor == "parallelism" and not task):
+            raise ValueError("Unsupported adapter for this comparison")
+        parallel = integer(entry["parallelism"], 1, 4) if task else None
+        settings = {**config["settings"], **({factor: entry["value"]} if varies_setting else {})}
+        validate_settings(settings)
+        result[name] = {"adapter": adapter, "parallelism": parallel, "requested": {"provider": "openai", **settings}}
+    workflows = {(v["adapter"], v["parallelism"]) for v in result.values()}
+    if factor in config["settings"]:
+        if len(workflows) != 1 or len({v["requested"][factor] for v in result.values()}) != len(variants):
+            raise ValueError("Vary only the declared setting and keep workflow fixed")
+    elif len(workflows) != len(variants):
+        raise ValueError("Choose distinct workflows or task configurations")
+    return result
+
+
+def expand(config):
+    variants = selections(config)
+    names = list(variants)
+    matrix = []
+    for index in range(config["rounds"]):
+        offset = (index + config["start"]) % len(names)
+        for position, name in enumerate(names[offset:] + names[:offset], 1):
+            matrix.append({"id": f"r{index + 1}-{position}", "round": index + 1, "variant": name})
+    limits = {"plain": 1, "rules": 1, "skills": None, "task": config["budgets"]["task_calls"]}
+    maximum = {name: limits[v["adapter"]] for name, v in variants.items()}
+    tries = config["rounds"] * (1 + config["retry"]["limit"])
+    bounded = None if None in maximum.values() else sum(maximum.values()) * tries
+    factor = config["factor"]
+    differences = {}
+    for key in ("adapter", "parallelism", *config["settings"]):
+        values = {name: v.get(key, v["requested"].get(key)) for name, v in variants.items()}
+        if len(set(values.values())) > 1:
+            differences[key] = values
+    return {"factor": factor, "variants": variants, "matrix": matrix, "differences": differences,
+            "interpretation": ("Descriptive only. Workflows bundle multiple changes." if factor == "workflow"
+                               else "Single factor by design. Check observed settings and matched evidence first."),
+            "planned_attempts": len(matrix), "max_attempts": len(variants) * tries,
+            "max_session_calls_per_attempt": maximum, "max_session_calls_including_retries": bounded,
+            "max_model_responses": None, "estimated_tokens": None, "estimated_cost_usd": None}
