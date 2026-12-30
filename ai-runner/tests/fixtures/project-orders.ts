@@ -61,6 +61,7 @@ function ordersObservation(original: string) {
       ].join("\n"),
     ],
     input: "",
+    commandDigest: digest("ok 1 - found\nok 2 - absent\n"),
     expectedDigest: digest("verified orders\n"),
   };
 }

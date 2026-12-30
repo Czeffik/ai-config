@@ -189,6 +189,7 @@ it("validates the direct policy, independent suites and draft models before appr
         probe: ["/usr/local/bin/node", "-e", "process.stdout.write('ok')"],
         input: "",
         expectedDigest: hash,
+        commandDigest: hash,
       },
     ],
   };

@@ -573,6 +573,7 @@ it("submits Orders changes and repeats both fresh cases after correction", ({
       observation: {
         exit: 0,
         digest: f.suite.expectedDigest,
+        commandDigest: f.suite.commandDigest,
       },
       request: { ref: plan.ref, tree: report.changes[0].tree, attempt: 2 },
     },
@@ -586,6 +587,7 @@ it("submits Orders changes and repeats both fresh cases after correction", ({
     observed: null,
     tree: correction.tree,
     expected: f.suite.expectedDigest,
+    expectedCommand: f.suite.commandDigest,
     reproduce: {
       argv: ["/usr/local/bin/node", "test/orders.test.ts"],
       probe: f.suite.probe,

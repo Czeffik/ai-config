@@ -94,9 +94,9 @@ substitute for this separate observation. A matched digest establishes only
 the approved assertion. It cannot prove anything about omitted coverage.
 
 The host compares Docker's attached command exit with the inspected exit and hashes
-the exact probe stdout. It returns a bounded diagnostic with recognizable
+the exact command and probe stdout streams. Pin both nonempty digests in the recipe under `commandDigest` and `expectedDigest`, respectively. It returns a bounded diagnostic with recognizable
 credentials and control characters removed. The caller admits a check only when
-its exit and probe exit are zero and the probe digest matches the approval.
+its exit and probe exit are zero and both digests match the approval.
 A blocked launch, exceeded deadline or output limit, cancellation or unverified
 cleanup yields no usable result. The adapter removes and verifies the absence
 of only its own container. Docker's private PID namespace terminates its child

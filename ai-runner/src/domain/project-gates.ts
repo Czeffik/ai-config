@@ -28,7 +28,11 @@ export type GateObservation = Readonly<{
   exit: number;
   durationMs: number;
   output: string;
-  observation: Readonly<{ exit: number; digest: string }> | null;
+  observation: Readonly<{
+    exit: number;
+    digest: string;
+    commandDigest: string;
+  }> | null;
 }>;
 export function observeGate(request: GateRequest, result: GateObservation) {
   const { suite } = request;
@@ -37,6 +41,7 @@ export function observeGate(request: GateRequest, result: GateObservation) {
     (suite === null
       ? result.observation === null
       : result.observation?.exit === 0 &&
+        result.observation.commandDigest === suite.commandDigest &&
         result.observation.digest === suite.expectedDigest);
   return freeze({ ...result, request, argv: request.argv, passed });
 }
@@ -58,6 +63,7 @@ export function passedGates(
         JSON.stringify(request) === JSON.stringify(result.request) &&
         JSON.stringify(request.argv) === JSON.stringify(check.argv) &&
         result.observation?.exit === 0 &&
+        result.observation.commandDigest === request.suite?.commandDigest &&
         result.observation.digest === request.suite?.expectedDigest
       );
     })

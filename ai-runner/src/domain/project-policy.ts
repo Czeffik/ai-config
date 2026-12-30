@@ -6,6 +6,11 @@ import {
 } from "./contract-values.js";
 
 const digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
+const transcript = digest.refine(
+  (value) =>
+    value !==
+    "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+);
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,48}$/);
 const argument = z
   .string()
@@ -26,7 +31,8 @@ const suite = z.strictObject({
       !!args[2]?.trim(),
   ),
   input: z.string().max(8192),
-  expectedDigest: digest,
+  expectedDigest: transcript,
+  commandDigest: transcript,
 });
 export const environmentSchema = z.strictObject({
   image: digest,

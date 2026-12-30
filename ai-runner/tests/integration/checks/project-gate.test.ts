@@ -88,7 +88,8 @@ it("rejects candidate-hosted probe executables and pre-cancelled launches", asyn
     id: "local-suite",
     probe: ["/candidate/probe"],
     input: "",
-    expectedDigest: digest(""),
+    expectedDigest: digest("check"),
+    commandDigest: digest("ok"),
   };
   // when: the adapter receives either request
   // then: neither request can open Docker
@@ -108,6 +109,7 @@ it("rejects a candidate-owned probe even when an approved interpreter launches i
     id: "test",
     input: "",
     expectedDigest: digest("success\n"),
+    commandDigest: digest("ok"),
     probe: [node, "/candidate/test.cjs"],
   };
   // when: a recipe uses the mutable script as its own assertion
@@ -165,13 +167,18 @@ describe.runIf(enabled)(
               probe: [node, "-e", probe],
               input: "input=7",
               expectedDigest: digest("suite completed\n"),
+              commandDigest: digest("42\n"),
             },
           });
           // then: Docker exits and the probe's raw stdout digest are independently observed
           expect(observed).toMatchObject({
             exit: 0,
             output: expect.stringContaining("42"),
-            observation: { exit: 0, digest: digest("suite completed\n") },
+            observation: {
+              exit: 0,
+              digest: digest("suite completed\n"),
+              commandDigest: digest("42\n"),
+            },
           });
         } finally {
           vi.unstubAllEnvs();
@@ -207,6 +214,7 @@ describe.runIf(enabled)(
             ],
             input: "",
             expectedDigest,
+            commandDigest: expectedDigest,
           },
         });
         // then: the independent observation cannot clear the approved suite
@@ -217,6 +225,43 @@ describe.runIf(enabled)(
         expect(observed.output).toContain("suite observation");
         expect(observed.output).toContain("Expected assertion at suite:3");
         expect(observed.output).not.toContain("private");
+        f.assertClean();
+      },
+    );
+
+    it(
+      "detects a silent primary command even when the pinned probe emits the expected observation",
+      { timeout: 45_000 },
+      async () => {
+        // given: an approved test transcript and independent source assertion
+        using f = fixture();
+        const suite = {
+          id: "test",
+          expectedDigest: digest("42"),
+          commandDigest: digest("tests complete"),
+          input: "",
+          probe: [
+            node,
+            "-e",
+            "if(require('node:fs').readFileSync('source.cjs','utf8').includes('42'))process.stdout.write('42')",
+          ],
+        };
+        // when: the first command skips its tests
+        const result = await runProjectGate({
+          ...f.options,
+          argv: ["/bin/true"],
+          suite,
+        });
+        // then: the independent observation cannot hide the missing primary bytes
+        expect(result).toMatchObject({
+          exit: 0,
+          observation: {
+            exit: 0,
+            digest: digest("42"),
+            commandDigest: digest(""),
+          },
+        });
+        expect(result.output).toContain("Required command output");
         f.assertClean();
       },
     );

@@ -52,11 +52,11 @@ registerHooks({
           if(suite?.id==="orders"){
             const failed=readFileSync(source+"/src/orders.ts","utf8").includes("?? orders[0]");
             return {exit:failed?1:0,output:failed?"ok 1 - found\\nnot ok 2 - absent\\n17":"ok 1 - found\\nok 2 - absent",durationMs:1,
-              observation:failed?null:{exit:0,digest:suite.expectedDigest}};
+              observation:failed?null:{exit:0,digest:suite.expectedDigest,commandDigest:suite.commandDigest}};
           }
           const failed=readFileSync(source+"/src/input.ts","utf8")==="bad";
           return {exit:failed?1:0,output:failed?"expected new":"ok",durationMs:1,
-            observation:failed||!suite?null:{exit:0,digest:suite.expectedDigest}};
+            observation:failed||!suite?null:{exit:0,digest:suite.expectedDigest,commandDigest:suite.commandDigest}};
         }
       `,
       };

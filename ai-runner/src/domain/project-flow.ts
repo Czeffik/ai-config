@@ -511,6 +511,7 @@ async function workspaceEffect(
               exit: check.exit,
               observed: check.observation,
               expected: gate.suite!.expectedDigest,
+              expectedCommand: gate.suite!.commandDigest,
               reproduce: {
                 argv: gate.argv,
                 probe: gate.suite!.probe,

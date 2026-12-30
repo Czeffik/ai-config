@@ -62,6 +62,7 @@ The following synthetic recipe mirrors the [disposable correction fixture](../ai
           "if(require('node:fs').readFileSync('/candidate/src/input.ts','utf8')==='new')process.stdout.write('ok')"
         ],
         "input": "",
+        "commandDigest": "sha256:2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df",
         "expectedDigest": "sha256:2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df"
       }
     ]
@@ -70,7 +71,9 @@ The following synthetic recipe mirrors the [disposable correction fixture](../ai
 }
 ```
 
-Each suite probe is `/usr/local/bin/node -e` with one approved JavaScript literal. The runner injects Node permission mode and read access to `/candidate`. A probe reads candidate data without importing or executing it. Use synthetic stdin and assert meaningful behavior that can be observed through data. Review the literal and expected raw stdout bytes. A primary command that exits zero supplies only one part of the proof. A matching independent probe exit and digest are also required.
+Each suite probe is `/usr/local/bin/node -e` with one approved JavaScript literal. The runner injects Node permission mode and read access to `/candidate`. A probe reads candidate data without importing or executing it. Use synthetic stdin and assert meaningful behavior that can be observed through data. Pin the SHA-256 of both nonempty raw stdout streams. In this example the project test and the separate assertion must each emit `ok` with no newline. Use deterministic output for the command, and send variable diagnostics to stderr. A missing, different or unsuccessful observation fails the gate.
+
+The approved literal is the required independent suite. It proves only the assertions it actually performs. Primary stdout can come from candidate code, so even an exact match cannot prove that a particular dynamic test ran inside an arbitrary project command. Use this workflow only where assertions over independently readable data suffice.
 
 When you already know affected paths, you can supply an optional `scope` array in the recipe. For example, use `"scope": [{"files":["api/lookup"],"subjects":["entry-point"]},{"files":["guide/lookup"],"subjects":["documents"]}]`. These are planning hints. They grant no editing permission. Use up to 24 exact paths, each in one group, and one or more distinct [subjects](#preview-guidance-offline) per group.
 

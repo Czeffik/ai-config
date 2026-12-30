@@ -65,6 +65,7 @@ export type ProjectGate = Readonly<{
     probe: readonly string[];
     input: string;
     expectedDigest: string;
+    commandDigest: string;
   }>;
   timeoutSeconds: number;
 }>;
@@ -73,7 +74,11 @@ type GateResult = Readonly<{
   exit: number;
   output: string;
   durationMs: number;
-  observation: null | Readonly<{ exit: number; digest: string }>;
+  observation: null | Readonly<{
+    exit: number;
+    digest: string;
+    commandDigest: string;
+  }>;
 }>;
 
 type Docker = (
@@ -218,7 +223,7 @@ function checkRequest(gate: ProjectGate, signal?: AbortSignal) {
   if (!argvValid(gate.argv))
     throw new Error("Invalid project check arguments.");
   if (gate.suite !== null) {
-    const { probe, input, expectedDigest, id } = gate.suite;
+    const { probe, input, expectedDigest, commandDigest, id } = gate.suite;
 
     if (
       !argvValid(probe) ||
@@ -227,6 +232,10 @@ function checkRequest(gate: ProjectGate, signal?: AbortSignal) {
       probe[1] !== "-e" ||
       !probe[2]?.trim() ||
       !imageDigest.test(expectedDigest) ||
+      !imageDigest.test(commandDigest) ||
+      [expectedDigest, commandDigest].includes(
+        "sha256:" + createHash("sha256").digest("hex"),
+      ) ||
       !id ||
       Buffer.byteLength(input) > outputBytes
     ) {
@@ -614,9 +623,15 @@ export async function runProjectGate(
       });
       const digest =
         "sha256:" + createHash("sha256").update(observed.stdout).digest("hex");
-      observation = { exit: observed.exit, digest };
+      const commandDigest =
+        "sha256:" + createHash("sha256").update(command.stdout).digest("hex");
+      observation = { exit: observed.exit, digest, commandDigest };
+      if (commandDigest !== gate.suite.commandDigest)
+        suffix =
+          "\nRequired command output was missing or differed from the approval.";
+
       if (observed.exit !== 0 || digest !== gate.suite.expectedDigest) {
-        suffix = `\nRequired suite observation did not match the approval (probe exit ${observed.exit}).\n${diagnostics(observed.stdout, observed.stderr).slice(-4096)}`;
+        suffix += `\nRequired suite observation did not match the approval (probe exit ${observed.exit}).\n${diagnostics(observed.stdout, observed.stderr).slice(-4096)}`;
       }
     }
     const stopped = interruption(deadline, signal);

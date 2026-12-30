@@ -52,7 +52,7 @@ export function projectCli() {
       writes: {
         [path]: "bad",
         "src/input.test.cjs":
-          "if(require('node:fs').readFileSync('src/input.ts','utf8')!=='new'){ console.error('expected new');process.exit(1) }",
+          "if(require('node:fs').readFileSync('src/input.ts','utf8')!=='new'){ console.error('expected new');process.exit(1) }process.stdout.write('ok')",
       },
     };
     const fix = { ...edit, writes: { [path]: "new" } };

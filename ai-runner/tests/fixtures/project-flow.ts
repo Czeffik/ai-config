@@ -56,7 +56,11 @@ export function taskHarness(
       return {
         exit: (checks.shift() ?? true) ? 0 : 1,
         observation: gate.suite
-          ? { exit: 0, digest: gate.suite.expectedDigest }
+          ? {
+              exit: 0,
+              digest: gate.suite.expectedDigest,
+              commandDigest: gate.suite.commandDigest,
+            }
           : null,
         output: "observed",
         durationMs: 1,
