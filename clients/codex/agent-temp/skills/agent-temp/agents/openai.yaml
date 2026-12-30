@@ -1,0 +1,3 @@
+interface:
+  display_name: "Agent temporary files"
+  short_description: "Inspect caches and clean this agent’s released files"
