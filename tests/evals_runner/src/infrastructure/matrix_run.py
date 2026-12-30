@@ -1,13 +1,12 @@
 """Bounded decision-case scheduling and live progress. Only the coordinator writes checkpoints."""
 
-from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timedelta
 from decimal import Decimal
 import subprocess
 import time
 
-from domain.trials import trials
+from domain.trials import pending_cases, trials
 from domain.pricing import attempt_cost
 from domain.parsing import parse_answer
 import infrastructure.matrix_checkpoint as checkpoint
@@ -48,14 +47,6 @@ class Progress:
         print(f"Progress {self.completed}/{self.total} · {remaining} remaining · errors {self.errors} · "
               f"elapsed {elapsed:.1f}s · ETA {eta} · estimated USD {self.usd:.6f} priced subtotal · "
               f"{self.unpriced} unpriced", flush=True)
-
-
-def pending_cases(trials, records):
-    groups = {}
-    for index, ((case, _), record) in enumerate(zip(trials, records, strict=True), 1):
-        if record is None:
-            groups.setdefault((case.suite, case.name), deque()).append(index)
-    return deque(groups.values())
 
 
 def _capture_attempt(results, index, attempt, directory, case, condition, model, effort, auth):

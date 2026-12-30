@@ -45,7 +45,7 @@ ADAPTER_IMPORTS = {
         "infrastructure.participant", "pathlib", "re", "stat", "subprocess", "tempfile", "uuid",
     },
     "infrastructure.matrix_run": {"domain.matrix_checkpoint",  "domain.trials",
-        "domain.pricing", "collections", "concurrent.futures", "datetime", "decimal", "infrastructure.decision_inputs", "domain.parsing",
+        "concurrent.futures", "datetime", "decimal", "domain.parsing",
         "infrastructure.matrix_checkpoint", "infrastructure.participant", "subprocess", "time", "domain.pricing",
     },
     "infrastructure.report_store": {

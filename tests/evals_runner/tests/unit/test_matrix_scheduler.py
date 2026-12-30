@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 import unittest
 
-from infrastructure.matrix_run import pending_cases
+from domain.trials import pending_cases
 
 
 class MatrixPendingCases(unittest.TestCase):
