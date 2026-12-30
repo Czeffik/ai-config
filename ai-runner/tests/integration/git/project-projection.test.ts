@@ -96,3 +96,16 @@ test.each([
   ).toThrow();
   expect(p.git("status", "--short")).toBe("");
 });
+
+test("accepts untouched private parent directories made for an optional new file", () => {
+  // given: the runner prepared the ancestor before the native tool started
+  const p = projection();
+  onTestFinished(p.dispose);
+  mkdirSync(join(p.dir, "optional"), { mode: 0o700 });
+  // when: the writer changes other approved files only
+  // then: the approved ancestor is inert, and its mode is still verified
+  const allowed = [...scope, "optional/spec.ts"];
+  expect(p.collect(allowed)).toHaveLength(2);
+  chmodSync(join(p.dir, "optional"), 0o755);
+  expect(() => p.collect(allowed)).toThrow();
+});

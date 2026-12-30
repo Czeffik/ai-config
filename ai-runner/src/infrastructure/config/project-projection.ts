@@ -46,15 +46,18 @@ export function collectProjection(
     bytes: 64 * 1024 * 1024,
     entries: permitted.size + ancestors.size,
   });
-  const expected = parents(files.keys());
+  requireGit(
+    directories.size === ancestors.size,
+    "Missing projection directory.",
+  );
   for (const path of directories) {
     requireGit(
-      expected.has(path) && (stat(join(root, path))!.mode & 0o7777) === 0o700,
+      ancestors.has(path) && (stat(join(root, path))!.mode & 0o7777) === 0o700,
       "Unexpected or altered projection directory.",
     );
   }
   const paths = changed(original, files);
-  requireGit(paths.length > 0, "Writer produced no changes.");
+
   return paths.map((path) => {
     const before = original.get(path);
     const file = files.get(path);
