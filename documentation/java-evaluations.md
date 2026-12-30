@@ -150,7 +150,7 @@ Rates use planned rounds. Paired differences and median [minimum, maximum] use o
 To run the public CLI tests with real checks, use the built launcher and both qualified images above. With a Docker context outside the disposable home, set `DOCKER_HOST` to its local Unix socket endpoint before running the tests.
 
 ```sh
-AI_WALLET_DOCKER=1 uv run python -m unittest discover -s tests/evals_runner/tests/functional -t tests/evals_runner -p test_experiment.py
+AI_WALLET_TASK_CHECK_IMAGE="$task_image" AI_WALLET_DOCKER=1 uv run python -m unittest discover -s tests/evals_runner/tests/functional -t tests/evals_runner -p test_experiment.py
 ```
 
 ### Authorize a separate live run

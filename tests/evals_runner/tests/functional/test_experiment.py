@@ -161,6 +161,8 @@ else:
         self.assertIsNone(tampered["product"])
 
     def real_docker(self):
+        if checker := os.environ.get("AI_WALLET_TASK_CHECK_IMAGE"):
+            self.config["environment"]["task_image"] = checker
         # The production runner locates the trusted host socket independently of HOME.
         # The external grader uses this disposable caller's explicitly selected local endpoint.
         self.env.update({key: os.environ[key] for key in ("DOCKER_HOST", "AI_CONFIG_JAVA_LIBS")
