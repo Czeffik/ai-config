@@ -1,3 +1,7 @@
+import {
+  loadTask,
+  taskWriter,
+} from "../../../src/infrastructure/config/project-state.js";
 import { joinCleanup } from "../../fixtures/cli/children.js";
 import { approveProjectRun } from "../../fixtures/project-terminal.js";
 import { projectLauncher } from "../../fixtures/project-launcher.js";
@@ -943,3 +947,63 @@ it("passes an unchanged measured writer rebuttal to a fresh final reviewer", ({
   );
   expect(fresh.tree).toBe(f.git("rev-parse", ready.head + "^{tree}"));
 }, 90000);
+
+it(
+  "accepts an unpinned ready task only at its clean verified HEAD with no pending effect",
+  { timeout: 90000 },
+  ({ onTestFinished }) => {
+    // given: a verified task in the older snapshot format without launcher metadata
+    const f = projectCli();
+    onTestFinished(f.dispose);
+    f.configure();
+    const { id, ref, base } = f.ok("plan", "Change old to new", "--live");
+    f.ok("approve", id, "--ref", ref);
+    const ready = f.ok("execute", id, "--live", "--trust-project");
+    expect(ready.phase).toBe("ready");
+    const directory = join(f.home, ".ai-runner-projects", "project-tasks", id);
+    const legacy = JSON.parse(JSON.stringify(loadTask(directory)));
+    delete legacy.launcher;
+    function seed(pending: string | null) {
+      using writer = taskWriter(directory, false);
+      writer.save({ ...legacy, pending });
+    }
+    seed("committing");
+
+    // when: a reservation is still open
+    const pending = f.cli("accept", id, "--ref", ready.head);
+    // then: inspection stays available without settling the effect
+    expect(pending.error).toContain("Unsettled task effect");
+    expect(f.ok("report", id)).toMatchObject({
+      pending: "committing",
+      launcher: null,
+    });
+
+    // given: a separate snapshot with no unresolved effect
+    seed(null);
+    // when: the operator requests continuation or presents a stale reference
+    const resume = f.cli("resume", id, "--live", "--trust-project");
+    const stale = f.cli("accept", id, "--ref", base);
+    // then: only inspection is possible with these inputs
+    expect(resume.error).toContain("original launcher");
+    expect(stale.status).not.toBe(0);
+    expect(f.ok("status", id)).toMatchObject({
+      phase: "ready",
+      launcher: null,
+    });
+
+    // when: the checked file changes under the verified HEAD
+    const file = join(ready.worktree, "src/input.ts");
+    writeFileSync(file, "changed");
+    const changed = f.cli("accept", id, "--ref", ready.head);
+    // then: the original evidence is preserved
+    expect(changed.status).not.toBe(0);
+    expect(loadTask(directory)).toEqual(legacy);
+
+    // when: the owner restores the exact verified tree
+    writeFileSync(file, "new");
+    const accepted = f.ok("accept", id, "--ref", ready.head);
+    // then: acceptance needs no new role call or launcher pin
+    expect(accepted.phase).toBe("accepted");
+    expect(accepted.callCount).toBe(ready.callCount);
+  },
+);

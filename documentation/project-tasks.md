@@ -151,6 +151,8 @@ Use `task list`, `task status ID` and `task report ID` with the original project
 
 After a confirmed stop with no pending reservation, inspect the report. Resume only when the status offers that action. `task resume ID --live` can start model calls. Supply `--trust-project` as well for execution. A bounded failed attempt or optional draft already used any call slot reserved for it. If `pending` is present, preserve the original evidence and use the [project task recovery procedure](runner-recovery.md#recover-a-project-task). Version 1 replacement queues remain readable and require their original pinned launcher to continue.
 
+For a version 2 task without a launcher pin, use the original launcher for further execution or plan changes. You can still inspect the task. The current CLI can accept a ready task only with no pending effect, the exact verified HEAD and a clean worktree matching the verified tree. Preserve the evidence if any check fails.
+
 ## Scope and limits
 
 Use regular files in local SHA-1 repositories. The [Git adapter](../ai-runner/src/infrastructure/config/project-git.ts) refuses configured Git filters when creating or verifying a task worktree. Planning uses bounded Git object reads (64 MiB batch output), omits symlinks and submodules from role views and provides [scoped guidance](../ai-runner/AGENTS.md#scope-for-a-runner-assignment) from the pinned revision. Each role gets its own view of the committed or staged tree without build products, the Git directory or links. The runner refuses an active linked guide or an edit through an omitted link. Each role receives the exact pinned [instructions and references](project-guidance.md#inspect-the-pinned-evidence) separately from candidate evidence.
