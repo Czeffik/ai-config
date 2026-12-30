@@ -15,12 +15,75 @@ const java = [
   "local-integrate " + branchId,
 ];
 
-it.for(java)(
+const digest = "a".repeat(64);
+const ref = "sha256:" + digest;
+const registered = [
+  "identity",
+  "list",
+  "status example",
+  "resume example",
+  "compare example other",
+  "plan example",
+  "plan example inspect-draft",
+  "evidence example receipt",
+  "start example --repo REPO --authorize",
+  "save-plan example --authorize",
+  "plan-review example --ref REF --receipt review --authorize",
+  "approve example --ref REF --authorize",
+  "ask example question --consequence stop --recommendation wait --authorize",
+  "decide example question --generation 1 --kind clarification --answer yes --authorize",
+  "resolve-question example question --generation 1 --kind clarification --answer yes --ref REF --authorize",
+  "replan example --ref REF --reason changed --authorize",
+  "approve-baseline example --ref REF --completed one --authorize",
+  "assign example one --ref REF --preview",
+  "assign example one --ref REF --live --authorize",
+  "execute example --preview",
+  "execute example --ref REF --live --authorize",
+  "execute example --ref REF --resume --live --authorize",
+  "reconcile example --effect supervisor --inspect",
+  "reconcile example --ref REF --effect effect --observation REF --authorize",
+  "backup --to REPO/backup --authorize",
+  "prices",
+  "refresh-prices --authorize",
+  "import-prices --date 2026-12-20 --digest DIGEST --authorize",
+  "report example",
+  "report example --role implementer",
+  "export example --to REPO/report.json --authorize",
+  "import-usage example --ref REF --file REPO/usage --binding REPO/binding --source external --digest DIGEST --authorize",
+  "check example --ref REF --live --authorize",
+  "review example --ref REF --live --authorize",
+  "verify example --ref REF --live --authorize",
+  "ready example --ref REF --authorize",
+  "record example --ref REF --authorize",
+  "accept example --ref REF --receipt verified --authorize",
+  "fix example --ref REF --live --authorize",
+];
+const python = [
+  "--codex start example brief",
+  "--codex=1 start example brief",
+  "init example brief",
+  "worker example author REPO",
+  "register-claim example author one REPO",
+  "release-claim example author stopped",
+  "report-question example question {}",
+  "retry-question example question 2",
+  "block example one reason",
+  "unblock example one reason",
+  "preflight example",
+  "eligible example author",
+  "claim example author one REPO",
+];
+
+it.for([...java, ...registered, ...python])(
   "refuses %s before touching the checkout, client or store",
   (command, { onTestFinished }) => {
     // given: a Git checkout, disposable default home and existing private store
     const f = retiredFixture(onTestFinished);
-    const args = command.split(" ").map((a) => (a === "REPO" ? f.repo : a));
+    const args = command
+      .split(" ")
+      .map((a) =>
+        a.replace("REPO", f.repo).replace("REF", ref).replace("DIGEST", digest),
+      );
     const before = f.snapshot();
     for (const custom of [true, false])
       for (const json of [true, false]) {
@@ -47,7 +110,31 @@ it("advertises task commands and both offline model providers without retired op
   // then: both describe the same supported surface
   expect(help.status).toBe(0);
   expect(JSON.parse(json.stdout).usage).toBe(help.stdout);
-  expect(help.stdout).toContain("task status ID");
+  expect(
+    [...help.stdout.matchAll(/\btask ([a-z]+)/g)].map(([, name]) => name),
+  ).toEqual([
+    "init",
+    "doctor",
+    "preview",
+    "preview",
+    "plan",
+    "run",
+    "revise",
+    "approve",
+    "execute",
+    "resume",
+    "status",
+    "report",
+    "list",
+    "accept",
+  ]);
+  expect(help.stdout.match(/^  [a-z][a-z-]*/gm)?.map((s) => s.trim())).toEqual([
+    ...Array<string>(11).fill("task"),
+    "models",
+  ]);
+  expect(help.stdout).not.toMatch(
+    /--authorize|--receipt|--resume|--preview|--repo|--digest|--codex/,
+  );
   expect(help.stdout).not.toMatch(
     /^ +local\b|--branch|--accept-credit-risk|--context|--settings/m,
   );
@@ -59,6 +146,17 @@ it("advertises task commands and both offline model providers without retired op
     );
     expect(models.status).toBe(0);
     expect(JSON.parse(models.stdout).provider).toBe(provider);
+    const plain = f.launch(
+      ["models", "deliver-task", "--provider", provider],
+      false,
+      true,
+    );
+    expect(plain.status).toBe(0);
+    expect(plain.stdout).toContain(
+      "Configured preview for deliver-task (" + provider,
+    );
+    expect(plain.stdout).toContain("Effort source");
+    expect(plain.stdout).not.toContain("Live delivery");
   }
   expect(f.snapshot()).toEqual(before);
 });

@@ -5,7 +5,7 @@ import { decodeTask, planApproval } from "../../src/interfaces/cli/project.js";
 const reviewedRef = "a1b2c3d4e5f67890".repeat(4);
 const approvalCode = "a1b2c3d4e5f6";
 
-it("decodes a local task separately from a registered plan", async () => {
+it("decodes a task plan with explicit model consent", async () => {
   // given: a caller in a linked worktree
   const execute = vi.fn().mockResolvedValue({ data: { phase: "questions" } });
   const io = { output: vi.fn(), error: vi.fn() };

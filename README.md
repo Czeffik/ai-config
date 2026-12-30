@@ -17,17 +17,14 @@ Check the proposed paths under `~/.ai`, `~/.agents/skills`, `~/.codex` and `~/.c
 
 [Model and effort settings](config/README.md) apply to delegated roles. Codex also has optional [roles and profiles](documentation/codex.md) and a separately installed [agent-temp plugin](documentation/codex.md#disposable-agent-files) for disposable files.
 
-## Choose a local runner workflow
+## Run a project task
 
-[Build the CLI and preview models](documentation/ai-runner.md#build-and-preview-models) using the pinned Node version. The two workflows below have separate commands and records.
+[Build the CLI and preview models](documentation/ai-runner.md#build-and-preview-models) using the pinned Node version. In a trusted Git project, start with `ai-runner task preview --recipe` to inspect settings offline. [Project tasks](documentation/project-tasks.md) use your ChatGPT login for model work and run approved checks in offline Docker. Preserve [older runs with their original launchers](documentation/runner-recovery.md).
 
-- **[Project task](documentation/project-tasks.md)** — Use `ai-runner task` in a trusted Git project. It plans with your ChatGPT login and runs approved setup and checks in offline Docker. Start with `ai-runner task doctor` to inspect the configuration without starting a model session.
-- **[Registered delivery](documentation/ai-runner.md#try-a-disposable-draft)** — Save and inspect a draft in private SQLite. Approval requires an external plan review receipt. Execution also needs a trusted runtime. [Set up both separately](documentation/ai-runner.md#prepare-for-live-delivery).
-
-![Project tasks use offline Docker and produce local commits. Registered delivery requires external review evidence, then offline checks and a handoff receipt.](documentation/diagrams/delivery-workflow.svg)
+![Preview the recipe, review and approve the plan, verify changes in offline Docker, then inspect the local commits before accepting the exact HEAD.](documentation/diagrams/delivery-workflow.svg)
 
 ## Further reading
 
-- [Runner design](documentation/runner-design.md), [registered delivery commands](documentation/ai-runner.md#manual-command-matrix) and [recovery](documentation/runner-recovery.md)
+- [Runner design](documentation/runner-design.md), [role guidance](documentation/project-guidance.md) and [recovery](documentation/runner-recovery.md)
 - [Run evaluations](documentation/evaluations.md#run-evaluations) and [compare published results](documentation/evaluations.md#publish-and-inspect-results)
 - [Contribute and run checks](documentation/contributing.md#check-a-change), [verify the runner](documentation/ai-runner.md#verify-the-package) or [regenerate the workflow diagram](documentation/diagrams/README.md)

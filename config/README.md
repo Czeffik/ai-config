@@ -30,7 +30,7 @@ Replace the `deliver-task` entry under `provider_overrides.anthropic.roles` to k
 
 To configure both providers, use the same assignment syntax in `defaults` or `skills.<skill>.roles`. Update `providers.<provider>.<tier>` to change the model ID for a tier. Existing string model IDs and objects with `model` and `effort` remain valid.
 
-A programmatic conflict assignment uses the [delivery implementer settings](agent-tiers.md#select-a-model). Preview `deliver-task` to see the defaults used when preparing that profile. `skills.resolve-conflict.roles.implementer` supplies the standalone assignment.
+Preview `deliver-task` to see the [delivery team defaults](agent-tiers.md#select-a-model). `skills.resolve-conflict.roles.implementer` supplies the standalone assignment.
 
 ## Check your changes offline
 

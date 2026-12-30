@@ -65,7 +65,6 @@ export function modelPreview(skill: string, provider: string) {
         (role) =>
           `${role.role}  ${role.model ?? `${role.model_state} (unresolved)`}  ${role.effort ?? "client default"}\n  Tier source ${role.tier_source}\n  Model source ${role.model_source}\n  Effort source ${role.effort_source}`,
       ),
-      "Live delivery requires an independently reviewed, owner-approved plan and a verified local runtime for OpenAI Codex.",
       "",
     ].join("\n"),
   };

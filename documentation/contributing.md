@@ -32,7 +32,7 @@ The shared installer provides the skills below. The optional [agent-temp plugin]
 | [explore-architecture](../skills/explore-architecture/SKILL.md) | A documented design with options, decisions and relevant diagrams. | Explicit |
 | [implement-change](../skills/implement-change/SKILL.md) | A verified implementation of an agreed card, stage or equivalent brief. See the [Codex launch example](codex.md#implement-a-planned-change). | Explicit or automatic |
 | [research-topic](../skills/research-topic/SKILL.md) | A cited answer that accounts for each question and identifies evidence gaps. | Explicit or automatic |
-| [resolve-conflict](../skills/resolve-conflict/SKILL.md) | Scoped proposed edits with a rationale or a blocking question for a true content conflict. The optional runner prepares the programmatic role from an authorized conflict and the pinned revisions. | Explicit or authorized runner assignment |
+| [resolve-conflict](../skills/resolve-conflict/SKILL.md) | Scoped proposed edits with a rationale or a blocking question for a true content conflict. | Explicit |
 | [review-change](../skills/review-change/SKILL.md) | Independent findings, evidence and gaps for a change or correction. | Explicit |
 | [verify-change](../skills/verify-change/SKILL.md) | Evidence, failures and gaps for each requested outcome of an existing change. | Explicit |
 

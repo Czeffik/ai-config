@@ -17,136 +17,27 @@ Work in a trusted Git project (ChatGPT credits may apply with --live)
   task accept ID --ref HEAD
   --trust-project allows the reviewed checks to run in isolated environments.
 
-Read planning and execution checkpoints
+Preview configured roles offline
   models SKILL --provider openai|anthropic
-  identity
-  list | status ID | resume ID | compare ID OTHER_ID
-  plan ID [CARD] | evidence ID RECEIPT
-  execute ID --preview [--ref REF]
-  assign ID [CARD] --ref REF --preview
-  reconcile ID --ref REF --inspect [--effect EFFECT]
-  reconcile ID --effect supervisor --inspect   (before a plan exists)
-
-Record explicit local operator decisions
-  start ID --repo PATH --authorize
-  save-plan ID [--ref REF] --authorize < plan.json
-  plan-review ID --ref REF --receipt RECEIPT --authorize
-  approve ID --ref REF --authorize
-  ask ID QUESTION --consequence TEXT --recommendation TEXT [--ref REF] --authorize
-  decide ID QUESTION --generation N --kind clarification|requirement-change --answer TEXT [--ref REF] --authorize
-  resolve-question ID QUESTION --generation N --kind clarification|requirement-change --answer TEXT --ref REF --authorize
-  replan ID --ref REF --reason TEXT --authorize
-  approve-baseline ID --ref REF [--completed CARD[,CARD]] --authorize
-  reconcile ID --ref REF --effect EFFECT --observation DIGEST --authorize
-  reconcile ID --effect supervisor --observation DIGEST --authorize   (before a plan exists)
-  backup --to PATH --authorize
-
-Execute an approved plan or request an individual trusted operation
-  execute ID --ref REF [--resume] --live --authorize
-  assign ID [CARD] --ref REF --live --authorize
-  check|review|verify|fix ID --ref REF --live --authorize
-  record|ready ID --ref REF --authorize
-  accept ID --ref REF --receipt VERIFIED_HEAD_RECEIPT --authorize
-  prices
-  refresh-prices --authorize
-  import-prices --date YYYY-MM-DD --digest SHA256 --authorize < pricing.md
-  report ID [--session SESSION | --card CARD | --role ROLE]
-  export ID --to PATH [--session SESSION | --card CARD | --role ROLE] --authorize
-  import-usage ID --ref REF --file PATH --binding PATH --source SOURCE --digest SHA256 --authorize
-See documentation/ai-runner.md for the walkthrough and command matrix.
+See documentation/ai-runner.md for project setup and recovery.
 `;
 
 const synopsis = {
   help: [0, 0],
   task: [1, 3, "recipe", "live", "trust-project", "config", "ref", "delegated"],
-  identity: [0, 0],
-  list: [0, 0],
   models: [1, 1, "provider"],
-  status: [1, 1],
-  resume: [1, 1],
-  compare: [2, 2],
-  plan: [1, 2],
-  evidence: [2, 2],
-  start: [1, 1, "repo", "authorize"],
-  "save-plan": [1, 1, "ref", "authorize"],
-  "plan-review": [1, 1, "ref", "receipt", "authorize"],
-  approve: [1, 1, "ref", "authorize"],
-  ask: [2, 2, "ref", "consequence", "recommendation", "authorize"],
-  decide: [2, 2, "ref", "generation", "kind", "answer", "authorize"],
-  "resolve-question": [
-    2,
-    2,
-    "ref",
-    "generation",
-    "kind",
-    "answer",
-    "authorize",
-  ],
-  replan: [1, 1, "ref", "reason", "authorize"],
-  "approve-baseline": [1, 1, "ref", "completed", "authorize"],
-  assign: [1, 2, "ref", "preview", "live", "authorize"],
-  execute: [1, 1, "ref", "preview", "live", "resume", "authorize"],
-  reconcile: [1, 1, "ref", "inspect", "effect", "observation", "authorize"],
-  backup: [0, 0, "to", "authorize"],
-  prices: [0, 0],
-  "refresh-prices": [0, 0, "authorize"],
-  "import-prices": [0, 0, "date", "digest", "authorize"],
-  report: [1, 1, "session", "card", "role"],
-  export: [1, 1, "to", "session", "card", "role", "authorize"],
-  "import-usage": [
-    1,
-    1,
-    "ref",
-    "file",
-    "binding",
-    "source",
-    "digest",
-    "authorize",
-  ],
-  check: [1, 1, "ref", "receipt", "live", "authorize"],
-  review: [1, 1, "ref", "receipt", "live", "authorize"],
-  verify: [1, 1, "ref", "receipt", "live", "authorize"],
-  ready: [1, 1, "ref", "receipt", "authorize"],
-  record: [1, 1, "ref", "receipt", "authorize"],
-  accept: [1, 1, "ref", "receipt", "authorize"],
-  fix: [1, 1, "ref", "receipt", "live", "authorize"],
 } as const;
 
-const legacyOnly = new Set([
-  "init",
-  "worker",
-  "register-claim",
-  "release-claim",
-  "report-question",
-  "retry-question",
-  "block",
-  "unblock",
-]);
-const evidenceCommands = new Set([
-  "check",
-  "review",
-  "verify",
-  "ready",
-  "record",
-  "accept",
-  "fix",
-  "plan-review",
-  "approve",
-]);
 const booleans = new Set([
   "recipe",
   "trust-project",
   "delegated",
-  "authorize",
   "json",
-  "preview",
   "live",
-  "resume",
-  "inspect",
 ]);
 export type Operation = keyof typeof synopsis;
 export type Request = Readonly<{
-  operation: Operation;
+  operation: string;
   args: readonly string[];
   flags: Readonly<Record<string, string | boolean | undefined>>;
 }>;
@@ -176,15 +67,10 @@ export class CliError extends Error {
 }
 const usage = (message: string) => new CliError("usage", message, 2);
 
-export function decode(argv: readonly string[]): Request {
+type Command = Request & { operation: Operation };
+export function decode(argv: readonly string[]): Command {
   const prefix: string[] = [];
   let offset = 0;
-  if (argv.some((value) => value === "--codex" || value.startsWith("--codex=")))
-    throw new CliError(
-      "legacy-only",
-      "--codex belongs to the pinned legacy runner. The local CLI requires explicit live authorization.",
-      2,
-    );
   while (
     argv[offset] === "--json" ||
     argv[offset] === "--home" ||
@@ -204,12 +90,6 @@ export function decode(argv: readonly string[]): Request {
     rawOperation === "--help" || rawOperation === "-h" ? "help" : rawOperation;
   if (operation === undefined)
     throw usage("Choose a command. Run --help for the local CLI syntax.");
-  if (legacyOnly.has(operation))
-    throw new CliError(
-      "legacy-only",
-      `${operation} uses legacy syntax. Inspect status and use the exact planned operation in the local guide.`,
-      2,
-    );
   if (!Object.hasOwn(synopsis, operation))
     throw usage("Unknown command. Run --help for available operations.");
   const [minimum, maximum, ...options] = synopsis[operation as Operation];
@@ -231,7 +111,6 @@ export function decode(argv: readonly string[]): Request {
       ),
     });
   } catch {
-    if (evidenceCommands.has(operation)) throw untrusted();
     throw usage("Invalid arguments. Run --help for the local CLI syntax.");
   }
   const seen = new Set<string>();
@@ -247,7 +126,6 @@ export function decode(argv: readonly string[]): Request {
     parsed.positionals.length < minimum ||
     parsed.positionals.length > maximum
   ) {
-    if (evidenceCommands.has(operation)) throw untrusted();
     throw usage(
       "Wrong number of arguments. Run --help for the local CLI syntax.",
     );
@@ -259,25 +137,10 @@ export function decode(argv: readonly string[]): Request {
   };
 }
 
-function untrusted() {
-  return new CliError(
-    "untrusted-evidence",
-    "Free-text legacy evidence is refused. Use an existing trusted receipt or an authorized operation.",
-  );
-}
-
 export function required(request: Request, key: string): string {
   const value = request.flags[key];
   if (typeof value !== "string" || !value.trim() || value.includes("\0"))
     throw usage(`Supply --${key}.`);
-  return value;
-}
-
-export function runId(value: string) {
-  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(value))
-    throw usage(
-      "Use an exact run ID of up to 64 letters, digits, underscores or hyphens.",
-    );
   return value;
 }
 
@@ -290,7 +153,7 @@ export function confirmation(request: Request) {
 }
 
 type Output = Readonly<{ data: unknown; text?: string; exit?: number }>;
-export type Execute = (request: Request) => Promise<Output>;
+export type Execute = (request: Command) => Promise<Output>;
 
 export async function runCli(
   argv: readonly string[],

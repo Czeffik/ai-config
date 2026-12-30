@@ -3,13 +3,7 @@ import { matchesGlob, relative } from "node:path";
 import type { TestProject } from "vitest/node";
 
 // The distribution test builds its own source-only checkout.
-const cliTests = [
-  "tests/component/{delivery,recovery}/**",
-  "tests/integration/cli/**",
-  "tests/integration/git/renew-integration.test.ts",
-  "tests/integration/usage-import/comparison.test.ts",
-  "tests/integration/workers/operator-answer.test.ts",
-];
+const cliTests = ["tests/component/delivery/**", "tests/integration/cli/**"];
 
 export default function setup(project: TestProject) {
   const { root } = project.config;

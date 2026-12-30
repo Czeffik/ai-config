@@ -1,5 +1,5 @@
-# Delivery and reporting
+# Assembled project tasks
 
-Drive automatic and manual operations through the same [CLI fixtures](../../fixtures/delivery/AGENTS.md). Keep actor decisions, expected turns and exact HEAD visible in the case. Verify a disputed finding leaves the task paused and the old ref intact. A zero exit alone also permits a wait.
+Use the [project fixture](../../fixtures/project-cli.ts) with fresh Git state and scripted answers in [project-task.test.ts](project-task.test.ts). Inspect the actual submission, check results, parent and tree through correction and acceptance. A zero exit or model assertion alone cannot establish that the exact commit was verified.
 
-Run the [component suite](../AGENTS.md) with `AI_RUNNER_CHECKS_IMAGE` pointing to the local immutable checker image ID for live-mode scenarios. Use only the synthetic runtime. Release held cards, await all foreground and operator processes, then dispose the test root.
+Follow the [component instructions](../AGENTS.md) for the real Docker run. Keep interruption hooks local to the fixture and inspect pending effects from a new process. Wait for all processes to exit before disposal.

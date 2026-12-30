@@ -12,7 +12,7 @@ Follow `defaults.selection` for skill teams.
 
 For planning and review in `deliver-task`, and implementation and review resumed from a delivery run, use the resolved delivery team's assignments for both tier and effort. A fresh execution session keeps its selected session model; do not relaunch the planning coordinator. `skills.deliver-task.roles` and its provider overrides govern those roles throughout the run. Use the other skills' role maps for their standalone runs.
 
-For `resolve-conflict` in a delivery run, select `implementer` from the delivery team when preparing the profile. The runner uses that frozen assignment for the conflict attempt. An explicitly approved specialist selection is bound in the profile before execution. Use `skills.resolve-conflict.roles.implementer` for standalone delegation.
+For an authorized `resolve-conflict` assignment within a delivery team, keep the agreed implementer settings. Use `skills.resolve-conflict.roles.implementer` for standalone delegation.
 
 ## Resolve tier and effort
 

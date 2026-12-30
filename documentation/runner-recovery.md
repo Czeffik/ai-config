@@ -1,10 +1,11 @@
 # Recover a runner task
 
-Use this guide for runs created with `ai-runner start`. Keep the original account, runner checkout, Node version, [runtime](../ai-runner/src/interfaces/application/README.md) and private SQLite store. Use the separate procedures below for other workflows.
+Choose the procedure that matches the original invocation and storage. Keep the original account, launcher, evidence and worktrees. Never substitute another store, replay an uncertain effect or start competing writers.
 
-- [Direct project tasks and version 1 project queues](#recover-a-project-task) use `task status` and `task report`.
-- [Historical Java experiments](#inspect-a-stopped-java-experiment) require their original reports or branch journals.
-- [Legacy deliveries](#keep-legacy-runs-on-the-pinned-launcher) stay with their original launcher and Docker volume.
+- [Project tasks and version 1 queues](#recover-a-project-task) use the task store.
+- [Registered TypeScript deliveries](#preserve-a-registered-typescript-delivery) require their original build and private SQLite store.
+- [Java experiments](#inspect-a-stopped-java-experiment) require the private report or branch journal.
+- [Python deliveries](#keep-legacy-runs-on-the-pinned-launcher) require their recorded Docker endpoint and volume.
 
 ## Preserve a registered TypeScript delivery
 
@@ -44,85 +45,15 @@ git -C "$repository" worktree list --porcelain
 
 For a run with a task worktree, match the exact `refs/heads/<target branch>` to its path and compare the Git HEAD with the recorded checkpoint. If the match is missing or ambiguous, stop and retain the custody records. Keep the private store, runtime artifacts, worktrees, refs and reflogs available for inspection. A lost foreground or expired lease can leave an outstanding reservation or effect.
 
-### Clear a stopped CLI writer
+For a draft, check the plan status and reference. No approval or execution follows from inspection. Retain the output privately. For a stopped execution, inspect the saved evidence, history, reservations, workers and exact Git trees. Preserve unknown charges and incomplete effects. A lost session or supervisor lease does not prove a writer has stopped.
 
-An interrupted manual command can leave a writer recorded even during planning. Use the supervisor inspection above. If it reports `stopped-no-owner`, there is no writer to clear. For `active-or-unknown`, a null `observation` or any outstanding effects, preserve the records and investigate before taking further action.
-
-Only when the writer is confirmed `stopped`, `outstanding` is empty and the owner authorizes clearing that writer, set the shell variable `observation` to the exact digest from that inspection. Choose the command for the inspected revision.
-
-| Inspected state | Authorized command |
-| --- | --- |
-| Before the first plan, with `planRef` null | `runner --json reconcile "$run" --effect supervisor --observation "$observation" --authorize` |
-| With a saved plan, using its current reference | `runner --json reconcile "$run" --ref "$ref" --effect supervisor --observation "$observation" --authorize` |
-
-Expect `reconciled`, then repeat the [checkpoint inspection](#inspect-the-checkpoint). This clears the recorded writer without replaying the interrupted operation. Check which decision was saved before returning to planning or execution. A rejected or stale digest requires fresh inspection.
-
-## Answer a question or resume work
-
-For an execution question, copy the ID and generation from the checkpoint and supply the actual answer. A clarification can release the blocked card. A changed requirement uses `--kind requirement-change` and returns the task to planning. An active supervisor can process the answer and continue authorized work. For a planning question, use [`decide`](ai-runner.md#manual-command-matrix).
-
-```sh
-question='recorded-question-id'
-generation='1'
-runner resolve-question "$run" "$question" --ref "$ref" \
-  --generation "$generation" --kind clarification --answer 'Your answer' --authorize
-runner --json status "$run"
-```
-
-**Restart only after confirming the prior writer has stopped and the plan is still approved.** The next command can start paid sessions. Use it for an approved reference already started by `execute --live` or `assign --live`. For a [first start](ai-runner.md#start-an-approved-run), omit `--resume`.
-
-```sh
-runner execute "$run" --ref "$ref" --resume --live --authorize
-```
-
-The runner restores effects whose completion it can verify, then advances eligible work. Inspect status again after it checkpoints. A lost or ambiguous launch, incomplete check observation or unknown worktree state may require an owner decision. Keep the original reservation and charge evidence.
-
-## Inspect an interrupted effect
-
-General inspection with `reconcile --inspect` lists unsettled effect IDs, kinds and states. For an outstanding prelaunch reservation, `status` and `resume` show the card, attempt and generation. The claim ID appears once the runner declares a worktree. A foreground resume can stop with `role-reservation-needs-inspection` before declaration, `worker-reservation-needs-inspection` before registration, or `worker-registration-needs-inspection` after registration. Treat these entries as observations of durable prelaunch state. A live foreground can advance past one of these observations. Check custody and preserve the original reservation.
-
-For a commit whose ref update and pre-commit intent are durable, read `status` and copy the ID from the `effects` entry with target `commit` and state `observed`. Use detailed `--effect EFFECT --inspect` for that ordinary commit. If status lists several observed commits, use detailed inspection to identify the one with the pending intent and exact Git object. The `--effect supervisor` option inspects the writer separately.
-
-```sh
-runner --json status "$run"
-effect='observed-commit-effect-id-from-status'
-runner --json reconcile "$run" --ref "$ref" --effect "$effect" --inspect
-```
-
-If inspection supplies an observation digest, confirm the writer and Git state. Then authorize the matching current observation.
-
-```sh
-observation='sha256:exact-observation-digest'
-runner reconcile "$run" --ref "$ref" --effect "$effect" \
-  --observation "$observation" --authorize
-```
-
-This records the original exact commit against the approved evidence. A missing digest, unfamiliar tree, or unresolved writer requires owner investigation. A hard termination after the durable ref observation can leave the managed foreground epoch recorded without a stopped local CLI writer witness. In that case the inspection exposes the original commit and reports `active-or-unknown` with a null observation. Retain the checkout, ref and proof. This CLI path cannot authorize the recovery decision until the writer authority is verifiable.
-
-Target synchronization uses the approved policy and updates only the task ref. A stopped sync writer with a matching private witness and reflog can be reconciled on explicit resume. Compare both parent IDs and the current main tip. A target change during review can produce `sync-review-needs-owner` and leave the old task head in place. A resolver question produces `hold-for-owner` and appears with its pinned task and main heads in status. `conflict-limit` leaves the task head in place without starting a resolver when the approved allowance is exhausted. A later handoff can contain a different verification receipt. Review the current verified HEAD and receipt before deciding whether to accept it.
-
-Cleanup requires a receipt linking the exact worker to the incorporated revision, confirmed termination and verified ownership. A pending worktree subscriber can delay cleanup without blocking usage or review. Unfamiliar files, unreadable content and worktree locks can retain an otherwise incorporated worker. Inspect it in place. If Git removed a worker before SQLite recorded the removal, an explicit resume can return a local store error. Use `status` and general `reconcile --inspect` to identify the original `remove-worktree` effect still marked `executing`. Keep the custody record and surviving artifacts together. Acceptance stays blocked while the effect is unsettled.
-
-## Retrieve local evidence
-
-```sh
-receipt='receipt-id-from-status'
-runner --json evidence "$run" "$receipt"
-runner --json report "$run"
-runner export "$run" --to '/absolute/path/to/new-private-report.json' --authorize
-```
-
-Reports and exports use local evidence and start no model session or external telemetry connection. Inspect the report for the attempt inventory, recorded outcomes and charges. Missing observations remain unknown. Compare the attempt and session identities before using cost totals. The export path must be new and private.
-
-If the required token counts are present and an API equivalent is missing, check `prices` in the same store. An unpriced segment has no rate provenance. Use retained private evidence to identify its model and verified UTC start day. If that day's rate is missing, import a documented copy of the official table from that day and rerun the report. Leave the estimate unknown if the model, date or matching rate cannot be verified. If `prices` reports a conflict, keep the store and rate evidence for owner inspection. [Rate inspection and import commands](ai-runner.md#token-usage-and-api-equivalents)
-
-An interruption can leave a saved SDK stop and no committed usage receipt. The report keeps counters unknown until it can verify both. The `evidence` command above is limited to delivery events and supported check, review, integration and verification records. When authorized to continue delivery, follow the [live resume procedure](#answer-a-question-or-resume-work). The runtime can record the original usage receipt if the retained evidence matches. Rerun the report after the next checkpoint. If delivery must stay stopped or the runtime cannot verify the evidence, retain the partial report, private store and original runtime artifacts for owner inspection.
+Reconciliation without `--inspect`, live execution, retries, acceptance and cleanup can change state. For authorized continuation use the original checkout's operator and recovery guides, trusted runtime and owner evidence. Never use a project task as a replacement writer.
 
 ## Back up and inspect a store
 
 Registered delivery uses `~/.ai-runner-v2` by default. An explicit `--home` selects a separate store. Use a new directory on a local filesystem outside any Git checkout. An authorized `start` can create a store. An existing home must contain a compatible private database owned by the operator.
 
-Use the [store and run variables above](#inspect-the-checkpoint). Replace the backup path with a new directory under an existing private parent. For a disposable example, follow the [draft walkthrough](ai-runner.md#try-a-disposable-draft).
+Use the [store and run variables above](#inspect-the-checkpoint). Replace the backup path with a new directory under an existing private parent.
 
 ```sh
 backup='/absolute/path/to/new-backup'
@@ -130,7 +61,7 @@ runner backup --to "$backup" --authorize
 "$pinned" --home "$backup" --json status "$run"
 ```
 
-Expect `backed-up` and the selected destination, then the saved checkpoint for the run. Compare both JSON status results, including the owner, repository, HEAD, revision, reference, history and outstanding effects. Stop on any mismatch. The [SQLite snapshot](../ai-runner/src/infrastructure/sqlite/storage.ts) includes committed write-ahead log (WAL) data for the whole store. Preserve the Git repositories, worktrees, runtime files and other private artifacts separately. Read commands can update SQLite coordination files while leaving the database contents and schema unchanged.
+Expect `backed-up` and the selected destination, then the saved checkpoint for the run. Compare both JSON status results, including the owner, repository, HEAD, revision, reference, history and outstanding effects. Stop on any mismatch. The pinned launcher’s SQLite snapshot includes committed write-ahead log (WAL) data for the whole store. Preserve the Git repositories, worktrees, runtime files and other private artifacts separately. Read commands can update SQLite coordination files while leaving the database contents and schema unchanged.
 
 Before using the copy for recovery, stop all writers for the affected runs and preserve the original store and WAL. Select the backup with `--home` and repeat the [checkpoint inspection](#inspect-the-checkpoint) against the actual Git state. If effects may have occurred since the snapshot, keep execution stopped until you can account for them. Never run both copies against the same worktrees. A missing run, owner mismatch or unsupported schema requires investigation. The CLI does not fall back to another store.
 
@@ -239,15 +170,3 @@ AI_DELIVERY_VOLUME="$legacy_volume" "$legacy_runner" --json resume "$legacy_id"
 ```
 
 A checkpoint grants no authority to restart work. Preserve uncertain effects for manual inspection. For separately authorized continuation return to the original revision's procedure, repeat the custody checks and select exactly one authoritative volume and writer. Never alternate stores or run two writers against the same checkout.
-
-## Run the offline rehearsal
-
-Use Node 26.15.1, the installed locked dependencies and a reviewed checker image already present in local Docker. Set `AI_RUNNER_CHECKS_IMAGE` to the immutable local image ID. If needed, set `AI_RUNNER_CHECKS_DOCKER_SOCKET` and `AI_RUNNER_CHECKS_DOCKER_EXECUTABLE` to the absolute local paths. From the repository root run:
-
-```sh
-npm --prefix ai-runner run build
-cd ai-runner
-./node_modules/.bin/vitest run tests/component/recovery --maxWorkers=1
-```
-
-The rehearsal uses disposable repositories, synthetic SDK turns, SQLite on the local host and Docker checks with networking disabled. The controllable clock advances through the working day between foreground processes. Faults bracket recorded transactions and selected physical Git effects. Simulated time provides no measured day-long soak, machine-sleep or power-loss evidence. Synthetic pricing provides no measured charges. Handoff leaves the synthetic revision awaiting an owner decision.
