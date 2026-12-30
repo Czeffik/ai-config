@@ -1,0 +1,55 @@
+"""Render the experiment data without reopening private evidence."""
+
+import unittest
+
+from domain.experiment_report import report
+from interfaces.experiment_markdown import render
+from tests.unit.test_experiment_report import attempt, plan, session
+
+
+class ExperimentMarkdownTests(unittest.TestCase):
+    def test_summary_precedes_realized_attempts_and_displays_rubric_receipts_and_session_evidence(self):
+        # Given matched original attempts and a retry with a product and release judgment.
+        original = attempt()
+        original["workflow"].update(stop="timeout", stage="grading")
+        retry = attempt(id="plain-retry", retry_of="plain-1", release={
+            "status": "pass", "decision": "pass", "human": "unverified", "gates": {"required_commits": "pass"},
+            "independent": {"handoff": "pass"},
+        }, product={"status": "pass", "behavior": "pass", "architecture": "pass", "checks": {
+            "hidden": {"status": "pass", "passed": 6, "total": 6, "exit_code": 0},
+        }, "regression": {"status": "pass", "refunded_replay": {"status": "fail", "exit_code": 1}}},
+                        sessions=[session(role="implementer", observed={}, error="bad | <tag>\nend")])
+        data = report(plan(), [original, attempt("rules"), retry])
+        data["mode"] = "offline"
+
+        # When rendering the same records.
+        markdown = render(data)
+
+        # Then summary, attempt and receipt tables retain their interpretation and original order.
+        self.assertLess(markdown.index("## Variant summary"), markdown.index("## Attempts in realized order"))
+        self.assertIn("| plain | 1/1 | 1/1 | 1/1 (100.0%) | 1/1 (100.0%) | 1 | 1 | 2 | "
+                      "$0.000148 (requested settings) | $0.000148 (requested settings) |", markdown)
+        self.assertIn("rules − plain", markdown)
+        self.assertIn("| plain-1 | 1 | plain | — | delivered | timeout | grading | 0 | pass | unverified |", markdown)
+        self.assertIn("| plain-retry | 1 | plain | plain-1 | delivered", markdown)
+        self.assertIn("| hidden | pass | 6/6 | 0 |", markdown)
+        self.assertIn("| Refunded replay control | fail | unavailable | 1 |", markdown)
+        self.assertIn("| Release gate | required commits | pass |", markdown)
+        self.assertIn("| Independent criterion | handoff | pass |", markdown)
+        self.assertIn("| pass | pass | unverified |", markdown)
+        self.assertIn("| delivery | implementer | session-a | unobserved / unobserved / unobserved / unobserved |", markdown)
+        self.assertIn(r"bad \| &lt;tag&gt; end", markdown)
+        self.assertIn("Offline session counters are synthetic", markdown)
+        self.assertIn("Actual charges unavailable. External grading cost unavailable.", markdown)
+
+    def test_partial_price_and_unavailable_time_are_rendered_as_distinct_from_complete_estimates(self):
+        # Given an interrupted attempt with one metered session and one missing receipt.
+        partial = attempt(usage_complete=False, approval_seconds=None, gaps=["A session receipt is missing."],
+                          sessions=[session(), session(session="unknown", cached_input=None)])
+
+        # When rendering, then the subset is labeled partial and no unit cost or active time is implied.
+        markdown = render(report(plan(), [partial]))
+        self.assertIn("$0.000074 (partial) | unavailable |", markdown)
+        self.assertIn("| 4 | unavailable | unavailable | 8 |", markdown)
+        self.assertIn("- A session receipt is missing.", markdown)
+        self.assertIn("- Incomplete participant token usage.", markdown)
