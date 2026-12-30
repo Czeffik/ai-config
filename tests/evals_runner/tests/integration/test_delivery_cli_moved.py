@@ -83,6 +83,34 @@ class ShuttleComparison(unittest.TestCase):
             cli.check_output.return_value = "Fixture CLI"
             return main(["delivery", "--live", "--image", "fixture", *selection])
 
+    def test_collection_rejects_unsupported_versions_before_reading_prices(self):
+        manifest = self.batch / "delivery.json"
+        for version in (1, 2.0, True, 3, None):
+            with self.subTest(version=version):
+                write_json(manifest, {"version": version})
+                before = manifest.read_bytes()
+                with patch.object(delivery_cli, "publish") as publish:
+                    with self.assertRaisesRegex(ValueError, "Unsupported delivery version"):
+                        main(["delivery", "--collect", str(self.batch), "--publish"])
+                    publish.assert_not_called()
+                self.assertEqual([manifest], list(self.batch.iterdir()))
+                self.assertEqual(before, manifest.read_bytes())
+        self.assertEqual([], self.commands)
+
+    def test_collector_never_guesses_missing_run_settings_or_completion(self):
+        self.assertEqual(0, self.compare("--variant", "A"))
+        manifest = self.batch / "delivery.json"
+        original = json.loads(manifest.read_text())
+        for field in ("project", "expected_starter", "effort_map", "input_protocol", "rubric_sha256", "state"):
+            with self.subTest(missing=field):
+                batch = json.loads(json.dumps(original))
+                target = batch["runs"][0] if field == "state" else batch
+                del target[field]
+                write_json(manifest, batch)
+                with self.assertRaises(ValueError):
+                    collect(self.batch)
+        self.assertEqual(1, len(self.commands))
+
     def test_explicit_delivery_publication_promotes_a_late_review_and_replays(self):
         from infrastructure.report_store import publish, show
 

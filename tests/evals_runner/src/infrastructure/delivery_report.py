@@ -29,8 +29,8 @@ def read_candidate(root, receipt, batch, variant, effort):
     if (result["candidate"], result["variant"], result["effort"], result["starter"]) != (
             candidate, variant, effort, batch["starter"]):
         raise ValueError(f"Mismatched comparison for {candidate}")
-    if (batch.get("expected_starter", result["starter"]) != result["starter"]
-            or any(result.get(key) != batch.get(key) for key in ("input_protocol", "rubric_sha256"))):
+    if (batch["expected_starter"] != result["starter"]
+            or any(result.get(key) != batch[key] for key in ("input_protocol", "rubric_sha256"))):
         raise ValueError(f"Delivery protocol changed for {candidate}")
     for name, expected in result["hashes"].items():
         if (directory / name).parent != directory or file_digest(directory / name) != expected:
@@ -40,8 +40,8 @@ def read_candidate(root, receipt, batch, variant, effort):
         raise ValueError(f"Requested team changed for {candidate}")
     if tree_hash(packet, exclude=("assessment.json",)) != result["packet_hash"]:
         raise ValueError(f"Review packet changed for {candidate}")
-    project = batch.get("project", "shuttle")
-    if result.get("project", "shuttle" if batch["version"] == 1 else None) != project:
+    project = batch["project"]
+    if result.get("project") != project:
         raise ValueError(f"Project mismatch for {candidate}")
     review = read_review(packet, candidate, result["revision"], project)
     return {**result, "review": review, "status": verdict(result, review)}
@@ -49,25 +49,21 @@ def read_candidate(root, receipt, batch, variant, effort):
 
 def read_batch(root):
     batch = parse_answer((root / "delivery.json").read_text())
-    if batch["version"] not in (1, 2) or file_digest(root / "rates.json") != batch["prices"]:
-        raise ValueError("Unsupported protocol or changed prices")
-    project = batch.get("project", "shuttle" if batch["version"] == 1 else None)
+    grid = decisions.comparison_grid(batch)
+    project = batch["project"]
     rubric(project)
-    java = project == "java"
-    if java and (batch["version"] != 2 or batch.get("archunit", {}).get("jars") != JARS
-                 or not re.fullmatch("[0-9a-f]{64}", batch["archunit"].get("checks", ""))):
+    if file_digest(root / "rates.json") != batch["prices"]:
+        raise ValueError("Changed delivery prices")
+    if project == "java" and (batch.get("archunit", {}).get("jars") != JARS
+                              or not re.fullmatch("[0-9a-f]{64}", batch["archunit"].get("checks", ""))):
         raise ValueError("Missing or unexpected ArchUnit settings")
-    teams = list(batch["teams"])
-    if teams != list("ABCD") and (batch["version"] == 1 or len(teams) != 1 or teams[0] not in list("ABCD")):
-        raise ValueError("Unknown delivery team selection")
-    grid = [(v, e) for e in batch["efforts"] for v in teams]
     receipts = batch["runs"]
     if not receipts or len(receipts) > len(grid) or len({r["candidate"] for r in receipts}) != len(receipts):
         raise ValueError("Missing or repeated candidate")
     results = []
     interrupted = False
     for i, receipt in enumerate(receipts):
-        state = receipt.get("state", "complete")
+        state = receipt.get("state")
         if state == "complete":
             results.append(read_candidate(root, receipt, batch, *grid[i]))
         elif state in ("started", "interrupted", "invalid"):
@@ -77,7 +73,6 @@ def read_batch(root):
         else:
             raise ValueError("Unknown delivery attempt state")
     return batch, grid, results, interrupted
-
 
 
 def read_prices(root):

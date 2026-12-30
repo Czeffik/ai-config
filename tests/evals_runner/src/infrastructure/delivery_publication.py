@@ -58,8 +58,8 @@ def _delivery_observation(root, batch, prices, receipt, variant, effort, result)
     uid = receipt["candidate"]
     if re.fullmatch(r"[0-9a-f]{32}", uid) is None:
         raise ValueError("Invalid candidate ID")
-    project = batch.get("project", "shuttle")
-    mapped = batch.get("effort_map", {}).get(effort, effort)
+    project = batch["project"]
+    mapped = batch["effort_map"][effort]
     team = {role: (model, mapped) for role, model in batch["teams"][variant].items()}
     team_entries = (("coordinator", *team["coordinator"]),
                     *((role, *settings) for role, settings in sorted(team.items()) if role != "coordinator"))
@@ -68,7 +68,7 @@ def _delivery_observation(root, batch, prices, receipt, variant, effort, result)
     usage = with_matching_price_card(usage, prices)
     metrics, cost, basis = accounting_metrics(usage, uid, team)
     rubric_hash = evidence_digest(rubric(project))
-    if batch.get("rubric_sha256", rubric_hash) != rubric_hash:
+    if batch["rubric_sha256"] != rubric_hash:
         raise ValueError("Delivery assessment rubric changed since the run")
     starter, protocol, treatment = delivery_comparison(batch, variant)
     metrics.update(candidate_id=uid, provenance="delivery-receipt", rubric=f"{project}-delivery",

@@ -8,7 +8,7 @@ from interfaces.trends import row
 
 
 def render(batch, grid, results, interrupted, prices, *, rubric, rules, row):
-    project = batch.get("project", "shuttle")
+    project = batch["project"]
     criteria = rubric(project)
     java = project == "java"
     teams = list(batch["teams"])

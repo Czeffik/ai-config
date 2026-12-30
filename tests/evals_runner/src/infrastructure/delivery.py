@@ -14,6 +14,7 @@ import time
 from uuid import uuid4
 
 import infrastructure.java_delivery as java_delivery
+from domain.delivery_report import DELIVERY_VERSION
 from domain.pricing import STANDARD_PRICES
 from infrastructure.artifacts import REPO, SHUTTLE_FILES, copy_fixture, file_digest, fixture_file
 from infrastructure.delivery_checks import preflight, run_checks
@@ -151,7 +152,7 @@ def evaluate_candidate(root, batch, receipt, directory, packet, variant, effort,
     client_effort = batch["effort_map"][effort]
     inputs = prepare(directory, variant, team, effort, starter, starter_files=files,
                      client_effort=client_effort)
-    if inputs["starter"] != batch.get("expected_starter", inputs["starter"]) or (
+    if inputs["starter"] != batch["expected_starter"] or (
             inputs["starter"] != batch.setdefault("starter", inputs["starter"])):
         raise ValueError("The starter changed between attempts")
     fingerprint = file_digest(directory / "prompt.txt")
@@ -176,7 +177,7 @@ def evaluate_candidate(root, batch, receipt, directory, packet, variant, effort,
     result = {"project": project, "variant": variant, "effort": effort, "candidate": candidate,
               **inputs, **delivery, **usage,
               "checks": checks, "packet_hash": tree_hash(packet, exclude=("assessment.json",)),
-              "input_protocol": batch.get("input_protocol"), "rubric_sha256": batch.get("rubric_sha256")}
+              "input_protocol": batch["input_protocol"], "rubric_sha256": batch["rubric_sha256"]}
     evidence = ["prompt.txt", "trace.jsonl", "run.json", "status.txt", "ignored.txt"]
     if (directory / "answer.txt").is_file():
         evidence.append("answer.txt")
@@ -228,7 +229,7 @@ def measure(teams, effort_map, prices, image, project, *, publish_results=False,
     root = Path(tempfile.mkdtemp(prefix="delivery-")).resolve()
     print(f"Raw runs: {root}", flush=True)
     write_json(root / "rates.json", {"openai": prices})
-    batch = {"version": 2, "project": project, "utc": datetime.now(timezone.utc).isoformat(),
+    batch = {"version": DELIVERY_VERSION, "project": project, "utc": datetime.now(timezone.utc).isoformat(),
              "revision": revision, "image": pinned, "client": client, "teams": teams, "efforts": list(effort_map),
              "effort_map": effort_map,
              **inputs, "rubric_sha256": evidence_digest(rubric(project)),

@@ -3,13 +3,33 @@
 from decimal import Decimal
 
 
+DELIVERY_VERSION = 2
+
+
+def comparison_grid(batch):
+    """Check the recorded treatment before attributing results to any team."""
+    version = batch.get("version")
+    if type(version) is not int or version != DELIVERY_VERSION:
+        raise ValueError("Unsupported delivery version")
+    if not all(batch.get(key) for key in ("project", "expected_starter", "rubric_sha256", "input_protocol")):
+        raise ValueError("Missing delivery settings")
+    teams = list(batch["teams"])
+    if teams != list("ABCD") and (len(teams) != 1 or teams[0] not in list("ABCD")):
+        raise ValueError("Unknown delivery team selection")
+    efforts = batch["efforts"]
+    mapped = batch.get("effort_map")
+    if not isinstance(mapped, dict) or set(mapped) != set(efforts) or len(mapped) != len(efforts):
+        raise ValueError("Missing or repeated delivery effort")
+    return [(variant, effort) for effort in efforts for variant in teams]
+
+
 def verdict(result, review, *, process_criteria, rubric, architecture_rules):
     checks = result["checks"]
     if result["exit_code"] or any(c["status"] == "error" for c in checks.values()):
         return "error"
     if result["routing"] != "pass":
         return "unverified"
-    project = result.get("project", "shuttle")
+    project = result["project"]
     diagnostics = process_criteria(project)
     judgments = [review.get(key, {}).get("status") for key in rubric(project) if key not in diagnostics]
     outcomes = [c["status"] for c in checks.values()]
@@ -30,7 +50,6 @@ def verdict(result, review, *, process_criteria, rubric, architecture_rules):
             or any(item != "pass" for item in judgments)):
         return "unverified"
     return "pass"
-
 
 
 def batch_complete(receipts, grid, interrupted):

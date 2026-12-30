@@ -136,8 +136,8 @@ def accounting_metrics(usage, uid, team, kind="estimated", reported_model_costs=
 
 def delivery_comparison(batch, variant):
     treatment = variant if variant in ("A", "B") else "team"
-    protocol = batch.get("input_protocol", {}).get(treatment)
-    starter = batch.get("expected_starter", batch.get("starter"))
+    protocol = batch["input_protocol"][treatment]
+    starter = batch["expected_starter"]
     return starter, protocol, treatment
 
 

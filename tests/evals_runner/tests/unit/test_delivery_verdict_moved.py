@@ -27,7 +27,7 @@ class DeliveryVerdictTest(unittest.TestCase):
     def test_confirmed_failures_and_missing_evidence_survive_positive_assessment(self):
         # Given positive judgments but one failed trusted probe.
         checks = {"hidden": {"status": "fail"}, "public": {"status": "pass"}, "submitted": {"status": "reported"}}
-        result = dict(exit_code=0, checks=checks, clean=True, omitted=0, commits=2, inputs_intact=True,
+        result = dict(project="shuttle", exit_code=0, checks=checks, clean=True, omitted=0, commits=2, inputs_intact=True,
                       hashes={"answer.txt": "fixture"}, routing="pass")
         review = {k: {"status": "pass"} for k in RUBRIC}
         # Then the external assessment cannot override a failure, missing files or unknown setup.
