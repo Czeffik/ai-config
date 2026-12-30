@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { localGuidanceLimits } from "../../domain/local-context-facts.js";
+import { guidanceLimits } from "../../domain/guidance-limits.js";
 import { GuidanceError } from "../../domain/project-guidance-map.js";
 import { requestedSettings } from "../../domain/project-guidance.js";
 import type {
@@ -18,7 +18,7 @@ import {
 } from "../git/objects.js";
 import { safeInventory } from "../git/files.js";
 import { text } from "../git/repository.js";
-import { localContextMarkdown } from "./local-context-markdown.js";
+import { guidanceMarkdown } from "./guidance-markdown.js";
 import { projectGit, readProjectHead } from "./project-git.js";
 import { hash } from "./repository.js";
 
@@ -27,7 +27,7 @@ function snapshot(repo: string, revision: string) {
     operate: (args, options) => projectGit(repo, args, [0], options?.input),
   };
   const { files, omitted } = roleInventory(git, treeOf(git, revision));
-  const cache = new Map<string, ReturnType<typeof localContextMarkdown>>();
+  const cache = new Map<string, ReturnType<typeof guidanceMarkdown>>();
   function read(path: string) {
     const entry = files.get(path);
     if (!entry && omitted.includes(path))
@@ -35,10 +35,8 @@ function snapshot(repo: string, revision: string) {
     if (!entry) return undefined;
     if (cache.has(path)) return cache.get(path);
     try {
-      const content = text(
-        boundedBlob(git, entry, localGuidanceLimits.fileBytes),
-      );
-      const document = localContextMarkdown(path, content);
+      const content = text(boundedBlob(git, entry, guidanceLimits.fileBytes));
+      const document = guidanceMarkdown(path, content);
       cache.set(path, document);
       return document;
     } catch (error) {
@@ -73,11 +71,11 @@ function snapshot(repo: string, revision: string) {
       const size = Number(rows[index]);
       if (!Number.isSafeInteger(size) || size < 0)
         throw new GuidanceError("unreadable-source", path);
-      if (size > localGuidanceLimits.fileBytes)
+      if (size > guidanceLimits.fileBytes)
         throw new GuidanceError("file-limit", path);
     }
     for (const [path, file] of readBlobs(git, entries)) {
-      const document = localContextMarkdown(path, text(file.bytes));
+      const document = guidanceMarkdown(path, text(file.bytes));
       cache.set(path, document);
     }
     return cache;

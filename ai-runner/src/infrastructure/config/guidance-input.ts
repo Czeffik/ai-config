@@ -19,11 +19,11 @@ const sameFile = (a: Stats, b: Stats) =>
   a.mtimeMs === b.mtimeMs &&
   a.nlink === b.nlink;
 
-export class LocalContextFileLimit extends Error {}
+export class ExactTextFileLimit extends Error {}
 
 // The caller chooses a physical boundary. Verify both the opened file and its
 // name so the result cannot silently follow a substituted file or symlink.
-export function localContextFile(
+export function readExactTextFile(
   path: string,
   limit: number,
   privateFile = false,
@@ -39,7 +39,7 @@ export function localContextFile(
         (entry.uid !== process.getuid?.() || (entry.mode & 0o077) !== 0))
     )
       throw Error();
-    if (entry.size > limit) throw new LocalContextFileLimit();
+    if (entry.size > limit) throw new ExactTextFileLimit();
     return entry;
   };
   const entry = current();
@@ -78,7 +78,7 @@ export function localContextFile(
 
 // JSON.parse validates grammar. Walk its lexical tokens to reject repeated
 // object keys, including equivalent escaped spellings, before any use of data.
-export function localContextJson(
+export function parseUniqueKeyJson(
   content: string,
   reviver?: (
     key: string,

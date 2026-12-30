@@ -9,7 +9,7 @@ import { historyLimits } from "../../domain/review/history/bounds.js";
 import type { LocalContextPreview } from "../../domain/local-context.js";
 import type { Role, localJavaScope } from "../../domain/local.js";
 import { CliError } from "../../interfaces/cli/cli.js";
-import { localContextFile, localContextJson } from "./local-context-input.js";
+import { readExactTextFile, parseUniqueKeyJson } from "./guidance-input.js";
 import {
   decodeLocalRoleSettings,
   validateChoice,
@@ -52,8 +52,8 @@ function decodeSettings(path: string | undefined) {
   return decodeLocalRoleSettings(
     path === undefined
       ? {}
-      : localContextJson(
-          localContextFile(realpathSync(path), 8 * 1024).content,
+      : parseUniqueKeyJson(
+          readExactTextFile(realpathSync(path), 8 * 1024).content,
           exactInteger,
         ),
   );

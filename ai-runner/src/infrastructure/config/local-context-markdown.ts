@@ -4,6 +4,7 @@ import type {
 } from "../../domain/local-context.js";
 
 import { LocalContextRefusal } from "../../domain/local-context-facts.js";
+import { guidanceMarkdown } from "./guidance-markdown.js";
 
 function targetLink(value: string) {
   const link = /^\[[^[\]\r\n]+\]\(([^ )\t\r\n]+)\)(?:[.!?])?$/u.exec(value);
@@ -46,55 +47,20 @@ export function localContextMarkdown(
   text: string,
   project = false,
 ): LocalGuidanceDocument {
-  // Preserve the original offsets. A bare CR can conceal directives from an
-  // LF-based scanner and is outside the supported project source format.
-  if (project && /\r(?!\n)/u.test(text))
-    throw new LocalContextRefusal("invalid-source");
-  const headings: { id: string; start: number }[] = [];
+  if (!project) return guidanceMarkdown(path, text);
+  // A bare CR can conceal directives from the LF-based scanner.
+  if (/\r(?!\n)/u.test(text)) throw new LocalContextRefusal("invalid-source");
   const directives: LocalGuidanceDirective[] = [];
-  let fence: string | undefined;
-  let followsText = false;
-  for (const match of text.matchAll(/[^\n]*(?:\n|$)/gu)) {
-    const line = match[0].trimEnd();
-    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
-    if (fence) {
-      if (marker && marker[1]!.startsWith(fence) && !marker[2]!.trim())
-        fence = undefined;
-      continue;
-    }
-    if (marker && (!marker[1]!.startsWith("`") || !marker[2]!.includes("`"))) {
-      fence = marker[1];
-      followsText = false;
-      continue;
-    }
-    if (project && followsText && /^ {0,3}(?:=+|-+)$/u.test(line))
-      throw new LocalContextRefusal("invalid-source");
-    if (/^(?: {4}| {0,3}\t)/u.test(line)) continue;
-    const heading = /^ {0,3}#{1,6}(?:[ \t]+(.*)|$)/u.exec(line);
-    if (heading) {
-      const id = (heading[1] ?? "")
-        .replace(/(?:^|[ \t]+)#+$/u, "")
-        .toLowerCase()
-        .replace(/[^a-z0-9 _-]/gu, "")
-        .trim()
-        .replaceAll(" ", "-");
-      headings.push({ id, start: match.index });
-    }
-    followsText = !heading && Boolean(line);
-    if (project) {
-      const directive = projectDirective(line.trim());
-      const section = headings.at(-1)?.id;
-      if (directive)
-        directives.push({ ...directive, ...(section ? { section } : {}) });
-    }
-  }
-  return {
+  const document = guidanceMarkdown(
     path,
     text,
-    sections: headings.map(({ id, start }, index) => ({
-      id,
-      text: text.slice(start, headings[index + 1]?.start).trimEnd(),
-    })),
-    ...(project ? { directives } : {}),
-  };
+    ({ line, followsText, section }) => {
+      if (followsText && /^ {0,3}(?:=+|-+)$/u.test(line))
+        throw new LocalContextRefusal("invalid-source");
+      const directive = projectDirective(line.trim());
+      if (directive)
+        directives.push({ ...directive, ...(section ? { section } : {}) });
+    },
+  );
+  return { ...document, directives };
 }

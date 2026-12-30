@@ -1,6 +1,11 @@
 import { containsCredential, freeze } from "./contract-values.js";
 import type { Role } from "./local.js";
 
+export {
+  guidanceLimits as localGuidanceLimits,
+  utf8Bytes,
+} from "./guidance-limits.js";
+
 export const localContextRoles = [
   "analyst",
   "planner",
@@ -9,11 +14,6 @@ export const localContextRoles = [
   "codeReviewer",
   "corrector",
 ] as const satisfies readonly Role[];
-export const localGuidanceLimits = {
-  files: 32,
-  fileBytes: 16 * 1024,
-  instructionBytes: 64 * 1024,
-} as const;
 export const localContextVersions = {
   manifest: 1,
   sourceMap: 1,
@@ -143,9 +143,6 @@ export function refuse(
 ): never {
   throw new LocalContextRefusal(reason, availableSelections);
 }
-
-const encoder = new TextEncoder();
-export const utf8Bytes = (text: string) => encoder.encode(text).byteLength;
 
 export function safeSourcePath(path: string) {
   return (

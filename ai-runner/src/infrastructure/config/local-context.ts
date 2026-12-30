@@ -9,7 +9,7 @@ import { localTemplateBytes } from "../../domain/local.js";
 import { CliError } from "../../interfaces/cli/cli.js";
 import type { localContextOptions } from "../../interfaces/cli/local.js";
 import { readLocalContextDistribution } from "./local-context-distribution.js";
-import { localContextFile, localContextJson } from "./local-context-input.js";
+import { readExactTextFile, parseUniqueKeyJson } from "./guidance-input.js";
 import {
   localContextRepository,
   readLocalContextProject,
@@ -33,7 +33,7 @@ const preferenceSchema = z.strictObject({
 });
 
 function decodeContextPreferences(content: string) {
-  const data = preferenceSchema.parse(localContextJson(content));
+  const data = preferenceSchema.parse(parseUniqueKeyJson(content));
   if (
     containsCredential(data) ||
     (data.selection === "recommended") !==
@@ -58,7 +58,7 @@ function preferences(
       isInside(realpathSync(configPath), repository)
     )
       throw Error();
-    const file = localContextFile(configPath, 4 * 1024, true);
+    const file = readExactTextFile(configPath, 4 * 1024, true);
     return decodeContextPreferences(file.content);
   } catch {
     throw new CliError(

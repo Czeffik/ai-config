@@ -1,6 +1,6 @@
 import { containsCredential, freeze } from "./contract-values.js";
 import { relativePath } from "./contracts.js";
-import { localGuidanceLimits, utf8Bytes } from "./local-context-facts.js";
+import { guidanceLimits, utf8Bytes } from "./guidance-limits.js";
 import {
   GuidanceError,
   guidanceScope,
@@ -124,12 +124,12 @@ function sourceCatalog(command: PinnedSources) {
     const key = root + ":" + path;
     const known = files.get(key);
     if (known) return known;
-    if (files.size >= localGuidanceLimits.files)
+    if (files.size >= guidanceLimits.files)
       throw new GuidanceError("source-limit", key);
     const snapshot = command[root];
     const file = snapshot.read(path);
     if (!file) throw new GuidanceError("missing-source", key);
-    if (utf8Bytes(file.text) > localGuidanceLimits.fileBytes)
+    if (utf8Bytes(file.text) > guidanceLimits.fileBytes)
       throw new GuidanceError("file-limit", key);
     if (
       containsCredential(file.text) ||
@@ -248,7 +248,7 @@ function recordProjection(
   let bytes = utf8Bytes(baseInstruction);
   function addBytes(text: string, key: string) {
     bytes += utf8Bytes(text);
-    if (bytes > localGuidanceLimits.instructionBytes)
+    if (bytes > guidanceLimits.instructionBytes)
       throw new GuidanceError("instruction-limit", key);
   }
   function include(
@@ -553,7 +553,7 @@ function prepareGuidance(command: GuidanceCommand) {
       ),
     ),
   ];
-  if (paths.length > localGuidanceLimits.files)
+  if (paths.length > guidanceLimits.files)
     throw new GuidanceError("source-limit");
   const documents = new Map(command.distribution.read(paths));
   const readDistribution = (path: string) => {

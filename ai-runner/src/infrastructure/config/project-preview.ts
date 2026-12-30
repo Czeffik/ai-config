@@ -1,12 +1,12 @@
 import { previewTask } from "../../domain/project-guidance.js";
 import type { Project } from "../../domain/project-task.js";
 import { CliError } from "../../interfaces/cli/cli.js";
-import { localContextFile, localContextJson } from "./local-context-input.js";
+import { readExactTextFile, parseUniqueKeyJson } from "./guidance-input.js";
 import { guidanceSources } from "./project-sources.js";
 
 function decodeExample(path: string) {
   try {
-    return localContextJson(localContextFile(path, 65536).content);
+    return parseUniqueKeyJson(readExactTextFile(path, 65536).content);
   } catch {
     throw new CliError(
       "preflight",

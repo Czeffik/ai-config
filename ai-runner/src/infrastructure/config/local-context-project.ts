@@ -22,10 +22,7 @@ import { CliError } from "../../interfaces/cli/cli.js";
 import { directory, parents, requireGit, stat } from "../git/files.js";
 import { boundedBlob, inspectCommit, treeEntries } from "../git/objects.js";
 import { GitSession, oid, text } from "../git/repository.js";
-import {
-  localContextFile,
-  LocalContextFileLimit,
-} from "./local-context-input.js";
+import { readExactTextFile, ExactTextFileLimit } from "./guidance-input.js";
 import { localContextMarkdown } from "./local-context-markdown.js";
 import { localJavaInputLimits } from "./local-settings.js";
 import { systemGit } from "./system-git.js";
@@ -174,7 +171,7 @@ function readPinnedText(
   limit: number,
 ) {
   try {
-    const file = localContextFile(join(root, path), limit);
+    const file = readExactTextFile(join(root, path), limit);
     const original = text(boundedBlob(git, entry, limit));
     requireGit(file.content === original, "Worktree and Git object differ");
     if (containsCredential({ path, content: original }))
@@ -184,7 +181,7 @@ function readPinnedText(
       );
     return { content: original, verify: file.verify };
   } catch (error) {
-    if (error instanceof LocalContextFileLimit)
+    if (error instanceof ExactTextFileLimit)
       throw new CliError(
         "preflight",
         "Local project context exceeds its byte limit (file-limit).",

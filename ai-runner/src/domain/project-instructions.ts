@@ -1,6 +1,6 @@
 import { roleTemplate } from "./project-role-text.js";
 import { freeze } from "./contract-values.js";
-import { localGuidanceLimits, utf8Bytes } from "./local-context-facts.js";
+import { guidanceLimits, utf8Bytes } from "./guidance-limits.js";
 import {
   resolveGuidance,
   type GuidanceCommand,
@@ -43,7 +43,7 @@ export function taskInstructions(
   const bytes = utf8Bytes(content);
   const instructionBytes =
     bytes + (roleInstruction ? utf8Bytes(roleInstruction + "\n\n") : 0);
-  if (instructionBytes > localGuidanceLimits.instructionBytes)
+  if (instructionBytes > guidanceLimits.instructionBytes)
     return freeze({
       kind: "rejected" as const,
       reason: "instruction-limit",

@@ -10,10 +10,10 @@ import {
 } from "../../domain/local-context.js";
 import { CliError } from "../../interfaces/cli/cli.js";
 import {
-  localContextFile,
-  LocalContextFileLimit,
-  localContextJson,
-} from "./local-context-input.js";
+  readExactTextFile,
+  ExactTextFileLimit,
+  parseUniqueKeyJson,
+} from "./guidance-input.js";
 import { localContextMarkdown } from "./local-context-markdown.js";
 import { isInside } from "./repository.js";
 
@@ -96,7 +96,7 @@ function decodeSource(path: string, source: string): LocalGuidanceDocument {
   if (path.endsWith(".toml")) checkProfile(source);
   if (path.endsWith(".yaml")) checkSkillMetadata(source);
   if (path.endsWith("/SKILL.md")) checkSkillFrontmatter(path, source);
-  if (path.endsWith(".json")) localContextJson(source);
+  if (path.endsWith(".json")) parseUniqueKeyJson(source);
   return path.endsWith(".md")
     ? localContextMarkdown(path, source)
     : { path, text: source, sections: [] };
@@ -104,10 +104,10 @@ function decodeSource(path: string, source: string): LocalGuidanceDocument {
 
 function readDistributionFile(root: string, path: string, limit: number) {
   try {
-    return localContextFile(join(root, path), limit);
+    return readExactTextFile(join(root, path), limit);
   } catch (error) {
     const reason =
-      error instanceof LocalContextFileLimit
+      error instanceof ExactTextFileLimit
         ? "file-limit"
         : error instanceof Error && "code" in error && error.code === "ENOENT"
           ? "missing-source"
@@ -121,7 +121,7 @@ function readDistributionFile(root: string, path: string, limit: number) {
 
 function decodeModels(source: string) {
   try {
-    const models = localContextJson(source);
+    const models = parseUniqueKeyJson(source);
     if (
       !models ||
       typeof models !== "object" ||
