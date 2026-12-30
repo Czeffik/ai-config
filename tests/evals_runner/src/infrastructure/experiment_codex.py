@@ -1,5 +1,6 @@
 """Run standalone Wallet sessions in fresh homes and retain scoped usage evidence."""
 
+from contextlib import ExitStack
 import json
 from pathlib import Path
 import sqlite3
@@ -14,6 +15,7 @@ from infrastructure.artifacts import RUNNER
 from infrastructure.clients import codex_command
 from infrastructure.delivery import run_client
 from infrastructure.delivery_project import git, tree_hash, write_json
+from infrastructure.experiment_checks import participant_checks
 from infrastructure.participant import isolated_home
 
 
@@ -96,13 +98,17 @@ def sessions(directory, home, phase, seconds):
         return rows, False
 
 
-def session(root, binding, variant, auth, deadline, phase, prompt, fixture):
+def session(root, binding, variant, auth, deadline, phase, prompt, fixture, checks):
     directory = root / phase
     directory.mkdir()
-    (directory / "prompt.txt").write_text(prompt)
     skills = variant["adapter"] == "skills"
-    with isolated_home(auth) as env:
+    with isolated_home(auth) as env, ExitStack() as stack:
         home = Path(env["CODEX_HOME"])
+        if checks and phase == "implementation":
+            instruction = stack.enter_context(participant_checks(
+                binding.project, Path(env["TMPDIR"]), *checks, deadline))
+            prompt += "\n" + instruction
+        (directory / "prompt.txt").write_text(prompt)
         if skills:
             (home / "skills").symlink_to(root / "guidance/skills", target_is_directory=True)
         args = command(directory, binding.project, root / "guidance", variant["requested"], skills,
@@ -130,7 +136,7 @@ def session(root, binding, variant, auth, deadline, phase, prompt, fixture):
     return stop, rows, complete, answer, uncertain
 
 
-def run_codex(root, binding, variant, auth, deadline, call_seconds, approve, fixture=None):
+def run_codex(root, binding, variant, auth, deadline, call_seconds, approve, fixture=None, checks=None):
     guidance = root / "guidance"
     request = variant["prompt"]
     skills = variant["adapter"] == "skills"
@@ -154,7 +160,7 @@ def run_codex(root, binding, variant, auth, deadline, call_seconds, approve, fix
                 prompt += "\nApproved planning handoff\n" + plan
         until = min(deadline, time.monotonic() + call_seconds)
         stop, records, reliable, answer, uncertain = session(
-            root, binding, variant, auth, until, phase, prompt, fixture)
+            root, binding, variant, auth, until, phase, prompt, fixture, checks)
         rows.extend(records)
         complete &= reliable
         if tree_hash(guidance) != variant["guidance_sha256"]:
