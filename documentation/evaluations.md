@@ -155,6 +155,8 @@ Java Wallet measured one implementation submission per variant. All four submiss
 
 The earlier decision matrix provides 336 same-setting score comparisons for the 28 unchanged Plain cases. The 335 pairs with prices on both sides compare estimates for completed attempts. The earlier archive excludes one attempt with unknown usage, so those differences cannot establish total spend or isolate the effect of any change. Rules and skill conditions changed between runs and lack a comparable baseline. The JSON's earlier Plain source IDs encode the first four bytes of input revision `bf774c82d9a074c63866ed3b525249d96d791c13` followed by the two-byte, zero-based position in the earlier report's individual decisions table, using URL-safe Base64.
 
+The [Shuttle release rehearsal](../tests/evals/shuttle-pairs.md) records the historical inputs and their original tooling revision.
+
 Use Git to inspect older report editions from the checkout root.
 
 ```bash
@@ -356,55 +358,6 @@ The first import validates the saved evidence. The second also updates the repor
 - Include a `usage` object when scoped provider or client evidence is available. Repeat the binding, supply a usage `id`, and keep overall elapsed seconds separate from individual participant seconds. Use one record in `usage.segments` for each observed segment and bind it by its `segment` ID. Record `complete`, a private `actor` ID, an `observed` object with actual role, model and effort, and available `phase`, `skill`, `participant_seconds` and `tokens`. When available, record `usd` and its `basis` with `id`, ISO `date` and `kind` of `estimated` or `reported`. Retain the same segment IDs when resuming and record new attempts or corrections once.
 
 Import can publish an interrupted or unverified workflow, then incorporate later independent evidence for the same run. Missing grading stays unverified and missing usage stays unknown. The workflow score is the percentage of fixed criteria passed when fully evidenced. Workflow recommendations require independent verification and human acceptance for the delivered HEAD with all critical checks passing. Keep the prepared project, runtime and original private artifacts together for recovery.
-
-### Compare the two Shuttle releases
-
-Use the [paired report](../tests/evals/shuttle-pairs.md), [matrix](../tests/evals/shuttle-matrix.json) and [common supplement](../tests/evals/shuttle-protocol.md) for the frozen release experiment. The [companion CLI](../tests/evals_runner/src/interfaces/shuttle_pairs.py) runs offline. It cannot authorize expenditure, start Codex, issue a review or publish results. Preserve the matrix as supplied. Its authorization field describes the initial proposal. Keep operator permissions, answers, exact receipts and private manifests outside Git.
-
-From the evaluation branch root, use Python 3.12, uv and a Git checkout containing both pinned commits. No Docker or login is needed for these commands.
-
-```bash
-export PYTHONPATH=tests/evals_runner/src
-private=$(mktemp -d)
-uv run python -m interfaces.shuttle_pairs preview
-uv run python -m interfaces.shuttle_pairs scenarios
-uv run python -m interfaces.shuttle_pairs history --csv > "$private/history.csv"
-uv run python -m interfaces.shuttle_pairs history --snapshot tests/evals/latest.json > "$private/current.json"
-```
-
-Preview verifies the object IDs and lists the twelve requested settings. Scenarios reprice the two historical delegated workloads including a cache sensitivity check. The default history reads the pinned after revision's canonical JSON and exports 1,012 observations. Use `--snapshot` for another compatible canonical report. CSV preserves previous-run deltas in the original direction, current minus prior. JSON includes setting-level token splits. Empty metrics are unknown. This view covers published observations only. Keep partials with their original report.
-
-For a **disposable rehearsal**, use the [locked build](ai-runner.md#build-and-preview-models) at `42d9b338d64552a47e46269a027bade888be1b9d` with Node 26.15.1 on PATH. Set `build` to that separate clean checkout root. Set `DOCKER_HOST` to the trusted local Unix socket URI and qualify the [existing grader image](#compare-implementation-teams) first. Reuse the private directory above.
-
-```bash
-uv run python -m interfaces.shuttle_pairs prepare "$private/cells" "$build" --register > "$private/index.json"
-uv run python -m interfaces.shuttle_pairs audit "$private/cells" > "$private/rehearsal.json"
-uv run python -m interfaces.shuttle_pairs collect "$private/cells" > "$private/empty.json"
-```
-
-Preparation stages only the pinned runtime files, overrides the four roles in each private configuration and checks the actual launcher. The unmodified brief and supplement stay outside the six-file starter. The TypeScript resolver uses the separate build's dependencies. Omit `--register` to skip Docker and store creation. With registration, expect six new named legacy Docker volumes, six private SQLite homes and twelve saved planning statuses. Audit verifies those exports against the prepared inputs. Empty collection must have no measured runs and no comparable pairs. Keep the index private. After rehearsal, retire only owned resources identified in that index once all processes have stopped. Never reuse a rehearsal for live delivery.
-
-#### Collect private evidence
-
-Use a fresh controlled host and the independent review issuer and runtime prerequisites from the pinned release’s `documentation/ai-runner.md` for actual observations. Each run needs the exact released procedures, isolated credentials, independent usage capture, separately reviewed checker and verified budget controls. Keep the hidden grader on the evaluator side. Do not copy the full build checkout into participant access. The operator must verify source authenticity, role attribution and completeness against original runner exports and client or provider records. A digest only detects changes relative to the supplied ledger. The collector does not install these integrations or authenticate issuers.
-
-For position N, retain the prepared `N/manifest.json`, project with the submitted Git object and a private `N.json` ledger. Use the same names under the collection root for all twelve positions. See [accounting](../tests/evals_runner/src/domain/shuttle_pairs.py), [collection](../tests/evals_runner/src/infrastructure/shuttle_pairs.py) and the [partial-run example](../tests/evals_runner/tests/functional/test_shuttle_pairs.py).
-
-- Supply `binding` with run, base, manifest_sha256 and, when available, plan and head. Repeat it on every normalized export and receipt. Supply state partial, failed, ready or accepted, boolean closed, inventory and export_sha256. Each inventory entry carries the actual session id, unique attempt, assigned role and measured seconds. Preserve all corrections and failed calls. Set closed only after the external inventory reconciles.
-- Record elapsed_seconds from first participant start to verified handoff or failure, waiting_seconds as the union of human-only blocking intervals, human_actions and fixes. Keep active time separate from summed agent time. Preserve phase timestamps, correction evidence and acceptance time privately.
-- For completed single-turn CLI invocations, keep one JSONL trace per root in `N/traces/` and the stopped isolated client home in `N/codex-home/` with its original rollout paths. The optional extractor reads linked threads and checks per-response totals. It requires independently assigned roles and times in the ledger. Use an independently verified normalized export for SDK work, failed or resumed turns, charges and any missing attribution. Keep these records private.
-- A normalized `N/export.json` contains binding, source client-export or provider-export and sessions. Each session repeats id, attempt, role and seconds, with observed model and effort, boolean complete, optional decimal strings charge_usd and subscription_units, and responses. Each response records id, input, cached, output, cache_write and optional reasoning. Count input and output once. Never add nested categories again. Preserve disputed raw records, pause and withhold unsupported totals.
-- For ready or accepted work, supply audit_sha256 and a bound independent `N/audit.json` containing assessment_sha256 and receipts keyed by name with SHA-256 values. Supply one bound JSON file per name. Human decisions use the two [case keys and questions](../tests/evals/cases/workflows/shuttle/case.json) and authentic answers. Other receipts carry kind, source, target and confirmed. Bind independent plan-review and human approval to plan, independent final-review to the Git tree, runner ready and later human acceptance to HEAD. Use the separate [assessment form](../tests/evals_runner/src/infrastructure/delivery_review.py) for the run and HEAD, with the original workflow brief and supplement. Retain the independent reviewer's private evidence.
-
-Example paths below assume real, privately collected evidence. No live evidence was available during qualification. Save the verified export digest in the ledger before collection. Never overwrite an existing export or replace an ambiguous attempt.
-
-```bash
-uv run python -m interfaces.shuttle_pairs extract "$evidence/1.json" > "$private/client-export.json"
-uv run python -m interfaces.shuttle_pairs collect "$evidence" > "$private/usage.json"
-uv run python -m interfaces.shuttle_pairs collect "$evidence" --recheck > "$private/comparison.json"
-```
-
-Only `--recheck` replays submitted commits with the pinned Docker grader and enables quality-matched savings. Per-session charges, subscription units and Standard API estimates remain separate. A failed gate excludes that pair from savings. Report the failure, known partial costs and missing evidence separately. The TypeScript comparison subtotal cannot resolve disputed claims. Never import these observations through the legacy workflow importer.
 
 ## Add a case
 
