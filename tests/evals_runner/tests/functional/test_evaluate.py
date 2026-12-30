@@ -283,7 +283,16 @@ class EvaluationCLI(unittest.TestCase):
             '    if (directory / "fail").exists():',
         )
         executable.write_text(program)
-        result = self.fixture.invoke("--live", "--suite", "define-task")
+        # A shell can start background workers with SIGINT ignored. Restore the
+        # normal Python handler only in the evaluator that receives this signal.
+        wrapper = """import runpy
+import signal
+import sys
+signal.signal(signal.SIGINT, signal.default_int_handler)
+sys.argv[0] = "tests/evals_runner/evaluate.py"
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        result = self.fixture.run_python("-c", wrapper, "--live", "--suite", "define-task")
         self.assertEqual(130, result.returncode, result.stderr)
         self.assertEqual(2, len(self.fixture.calls()))
         raw, = [line.removeprefix("Raw runs: ") for line in result.stdout.splitlines()

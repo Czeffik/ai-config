@@ -56,6 +56,8 @@ if parent := os.environ.get("STOP_MATRIX_PID"):
         if invalid_second:
             with (trial / "prompt.txt").open("a") as prompt:
                 prompt.write("\\nChanged during the trial.\\n")
+        # Leave no blocked fixture if the matrix fails to stop its active trial.
+        signal.alarm(5)
         os.kill(int(parent), signal.SIGINT)
         signal.pause()
 
@@ -135,7 +137,10 @@ print(json.dumps({"type": "result", "subtype": "success", "result": "Private tri
         wrapper = """import os
 from pathlib import Path
 import runpy
+import signal
 import sys
+# Background shells may pass SIG_IGN to the Python interpreter.
+signal.signal(signal.SIGINT, signal.default_int_handler)
 os.environ["STOP_MATRIX_PID"] = str(os.getpid())
 script = sys.argv.pop(1)
 sys.path.insert(0, str(Path(script).parent / "src"))
@@ -284,6 +289,7 @@ sys.path.insert(0, str(Path(sys.argv.pop(1)).parent / "src"))
 import infrastructure.run as run
 from interfaces.run import main
 
+signal.signal(signal.SIGINT, signal.default_int_handler)
 account = run.claude_trace_accounting
 
 def interrupt_once(trace):
