@@ -1,7 +1,5 @@
 # Exercise the Codex protocol
 
-Run `node_modules/.bin/vitest run tests/integration/codex`. Use the locked SDK, actual launcher and [synthetic protocol](../../fixtures/codex/protocol.mjs) in a private home. The [native opt-in](host-sandbox.test.ts) requires an approved local executable and owned loopback endpoints. Report skips. Never use live credentials or provider traffic.
-
-For example, observe thread binding before cancellation and verify uncertainty blocks artifact retirement until independent exit evidence arrives. Keep ambient sentinels in a dedicated process. Abort and await pending turns, close sockets and remove only that invocation's files even on failed assertions.
+Run `node_modules/.bin/vitest run tests/integration/codex`. Use private homes and synthetic input only. After an interrupted turn verify exit before cleanup. Preserve evidence on uncertainty.
 
 Run the [project task adapter cases](project-task.test.ts) for protocol, process custody and preparation recovery with a fake executable. The [project task native cases](project-task-native.test.ts) also require `F4_CODEX_HOST_TEST` set to the absolute native binary from this checkout's locked npm package. On Darwin arm64, set it to `ai-runner/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex`, resolved from the checkout root. The fixture checks the binary's pinned digest, uses disposable homes, and feeds synthetic responses through IPv4 loopback. It verifies both writer roles with actual native file-change events and separate forbidden calls. Run this opt-in on a host that can bind loopback and apply the native sandbox. It requires no sign-in.
