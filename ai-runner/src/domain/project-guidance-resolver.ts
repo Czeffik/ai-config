@@ -324,7 +324,7 @@ function followLinks(
     const active = (condition: string) =>
       projectCondition(condition, phase, scope, group.files);
     for (const { source, condition } of projectDirectives(path, text, active)) {
-      if (condition && !projectCondition(condition, phase, scope, group.files))
+      if (condition && !active(condition))
         skip(source, "inactive condition: " + condition);
       else use(source, condition);
     }
@@ -411,25 +411,62 @@ function projectRules(
   const guides = new Map<string, string>();
   const skip = (source: string, reason: string) =>
     projection.skip("project:" + source, reason);
-  for (const [directory] of directories) {
+  function selectGuide(directory: string) {
     const override = guidePath(directory, "AGENTS.override.md");
     const standard = guidePath(directory, "AGENTS.md");
     if (paths.has(override)) {
       const file = catalog.checkedFile("project", override).file;
       if (file.text.trim()) {
-        guides.set(directory, override);
         if (paths.has(standard)) skip(standard, "overridden");
-        continue;
+        return override;
       }
       skip(override, "empty override");
     }
     if (!paths.has(standard)) {
       skip(standard, "no guide at base");
-      continue;
+      return null;
     }
     const file = catalog.checkedFile("project", standard).file;
-    if (file.text.trim()) guides.set(directory, standard);
-    else skip(standard, "empty guide");
+    if (file.text.trim()) return standard;
+    skip(standard, "empty guide");
+    return null;
+  }
+
+  for (const [directory] of directories) {
+    const guide = selectGuide(directory);
+    if (guide) guides.set(directory, guide);
+  }
+
+  function scopeForReference(
+    source: string,
+    target: string,
+    affected: ScopeGroup,
+  ) {
+    const [targetPath, section] = target.split("#");
+    if (section && targetPath === source) {
+      const { file } = catalog.checkedFile("project", targetPath);
+      excerpt(file, "project:" + target, section);
+      skip(target, "covered by full source");
+      return null;
+    }
+
+    const directory = guideDirectory(targetPath!);
+    if (directory === undefined) return affected;
+    const selectedGuide = guides.get(directory);
+    if (!selectedGuide) return affected;
+    if (selectedGuide !== targetPath) {
+      skip(target, "overridden");
+      return null;
+    }
+    if (section) return affected;
+
+    // A selected whole guide binds to its subtree separately. The import
+    // supplies reference guidance for the remaining paths of its importer.
+    if (!directory) return null;
+    const files = affected.files.filter(
+      (file) => !file.startsWith(directory + "/"),
+    );
+    return files.length ? { ...affected, files } : null;
   }
 
   function followGuide(directory: string, group: ScopeGroup, guide: string) {
@@ -457,38 +494,14 @@ function projectRules(
         affected,
         skip,
         (target, condition) => {
-          const [targetPath, section] = target.split("#");
-          if (section && targetPath === source) {
-            const { file } = catalog.checkedFile("project", targetPath);
-            excerpt(file, "project:" + target, section);
-            skip(target, "covered by full source");
-            return;
-          }
-          const targetDirectory = guideDirectory(targetPath!);
-          let imported = affected;
-          if (targetDirectory !== undefined) {
-            const selectedGuide = guides.get(targetDirectory);
-            if (selectedGuide && selectedGuide !== targetPath) {
-              skip(target, "overridden");
-              return;
-            }
-            // A whole in-scope guide has its own directory authority. An
-            // explicit section or external reference belongs to its importer.
-            if (selectedGuide && !section) {
-              const files = affected.files.filter(
-                (file) =>
-                  targetDirectory && !file.startsWith(targetDirectory + "/"),
-              );
-              if (!files.length) return;
-              imported = { ...affected, files };
-            }
-          }
-          visit(
-            target,
-            condition ?? "required by " + source,
-            "reference",
-            imported,
-          );
+          const imported = scopeForReference(source, target, affected);
+          if (imported)
+            visit(
+              target,
+              condition ?? "required by " + source,
+              "reference",
+              imported,
+            );
         },
       );
       visiting.delete(source);
