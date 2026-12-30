@@ -94,7 +94,7 @@ Run the [workflow checks](#evaluate-the-delivery-workflow) separately for execut
 
 ## Run and inspect the comparison
 
-The full catalog covers every implemented skill and the rules suite. Adjacent cases reverse condition order. Before a paid measurement, run `--plan` to check the session count and commit changes to the measured inputs, including `rules/`, `skills/`, `config/`, `tests/evals_runner/` and the fixtures and standards in `tests/evals/`.
+The [decision catalog](../tests/evals_runner/src/infrastructure/decision_inputs.py) covers eight shared skills and the rules suite. The runner has separate [conflict resolution integration tests](../ai-runner/tests/integration/conflict-role/). The Codex-only `agent-temp` plugin has its own [helper and discovery checks](codex.md#try-it-in-isolation). Adjacent cases reverse condition order. Before a paid measurement, run `--plan` to check the session count and commit changes to the measured inputs, including `rules/`, `skills/`, `config/`, `tests/evals_runner/` and the fixtures and standards in `tests/evals/`.
 
 On an explicit request for a new paid measurement, use `uv run tests/evals_runner/evaluate.py --live` for the whole catalog or add `--suite define-task` for one suite. Both require committed measured inputs and refresh only the observations they substantiate. Review the report before committing.
 
@@ -117,7 +117,9 @@ Before starting another attempt, the runner verifies the observed model and reas
 
 ## Publish and inspect results
 
-The 29 December 2026 [Orders](../tests/evals/orders-workflows-2026-12-29.md) and [Wallet](../tests/evals/wallet-workflows-2026-12-29.md) comparisons add the project task runner to the four earlier P1 workflows. They report internal stops, independent product grades, time and metered usage separately. These local trials use their own A–E labels and leave the published series unchanged.
+The [generated results](../tests/evals/README.md) cover the canonical series. “Unmeasured” for deliver-task workflows refers to that series. The local experiments below have separate protocols and reports.
+
+The 29 December 2026 [Orders](../tests/evals/orders-workflows-2026-12-29.md) and [Wallet](../tests/evals/wallet-workflows-2026-12-29.md) comparisons add the project task runner to the four earlier P1 workflows. On revision `faa0bfa0`, the project task reached `ready` for Orders but failed the independent product grade (80/100). On Wallet, it timed out during correction and left usage incomplete. Each comparison had one attempt per workflow. Neither measured final human acceptance.
 
 The [Wallet reviewer comparison](../tests/evals/wallet-reviewers-2026-12-28.md) varies both local reviewer roles across five new attempts and three earlier controls. It reports review time, cost, code outcomes and separate file-damage diagnostics.
 
@@ -186,7 +188,7 @@ For a custom grid, omit `--mode` and repeat `--tier` or `--effort`. Selected eff
 
 Only on explicit request, replace `--plan` with `--live` after inspecting the session count. Collection requires the original cases and client settings. Set `batch` to the private directory printed by the run, then use `uv run tests/evals_runner/evaluate.py matrix --collect "$batch"` for offline replay. The live comparison writes `summary.md` there and checks that every cell used matching inputs. Collection prints the report without replacing it. Add `--publish` to an authorized live matrix or to offline collection of a checkpoint from committed measured inputs to refresh the evidenced rows. An incomplete grid cannot establish a winner.
 
-Cost uses [standard short-context API rates](https://developers.openai.com/api/docs/pricing) or the [rates file format](research-topic-evals.md#other-providers-and-scenarios) with `--rates-file FILE`, including during replay. The price basis and applied rates appear in the report. Missing cache counts, cache writes, more than 100,000 input tokens per attempt or missing prices leave costs unknown. USD per pass includes failed answers. Estimates may differ from account charges.
+Cost uses the [bundled historical rate card](../tests/evals_runner/src/domain/pricing.py) for standard short-context API equivalents. Supply `--rates-file FILE` to select [other rates](research-topic-evals.md#other-providers-and-scenarios), including during replay. The price basis and applied rates appear in the report. Missing cache counts, cache writes, more than 100,000 input tokens per attempt or missing prices leave costs unknown. USD per pass includes failed answers. Estimates may differ from account charges.
 
 Compare only settings with complete pricing and evidence. The report highlights the highest mean among settings that pass every case, breaking ties on cost. Check observed reads before attributing a result to a skill. Repeat promising settings on representative work before considering a scoped recommendation under the [selection guide](../config/agent-tiers.md). No measurement changes the shared defaults.
 
@@ -285,6 +287,8 @@ The [accounting code](../tests/evals_runner/src/infrastructure/account_usage.py)
 
 ## Evaluate the delivery workflow
 
+These commands exercise the frozen Python workflow. For the current TypeScript runner, use the [package checks](ai-runner.md#verify-the-package) and [offline rehearsal](ai-runner.md#rehearse-a-delivery-offline).
+
 Run from the checkout root with the [evaluation prerequisites](#run-evaluations). The container check requires a reachable local Docker engine and the existing `python:3.12-slim` image. Verify it locally with `docker image inspect python:3.12-slim`. The legacy checker never pulls it automatically.
 
 ```bash
@@ -296,7 +300,28 @@ The first command exercises Git and SQLite locally with a stand-in for the Docke
 
 Both commands run the historical Python launcher from the [versioned compatibility inventory](../tests/evals_runner/legacy_runtime/inventory.json). The evaluator verifies the recorded SHA-256 fingerprints and executable modes before loading or copying those inputs. The inventory records the revision that supplied each file. Prepared workflow runtimes copy only the designated subset, retaining the relative paths required by legacy commands and `runpy` replay. Offline role resolution also loads the frozen Python resolver. Current decision and model matrix previews still read the checkout's shared `config/models.json`.
 
-Use the original committed evaluation source to import or reproduce a measurement created there. The compatibility fixture supports evaluation and regression testing. Operational legacy runs continue in their pinned checkout with their original volume. Keep the [pinned parity observations](runner-parity.md) and prior evaluation results on their original revisions. The TypeScript store has its own data and reporting.
+Use the original committed evaluation source to import or reproduce a measurement created there. Keep [operational legacy runs](runner-recovery.md#keep-legacy-runs-on-the-pinned-launcher) on their pinned checkout and original volume. The TypeScript store has its own data and reporting.
+
+### Verify legacy runner fixtures
+
+The [fixture manifest](../tests/runner-contract/manifest.json) records five files of synthetic observations captured at `86a64f09254a415a2f90b835dcef5b4f2af6acbe` with Python 3.9.6 and Apple Git 2.54.0, before the launcher moved to `bin/`. The evaluator inventory above comes from the later revision `c85db90321b7f2ac17865d447c4e50f558ccaaa6`. The [TypeScript contract replay](../ai-runner/tests/contracts/legacy-replay.test.ts) checks the selected run, candidate and events. Legacy check and review strings confer no authority on current deliveries.
+
+From the checkout root with Python 3, verify the recorded digests, canonical snapshots, rollback and rejection of altered observations. The two test files also check missing results, exit codes, candidate selection and event ownership.
+
+```sh
+python3 -B tests/runner-contract/verify.py
+python3 -B tests/runner-contract/test_verify.py
+python3 -B tests/runner-contract/test_capture_support.py
+```
+
+To reproduce the observations, replace the source below with a clean checkout at the manifest revision and choose a new or empty output directory outside both checkouts. Replay creates disposable Git repositories and SQLite state, uses a Docker stub and starts no models. It serializes two concurrent inputs for reproducibility. Compare output before interpreting differences as regressions.
+
+```sh
+python3 -B tests/runner-contract/replay.py --source /path/to/clean-legacy-checkout --output /tmp/runner-contract-observations
+python3 -B tests/runner-contract/verify.py --actual /tmp/runner-contract-observations
+```
+
+The [historical migration record](https://github.com/Czeffik/ai-config/blob/d02417dfc44a37802e971139d4540bff30394b87/documentation/runner-parity.md) preserves the original review receipts, case counts, normalization details and scenario cross-checks. Use the [current test suites](../ai-runner/tests/AGENTS.md) to assess coverage today.
 
 ### Prepare a measured Shuttle workflow
 
