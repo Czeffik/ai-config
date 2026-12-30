@@ -6,8 +6,6 @@ First extend the [architecture fixtures](../tests/unit/architecture.test.ts) wit
 
 From the repository root run `npm --prefix ai-runner run architecture` against actual source and `npm --prefix ai-runner run test:unit` for the fixtures. See the [package setup](../AGENTS.md).
 
-The checker follows type imports and re-exports from the project task command. It guards against reintroducing imports from the retired Java experiment.
-
 ## Validation boundaries
 
 [Validation checks](validation.mjs) use the same syntax tree as the dependency checker. Keep schema calls in named validation or decoding functions such as `validateOrderInput`, `decodeMessage` or `verifyReceipt`. Predicates may express a smaller fact with names such as `isEligible` or `receiptMatches`. An anonymous callback inside an operation still belongs to that operation.

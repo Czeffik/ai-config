@@ -47,36 +47,6 @@ function rejected(files: Record<string, string>, expected?: string) {
 }
 
 describe("architecture boundaries", () => {
-  it("allows project tasks and the Java experiment to share a Codex adapter", () => {
-    expect(
-      rejected({
-        "src/infrastructure/config/project.ts": "import '../codex/chatgpt.js';",
-        "src/infrastructure/codex/local.ts": "import './chatgpt.js';",
-        "src/infrastructure/codex/chatgpt.ts": "export const args = [];",
-      }),
-    ).toBe(false);
-  });
-  it.each([
-    "infrastructure/config/local-settings",
-    "infrastructure/codex/local",
-    "domain/local-review-history",
-    "domain/review/history/bounds",
-    "infrastructure/review-history/store",
-  ])(
-    "rejects indirect project task dependencies on Java code in %s",
-    (path) => {
-      expect(
-        rejected(
-          {
-            "src/infrastructure/config/project.ts": "import './shared.js';",
-            "src/infrastructure/config/shared.ts": `export type { Role } from '@/${path}.js';`,
-            [`src/${path}.ts`]: "export type Role = string;",
-          },
-          "project task depends on Java experiment",
-        ),
-      ).toBe(true);
-    },
-  );
   it("accepts a clean domain module", () => {
     expect(rejected({ "src/domain/a.ts": "export const value = 1;" })).toBe(
       false,
