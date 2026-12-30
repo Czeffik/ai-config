@@ -243,7 +243,54 @@ it("applies Anthropic research override with authority skill alone", () => {
     ],
   });
 });
-it("rejects whitespace-only roles and session model", () => {
-  expect(resolveTeam({ ...command, roles: ["  "] }).kind).toBe("rejected");
-  expect(resolveTeam({ ...command, sessionModel: "  " }).kind).toBe("rejected");
+it.each([
+  { provider: " " },
+  { skill: " " },
+  { authoritySkill: " " },
+  { client: " " },
+  { roles: [" "] },
+  { specialists: [" "] },
+  { sessionModel: " " },
+  { overrides: [{ role: " " }] },
+  { overrides: [{ role: "planner", tier: " " }] },
+  { overrides: [{ role: "planner", model: " " }] },
+  { overrides: [{ role: "planner", effort: " " }] },
+])("rejects a blank selection field before resolving a team (%j)", (input) => {
+  // given: an otherwise configured team with a blank request field
+  // when: validating the request
+  const result = resolveTeam({ ...command, ...input });
+  // then: configuration fallback cannot hide an invalid command
+  expect(result).toEqual({ kind: "rejected", reason: "Invalid command" });
+});
+
+it("keeps a tier's effort source separate from an explicit model override", () => {
+  // given: a coordinator tier that supplies its own effort
+  const settings = { ...config, defaults: { coordinator: "standard" } };
+  const request = { ...command, config: settings, roles: ["coordinator"] };
+  // when: comparing the tier with a directly requested model
+  const fromTier = resolveTeam(request);
+  const explicit = resolveTeam({
+    ...request,
+    overrides: [{ role: "coordinator", model: "custom" }],
+  });
+  // then: only the tier supplies the portable effort
+  expect(fromTier).toMatchObject({
+    configured: [
+      {
+        tier: "standard",
+        effort: "medium",
+        effortSource: "providers.openai.standard.effort",
+      },
+    ],
+  });
+  expect(explicit).toMatchObject({
+    configured: [
+      {
+        tier: null,
+        model: "custom",
+        effort: null,
+        effortSource: "client default",
+      },
+    ],
+  });
 });

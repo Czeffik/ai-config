@@ -5,74 +5,24 @@ type Obj = Record<string, unknown>;
 type Setting = { value: string; source: string };
 type Entry = { value: unknown; path: string };
 const groups = ["coordinator", "worker", "reviewer"];
+const nonBlank = z.string().regex(/\S/u);
+const roleOverride = z.strictObject({
+  role: nonBlank,
+  tier: nonBlank.optional(),
+  model: nonBlank.optional(),
+  effort: nonBlank.optional(),
+});
 const commandSchema = z.strictObject({
   config: z.record(z.string(), z.unknown()),
-  provider: z
-    .string()
-    .min(1)
-    .refine((value) => value.trim().length > 0),
-  skill: z
-    .string()
-    .min(1)
-    .refine((value) => value.trim().length > 0)
-    .optional(),
-  authoritySkill: z
-    .string()
-    .min(1)
-    .refine((value) => value.trim().length > 0)
-    .optional(),
-  client: z
-    .string()
-    .min(1)
-    .refine((value) => value.trim().length > 0)
-    .optional(),
-  roles: z
-    .array(
-      z
-        .string()
-        .min(1)
-        .refine((value) => value.trim().length > 0),
-    )
-    .optional(),
-  specialists: z
-    .array(
-      z
-        .string()
-        .min(1)
-        .refine((value) => value.trim().length > 0),
-    )
-    .optional(),
+  provider: nonBlank,
+  skill: nonBlank.optional(),
+  authoritySkill: nonBlank.optional(),
+  client: nonBlank.optional(),
+  roles: z.array(nonBlank).optional(),
+  specialists: z.array(nonBlank).optional(),
   scopeMatches: z.boolean().optional(),
-  sessionModel: z
-    .string()
-    .min(1)
-    .refine((value) => value.trim().length > 0)
-    .optional(),
-  overrides: z
-    .array(
-      z.strictObject({
-        role: z
-          .string()
-          .min(1)
-          .refine((value) => value.trim().length > 0),
-        tier: z
-          .string()
-          .min(1)
-          .refine((value) => value.trim().length > 0)
-          .optional(),
-        model: z
-          .string()
-          .min(1)
-          .refine((value) => value.trim().length > 0)
-          .optional(),
-        effort: z
-          .string()
-          .min(1)
-          .refine((value) => value.trim().length > 0)
-          .optional(),
-      }),
-    )
-    .optional(),
+  sessionModel: nonBlank.optional(),
+  overrides: z.array(roleOverride).optional(),
 });
 type Assignment = {
   role: string;
@@ -160,10 +110,7 @@ function validateTeamConfiguration(command: TeamCommand) {
       ].map(roleName),
     ),
   ];
-  const overrides = new Map<
-    string,
-    NonNullable<typeof command.overrides>[number]
-  >();
+  const overrides = new Map<string, z.infer<typeof roleOverride>>();
   for (const override of command.overrides ?? []) {
     const role = roleName(override.role);
     if (
@@ -304,52 +251,67 @@ function roleEntries(
       ];
 }
 
+function providerModel(selection: TeamSelection, tier: string) {
+  const { command, tiers } = selection;
+  if (!Object.hasOwn(tiers, tier)) throw new Error("Unknown tier");
+  const value = tiers[tier];
+  if (typeof value === "string") return { model: text(value) };
+  const item = object(value);
+  return {
+    model: text(item.model),
+    tierEffort:
+      item.effort === undefined
+        ? undefined
+        : {
+            value: text(item.effort),
+            source: `providers.${command.provider}.${tier}.effort`,
+          },
+  };
+}
+
 function roleModel(
   selection: TeamSelection,
   role: string,
   modelOverride: string | undefined,
   entries: Entry[],
   defaultValues: Entry[],
-) {
-  const { command, tiers } = selection;
-  let tier: string | null = null,
-    model: string | null = null,
-    tierSource = `request.${role}.model`,
-    modelState = "model";
-  let legacy: Setting | undefined;
-  if (modelOverride !== undefined) model = text(modelOverride);
-  else {
-    const setting =
-      firstSetting(selection, entries, "tier") ??
-      firstSetting(selection, defaultValues, "tier", true) ??
-      (role === "coordinator" && command.sessionModel
-        ? { value: "session", source: "session" }
-        : undefined);
-    if (!setting) throw new Error("Missing tier");
-    tier = setting.value;
-    tierSource = setting.source;
-    if (tier === "session" || tier === "inherit") {
-      modelState = tier;
-      model =
+): Pick<Assignment, "tier" | "tierSource" | "model" | "modelState"> & {
+  tierEffort?: Setting | undefined;
+} {
+  if (modelOverride !== undefined)
+    return {
+      tier: null,
+      model: modelOverride,
+      tierSource: `request.${role}.model`,
+      modelState: "model",
+    };
+
+  const { sessionModel } = selection.command;
+  const setting =
+    firstSetting(selection, entries, "tier") ??
+    firstSetting(selection, defaultValues, "tier", true) ??
+    (role === "coordinator" && sessionModel
+      ? { value: "session", source: "session" }
+      : undefined);
+  if (!setting) throw new Error("Missing tier");
+
+  const { value: tier, source: tierSource } = setting;
+  if (tier === "session" || tier === "inherit")
+    return {
+      tier,
+      tierSource,
+      modelState: tier,
+      model:
         tier === "session" || role === "coordinator"
-          ? (command.sessionModel ?? null)
-          : null;
-    } else {
-      if (!Object.hasOwn(tiers, tier)) throw new Error("Unknown tier");
-      const value = tiers[tier];
-      if (typeof value === "string") model = text(value);
-      else {
-        const item = object(value);
-        model = text(item.model);
-        if (item.effort !== undefined)
-          legacy = {
-            value: text(item.effort),
-            source: `providers.${command.provider}.${tier}.effort`,
-          };
-      }
-    }
-  }
-  return { tier, model, tierSource, modelState, legacy };
+          ? (sessionModel ?? null)
+          : null,
+    };
+  return {
+    tier,
+    tierSource,
+    modelState: "model",
+    ...providerModel(selection, tier),
+  };
 }
 
 function mappedEffort(command: TeamCommand, effort: Setting | undefined) {
@@ -393,7 +355,7 @@ function assignRole(
         ? role
         : "worker";
   const defaultValues = defaultEntries(selection, group);
-  const { tier, model, tierSource, modelState, legacy } = roleModel(
+  const { tier, model, tierSource, modelState, tierEffort } = roleModel(
     selection,
     role,
     override?.model,
@@ -403,7 +365,7 @@ function assignRole(
   const effort =
     firstSetting(selection, entries, "effort") ??
     firstSetting(selection, defaultValues, "effort", true) ??
-    legacy;
+    tierEffort;
   return {
     role,
     tier,
