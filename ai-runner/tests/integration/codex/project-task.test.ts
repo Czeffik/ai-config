@@ -131,6 +131,59 @@ test("returns a sanitized error when the CLI definitively did not start", async 
   });
 });
 
+test.for([
+  { input_tokens: 2, cached_input_tokens: 3 },
+  { output_tokens: 5, reasoning_output_tokens: 6 },
+  { input_tokens: -1 },
+  { output_tokens: "5" },
+])(
+  "rejects a completed turn with invalid counters %j",
+  async (counters, context) => {
+    // given: a valid answer followed by an invalid usage observation
+    const events = [
+      ...taskEvents({ steps: [] }).slice(0, -1),
+      { type: "turn.completed", usage: counters },
+    ];
+    const fixture = fakeTaskCodex(context, { events });
+
+    // when: decoding the completed turn
+    const result = await fixture.turn(fixture.cwd, choice, prompt, schema, 3);
+
+    // then: neither the response nor the invalid counters enter the task
+    expect(result).toEqual({
+      sessionId: "task-test-thread",
+      usage: null,
+      answer: undefined,
+      error: "Codex exec returned invalid output.",
+    });
+  },
+);
+
+test("keeps missing counters unknown alongside a measured zero", async (context) => {
+  // given: the provider reports only an output count
+  const answer = { steps: [] };
+  const events = [
+    ...taskEvents(answer).slice(0, -1),
+    { type: "turn.completed", usage: { output_tokens: 0 } },
+  ];
+  const fixture = fakeTaskCodex(context, { events });
+
+  // when: reading usage from the stopped turn
+  const result = await fixture.turn(fixture.cwd, choice, prompt, schema, 3);
+
+  // then: no other counter is inferred
+  expect(result).toEqual({
+    sessionId: "task-test-thread",
+    usage: {
+      inputTokens: null,
+      cachedInputTokens: null,
+      outputTokens: 0,
+      reasoningOutputTokens: null,
+    },
+    answer,
+  });
+});
+
 test("preserves observed usage and suppresses raw errors on a stopped failed turn", async (context) => {
   // given: authentic-shaped counters from a nonzero process
   const fixture = fakeTaskCodex(context, {
