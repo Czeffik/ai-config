@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { cpSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { inject } from "vitest";
 import { createWorkspace } from "./workspace.js";
 import { draft, edit, review, environment } from "./project-task.js";
 import type { Assignment } from "../../src/domain/project-flow.js";
@@ -11,7 +12,10 @@ export function projectCli() {
     const repo = join(root, "repo"),
       home = join(root, "home"),
       bin = join(home, ".local", "bin");
-    mkdirSync(repo);
+    const seed = inject("projectRepository");
+    if (!seed)
+      throw Error("Add this test path to the project repository setup.");
+    cpSync(seed, repo, { recursive: true });
     mkdirSync(bin, { recursive: true });
     const env = {
       PATH: process.env.PATH,
@@ -26,18 +30,6 @@ export function projectCli() {
         encoding: "utf8",
       }).trim();
     }
-    git("init", "-q", "-b", "main");
-    git("config", "user.name", "Task test");
-    git("config", "user.email", "task@example.org");
-    writeFileSync(
-      join(repo, "AGENTS.md"),
-      "Read the nested scope and verify edits.",
-    );
-    mkdirSync(join(repo, "src"));
-    writeFileSync(join(repo, "src/AGENTS.md"), "Preserve the nested contract.");
-    writeFileSync(join(repo, "src/input.ts"), "old");
-    git("add", ".");
-    git("commit", "-qm", "Base");
     const path = "src/input.ts";
     const plan = {
       ...draft,
