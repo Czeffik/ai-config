@@ -116,7 +116,9 @@ def preview(config):
         variants = {name: variant_inputs(root / f"arm-{i}", v, shared)
                     for i, (name, v) in enumerate(expanded["variants"].items())}
     task = any(v["adapter"] == "task" for v in variants.values())
+    client = Path.home() / ".local/bin/codex"
     plan = {**expanded, "config": config, "shared": shared, "variants": variants,
+            "codex_sha256": file_digest(client) if client.is_file() else None,
             "shared_sha256": digest(shared), "grader_sha256": digest(shared["grader"]),
             "price_sha256": digest(shared["price"]), "runtime_sha256": digest(runtime_inputs(task))}
     return {**plan, "plan_sha256": digest(plan)}

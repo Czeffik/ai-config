@@ -18,7 +18,7 @@ class RoleProtocol(unittest.TestCase):
         stub = self.home / "fixture.py"
         stub.write_text("import json, sys\nprint(json.dumps([sys.argv[1:], sys.stdin.read()]))\n")
         self.request = "The original request and frozen inline guidance."
-        self.policy = {"client": [sys.executable, "-I", "-B", str(stub)],
+        self.policy = {"client": [sys.executable, "-I", "-B", str(stub)], "client_sha256": None,
                        "deadline": time.monotonic() + 30, "model": "gpt-6.1-terra", "effort": "low",
                        "service": "fast", "request_sha256": hashlib.sha256(self.request.encode()).hexdigest()}
 
@@ -52,3 +52,22 @@ class RoleProtocol(unittest.TestCase):
             result, _ = self.invoke(request)
             self.assertNotEqual(0, result.returncode)
             self.assertEqual("", result.stdout)
+
+    def test_client_binary_change_stops_before_role_dispatch(self):
+        # Given a different executable after preview.
+        self.policy["client_sha256"] = "0" * 64
+        # When dispatching, then fail before sending the prompt.
+        result, _ = self.invoke(self.request)
+        self.assertIn("executable changed", result.stderr)
+        self.assertFalse((self.home / "dispatch.jsonl").exists())
+
+    def test_task_check_cannot_start_docker_after_the_attempt_deadline(self):
+        # Given the private role policy is already expired.
+        (self.home / "wallet-role.json").write_text(json.dumps({"deadline": 0}))
+        (self.home / "wallet-docker").write_text("unix:///fixture.sock")
+        # When a detached checker starts late, then the original deadline applies.
+        result = subprocess.run([sys.executable, "-I", "-B", RUNNER / "src/infrastructure/wallet_check.py",
+                                 "sha256:" + "0" * 64, "public"], cwd=self.home, env={"HOME": str(self.home)},
+                                text=True, capture_output=True, timeout=30)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("Wallet check deadline expired", result.stderr)

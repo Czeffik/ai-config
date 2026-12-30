@@ -27,7 +27,7 @@ def preflight(plan, live, expected, isolated_host, interactive):
             raise ValueError("Live dispatch requires --expect, --isolated-host and no offline fixture overrides")
         if "skills" in adapters and not interactive:
             raise ValueError("Live standalone plan approval requires an interactive terminal")
-        if not os.access(Path.home() / ".local/bin/codex", os.X_OK):
+        if not plan["codex_sha256"] or not os.access(Path.home() / ".local/bin/codex", os.X_OK):
             raise ValueError("Install the standalone Codex client before live execution")
     if "task" in adapters:
         node = shutil.which("node")
@@ -62,14 +62,14 @@ def attempt(root, batch, entry, auth, endpoint, approve):
     started = time.monotonic()
     deadline = started + budget["attempt_seconds"]
     if variant["adapter"] == "task":
-        result = launch_task(directory, binding, variant, auth, deadline, endpoint, offline)
+        result = launch_task(directory, binding, variant, auth, deadline, endpoint, offline, plan["codex_sha256"])
     else:
         fixture = config.get("fixtures", {}).get(entry["id"], "reference") if offline else None
         if offline:
             def approve(plan_text, until):
                 return {"independent_review": "pass", "approved": fixture != "denied", "handoff_sha256": digest(plan_text)}
         result = run_codex(directory, binding, variant, auth, deadline, budget["call_seconds"], approve, fixture,
-                           (config["environment"]["image"], endpoint))
+                           (config["environment"]["image"], endpoint), plan["codex_sha256"])
     elapsed = time.monotonic() - started
     if tree_hash(guidance) != variant["guidance_sha256"]:
         raise ValueError("Participant guidance changed during execution")

@@ -11,7 +11,7 @@ import time
 from domain.parsing import parse_answer
 from domain.trials import digest
 from infrastructure.account_usage import completed_trace_usage, count_responses, read_team
-from infrastructure.artifacts import RUNNER
+from infrastructure.artifacts import RUNNER, file_digest
 from infrastructure.clients import codex_command
 from infrastructure.delivery import run_client
 from infrastructure.delivery_project import git, tree_hash, write_json
@@ -98,7 +98,7 @@ def sessions(directory, home, phase, seconds):
         return rows, False
 
 
-def session(root, binding, variant, auth, deadline, phase, prompt, fixture, checks):
+def session(root, binding, variant, auth, deadline, phase, prompt, fixture, checks, client_sha256):
     directory = root / phase
     directory.mkdir()
     skills = variant["adapter"] == "skills"
@@ -115,6 +115,8 @@ def session(root, binding, variant, auth, deadline, phase, prompt, fixture, chec
                        env["TMPDIR"], phase == "planning")
         if fixture is not None:
             args[:1] = [sys.executable, "-I", "-B", str(FIXTURES / "wallet_codex_stub.py"), fixture, phase]
+        elif file_digest(Path(args[0])) != client_sha256:
+            raise ValueError("Codex executable changed since preview")
         started = time.monotonic()
         if started >= deadline:
             return "timeout", [], False, None, False
@@ -136,7 +138,7 @@ def session(root, binding, variant, auth, deadline, phase, prompt, fixture, chec
     return stop, rows, complete, answer, uncertain
 
 
-def run_codex(root, binding, variant, auth, deadline, call_seconds, approve, fixture=None, checks=None):
+def run_codex(root, binding, variant, auth, deadline, call_seconds, approve, fixture=None, checks=None, client_sha256=None):
     guidance = root / "guidance"
     request = variant["prompt"]
     skills = variant["adapter"] == "skills"
@@ -160,7 +162,7 @@ def run_codex(root, binding, variant, auth, deadline, call_seconds, approve, fix
                 prompt += "\nApproved planning handoff\n" + plan
         until = min(deadline, time.monotonic() + call_seconds)
         stop, records, reliable, answer, uncertain = session(
-            root, binding, variant, auth, until, phase, prompt, fixture, checks)
+            root, binding, variant, auth, until, phase, prompt, fixture, checks, client_sha256)
         rows.extend(records)
         complete &= reliable
         if tree_hash(guidance) != variant["guidance_sha256"]:

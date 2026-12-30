@@ -1,6 +1,7 @@
 """Fixed entry point for participant-visible Wallet suites."""
 
 from contextlib import ExitStack, contextmanager
+import json
 import os
 from pathlib import Path
 import stat
@@ -125,7 +126,8 @@ def main(args):
             return 1
     image, suite = args
     socket = (Path.home() / "wallet-docker").read_text().strip()
-    return check(Path.cwd(), image, suite, socket)
+    deadline = json.loads((Path.home() / "wallet-role.json").read_text())["deadline"]
+    return check(Path.cwd(), image, suite, socket, deadline=deadline)
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ from infrastructure.experiment_task import run_task
 from infrastructure.participant import isolated_home
 
 
-def launch_task(root, binding, variant, auth, deadline, endpoint, offline):
+def launch_task(root, binding, variant, auth, deadline, endpoint, offline, client_sha256):
     with isolated_home(auth) as env:
         home = Path(env["HOME"])
         binary = home / ".local/bin/codex"
@@ -21,6 +21,7 @@ def launch_task(root, binding, variant, auth, deadline, endpoint, offline):
                   else [str(Path.home() / ".local/bin/codex")])
         requested = variant["requested"]
         policy = {"client": client, "deadline": deadline, "model": requested["model"], "effort": requested["effort"],
+                  "client_sha256": None if offline else client_sha256,
                   "service": SERVICES[requested["service_tier"]],
                   "request_sha256": hashlib.sha256(variant["prompt"].encode()).hexdigest()}
         write_json(home / "wallet-role.json", policy)

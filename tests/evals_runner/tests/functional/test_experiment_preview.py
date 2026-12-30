@@ -57,6 +57,19 @@ class ExperimentPreview(unittest.TestCase):
             self.assertNotIn("HiddenChecks", variant["prompt"])
         self.assertEqual(plan["plan_sha256"], digest({k: v for k, v in plan.items() if k != "plan_sha256"}))
 
+    def test_preview_fingerprints_the_client_without_invoking_it(self):
+        # Given a previously absent executable with a visible invocation side effect.
+        client = self.home / ".local/bin/codex"
+        self.assertIsNone(self.preview()["codex_sha256"])
+        client.parent.mkdir(parents=True)
+        client.write_text("#!/bin/sh\necho called > " + str(self.home / "marker"))
+        client.chmod(0o700)
+        # When the binary changes, then the plan changes without running the client.
+        earlier = self.preview()
+        client.write_text(client.read_text() + "\n")
+        self.assertNotEqual(earlier["plan_sha256"], self.preview()["plan_sha256"])
+        self.assertFalse((self.home / "marker").exists())
+
     def test_reject_live_and_commands_in_preview(self):
         # Given a preview, when a caller tries to add permissions, then reject at both boundaries.
         self.assertIn("unrecognized arguments", self.preview("--live", reject=True))
