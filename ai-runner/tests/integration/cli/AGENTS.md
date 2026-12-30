@@ -1,8 +1,6 @@
 # Exercise the built CLI
 
-Run `node_modules/.bin/vitest run tests/integration/cli`. Use a fresh [CLI workspace](../../fixtures/cli/workspace.ts) for each case. Share only the immutable build. Drive real processes against disposable Git and SQLite and check exit code, output, error channel and durable state.
-
-For example, after denying an owner or generation, read again from a new process and confirm the prior checkpoint. Compare foreign database bytes before and after refused writes. Coordinate races with a scoped [commit barrier](../../fixtures/cli/commit-during-checkpoint.mjs). Join child processes and close all readers before disposing the workspace in finally.
+Run `node_modules/.bin/vitest run tests/integration/cli`. For [retired operations](retired.test.ts), verify refusals with default and explicit homes. Protect the whole project and store, including Git metadata.
 
 For [trusted project commands](project-tasks.test.ts), use the [project fixture](../../fixtures/project-cli.ts) with a disposable login and Git checkout. Check each role's pinned guidance and confirm refused operations leave the prior state inspectable. Run `npm run test:project` from `ai-runner/`.
 

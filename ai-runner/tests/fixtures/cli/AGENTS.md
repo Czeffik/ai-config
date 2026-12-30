@@ -1,7 +1,5 @@
 # CLI workspaces
 
-Use [cliWorkspace](workspace.ts) for an isolated repository, private store and restricted command path. Drive a checkpoint with one process and read it from a new one. Seeded commit observations exercise later recovery only. They cannot establish that a checker ran.
+Use the [project fixture](../project-cli.ts) with fresh Git state and a private home for each case. The [retired command fixture](retired.ts) denies process, SQLite and network access. Compare the filesystem before and after each refusal. A nonzero exit alone could hide a side effect.
 
-Run the [CLI integration cases](../../integration/cli/) and affected [component flows](../../component/AGENTS.md). Keep SQLite hooks inside the selected child and prove the intended interruption occurred. Close store handles and stop children before disposing the workspace, including on setup failure.
-
-Use [cliChildren](children.ts) with `await using` inside the workspace lifetime. Register `joinCleanup` at entry. Reserve shutdown time for live checks and keep submitter deadlines separate. Run the elapsed-time check in [its own submitter](elapsed-answer.mjs). New built CLI consumers outside the paths in [build.ts](build.ts) must extend the selector used by [Vitest](../../../vitest.config.ts).
+Use [joinCleanup](children.ts) when timeout cancellation must wait for terminal cleanup. Register it at entry and close it after all children stop. Run the [CLI integration cases](../../integration/cli/) and [component flows](../../component/AGENTS.md) against the [shared build](build.ts).
