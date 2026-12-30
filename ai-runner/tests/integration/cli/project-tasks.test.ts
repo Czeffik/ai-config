@@ -2,6 +2,7 @@ import { it, expect } from "vitest";
 import { join } from "node:path";
 import { symlinkSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { projectCli } from "../../fixtures/project-cli.js";
+import { projectLauncher } from "../../fixtures/project-launcher.js";
 import {
   loadTask,
   taskWriter,
@@ -27,6 +28,94 @@ it("initializes once and diagnoses configuration without dispatching a role", ({
   expect(f.ok("doctor").checksConfigured).toBe(true);
   expect(f.ok("list")).toEqual([]);
   expect(existsSync(join(f.home, "call-0"))).toBe(false);
+});
+
+const packagedModels = {
+  defaults: { coordinator: "frontier" },
+  providers: {
+    openai: {
+      frontier: "fixture-planner",
+      advanced: "fixture-reviewer",
+      standard: "fixture-implementer",
+    },
+  },
+  skills: {
+    "deliver-task": {
+      roles: {
+        coordinator: "coordinator",
+        planner: { tier: "frontier", effort: "low" },
+        reviewer: { tier: "advanced", effort: "medium" },
+        implementer: { tier: "standard", effort: "high" },
+      },
+    },
+  },
+};
+
+function pinModels(f: ReturnType<typeof projectLauncher>, models: unknown) {
+  writeFileSync(join(f.launcher, "config/models.json"), JSON.stringify(models));
+  f.gitLauncher("commit", "-qam", "Pin model choices");
+}
+
+it("maps distinguishable deliver-task choices before applying isolated recipe overrides", ({
+  onTestFinished,
+}) => {
+  // given: distinct model and effort settings in a private copy of the distribution
+  const f = projectLauncher(onTestFinished);
+  pinModels(f, packagedModels);
+  writeFileSync(join(f.launcher, "config/models.json"), "{}");
+  const planner = { model: "fixture-planner", effort: "low" };
+  const reviewer = { model: "fixture-reviewer", effort: "medium" };
+  const implementer = { model: "fixture-implementer", effort: "high" };
+  const defaults = {
+    planner,
+    planReviewer: reviewer,
+    implementer,
+    corrector: implementer,
+    codeReviewer: reviewer,
+  };
+  // when: diagnosing defaults and planning with a partial recipe override
+  expect(f.ok("doctor").team).toEqual(defaults);
+  const planReviewer = { model: "recipe-reviewer", effort: "high" };
+  const corrector = { model: "recipe-corrector", effort: "low" };
+  f.configure({ models: { corrector, planReviewer } });
+  const plan = f.ok("plan", "Change old to new", "--live");
+  // then: only those roles change and the saved plan retains the reference field order
+  expect(plan.team).toEqual({ ...defaults, corrector, planReviewer });
+  expect(Object.keys(plan.team)).toEqual(Object.keys(defaults));
+  expect(Object.keys(plan.team.planner)).toEqual(["model", "effort"]);
+  expect(
+    f
+      .ok("report", plan.id)
+      .calls.map((call: { requested: unknown }) => call.requested),
+  ).toEqual([planner, planReviewer]);
+});
+
+it("rejects missing effort for a review role left at its pinned default", ({
+  onTestFinished,
+}) => {
+  // given: a valid diagnostic selection that cannot supply a strict task choice
+  const f = projectLauncher(onTestFinished);
+  pinModels(f, {
+    ...packagedModels,
+    skills: {
+      ...packagedModels.skills,
+      "deliver-task": {
+        roles: {
+          ...packagedModels.skills["deliver-task"].roles,
+          reviewer: { tier: "advanced", effort: "default" },
+        },
+      },
+    },
+  });
+  const reviewer = { model: "recipe-reviewer", effort: "low" };
+  f.configure({ models: { planReviewer: reviewer } });
+  // when: asking for a plan with a replacement for plan review only
+  const result = f.cli("plan", "Change old to new", "--live");
+  // then: packaged default validation fails before any role launch
+  expect(result.status).toBe(1);
+  expect(result.error).toContain("Cannot resolve pinned launcher settings");
+  expect(existsSync(join(f.home, "call-0"))).toBe(false);
+  expect(f.ok("list")).toEqual([]);
 });
 
 it("keeps status available across concurrent ownership and an interrupted reservation", ({
