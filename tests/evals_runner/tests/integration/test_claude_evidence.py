@@ -6,7 +6,9 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from infrastructure.claude_evidence import claude_actors
-from infrastructure.grading import grading_output
+from infrastructure.artifacts import file_digest, fixture_sha256
+from infrastructure.grading import grading_output, rubric
+from infrastructure.run import save_grading_inputs
 
 
 def assistant(*blocks, parent=None, model="lead"):
@@ -49,10 +51,17 @@ class ClaudeEvidenceTest(unittest.TestCase):
 
     def test_grading_evidence_distinguishes_requested_settings_from_coordinator_observations(self):
         # Given a saved Claude run with a successful direct read.
-        (self.directory / "run.json").write_text(json.dumps(self.metadata))
         (self.directory / "answer.txt").write_text(self.result["result"])
         self.save_trace(assistant(call("r", "Read", file_path="sources/fi.txt")),
                         returned("r", "The pilot recorded 48 pickups."), self.result)
+        prompt = self.directory / "prompt.txt"
+        prompt.write_text("Read the record.")
+        metadata = self.metadata | {"rubric": rubric("narrow"), "exit_code": 0,
+                                    "started_at_utc": "2026-12-30T12:00:00+00:00",
+                                    "sha256": {"prompt.txt": file_digest(prompt)},
+                                    "fixture_sha256": fixture_sha256(self.directory)}
+        metadata["grading"] = save_grading_inputs(self.directory, metadata)
+        (self.directory / "run.json").write_text(json.dumps(metadata))
         # When the grading entry point displays evidence.
         report = grading_output(self.directory, template=False, show_evidence=True)
         # Then it exposes the actual model and source without copying the requested effort.

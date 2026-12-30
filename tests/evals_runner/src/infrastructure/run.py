@@ -9,15 +9,14 @@ import tempfile
 import time
 from uuid import uuid4
 
-from infrastructure.clients import client_command, read_client_result
-from infrastructure.fact_inputs import answer_key
-from infrastructure.fixtures import (
-    CASES, DEFAULT_CONFIG, file_digest, fixture_sha256, prepare_settings, save_participant_inputs, trial_settings,
-)
-from infrastructure.decision_inputs import measured_revision
+from domain.grading import GRADING_VERSION
 from domain.trials import digest
+from infrastructure.artifacts import file_digest
+from infrastructure.clients import client_command, read_client_result
+from infrastructure.decision_inputs import measured_revision
+from infrastructure.fact_inputs import answer_key
+from infrastructure.fixtures import DEFAULT_CONFIG, prepare_settings, save_participant_inputs, trial_settings
 from infrastructure.grading import rubric
-from infrastructure.model_settings import selection
 from infrastructure.research_roles import child_assignments
 from infrastructure.review_evidence import evidence
 from infrastructure.snapshots import accounting_receipt_digest, claude_trace_accounting, trial_accounting
@@ -53,7 +52,7 @@ def save_grading_inputs(run, metadata):
     saved.write_text(json.dumps(observations, ensure_ascii=False, indent=2) + "\n")
     answer = run / "answer.txt"
     return {
-        "version": 1, "answer_key": answer_key(metadata["case"]),
+        "version": GRADING_VERSION, "answer_key": answer_key(metadata["case"]),
         "answer_sha256": file_digest(answer) if answer.is_file() else None,
         "observations_sha256": file_digest(saved), "trace_sha256": file_digest(run / "trace.jsonl"),
     }

@@ -5,9 +5,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from infrastructure.artifacts import file_digest, fixture_sha256
 from infrastructure.fact_inputs import answer_key
-from infrastructure.fixtures import file_digest
 from infrastructure.grading import grade_run, grading_output, rubric
+from infrastructure.run import save_grading_inputs
 
 
 class GradingTest(unittest.TestCase):
@@ -15,25 +16,32 @@ class GradingTest(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.run_dir = Path(temp.name)
-        (self.run_dir / "run.json").write_text(json.dumps({"case": "routing", "exit_code": 0}))
-        (self.run_dir / "answer.txt").write_text("A report for independent review.")
+        (self.run_dir / "project/sources").mkdir(parents=True)
+        self.record_answer("routing", json.dumps(answer_key("routing")["fields"]))
 
     def save(self, scores):
         (self.run_dir / "assessment.json").write_text(json.dumps(scores))
+
+    def metadata(self, case, exit_code=0):
+        return {"case": case, "exit_code": exit_code, "rubric": rubric(case), "client_kind": "codex",
+                "requested_model": "fixture-reader", "started_at_utc": "2026-12-30T12:00:00+00:00"}
+
+    def write_metadata(self, metadata):
+        (self.run_dir / "run.json").write_text(json.dumps(metadata))
 
     def record_answer(self, case, answer):
         response = self.run_dir / "answer.txt"
         response.write_text(answer)
         prompt = self.run_dir / "prompt.txt"
         prompt.write_text("Test brief")
-        metadata = {"case": case, "exit_code": 0, "rubric": rubric(case),
-                    "sha256": {"prompt.txt": file_digest(prompt)},
-                    "grading": {"version": 1, "answer_key": answer_key(case),
-                                "answer_sha256": file_digest(response)}}
-        (self.run_dir / "run.json").write_text(json.dumps(metadata))
+        (self.run_dir / "trace.jsonl").write_text("")
+        metadata = self.metadata(case) | {"sha256": {"prompt.txt": file_digest(prompt)},
+                                          "fixture_sha256": fixture_sha256(self.run_dir)}
+        metadata["grading"] = save_grading_inputs(self.run_dir, metadata)
+        self.write_metadata(metadata)
 
     def test_only_unsettled_checks_need_an_assessor(self):
-        # Given a recorded extraction with an exact answer and no trace.
+        # Given a recorded extraction with an exact answer and an incomplete trace.
         self.record_answer("extraction", json.dumps(answer_key("extraction")["fields"]))
         # When preparing the independent checks, then only routing is open.
         self.assertEqual({"routing"}, set(grading_output(self.run_dir, True, False)))
@@ -94,8 +102,7 @@ class GradingTest(unittest.TestCase):
         for name in ("narrow", "solo", "topics"):
             with self.subTest(case=name):
                 # Given a good answer and verified model selection.
-                checks = rubric(name)
-                (self.run_dir / "run.json").write_text(json.dumps({"case": name, "rubric": checks, "exit_code": 0}))
+                self.record_answer(name, json.dumps(answer_key(name)["fields"]))
                 scores = {"findings": {"status": "pass", "evidence": "Citations and coverage checked."},
                           "routing": {"status": "pass", "evidence": "Models matched the assignment."}}
                 self.save(scores)
@@ -116,7 +123,8 @@ class GradingTest(unittest.TestCase):
 
     def test_failed_client_does_not_read_an_invalid_answer(self):
         # Given a failed invocation that left bytes which are not a UTF-8 answer.
-        (self.run_dir / "run.json").write_text(json.dumps({"case": "routing", "exit_code": 1}))
+        self.write_metadata(self.metadata("routing", exit_code=1))
+        (self.run_dir / "prompt.txt").unlink()
         (self.run_dir / "answer.txt").write_bytes(b"\xff")
         # When grading the failed invocation.
         grade = grade_run(self.run_dir)
@@ -126,11 +134,29 @@ class GradingTest(unittest.TestCase):
 
     def test_no_delivered_answer_fails_an_otherwise_successful_client_invocation(self):
         # Given an executed run that returned a blank answer.
-        (self.run_dir / "answer.txt").write_text("  \n")
+        self.record_answer("routing", "  \n")
         # When grading the observable result.
         grade = grade_run(self.run_dir)
         # Then the task failed even before an independent review of the answer.
         self.assertEqual("fail", grade["status"])
+
+    def test_old_runs_are_rejected_before_assessment_or_evidence_replay(self):
+        # Given successful executions with otherwise current evidence and one missing recorded field.
+        original = json.loads((self.run_dir / "run.json").read_text())
+        self.save({key: {"status": "pass", "evidence": "Checked."} for key in original["rubric"]})
+        for field in ("grading", "rubric", "started_at_utc", "fixture_sha256", "observations_sha256", "trace_sha256"):
+            with self.subTest(field=field):
+                metadata = json.loads(json.dumps(original))
+                if field in metadata:
+                    del metadata[field]
+                else:
+                    del metadata["grading"][field]
+                self.write_metadata(metadata)
+                # When grading, preparing an assessment or displaying evidence.
+                for template, evidence in ((False, False), (True, False), (False, True)):
+                    # Then the missing field prevents replay in each mode.
+                    with self.assertRaises(ValueError):
+                        grading_output(self.run_dir, template, evidence)
 
 
 if __name__ == "__main__":

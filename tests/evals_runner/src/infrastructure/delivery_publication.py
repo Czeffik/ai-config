@@ -12,7 +12,7 @@ from domain.delivery_publication import (
     with_matching_price_card,
 )
 from domain.parsing import parse_answer
-from infrastructure.grading import saved_observations
+from infrastructure.grading import saved_observations, validate_run_metadata
 from domain.measurements import Observation, Rejected, Snapshot, update
 from domain.metric_fields import TOKEN_CATEGORIES, freeze_metrics
 from infrastructure.research_roles import child_assignments
@@ -171,6 +171,7 @@ def _diagnostic_observation(directory, rates_file):
     receipt = meta.get("publication")
     if not receipt or receipt.get("version") != 1:
         raise ValueError("Diagnostic publication requires a run with a recorded measured revision")
+    validate_run_metadata(directory, meta)
     if receipt["state"] == "invalid":
         raise ValueError("Measured research inputs changed during execution")
     if receipt["state"] not in {"started", "interrupted", "complete"}:

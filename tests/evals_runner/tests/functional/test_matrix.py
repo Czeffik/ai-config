@@ -18,14 +18,23 @@ class MatrixTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             # Given a completed snapshot with an unpriced client error.
             results = Path(temp)
-            directory = results / "2026-11-29"
+            directory = results / "2026-11-29T100001Z-100002-fixture"
             directory.mkdir()
             sample = {"case": "routing", "provider": "test", "requested_model": "coordinator",
                       "requested_effort": "low", "effective_root_model": None, "effective_root_effort": None,
                       "recommendation": "present", "execution": "client_error", "task_status": "unverified",
-                      "seconds": 1.5, "cost_usd": None, "price_basis": None}
+                      "seconds": 1.5, "cost_usd": None, "price_basis": None,
+                      "started_at_utc": "2026-11-29T10:00:00+00:00"}
             details = directory / "details.json"
-            details.write_text(json.dumps([{"summary": sample}]))
+            trial = {"summary": sample, "time_source": "runner"}
+            details.write_text(json.dumps([trial]))
+            older = results / "2026-11-29T100001Z-100001-zzzz"
+            legacy = results / "2026-11-29T100001Z-zzzz"
+            for prior in (older, legacy):
+                prior.mkdir()
+            (older / "details.json").write_text(json.dumps([trial | {"summary": dict(sample, seconds=9)}]))
+            legacy_report = legacy / "details.json"
+            legacy_report.write_text(json.dumps([{"summary": sample}]))
             cli = [sys.executable, str(RUNNER / "matrix.py")]
             # When the CLI reads the latest snapshot without live flags.
             offline = subprocess.run(cli + ["--results-dir", temp], capture_output=True, text=True)
@@ -37,10 +46,15 @@ class MatrixTest(unittest.TestCase):
             self.assertIn("| — | — |", offline.stdout)
             explicit = subprocess.run(cli + ["--report", str(details)], capture_output=True, text=True)
             self.assertEqual(offline.stdout, explicit.stdout)
+            old_report = subprocess.run(cli + ["--report", str(legacy_report)], capture_output=True, text=True)
+            self.assertEqual(2, old_report.returncode, old_report.stderr)
+            self.assertIn("recorded UTC start time", old_report.stderr)
             # When a fully priced batch includes one verified pass and one unverified attempt.
-            details.write_text(json.dumps([{"summary": dict(sample, cost_usd="2.55")},
-                                           {"summary": dict(sample, cost_usd="1.10", task_status="pass",
-                                                            execution="completed")}]))
+            complete = {"summary": dict(sample, cost_usd="1.10", task_status="pass", execution="completed"),
+                        "time_source": "runner", "grading_version": 1, "fixture_sha256_source": "runner",
+                        "fixture_sha256": "fixture hash", "input_sha256": {"prompt.txt": "prompt hash"},
+                        "trace_sha256": "trace hash"}
+            details.write_text(json.dumps([trial | {"summary": dict(sample, cost_usd="2.55")}, complete]))
             priced = subprocess.run(cli + ["--report", str(details)], capture_output=True, text=True)
             self.assertEqual(0, priced.returncode, priced.stderr)
             # Then the cost per pass includes both attempts.
@@ -140,6 +154,20 @@ print(json.dumps({"type": "result", "subtype": "error" if failed else "success",
             self.assertEqual("fail", original["summary"]["review_status"])
             self.assertEqual("unverified", original["summary"]["routing_status"])
             self.assertEqual(original["summary"]["started_at_utc"], new["summary"]["started_at_utc"])
+
+            # Given an old record missing its grading inputs.
+            metadata_path = first / "run.json"
+            metadata = json.loads(metadata_path.read_text())
+            del metadata["grading"]
+            unsupported = json.dumps(metadata)
+            metadata_path.write_text(unsupported)
+            # When collection is requested, then it writes no snapshot or changes to the record.
+            rejected = subprocess.run(command + ["--collect", str(first)], env=environment,
+                                      capture_output=True, text=True)
+            self.assertEqual(2, rejected.returncode, rejected.stderr)
+            self.assertIn("Missing or unsupported grading protocol", rejected.stderr)
+            self.assertEqual({snapshot, second}, set(results.iterdir()))
+            self.assertEqual(unsupported, metadata_path.read_text())
 
     def test_missing_provider_recommendation_stops_before_launch(self):
         with tempfile.TemporaryDirectory() as temp:

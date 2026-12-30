@@ -325,6 +325,17 @@ class ClientProtocols(unittest.TestCase):
         self.assertIn("No research-topic recommendation", observed["error"])
         self.assertFalse((self.run_dir / "received.json").exists())
 
+        # And offline collection records the launch error even though no prompt was written.
+        collected = self.invoke_matrix("--collect", str(self.run_dir))
+        self.assertEqual(1, collected.returncode, collected.stderr)
+        snapshot, = (self.temp / "results").iterdir()
+        trial, = json.loads((snapshot / "details.json").read_text())
+        self.assertEqual("client_error", trial["summary"]["execution"])
+        self.assertEqual("unverified", trial["summary"]["task_status"])
+        self.assertEqual(observed["started_at_utc"], trial["summary"]["started_at_utc"])
+        self.assertEqual({}, trial["input_sha256"])
+        self.assertIsNone(trial["trace_sha256"])
+
     def test_fixture_digest_is_portable_and_covers_every_participant_input(self):
         # Given two fresh executions of the same case in different locations.
         args = ["routing", "--model", "test", "--recommendation", "present"]
@@ -337,7 +348,7 @@ class ClientProtocols(unittest.TestCase):
         # When the same fixture is prepared again, including its project-local skill links.
         second = self.invoke(args, [])
 
-        # Then the digest matches across locations, including when reconstructed for archival.
+        # Then the digest matches across locations, including when verified during collection.
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertEqual(fixture_sha256(self.run_dir), first_digest)
         self.assertEqual(json.loads((self.run_dir / "run.json").read_text())["fixture_sha256"], first_digest)

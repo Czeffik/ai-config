@@ -1,5 +1,7 @@
 """Resolve assessment evidence and derive a task verdict."""
 
+GRADING_VERSION = 1
+
 
 def criterion_score(name, scores, path):
     missing = "No independent assessment recorded."
@@ -37,7 +39,6 @@ def resolve_score(name, automatic, scores, path):
 
 
 
-
 def rubric(checks):
     criteria = {"findings": "Verify that the answer is in English. " + checks["findings"]}
     if checks.get("selection") == "direct":
@@ -60,16 +61,6 @@ def rubric(checks):
     return criteria
 
 
-def saved_rubric(metadata, cases):
-    if "rubric" in metadata:
-        return metadata["rubric"]
-    # Older runs predate saved rubrics and used source and output languages from their own prompt.
-    criteria = rubric(cases[metadata["case"]]["checks"])
-    criteria["findings"] = "Check every factual, language and citation requirement in the saved prompt against its original source files."
-    return criteria
-
-
-
 def findings_score(answer, answer_key, check_findings):
     if not answer.strip():
         return {"status": "fail", "evidence": "The client completed without a final answer."}
@@ -81,8 +72,5 @@ def complete_checks(checks, required):
                for criterion in required}, **checks}
 
 
-def grade_criteria(required, automatic, scores, path, exit_code, answer):
-    criteria = {name: resolve_score(name, automatic, scores, path) for name in required}
-    if not automatic and exit_code == 0 and not answer.strip():
-        criteria["findings"] = {"status": "fail", "evidence": "The client completed without a final answer."}
-    return criteria
+def grade_criteria(required, automatic, scores, path):
+    return {name: resolve_score(name, automatic, scores, path) for name in required}

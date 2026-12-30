@@ -18,7 +18,7 @@ from infrastructure.decision_inputs import measured_revision
 from infrastructure.fact_inputs import DIAGNOSTICS
 from infrastructure.fixtures import CASES, prepare_settings, trial_settings
 from infrastructure.report_store import publish, validate_current
-from infrastructure.snapshots import archive, snapshot_order
+from infrastructure.snapshots import archive, latest_snapshot, read_snapshot
 
 
 def presets():
@@ -151,11 +151,6 @@ def execute(args, markdown_report, pages):
             directories = [directory for directory, item in zip(directories, observations)
                            if item.status != "interrupted"]
         return archive(directories, args.results_dir, args.rates_file, markdown_report) if directories else 0
-    path = args.report
-    if path is None:
-        snapshots = sorted(args.results_dir.glob("*/details.json"), key=snapshot_order)
-        if not snapshots:
-            raise ValueError(f"No details.json snapshots found in {args.results_dir}")
-        path = snapshots[-1]
-    print(markdown_report(json.loads(path.read_text())), end="")
+    path = args.report or latest_snapshot(args.results_dir)
+    print(markdown_report(read_snapshot(path)), end="")
     return 0

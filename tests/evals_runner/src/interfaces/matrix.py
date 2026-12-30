@@ -8,7 +8,6 @@ from infrastructure.artifacts import SUITE
 from infrastructure.fixtures import CASES, DEFAULT_CONFIG
 from infrastructure.model_settings import selection
 from infrastructure.research_matrix import execute, presets
-from domain.snapshot_order import snapshot_order
 from interfaces.research_report import markdown_report
 from interfaces.report_pages import pages
 

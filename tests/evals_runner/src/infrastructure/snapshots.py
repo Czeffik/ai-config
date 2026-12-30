@@ -6,15 +6,16 @@ from decimal import Decimal
 import hashlib
 import json
 from pathlib import Path
+import re
 import tempfile
 
-import infrastructure.account_usage as account_usage
 import domain.pricing as pricing
-from domain.snapshot_order import snapshot_order
-import infrastructure.grading as grading
-from infrastructure.clients import claude_team_cost, trace_events
+from domain.grading import GRADING_VERSION
 from domain.trials import digest
-from infrastructure.fixtures import file_digest, fixture_sha256
+import infrastructure.account_usage as account_usage
+import infrastructure.grading as grading
+from infrastructure.artifacts import file_digest
+from infrastructure.clients import claude_team_cost, trace_events
 
 
 def paired_config_sha256(path, original_sha256, provider, condition):
@@ -41,23 +42,11 @@ def paired_config_sha256(path, original_sha256, provider, condition):
 
 
 def input_fingerprints(directory, meta):
-    prompt_path = directory / "prompt.txt"
-    work = directory / "project"
     fingerprint = meta.get("fixture_sha256")
-    fingerprint_source = "runner" if fingerprint else None
-    if not fingerprint and prompt_path.is_file() and (work / "sources").is_dir():
-        fingerprint = fixture_sha256(directory)
-        fingerprint_source = "collected participant workspace"
-    inputs = dict(meta.get("sha256", {}))
-    if "prompt.txt" not in inputs and prompt_path.is_file():
-        inputs["prompt.txt"] = file_digest(prompt_path)
-    for source in sorted((work / "sources").glob("*.txt")):
-        relative = str(source.relative_to(work))
-        if relative not in inputs:
-            inputs[relative] = file_digest(source)
-    shared = paired_config_sha256(work / "config/models.json", inputs.get("config/models.json"),
-                                  meta.get("provider", "openai"), meta.get("recommendation"))
-    return {"fixture_sha256": fingerprint, "fixture_sha256_source": fingerprint_source,
+    inputs = meta.get("sha256", {})
+    shared = paired_config_sha256(directory / "project/config/models.json", inputs.get("config/models.json"),
+                                  meta["provider"], meta.get("recommendation"))
+    return {"fixture_sha256": fingerprint, "fixture_sha256_source": "runner" if fingerprint else None,
             "input_sha256": inputs, "paired_config_sha256": shared}
 
 
@@ -74,10 +63,10 @@ def normalized_answer(directory):
 
 
 def trial_accounting(directory, meta, rates_file):
-    client_kind = meta.get("client_kind", "codex")
+    client_kind = meta["client_kind"]
     if client_kind == "codex":
         accounting = account_usage.summarize(directory, rates_file=rates_file)
-        card = pricing.STANDARD_PRICES.get(meta.get("provider", "openai"))
+        card = pricing.STANDARD_PRICES.get(meta["provider"])
         if rates_file is None and card and accounting["price_basis"] == card["basis"]:
             accounting["price_card"] = card
     else:
@@ -137,26 +126,15 @@ def recorded_accounting(directory, meta, rates_file):
             "cost_usd": str(sum(costs)) if len(costs) == len(roles) else None}
 
 
-def trial_start(directory, meta):
-    prompt_path = directory / "prompt.txt"
-    if meta.get("started_at_utc"):
-        return meta["started_at_utc"], "runner"
-    if prompt_path.is_file():
-        started = datetime.fromtimestamp(prompt_path.stat().st_mtime, timezone.utc)
-        return started.isoformat(), "legacy prompt file modification time"
-    return None, None
-
-
 def trial_details(directory, rates_file):
-    meta = json.loads((directory / "run.json").read_text())
+    meta = grading.read_run_metadata(directory)
+    grade = grading.grade_saved_run(directory, meta)
     accounting = recorded_accounting(directory, meta, rates_file)
     root = next((role for role in accounting["roles"] if role["role"] == "root"), {})
-    grade = grading.grade_run(directory)
-    started, time_source = trial_start(directory, meta)
     trace = directory / "trace.jsonl"
     summary = {
         "case": meta["case"],
-        "provider": meta.get("provider", "openai"),
+        "provider": meta["provider"],
         "requested_model": meta["requested_model"],
         "requested_effort": meta.get("requested_effort"),
         "recommendation": meta.get("recommendation"),
@@ -170,10 +148,10 @@ def trial_details(directory, rates_file):
         "seconds": meta["seconds"],
         "cost_usd": accounting["cost_usd"],
         "price_basis": accounting["price_basis"],
-        "started_at_utc": started,
+        "started_at_utc": meta["started_at_utc"],
     }
     return {
-        "summary": summary, "time_source": time_source, "client_kind": meta.get("client_kind", "codex"),
+        "summary": summary, "time_source": "runner", "client_kind": meta["client_kind"],
         "grading_version": meta.get("grading", {}).get("version"),
         "exit_code": meta["exit_code"], "requested_child_effort": meta.get("requested_child_effort"),
         **({"client_effort": meta["client_effort"]} if "client_effort" in meta else {}),
@@ -209,3 +187,28 @@ def archive(directories, results, rates_file, markdown_report):
         snapshot = prepared.rename(results / prepared.name)
     print(f"Saved {len(trials)} trials: {snapshot / 'summary.md'}", flush=True)
     return int(any(trial["exit_code"] != 0 for trial in trials))
+
+
+def latest_snapshot(results):
+    current = (path for path in results.glob("*/details.json")
+               if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6}Z-[0-9]{6}-.+", path.parent.name))
+    path = max(current, default=None)
+    if path is None:
+        raise ValueError(f"No current details.json snapshots found in {results}")
+    return path
+
+
+def read_snapshot(path):
+    trials = json.loads(path.read_text())
+    if not isinstance(trials, list) or not trials:
+        raise ValueError(f"Expected a nonempty array of trial details in {path}")
+    for trial in trials:
+        row = trial["summary"]
+        if trial.get("time_source") != "runner" or not grading.valid_start(row.get("started_at_utc")):
+            raise ValueError(f"Research snapshot requires a recorded UTC start time in {path}")
+        if row["execution"] == "completed" and (
+                trial.get("grading_version") != GRADING_VERSION or trial.get("fixture_sha256_source") != "runner"
+                or not trial.get("fixture_sha256") or not trial.get("input_sha256", {}).get("prompt.txt")
+                or not trial.get("trace_sha256")):
+            raise ValueError(f"Research snapshot requires saved grading and input evidence in {path}")
+    return trials
