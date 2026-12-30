@@ -322,6 +322,53 @@ it("checks a required sibling guide at the pinned revision before dispatch", ({
   expect(context.currentFiles["src/input.ts"]).toBe("old");
 });
 
+it("supplies bounded committed Markdown to a planner with no known scope", ({
+  onTestFinished,
+}) => {
+  // given: an ordinary README, scoped guides, and private or oversized files
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  const readme = "# Reader\n\nKeep input empty lines intact.\n";
+  writeFileSync(join(f.repo, "README.md"), readme);
+  writeFileSync(
+    join(f.repo, "AGENTS.md"),
+    "Read [policy](root-policy.md#policy).",
+  );
+  writeFileSync(
+    join(f.repo, "root-policy.md"),
+    "## Policy\nKeep the review independent.",
+  );
+  writeFileSync(join(f.repo, "src/AGENTS.md"), "Read [guide](guide.md).");
+  writeFileSync(
+    join(f.repo, "src/guide.md"),
+    "Read [lookup](../policy.md#lookup).",
+  );
+  writeFileSync(
+    join(f.repo, "policy.md"),
+    "## Lookup\nUse an isolated store.\n\n## Unrelated\nDo not include this section.",
+  );
+  writeFileSync(join(f.repo, "private.md"), "password=synthetic-fixture");
+  writeFileSync(join(f.repo, "large.md"), "x".repeat(128 * 1024 + 1));
+  f.git("add", ".");
+  f.git("commit", "-qm", "Pin planning evidence and local rules");
+  writeFileSync(join(f.repo, "README.md"), "Unapproved README text.");
+
+  // when: the built CLI dispatches its initial planner with shell disabled
+  expect(f.ok("plan", "Update the reader", "--live").phase).toBe("reviewed");
+  const { prompt, argv } = f.submission(0);
+  expect(argv[argv.indexOf("shell_tool") - 1]).toBe("--disable");
+  const { currentFiles } = JSON.parse(prompt.split("\n").at(-1)!);
+
+  // then: only the bounded README and ordinary code arrive as evidence
+  expect(currentFiles).toEqual({ "README.md": readme, "src/input.ts": "old" });
+  expect(prompt).not.toContain("Unapproved README text.");
+  expect(prompt).not.toContain("synthetic-fixture");
+  expect(prompt).not.toContain("Do not include this section.");
+  expect(prompt.match(/Keep the review independent\./g)).toHaveLength(1);
+  expect(f.prompt(1).match(/Use an isolated store\./g)).toHaveLength(1);
+  expect(f.prompt(1)).not.toContain("Do not include this section.");
+}, 10_000);
+
 it("supplies the pinned sibling guide and scoped source in the first review", ({
   onTestFinished,
 }) => {

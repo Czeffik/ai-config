@@ -41,6 +41,7 @@ import {
 import { guidanceSources } from "./project-sources.js";
 import {
   phases,
+  projectDirectives,
   type GuidancePhase,
 } from "../../domain/project-guidance-map.js";
 import { projectGit } from "./project-git.js";
@@ -82,6 +83,49 @@ function scopedSources(
     remaining -= bytes.length;
   }
   return Object.fromEntries(selected);
+}
+
+function unscopedFiles(
+  files: ReturnType<typeof readBlobs>,
+  omitted: readonly string[],
+  guidance: TaskInstructions["evidence"],
+) {
+  const paths = [...files.keys()];
+  const guides = new Set(
+    [...paths, ...omitted].filter((path) =>
+      /(?:^|\/)AGENTS(?:\.override)?\.md$/iu.test(path),
+    ),
+  );
+  for (const { source } of [...guidance.selected, ...guidance.skipped]) {
+    if (source.startsWith("project:"))
+      guides.add(source.slice("project:".length).split("#")[0]!);
+  }
+  const unavailable = new Set(omitted);
+  try {
+    // Inactive and nested guides may still import a document. Exclude the
+    // entire linked file so its other sections cannot enter as evidence.
+    for (const guide of guides) {
+      const bytes = files.get(guide)?.bytes;
+      if (unavailable.has(guide) || bytes?.includes(0))
+        throw Error("Cannot classify unresolved project guidance.");
+      if (!bytes) continue;
+      for (const { source } of projectDirectives(
+        guide,
+        text(bytes),
+        () => false,
+      ))
+        guides.add(source.split("#")[0]!);
+    }
+  } catch {
+    // Unknown links leave ordinary Markdown unclassified. Preserve the
+    // existing code-only evidence in that case.
+    return paths.filter((path) => !/\.md$/iu.test(path));
+  }
+  for (const { source } of guidance.selected)
+    guides.add(
+      source.replace(/^(?:project|distribution):/u, "").split("#")[0]!,
+    );
+  return paths.filter((path) => !guides.has(path));
 }
 
 type Prepare = (t: ProjectTask, request: GuidanceRequest) => TaskInstructions;
@@ -149,7 +193,7 @@ function prepareSubmission(
     currentFiles: scopedSources(
       scope.length
         ? scope
-        : [...files.keys()].filter((path) => !/\.md$/i.test(path)),
+        : unscopedFiles(files, view.omitted, prepared.evidence),
       files,
     ),
     inventory: t.phase === "planning" ? [...files.keys()] : undefined,
