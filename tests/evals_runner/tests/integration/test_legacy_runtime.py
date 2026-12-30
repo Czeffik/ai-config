@@ -8,7 +8,6 @@ import unittest
 from unittest.mock import patch
 
 from infrastructure import legacy_runtime
-from infrastructure.model_settings import selection
 from infrastructure.workflow_prepare import _runtime, _load_config, git
 
 
@@ -26,7 +25,6 @@ class LegacyRuntimeTest(unittest.TestCase):
         self.assertEqual(1, actual["version"])
         self.assertEqual({"c85db90321b7f2ac17865d447c4e50f558ccaaa6"},
                          {item["revision"] for item in actual["files"]})
-        self.assertEqual(fixture / "config/model_selection.py", Path(selection.__file__).resolve())
 
     def test_verify_rejects_missing_changed_extra_and_non_executable_inputs(self):
         with tempfile.TemporaryDirectory() as temporary:

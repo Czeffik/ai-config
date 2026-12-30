@@ -376,6 +376,7 @@ class ModelSelectionTest(unittest.TestCase):
             outcome.configured[0].effort = "low"
 
     def test_model_selection_depends_only_on_pure_standard_library_helpers(self):
+        self.assertEqual("domain.model_selection", selection.__name__)
         tree = ast.parse(Path(selection.__file__).read_text())
         imported = {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
         imported.update(node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom))
