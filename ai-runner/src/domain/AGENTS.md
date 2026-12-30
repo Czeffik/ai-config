@@ -19,10 +19,6 @@ Follow the [operation flow](../AGENTS.md). Keep a command's shape, required fiel
 - Bind human answers to the question ID and generation. A clarification releases affected work for reconsideration. A requirement change reopens planning. Stale generations reject.
 - Preserve unknown usage and distinguish it from attested absence. Reimporting an identical observation is idempotent. Reject conflicting observations.
 
-## Local Java experiments
-
-For changes to the Java experiment, follow the applicable [review and budget guidance](local-java-review.md) and [branch and role context guidance](local-java-context.md). Read them from the same revision as this guide. A scoped role missing an applicable guide must stop and report the missing source.
-
 ## JVM planning contracts
 
 Version 2 in [the profile](contracts.ts) pins [runtime approval](runtime-contracts.ts) and [JVM recipes](jvm-contracts.ts) together. Preserve version 1 encoding for npm. Require the exact command, toolchain, wrapper, dependency snapshot and independent suite and probe evidence at the application boundary. Supply verified source metadata separately from a receipt. A candidate tree and the Git commit used to compute its version are separate identities.
@@ -41,6 +37,6 @@ For JVM coverage, [verify the build context](jvm-build-context.ts) from independ
 
 [Project review](project-review.ts) keeps source findings separate from requests for verification. A rebuttal must cite the current diff and leave the measured writer copy unchanged. Preserve outstanding questions across edits. [Verification](project-verification.ts) requires ordered settled gates and the latest independent verdict for the exact attempt. An approved probe proves only its own assertions. See [review questions](../../../documentation/project-tasks.md#resolve-review-questions).
 
-[Guidance limits](guidance-limits.ts) supply the same file and instruction byte bounds to task preview and Java role context. Apply the bounds within each workflow's own selection and refusal policy. Count decoded guidance in UTF-8 bytes.
+[Guidance limits](guidance-limits.ts) supply the same file and instruction byte bounds for task preview and actual submissions.
 
 Run `node_modules/.bin/vitest run tests/unit/project-task.test.ts tests/unit/project-flow.test.ts` from `ai-runner/`. Verify the failing path invokes no commit and the passing path reviews the exact corrected tree.

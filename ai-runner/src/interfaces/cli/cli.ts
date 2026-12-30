@@ -17,18 +17,6 @@ Work in a trusted Git project (ChatGPT credits may apply with --live)
   task accept ID --ref HEAD
   --trust-project allows the reviewed checks to run in isolated environments.
 
-Preview local Java role context or the iteration budget without starting an experiment
-  local --preview --repo PATH --task TEXT [--context baseline|team] [--context-config FILE] [--settings FILE] [--image sha256:ID]
-  local --preview [--settings FILE]
-
-Run a local Java experiment (interactive, ChatGPT credits may apply)
-  local --repo PATH --task TEXT --accept-credit-risk [--context baseline|team] [--context-config FILE] [--settings FILE] [--image sha256:ID]
-  local --repo PATH --task TEXT --accept-credit-risk [--settings FILE] [--image sha256:ID] [--branch TYPE/DESCRIPTION]
-  local-status [ID]
-  local-integrate ID
-  local-recover ID
-  local-resume ID --authorize --accept-credit-risk
-
 Read planning and execution checkpoints
   models SKILL --provider openai|anthropic
   identity
@@ -71,23 +59,6 @@ See documentation/ai-runner.md for the walkthrough and command matrix.
 const synopsis = {
   help: [0, 0],
   task: [1, 3, "recipe", "live", "trust-project", "config", "ref", "delegated"],
-  "local-status": [0, 1],
-  "local-integrate": [1, 1],
-  "local-recover": [1, 1],
-  "local-resume": [1, 1, "authorize", "accept-credit-risk"],
-  local: [
-    0,
-    0,
-    "branch",
-    "preview",
-    "context",
-    "context-config",
-    "repo",
-    "task",
-    "settings",
-    "image",
-    "accept-credit-risk",
-  ],
   identity: [0, 0],
   list: [0, 0],
   models: [1, 1, "provider"],
@@ -166,7 +137,6 @@ const booleans = new Set([
   "recipe",
   "trust-project",
   "delegated",
-  "accept-credit-risk",
   "authorize",
   "json",
   "preview",
@@ -281,23 +251,6 @@ export function decode(argv: readonly string[]): Request {
     throw usage(
       "Wrong number of arguments. Run --help for the local CLI syntax.",
     );
-  }
-  if (operation === "local") {
-    const mode = parsed.values.context;
-    if (mode !== undefined && mode !== "baseline" && mode !== "team")
-      throw usage("Choose baseline or team for --context.");
-    const selection = seen.has("context") || seen.has("context-config");
-    if (seen.has("branch") && (selection || parsed.values.preview))
-      throw usage("Task branches do not accept context options or preview.");
-    if (parsed.values.preview) {
-      if (parsed.values["accept-credit-risk"])
-        throw usage("Local preview conflicts with --accept-credit-risk.");
-      if (
-        seen.has("repo") !== seen.has("task") ||
-        (!seen.has("repo") && (selection || seen.has("image")))
-      )
-        throw usage("Local context preview requires both --repo and --task.");
-    }
   }
   return {
     operation: operation as Operation,

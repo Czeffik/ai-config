@@ -1,16 +1,11 @@
 flowchart TD
-    accTitle: Three ways to use ai-runner
-    accDescr: Project tasks run trusted host commands. Local Java experiments and registered deliveries check candidates in offline Docker. Only registered delivery needs an external plan review receipt and a separate runtime.
+    accTitle: Two ways to use ai-runner
+    accDescr: Project tasks and registered deliveries check candidates in offline Docker. Only registered delivery needs an external plan review receipt and a separate runtime.
 
     project["Project task"] --> plan["Plan from committed files<br/>and review independently"]
-    plan --> approve["Approve the plan<br/>and host commands"]
-    approve --> checks["Run checks on the host<br/>and review each step"]
+    plan --> approve["Approve the plan<br/>and isolated checks"]
+    approve --> checks["Run checks in offline Docker<br/>and review each step"]
     checks --> branch["Inspect local commits<br/>and decide on acceptance"]
-
-    java["Java experiment"] --> baseline["Check the Java baseline<br/>and review the plan"]
-    baseline --> scope["Approve the editable files"]
-    scope --> test["Test in offline Docker<br/>and review the changes"]
-    test --> inspect["Inspect uncommitted edits<br/>or a task branch"]
 
     registered["Registered delivery"] --> draft["Save a draft and obtain<br/>an external review receipt"]
     draft --> owner["Approve the exact plan<br/>and authorize execution"]
@@ -19,5 +14,5 @@ flowchart TD
 
     classDef heading fill:#193759,stroke:#193759,color:#fff,font-weight:bold
     classDef result fill:#e0f5ec,stroke:#307457,color:#123d32
-    class project,java,registered heading
-    class branch,inspect,ready result
+    class project,registered heading
+    class branch,ready result

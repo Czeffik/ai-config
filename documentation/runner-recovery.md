@@ -3,7 +3,7 @@
 Use this guide for runs created with `ai-runner start`. Keep the original account, runner checkout, Node version, [runtime](../ai-runner/src/interfaces/application/README.md) and private SQLite store. Use the separate procedures below for other workflows.
 
 - [Direct project tasks and version 1 project queues](#recover-a-project-task) use `task status` and `task report`.
-- [Local Java branches](local-java-branches.md#recover-an-interrupted-task) use `local-status` and `local-recover`. For [in-place Java experiments](ai-runner.md#run-a-local-java-experiment), inspect the files and private report manually.
+- [Historical Java experiments](#inspect-a-stopped-java-experiment) require their original reports or branch journals.
 - [Legacy deliveries](#keep-legacy-runs-on-the-pinned-launcher) stay with their original launcher and Docker volume.
 
 ## Inspect the checkpoint

@@ -14,10 +14,6 @@ Read the [infrastructure guidance](../AGENTS.md) and [manual command matrix](../
 
 Pass an existing observation to an immediately adjacent synchronous decision when no intervening step can change it. For example, [review dispatch](composition.ts) selects a review using the same execution facts as its initial admission. Acquire fresh evidence after an await, a reservation, an external effect or a restart. Reusing an earlier worktree check after a writer exits can authorize a different commit.
 
-## Local Java experiment
-
-For the local Java workspace, settings, context preview, dispatch, budget or task branches, follow the [Java wiring guide](local-java.md) from the same revision. Report a missing applicable guide before working on those operations.
-
 ## Runtime inventory
 
 [The runtime inventory reader](runtime-inventory.ts) measures a release tree under a canonical private anchor. The trusted caller supplies the authenticated catalog, the owner, a trusted clock, and independently established canonical paths and physical identities for the anchor, release and every excluded project root. Establish exclusive custody of the anchor, the excluded project roots and their ancestry on a stable local filesystem before the call and hold it through the observation. A missing, aliased or changed project boundary makes the inventory unavailable. The path-based checks cannot protect against an untrusted concurrent directory substitution.
@@ -32,4 +28,6 @@ For example, verify an installed release by combining its physical inventory wit
 
 [Code role evidence](project-role-evidence.ts) delivers sanitized check excerpts, feedback and prior findings inline. Reviewers have no file or shell tools, and correctors have only the approved edit capability. Keep historical checks distinct from the current attempt. Reserve room for current feedback, the latest verdict and the latest writer response. Count omitted older entries. Refuse dispatch if required context cannot fit. Subject drafting needs the diff and receives no check transcripts. For example, a checked correction includes the earlier review and response alongside the new results. Use the built project task cases to inspect the submitted prompt and permissions.
 
-[Task preview](project-preview.ts) reads the example file with the same [exact-path reader and duplicate-key JSON decoder](guidance-input.ts) as Java context. [Pinned project sources](project-sources.ts) use bounded Git blobs for both preview and dispatch. Those two paths and Java context share the [Markdown heading scanner](guidance-markdown.ts). The scanner preserves raw section slices and leaves Java checkout format refusals and directive decoding in [Java context](local-context-markdown.ts). For example, a Setext heading in task preview stays literal text while Java project context refuses the source. Run `node_modules/.bin/vitest run tests/unit/guidance-markdown.test.ts` from `ai-runner/` for the shared decoding cases.
+[Task preview](project-preview.ts) uses the [bounded input reader](guidance-input.ts). Preview and dispatch read [pinned sources](project-sources.ts) with the same [Markdown scanner](guidance-markdown.ts). Preserve original section offsets and literal Setext text. Run the [scanner cases](../../../tests/unit/guidance-markdown.test.ts) with the project guidance tests.
+
+[Execution policy](project-direct.ts) fingerprints compiled modules, including the shared Markdown scanner and Codex argument builder. Even a refactor that preserves outputs can invalidate approved plans. Compare the policy with the previous build and exercise an approved checkpoint before shipping a cleanup. Preserve the actual policy check.

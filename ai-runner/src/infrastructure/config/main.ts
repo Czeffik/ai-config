@@ -234,12 +234,6 @@ async function execute(request: Request) {
   const { operation, args, flags } = request;
   if (operation === "models")
     return modelPreview(args[0]!, required(request, "provider"));
-  if (operation === "local" && flags.preview === true) {
-    if (flags.repo !== undefined && typeof flags.home === "string")
-      normalizedHome(flags.home);
-    const { previewLocalExperiment } = await import("./local.js");
-    return previewLocalExperiment(request);
-  }
   const operator = localOperator();
   if (operation === "task") {
     const { projectCommand } = await import("./project.js");
@@ -257,25 +251,6 @@ async function execute(request: Request) {
   );
   if (operation === "start") confirmation(request);
   const { home, exists } = storeHome(path, operation === "start");
-  if (operation === "local-status") {
-    const { localStatus } = await import("./local-feature-inspection.js");
-    return localStatus(home, args[0]);
-  }
-  if (operation === "local-integrate") {
-    const { integrateFeature } = await import("./local-feature-integration.js");
-    const { integrationTerminal } =
-      await import("../../interfaces/cli/local-feature-integration.js");
-    return integrateFeature(home, args[0]!, integrationTerminal());
-  }
-  if (operation === "local-recover") {
-    const { recoverFeature } = await import("./local-feature-recovery.js");
-    return recoverFeature(home, args[0]!);
-  }
-  if (operation === "local-resume") confirmation(request);
-  if (operation === "local" || operation === "local-resume") {
-    const { localExperiment } = await import("./local.js");
-    return localExperiment(request, home, exists);
-  }
   if (operation === "start") {
     const id = runId(args[0]!);
     const repository = repositoryPath(required(request, "repo"));

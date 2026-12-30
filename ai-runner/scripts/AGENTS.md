@@ -6,7 +6,7 @@ First extend the [architecture fixtures](../tests/unit/architecture.test.ts) wit
 
 From the repository root run `npm --prefix ai-runner run architecture` against actual source and `npm --prefix ai-runner run test:unit` for the fixtures. See the [package setup](../AGENTS.md).
 
-The checker follows imports from the [project task command](../src/infrastructure/config/project.ts), including types and re-exports. Keep shared adapters independent of the Java experiment. For example, both workflows can use the same Codex arguments, but importing Java review history for token field names would couple task reports to that workflow. Update the path check and its fixtures together if the command or Java modules move.
+The checker follows type imports and re-exports from the project task command. It guards against reintroducing imports from the retired Java experiment.
 
 ## Validation boundaries
 

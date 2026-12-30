@@ -1,6 +1,6 @@
 # Regenerate the delivery workflow diagram
 
-Edit [the Mermaid source](delivery-workflow.mmd), regenerate [the SVG](delivery-workflow.svg) and commit both files. Keep the three paths aligned with [project tasks](../project-tasks.md), [Java experiments](../ai-runner.md#run-a-local-java-experiment) and [registered delivery](../ai-runner.md#choose-a-delivery-mode). The README embeds the SVG as an image so Markdown viewers can display it without Mermaid support.
+Edit [the Mermaid source](delivery-workflow.mmd), regenerate [the SVG](delivery-workflow.svg) and commit both files. Keep both paths aligned with [project tasks](../project-tasks.md) and [registered delivery](../ai-runner.md#choose-a-delivery-mode). The README embeds the SVG as an image so Markdown viewers can display it without Mermaid support.
 
 From the repository root, run the snippet below in Bash with Python 3, Google Chrome on macOS, and a local copy of `dist/mermaid.min.js` from the Mermaid **11.17.2** npm package. Pass the bundle's path as shown in the first line. The renderer uses Arial for label measurements. The snippet writes the SVG next to its Mermaid source.
 

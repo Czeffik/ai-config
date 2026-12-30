@@ -19,13 +19,12 @@ Check the proposed paths under `~/.ai`, `~/.agents/skills`, `~/.codex` and `~/.c
 
 ## Choose a local runner workflow
 
-[Build the CLI and preview models](documentation/ai-runner.md#build-and-preview-models) using the pinned Node version. The three workflows below have separate commands and records.
+[Build the CLI and preview models](documentation/ai-runner.md#build-and-preview-models) using the pinned Node version. The two workflows below have separate commands and records.
 
-- **[Project task](documentation/project-tasks.md)** — Use `ai-runner task` in a trusted Git project. It plans with your ChatGPT login and runs approved setup and checks **on your host**. Start with `ai-runner task doctor` to inspect the configuration without starting a model session.
-- **[Java experiment](documentation/ai-runner.md#run-a-local-java-experiment)** — Use `ai-runner local` to measure a small Java change with fixed tests in offline Docker. Inspect edits in place or use a [separate task branch](documentation/local-java-branches.md).
+- **[Project task](documentation/project-tasks.md)** — Use `ai-runner task` in a trusted Git project. It plans with your ChatGPT login and runs approved setup and checks in offline Docker. Start with `ai-runner task doctor` to inspect the configuration without starting a model session.
 - **[Registered delivery](documentation/ai-runner.md#try-a-disposable-draft)** — Save and inspect a draft in private SQLite. Approval requires an external plan review receipt. Execution also needs a trusted runtime. [Set up both separately](documentation/ai-runner.md#prepare-for-live-delivery).
 
-![Project tasks use host checks and produce local commits. Java experiments use offline Docker and leave edits or a branch. Registered delivery requires external review evidence, then offline checks and a handoff receipt.](documentation/diagrams/delivery-workflow.svg)
+![Project tasks use offline Docker and produce local commits. Registered delivery requires external review evidence, then offline checks and a handoff receipt.](documentation/diagrams/delivery-workflow.svg)
 
 ## Further reading
 
