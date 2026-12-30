@@ -325,7 +325,7 @@ it(
 
     // when: the helper selects the obsolete task for reading or acceptance
     for (const operation of ["preview", "status", "report", "accept"]) {
-      // then: the version 1 response refuses rather than presenting a checkpoint
+      // then: the version 1 response identifies the unsupported snapshot
       const result = await helperRun(f, test.cwd, helper, {
         ...target,
         operation,

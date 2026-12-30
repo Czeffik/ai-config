@@ -438,7 +438,7 @@ it("maps distinguishable deliver-task choices before applying isolated recipe ov
   expect(f.ok("doctor").team).toEqual(defaults);
   const planReviewer = { model: "recipe-reviewer", effort: "high" };
   const corrector = { model: "recipe-corrector", effort: "low" };
-  f.configure({ models: { corrector, planReviewer } });
+  f.configure({ ...f.recipe, models: { corrector, planReviewer } });
   const plan = f.ok("plan", "Change old to new", "--live");
   // then: only those roles change and the saved plan retains the reference field order
   expect(plan.team).toEqual({ ...defaults, corrector, planReviewer });
@@ -452,11 +452,33 @@ it("maps distinguishable deliver-task choices before applying isolated recipe ov
     reasoningOutputTokens: null,
   };
   expect(plan.totals).toMatchObject({ ...known, known });
+  // when: the launcher settings move on before the saved task is inspected
+  pinModels(f, {
+    ...packagedModels,
+    providers: {
+      openai: { ...packagedModels.providers.openai, frontier: "new-planner" },
+    },
+  });
+  expect(f.gitLauncher("rev-parse", "HEAD")).not.toBe(plan.launcher.revision);
+  const report = f.ok("report", plan.id);
+  // then: the task retains its original launcher, reference and requested models
+  expect(report).toMatchObject({
+    launcher: plan.launcher,
+    ref: plan.ref,
+    generation: plan.generation,
+  });
   expect(
-    f
-      .ok("report", plan.id)
-      .calls.map((call: { requested: unknown }) => call.requested),
+    report.calls.map((call: { requested: unknown }) => call.requested),
   ).toEqual([planner, planReviewer]);
+
+  // when: the operator approves this reviewed plan
+  const approval = f.ok("approve", plan.id, "--ref", plan.ref);
+  // then: the decision still uses the original launcher pin and exact reference
+  expect(approval).toMatchObject({
+    phase: "approved",
+    launcher: plan.launcher,
+    ref: plan.ref,
+  });
 }, 10_000);
 
 it("rejects missing effort for a review role left at its pinned default", ({
@@ -912,7 +934,7 @@ it.for([
     const bytes = readFileSync(database);
     const files = readdirSync(directory);
     const store = readdirSync(join(directory, ".."));
-    const head = f.git("rev-parse", "HEAD");
+    const refs = f.git("show-ref");
 
     // when: the operator selects the archived ID for inspection or mutation
     for (const args of [
@@ -937,7 +959,7 @@ it.for([
     expect(readFileSync(database)).toEqual(bytes);
     expect(readdirSync(directory)).toEqual(files);
     expect(readdirSync(join(directory, ".."))).toEqual(store);
-    expect(f.git("rev-parse", "HEAD")).toBe(head);
+    expect(f.git("show-ref")).toBe(refs);
     expect(existsSync(join(f.home, "call-0"))).toBe(false);
   },
 );
