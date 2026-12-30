@@ -1,10 +1,10 @@
+import { verifiedCheckpoint } from "./project-verification.js";
 import { prepareTaskCommit, reviewedChange } from "./project-commit.js";
 import type { GuidanceEvidence } from "./project-instructions.js";
 import { validateWriter } from "./project-policy.js";
 import {
   gateRequest,
   observeGate,
-  passedGates,
   type GateRequest,
   type GateObservation,
 } from "./project-gates.js";
@@ -196,7 +196,6 @@ function correction(task: ProjectTask, feedback: readonly string[]): Patch {
   return {
     phase: "correcting",
     feedback,
-    checks: [],
     reviewed: null,
     reviewedChange: null,
     subject: null,
@@ -521,24 +520,27 @@ async function workspaceEffect(
                   : "subject-draft"
                 : "checking",
           }
-        : correction(t, [
-            JSON.stringify({
-              command: gate.suite!.id,
-              tree: t.tree,
-              suite: gate.suite!.probe,
-              exit: check.exit,
-              observed: check.observation,
-              expected: gate.suite!.expectedDigest,
-              expectedCommand: gate.suite!.commandDigest,
-              reproduce: {
-                argv: gate.argv,
-                probe: gate.suite!.probe,
-                input: gate.suite!.input,
-                image: gate.image,
-              },
-              diagnostics: check.output.slice(-6000),
-            }),
-          ]);
+        : {
+            checks,
+            ...correction(t, [
+              JSON.stringify({
+                command: gate.suite!.id,
+                tree: t.tree,
+                suite: gate.suite!.probe,
+                exit: check.exit,
+                observed: check.observation,
+                expected: gate.suite!.expectedDigest,
+                expectedCommand: gate.suite!.commandDigest,
+                reproduce: {
+                  argv: gate.argv,
+                  probe: gate.suite!.probe,
+                  input: gate.suite!.input,
+                  image: gate.image,
+                },
+                diagnostics: check.output.slice(-6000),
+              }),
+            ]),
+          };
       return { patch, evidence: check };
     }
     case "committing": {
@@ -601,30 +603,19 @@ function stopReason(t: ProjectTask, requests: Assignment[]) {
   return null;
 }
 
-function recordedGates(t: ProjectTask) {
-  const receipts = t.history.filter(
-    (row) => row.event === "reserved" || row.event === "checking",
-  );
-  return t.checks.every((check, index) => {
-    const gate = gateRequest(t, t.project.environment!, t.attempt, index);
-    return receipts.some(
-      (row, i) =>
-        row.event === "checking" &&
-        JSON.stringify(row.evidence) === JSON.stringify(check) &&
-        receipts[i - 1]?.event === "reserved" &&
-        JSON.stringify(
-          (receipts[i - 1]?.evidence as { gate?: GateRequest })?.gate,
-        ) === JSON.stringify(gate),
-    );
-  });
-}
-
 async function advance(t: ProjectTask, ports: TaskPorts): Promise<ProjectTask> {
   const candidate = inspectCandidate(t, ports);
-  if (["code-review", "subject-draft", "committing"].includes(t.phase)) {
+  if (
+    [
+      "checking",
+      "correcting",
+      "code-review",
+      "subject-draft",
+      "committing",
+    ].includes(t.phase)
+  ) {
     if (
-      !passedGates(t, t.project.environment!, t.attempt) ||
-      !recordedGates(t) ||
+      !verifiedCheckpoint(t) ||
       (t.phase === "committing" && t.reviewed !== binding(t, ports)) ||
       (t.phase === "committing" &&
         t.project.commitSubject === "draft" &&

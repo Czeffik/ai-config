@@ -45,6 +45,7 @@ export function executionPolicy() {
       "../../domain/project-flow.js",
       "../../domain/project-policy.js",
       "../../domain/project-gates.js",
+      "../../domain/project-verification.js",
       "../codex/policy.js",
     ]
       .map((item, i) =>

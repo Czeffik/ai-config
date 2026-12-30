@@ -845,7 +845,7 @@ it("replays the Wallet evidence-only reply to a second blocking review offline",
   expect(second).toMatchObject({
     correction: 1,
     feedback: [walletQuestion],
-    checks: [],
+    checks: [{ passed: true, request: { tree: "basexx", attempt: 2 } }],
   });
   expect(
     second.history
@@ -862,4 +862,90 @@ it("replays the Wallet evidence-only reply to a second blocking review offline",
       stop: expect.stringMatching(/Invalid role output/),
     },
   });
+});
+
+it("retains the passing prefix and failed gate for the corrector on the same tree", async () => {
+  // given: two mandatory suites with a failure in the second
+  const task = plannedTask({ phase: "approved", approval: "operator" });
+  const env = task.project.environment!;
+  const project = {
+    ...task.project,
+    checks: [["test"], ["build"]],
+    environment: {
+      ...env,
+      suites: [env.suites[0]!, { ...env.suites[0]!, id: "build" }],
+    },
+  };
+  const h = taskHarness([edit, edit, review], [true, false, true, true]);
+  // when: the correction passes both gates
+  await driveTask({ ...task, project }, h.ports);
+  // then: only the new batch is current for the fresh review
+  expect(h.states.find((t) => t.pending === "corrector")?.checks).toMatchObject(
+    [
+      { passed: true, request: { attempt: 1, index: 0 } },
+      { passed: false, exit: 1, request: { attempt: 1, index: 1 } },
+    ],
+  );
+  expect(
+    h.states.find((t) => t.pending === "finalReviewer")?.checks,
+  ).toMatchObject([
+    { passed: true, request: { attempt: 2, index: 0 } },
+    { passed: true, request: { attempt: 2, index: 1 } },
+  ]);
+  expect(h.effects).toEqual([
+    "branch",
+    "edit",
+    "check",
+    "check",
+    "edit",
+    "check",
+    "check",
+    "commit",
+  ]);
+});
+
+it.each([
+  "reordered",
+  "old attempt",
+  "missing verdict",
+  "open question",
+  "reused session",
+])("rejects a resumed commit with %s in the journal", async (problem) => {
+  // given: a verified candidate awaiting the commit reservation
+  const h = taskHarness([edit, review]);
+  await driveTask(
+    plannedTask({ phase: "approved", approval: "operator" }),
+    h.ports,
+  );
+  const saved = h.states.find((t) => t.phase === "committing" && !t.pending)!;
+  const history = [...saved.history];
+  const gate = history.findIndex((row) => row.event === "checking");
+  const verdict = history.at(-1)!;
+  if (problem === "reordered")
+    history.splice(gate, 0, { at: 1, event: "stopped", evidence: null });
+  if (problem === "old attempt")
+    history[gate - 1] = {
+      ...history[gate - 1]!,
+      evidence: { ...(history[gate - 1]!.evidence as object), attempt: 0 },
+    };
+  if (problem === "missing verdict") history.pop();
+  if (problem === "open question")
+    history[history.length - 1] = {
+      ...verdict,
+      evidence: [{ ...review, evidenceQuestions: ["Where is the receipt?"] }],
+    };
+  const calls = saved.calls.map((c) =>
+    problem === "reused session"
+      ? { ...c, sessionId: saved.calls.at(-1)!.sessionId }
+      : c,
+  );
+  h.effects.length = 0;
+  // when: the journal no longer settles the same checks and final verdict
+  const out = await driveTask({ ...saved, history, calls }, h.ports);
+  // then: a saved digest alone cannot authorize Git
+  expect(out).toMatchObject({
+    kind: "changed",
+    task: { stop: expect.stringMatching(/evidence/i) },
+  });
+  expect(h.effects).toEqual([]);
 });
