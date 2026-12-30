@@ -69,6 +69,7 @@ export function planReference(t: ProjectTask, digest: TaskPorts["digest"]) {
   return digest(
     JSON.stringify({
       version,
+      launcher: t.launcher,
       id,
       repo,
       base,

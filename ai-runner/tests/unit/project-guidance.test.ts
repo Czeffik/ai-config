@@ -3,6 +3,27 @@ import { previewInputs } from "../fixtures/project-guidance.js";
 import { exampleDraft as draft } from "../fixtures/project-task.js";
 import { previewTask } from "../../src/domain/project-guidance.js";
 
+it.each(["ask", "recommended"])(
+  "keeps configured project defaults for %s selection",
+  (selection) => {
+    // given: local tasks have no recommendation scope or interactive team selector
+    const { command, documents } = previewInputs();
+    const file = documents.get("config/models.json")!;
+    const config = JSON.parse(file.text);
+    const initial = previewTask(command);
+    config.defaults.selection = selection;
+    documents.set(file.path, { ...file, text: JSON.stringify(config) });
+    // when: previewing the same task with the standalone selection preference
+    const result = previewTask(command);
+    // then: project tasks keep the configured delivery assignments
+    if (initial.kind !== "preview" || result.kind !== "preview")
+      throw Error("Expected configured choices");
+    expect(result.phases.map((p) => p.requested)).toEqual(
+      initial.phases.map((p) => p.requested),
+    );
+  },
+);
+
 it.each([
   { subjects: ["unknown"] },
   { plan: { ...draft, questions: ["Unresolved"] } },

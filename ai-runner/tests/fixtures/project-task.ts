@@ -42,6 +42,11 @@ export const team = {
 export function plannedTask(overrides: Partial<ProjectTask> = {}): ProjectTask {
   const project = validateProject({ checks: [["npm", "test"]] })!;
   const task = startTask({
+    launcher: {
+      revision: "c".repeat(40),
+      digest: "sha256:" + "d".repeat(64),
+      path: "config/models.json",
+    },
     id: "a".repeat(12),
     repo: "/repo",
     base: "b".repeat(40),

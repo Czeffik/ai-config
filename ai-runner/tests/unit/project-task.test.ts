@@ -8,6 +8,21 @@ import {
 import { draft, plannedTask, step } from "../fixtures/project-task.js";
 import { planReference } from "../../src/domain/project-flow.js";
 
+it("binds the launcher commit and model source digest into the reviewed reference", () => {
+  // given: the same plan, project and requested settings
+  const task = plannedTask();
+  const ref = planReference(task, (value) => value);
+  // when: the launcher changes without changing the model choices
+  for (const change of [
+    { revision: "f".repeat(40) },
+    { digest: "sha256:" + "e".repeat(64) },
+  ]) {
+    const changed = { ...task, launcher: { ...task.launcher, ...change } };
+    // then: prior approval cannot carry over
+    expect(planReference(changed, (value) => value)).not.toBe(ref);
+  }
+});
+
 it("binds subjects to exactly the planned paths, independently of filenames", () => {
   // given: two identically named files with different obligations
   const files = ["api/input", "manual/input"];

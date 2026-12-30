@@ -82,6 +82,8 @@ export function nextCommand(t: ProjectTask, home?: string) {
   if (t.phase === "ready")
     return prefix + "accept " + t.id + " --ref " + t.head;
   if (t.phase === "accepted") return null;
+  if (!t.launcher)
+    return "Use the original launcher for this task or start a new task.";
   if (t.phase === "reviewed" && t.project.checks.length)
     return prefix + "approve " + t.id + " --ref " + t.ref;
   if (["questions", "reviewed", "blocked"].includes(t.phase))
@@ -120,6 +122,7 @@ export async function planPrompt(t: ProjectTask) {
         {
           task: t.id,
           base: t.base,
+          launcher: t.launcher,
           request: t.request,
           instructions: t.instructions,
           plan: t.plan,

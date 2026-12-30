@@ -25,7 +25,7 @@ import {
 } from "../../interfaces/cli/project.js";
 import { taskLogin } from "../codex/project-task.js";
 import { hash, normalizedHome } from "./repository.js";
-import { localSettings } from "./local-settings.js";
+import { projectSettings } from "./project-sources.js";
 import { projectRole } from "./project-roles.js";
 import { projectReport, taskTarget } from "./project-report.js";
 import {
@@ -71,18 +71,13 @@ function recipe(repo: string, config: string | undefined) {
   return project;
 }
 
-function configuration(repo: string, config: string | undefined) {
+function configuration(
+  repo: string,
+  config: string | undefined,
+  pin?: ProjectTask["launcher"],
+) {
   const project = recipe(repo, config);
-  const { planner, planReviewer, implementer, corrector, codeReviewer } =
-    localSettings();
-  const team = {
-    planner: project.models.planner ?? planner,
-    planReviewer: project.models.planReviewer ?? planReviewer,
-    implementer: project.models.implementer ?? implementer,
-    corrector: project.models.corrector ?? corrector,
-    codeReviewer: project.models.codeReviewer ?? codeReviewer,
-  };
-  return { project, team };
+  return { project, ...projectSettings(project.models, pin) };
 }
 function preflight(action: "init" | "doctor", config: string | undefined) {
   const repo = realpathSync(".");
@@ -206,6 +201,11 @@ async function mutate(task: ProjectTask, command: Command, ports: TaskPorts) {
       "recovery-required",
       "Unsettled task effect. Inspect the report and worktree.",
     );
+  if (action !== "accept" && !task.launcher)
+    throw new CliError(
+      "conflict",
+      "This task predates pinned launcher guidance. Use its original launcher or start a new task.",
+    );
   if (action === "approve") {
     if (task.ref !== planReference(task, hash))
       throw new CliError(
@@ -235,10 +235,14 @@ async function mutate(task: ProjectTask, command: Command, ports: TaskPorts) {
       "Execution requires approval. Use task resume for started work.",
     );
   if (action === "revise") {
-    const settings = configuration(task.repo, command.config);
+    const { team, project } = configuration(
+      task.repo,
+      command.config,
+      task.launcher,
+    );
     task = decide(
       task,
-      { action, ref, text: command.text, ...settings },
+      { action, ref, text: command.text, team, project },
       ports,
     );
   }

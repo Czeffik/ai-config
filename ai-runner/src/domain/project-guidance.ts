@@ -80,8 +80,8 @@ function validatePreview(input: unknown) {
 }
 type Example = NonNullable<ReturnType<typeof validatePreview>>;
 
-function requestedSettings(
-  command: PreviewCommand,
+export function requestedSettings(
+  command: Pick<PreviewCommand, "distribution" | "overrides" | "digest">,
   profiles: Example["profiles"],
   file: Document | undefined,
 ) {
@@ -99,12 +99,13 @@ function requestedSettings(
     skill: "deliver-task",
     config,
   });
-  if (team.kind !== "resolved" || !team.selected)
+  if (team.kind !== "resolved")
     throw new GuidanceError("unresolved-settings", path);
   const choices = new Map(
     roleNames.map((role) => {
       const assigned = assignments[role];
-      const base = team.selected!.find((s) => s.role === assigned);
+      // Project tasks use the configured delivery team, including in ask mode.
+      const base = team.configured.find((s) => s.role === assigned);
       const override = command.overrides[role];
       const choice = override ?? { model: base?.model, effort: base?.effort };
       const settings = validateProject({ models: { [role]: choice } })?.models[

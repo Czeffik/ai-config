@@ -13,6 +13,25 @@ const assignment =
 const sha = (text: string) =>
   "sha256:" + createHash("sha256").update(text).digest("hex");
 
+it("pins the same launcher settings for a task and the offline preview", ({
+  onTestFinished,
+}) => {
+  // given: an explicit role override alongside committed defaults
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  f.configure({ models: { planner: { model: "fixture", effort: "medium" } } });
+  const preview: TaskPreview = f.ok("preview", orders);
+  // when: a real planning command submits to the isolated executable
+  const plan = f.ok("plan", "Change input", "--live");
+  // then: settings are reported separately from the target revision
+  expect(plan.launcher).toEqual(preview.settingsSource);
+  expect(plan.base).toBe(preview.revisions.project);
+  for (const phase of preview.phases)
+    if (phase.role !== "runner")
+      expect(phase.requested).toMatchObject(plan.team[phase.role]);
+  expect(plan.team.planner).toEqual({ model: "fixture", effort: "medium" });
+}, 10000);
+
 it("shows the standalone Orders obligations without project guidance, login or execution", ({
   onTestFinished,
 }) => {

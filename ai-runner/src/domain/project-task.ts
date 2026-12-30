@@ -215,6 +215,7 @@ type Phase =
   | "ready"
   | "accepted";
 type Start = {
+  launcher: Readonly<{ revision: string; digest: string; path: string }>;
   id: string;
   repo: string;
   base: string;
