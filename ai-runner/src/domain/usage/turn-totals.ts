@@ -2,18 +2,18 @@ import { freeze } from "../contract-values.js";
 import type { estimateLocalUsage } from "./api-equivalent.js";
 import { addAmounts } from "./decimal.js";
 
-export const tokenFields = Object.freeze([
+const tokenFields = Object.freeze([
   "inputTokens",
   "cachedInputTokens",
   "cacheWriteInputTokens",
   "outputTokens",
   "reasoningOutputTokens",
 ] as const);
-export type TurnUsage = Readonly<
+type TurnUsage = Readonly<
   Partial<Record<(typeof tokenFields)[number], number | null>>
 >;
 
-export function tokenTotals(
+function tokenTotals(
   started: readonly Readonly<{ usage?: TurnUsage | null }>[],
 ) {
   const known = Object.fromEntries(

@@ -56,7 +56,7 @@ shift 2
 exec "$@"
 `;
 
-export type ProjectGate = Readonly<{
+type ProjectGate = Readonly<{
   name: string;
   image: string;
   source: string;

@@ -61,7 +61,7 @@ export function inside(path: string, root: string) {
   );
 }
 
-export function safePath(path: string) {
+function safePath(path: string) {
   return (
     path.length > 0 &&
     !/[\\\p{Cc}]/u.test(path) &&

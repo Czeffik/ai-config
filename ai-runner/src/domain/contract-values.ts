@@ -22,7 +22,7 @@ const authorizationScheme =
   /(?:^|[^A-Za-z0-9])(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}/i;
 const namedSecret =
   /(?:^|[^A-Za-z0-9])["']?(?:api[ _-]?key|(?:access|refresh|id)[ _-]?token|token|password|passwd|client[ _-]?secret|authorization)["']?\s*[:=]\s*["']?[^\s"'&,;]+/i;
-export function isCredential(value: string): boolean {
+function isCredential(value: string): boolean {
   return (
     userInfoUrl.test(value) ||
     recognizableCredential.test(value) ||

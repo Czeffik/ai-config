@@ -75,7 +75,7 @@ const scopeSchema = z
   )
   .min(1)
   .max(24);
-export type TaskScope = DeepReadonly<z.infer<typeof scopeSchema>>;
+type TaskScope = DeepReadonly<z.infer<typeof scopeSchema>>;
 
 function validScope(scope: TaskScope, files?: readonly string[]) {
   const declared = scope.flatMap((group) => group.files);
@@ -139,7 +139,7 @@ export function validateProject(value: unknown): Project | null {
 }
 const text = z.string().trim().min(1).max(4000);
 const messages = z.array(text).max(20);
-export const subjectSchema = z
+const subjectSchema = z
   .string()
   .min(1)
   .max(140)
@@ -209,7 +209,7 @@ export const subjectDraftSchema = z.strictObject({
   tree: z.string(),
   parent: z.string(),
 });
-export type TaskPlan = DeepReadonly<z.infer<typeof draftSchema>>;
+type TaskPlan = DeepReadonly<z.infer<typeof draftSchema>>;
 export type TaskStep = TaskPlan["steps"][number];
 export type TaskReview = DeepReadonly<z.infer<typeof reviewSchema>>;
 export function validateDraft(value: unknown): TaskPlan | null {

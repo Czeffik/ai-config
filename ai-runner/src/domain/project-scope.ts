@@ -9,7 +9,7 @@ export type GuidanceRequest = Pick<
 
 // On revision the explicit recipe supplies the current known scope. Keep
 // discovered paths not covered by it until the planner replaces the draft.
-export function planningScope(task: ProjectTask) {
+function planningScope(task: ProjectTask) {
   const known = task.project.scope ?? [];
   const declared = new Set(known.flatMap((group) => group.files));
   const previous = task.plan?.steps.flatMap((step) => step.scope) ?? [];

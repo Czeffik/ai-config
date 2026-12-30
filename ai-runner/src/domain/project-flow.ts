@@ -115,7 +115,7 @@ export function planReference(t: ProjectTask, digest: TaskPorts["digest"]) {
   );
 }
 const terminal = ["questions", "reviewed", "blocked", "ready", "accepted"];
-export const planningPhases = ["planning", "detailing", "plan-review"];
+const planningPhases = ["planning", "detailing", "plan-review"];
 export function isPlanning(t: ProjectTask) {
   return planningPhases.includes(t.phase);
 }

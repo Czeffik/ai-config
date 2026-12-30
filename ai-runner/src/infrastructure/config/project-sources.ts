@@ -110,7 +110,7 @@ function snapshot(repo: string, revision: string) {
 const root = realpathSync(
   fileURLToPath(new URL("../../../../", import.meta.url)),
 );
-export function launcherSources(revision = readProjectHead(root)) {
+function launcherSources(revision = readProjectHead(root)) {
   const sources = snapshot(root, revision);
   return { revision, read: sources.readDistribution };
 }

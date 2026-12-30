@@ -17,7 +17,7 @@ const actions = {
   report: [1],
   accept: [1, "ref"],
 } as const;
-export type TaskAction = keyof typeof actions;
+type TaskAction = keyof typeof actions;
 export function decodeTask(request: Request) {
   const [verb, arg = "", detail = ""] = request.args;
   if (!verb || !Object.hasOwn(actions, verb))

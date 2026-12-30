@@ -40,7 +40,7 @@ export const eventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("error"), message: z.string() }),
 ]);
 
-export type TokenUsage = Readonly<{
+type TokenUsage = Readonly<{
   inputTokens: number | null;
   cachedInputTokens: number | null;
   cacheWriteInputTokens: number | null;

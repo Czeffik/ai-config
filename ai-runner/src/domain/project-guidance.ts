@@ -26,7 +26,7 @@ export {
   type GuidanceCommand,
 } from "./project-guidance-resolver.js";
 
-export type PreviewCommand = Pick<
+type PreviewCommand = Pick<
   GuidanceCommand,
   "distribution" | "project" | "digest"
 > &
