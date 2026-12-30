@@ -1,6 +1,7 @@
 """Display a recorded research evaluation, run selected scenarios live, or grade saved runs locally."""
 
 import argparse
+from decimal import DecimalException
 from pathlib import Path
 import sys
 
@@ -85,7 +86,7 @@ def main(argv=None):
     args = parse_args(argv)
     try:
         return execute(args, markdown_report, pages)
-    except (KeyError, OSError, TypeError, ValueError, AttributeError) as exc:
+    except (AttributeError, DecimalException, KeyError, OSError, TypeError, ValueError) as exc:
         print(f"matrix: {exc}", file=sys.stderr)
         return 2
 

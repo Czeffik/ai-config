@@ -2,11 +2,10 @@
 
 import csv
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 from pathlib import Path
-import re
 import tempfile
 
 import domain.pricing as pricing
@@ -16,6 +15,10 @@ import infrastructure.account_usage as account_usage
 import infrastructure.grading as grading
 from infrastructure.artifacts import file_digest
 from infrastructure.clients import claude_team_cost, trace_events
+
+
+SNAPSHOT_VERSION = 1
+SNAPSHOT_PREFIX = f"snapshot-{SNAPSHOT_VERSION}-"
 
 
 def paired_config_sha256(path, original_sha256, provider, condition):
@@ -163,7 +166,8 @@ def trial_details(directory, rates_file):
 
 
 def write_snapshot(trials, directory, markdown_report):
-    (directory / "details.json").write_text(json.dumps(trials, ensure_ascii=False, indent=2) + "\n")
+    details = [dict(trial, snapshot_version=SNAPSHOT_VERSION) for trial in trials]
+    (directory / "details.json").write_text(json.dumps(details, ensure_ascii=False, indent=2) + "\n")
     with (directory / "summary.csv").open("w", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(trials[0]["summary"]), lineterminator="\n")
         writer.writeheader()
@@ -180,7 +184,7 @@ def archive(directories, results, rates_file, markdown_report):
                                          ("case", "provider", "requested_model", "requested_effort",
                                           "recommendation", "started_at_utc")))
     results.mkdir(parents=True, exist_ok=True)
-    prefix = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H%M%SZ-%f-")
+    prefix = SNAPSHOT_PREFIX + datetime.now(timezone.utc).strftime("%Y-%m-%dT%H%M%SZ-%f-")
     with tempfile.TemporaryDirectory(dir=results) as staging:
         prepared = Path(tempfile.mkdtemp(dir=staging, prefix=prefix))
         write_snapshot(trials, prepared, markdown_report)
@@ -190,12 +194,44 @@ def archive(directories, results, rates_file, markdown_report):
 
 
 def latest_snapshot(results):
-    current = (path for path in results.glob("*/details.json")
-               if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6}Z-[0-9]{6}-.+", path.parent.name))
-    path = max(current, default=None)
+    path = max(results.glob(f"{SNAPSHOT_PREFIX}*/details.json"), default=None)
     if path is None:
         raise ValueError(f"No current details.json snapshots found in {results}")
     return path
+
+
+def _validate_snapshot_trial(trial, path):
+    if not isinstance(trial, dict):
+        raise ValueError(f"Expected a research snapshot trial in {path}")
+    version = trial.get("snapshot_version")
+    if type(version) is not int or version != SNAPSHOT_VERSION:
+        raise ValueError(f"Missing or unsupported research snapshot version in {path}")
+    row = trial.get("summary")
+    if not isinstance(row, dict):
+        raise ValueError(f"Expected a research snapshot summary in {path}")
+    if trial.get("time_source") != "runner" or not grading.valid_start(row.get("started_at_utc")):
+        raise ValueError(f"Research snapshot requires a recorded UTC start time in {path}")
+    exit_code = trial.get("exit_code")
+    expected = "completed" if exit_code == 0 else "client_error"
+    if type(exit_code) is not int or row.get("execution") != expected:
+        raise ValueError(f"Invalid research snapshot execution state in {path}")
+    if row.get("task_status") not in ("pass", "fail", "unverified"):
+        raise ValueError(f"Invalid research snapshot task status in {path}")
+    try:
+        seconds = Decimal(str(row["seconds"]))
+        cost = Decimal(str(row["cost_usd"])) if row["cost_usd"] is not None else None
+    except InvalidOperation as error:
+        raise ValueError(f"Invalid research snapshot duration or price in {path}") from error
+    if not seconds.is_finite() or (cost is not None and not cost.is_finite()):
+        raise ValueError(f"Invalid research snapshot duration or price in {path}")
+
+    inputs = trial.get("input_sha256")
+    if not isinstance(inputs, dict) or any(not isinstance(value, str) for value in inputs.values()):
+        raise ValueError(f"Invalid research snapshot input hashes in {path}")
+    if expected == "completed" and (
+            trial.get("grading_version") != GRADING_VERSION or trial.get("fixture_sha256_source") != "runner"
+            or not trial.get("fixture_sha256") or not inputs.get("prompt.txt") or not trial.get("trace_sha256")):
+        raise ValueError(f"Research snapshot requires saved grading and input evidence in {path}")
 
 
 def read_snapshot(path):
@@ -203,12 +239,5 @@ def read_snapshot(path):
     if not isinstance(trials, list) or not trials:
         raise ValueError(f"Expected a nonempty array of trial details in {path}")
     for trial in trials:
-        row = trial["summary"]
-        if trial.get("time_source") != "runner" or not grading.valid_start(row.get("started_at_utc")):
-            raise ValueError(f"Research snapshot requires a recorded UTC start time in {path}")
-        if row["execution"] == "completed" and (
-                trial.get("grading_version") != GRADING_VERSION or trial.get("fixture_sha256_source") != "runner"
-                or not trial.get("fixture_sha256") or not trial.get("input_sha256", {}).get("prompt.txt")
-                or not trial.get("trace_sha256")):
-            raise ValueError(f"Research snapshot requires saved grading and input evidence in {path}")
+        _validate_snapshot_trial(trial, path)
     return trials

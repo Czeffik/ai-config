@@ -18,7 +18,7 @@ class MatrixTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             # Given a completed snapshot with an unpriced client error.
             results = Path(temp)
-            directory = results / "2026-11-29T100001Z-100002-fixture"
+            directory = results / "snapshot-1-2026-11-29T100001Z-100002-fixture"
             directory.mkdir()
             sample = {"case": "routing", "provider": "test", "requested_model": "coordinator",
                       "requested_effort": "low", "effective_root_model": None, "effective_root_effort": None,
@@ -26,15 +26,15 @@ class MatrixTest(unittest.TestCase):
                       "seconds": 1.5, "cost_usd": None, "price_basis": None,
                       "started_at_utc": "2026-11-29T10:00:00+00:00"}
             details = directory / "details.json"
-            trial = {"summary": sample, "time_source": "runner"}
+            trial = {"summary": sample, "time_source": "runner", "snapshot_version": 1,
+                     "exit_code": 1, "input_sha256": {}}
             details.write_text(json.dumps([trial]))
-            older = results / "2026-11-29T100001Z-100001-zzzz"
-            legacy = results / "2026-11-29T100001Z-zzzz"
+            older = results / "snapshot-1-2026-11-29T100001Z-100001-zzzz"
+            legacy = results / "2026-11-29T100001Z-100003-zzzz"
             for prior in (older, legacy):
                 prior.mkdir()
             (older / "details.json").write_text(json.dumps([trial | {"summary": dict(sample, seconds=9)}]))
             legacy_report = legacy / "details.json"
-            legacy_report.write_text(json.dumps([{"summary": sample}]))
             cli = [sys.executable, str(RUNNER / "matrix.py")]
             # When the CLI reads the latest snapshot without live flags.
             offline = subprocess.run(cli + ["--results-dir", temp], capture_output=True, text=True)
@@ -46,19 +46,36 @@ class MatrixTest(unittest.TestCase):
             self.assertIn("| — | — |", offline.stdout)
             explicit = subprocess.run(cli + ["--report", str(details)], capture_output=True, text=True)
             self.assertEqual(offline.stdout, explicit.stdout)
+            complete = trial | {"summary": dict(sample, cost_usd="1.10", task_status="pass", execution="completed"),
+                                "exit_code": 0, "grading_version": 1, "fixture_sha256_source": "runner",
+                                "fixture_sha256": "fixture hash", "input_sha256": {"prompt.txt": "prompt hash"},
+                                "trace_sha256": "trace hash"}
+            # An old snapshot can have current-looking grading and input fields with no version marker.
+            legacy_report.write_text(json.dumps([{key: value for key, value in complete.items()
+                                                  if key != "snapshot_version"}]))
             old_report = subprocess.run(cli + ["--report", str(legacy_report)], capture_output=True, text=True)
             self.assertEqual(2, old_report.returncode, old_report.stderr)
-            self.assertIn("recorded UTC start time", old_report.stderr)
+            self.assertIn("research snapshot version", old_report.stderr)
+            self.assertEqual(offline.stdout, subprocess.run(cli + ["--results-dir", temp], capture_output=True,
+                                                           text=True, check=True).stdout)
             # When a fully priced batch includes one verified pass and one unverified attempt.
-            complete = {"summary": dict(sample, cost_usd="1.10", task_status="pass", execution="completed"),
-                        "time_source": "runner", "grading_version": 1, "fixture_sha256_source": "runner",
-                        "fixture_sha256": "fixture hash", "input_sha256": {"prompt.txt": "prompt hash"},
-                        "trace_sha256": "trace hash"}
             details.write_text(json.dumps([trial | {"summary": dict(sample, cost_usd="2.55")}, complete]))
             priced = subprocess.run(cli + ["--report", str(details)], capture_output=True, text=True)
             self.assertEqual(0, priced.returncode, priced.stderr)
             # Then the cost per pass includes both attempts.
             self.assertIn("| 3.65 | 3.65000000 |", priced.stdout)
+            for replacement, message in (
+                ({"summary": dict(sample, execution="unknown"), "input_sha256": []}, "execution state"),
+                ({"summary": []}, "snapshot summary"),
+                ({"summary": dict(sample, seconds={})}, "duration or price"),
+                ({"input_sha256": []}, "input hashes"),
+            ):
+                with self.subTest(replacement=replacement):
+                    details.write_text(json.dumps([trial | replacement]))
+                    invalid = subprocess.run(cli + ["--report", str(details)], capture_output=True, text=True)
+                    self.assertEqual(2, invalid.returncode, invalid.stderr)
+                    self.assertIn(message, invalid.stderr)
+                    self.assertEqual("", invalid.stdout)
             for incomplete in (["--live"], ["--model", "coordinator"]):
                 guarded = subprocess.run(cli + incomplete, capture_output=True, text=True)
                 self.assertEqual(2, guarded.returncode)

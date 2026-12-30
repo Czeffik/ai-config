@@ -102,4 +102,4 @@ Collect the selected raw run directories again to write a fresh snapshot with th
 uv run tests/evals_runner/matrix.py --collect "$batch/001-present" "$batch/001-absent"
 ```
 
-`summary.md` and `summary.csv` let you compare runs by scenario, provider, coordinator, effort and condition. `details.json` adds answers, assessment evidence, input and trace hashes, role observations and accounting details. Compare runs with matching input hashes. Count repeated collections of a trace only once. Run `uv run tests/evals_runner/matrix.py` to print the latest current snapshot, or pass `--report` with that snapshot's `details.json` to display a specific saved report.
+`summary.md` and `summary.csv` let you compare runs by scenario, provider, coordinator, effort and condition. `details.json` adds answers, assessment evidence, input and trace hashes, role observations and accounting details. Compare runs with matching input hashes. Count repeated collections of a trace only once. Run `uv run tests/evals_runner/matrix.py` to print the latest versioned snapshot, or pass `--report` with its `details.json` to display a specific saved report.
