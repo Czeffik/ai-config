@@ -14,9 +14,9 @@ Ready branches require a fresh offline check and separate owner confirmations fo
 
 ## Profile and CLI
 
-An approved plan binds a versioned profile, its exact target and runtime and policy identities. It must include implementer and independent reviewer provider, client, model and effort settings, identity, allowed paths, checker digest and image ID, exact argv and mandatory assertions for each card and stage, and explicit limits for sessions, corrections, notifications, conflicts, timeouts, outputs, process counts and budget. Each card declares allowed file patterns that must exactly appear in the profile allowlist; the trusted adapter also checks resolved paths and symlinks before effects. The initial pattern syntax accepts relative paths and `*`, not arbitrary glob constructs. Candidate preparation, usage, review and worktree consumers each have an approved process count; zero pauses a consumer and their sum must fit the approved process limit. A changed input requires a new plan reference and human approval. Unsupported versions, secrets, unknown checks and free-text command execution are rejected. Each approved check has a unique recipe ID and explicit card or stage scope, even when assertions match. Check IDs denote fixed recipes, not executable text supplied by a model. `npm-test` is the initial synthetic recipe: argv `["npm", "test"]`, `exit-zero` and an independently observed file SHA-256 assertion. That example does not establish that an arbitrary test suite proves a business outcome. A checker must independently observe the exit and candidate; printing a pass is not a receipt.
+Registered execution requires a version-1 profile with OpenAI/Codex roles. The [version-2 JVM profile](ai-runner.md#jvm-draft-compatibility) supports draft inspection only. An approved plan binds the profile, exact target, runtime and policy identities. It must include implementer and independent reviewer provider, client, model and effort settings, identity, allowed paths, checker digest and image ID, exact argv and mandatory assertions for each card and stage, and explicit limits for sessions, corrections, notifications, conflicts, timeouts, outputs, process counts and budget. Each card declares allowed file patterns that must exactly appear in the profile allowlist; the trusted adapter also checks resolved paths and symlinks before effects. The initial pattern syntax accepts relative paths and `*`, not arbitrary glob constructs. Candidate preparation, usage, review and worktree consumers each have an approved process count; zero pauses a consumer and their sum must fit the approved process limit. A changed input requires a new plan reference and human approval. Unsupported versions, secrets, unknown checks and free-text command execution are rejected. Each approved check has a unique recipe ID and explicit card or stage scope, even when assertions match. Check IDs denote fixed recipes, not executable text supplied by a model. `npm-test` is the initial synthetic recipe: argv `["npm", "test"]`, `exit-zero` and an independently observed file SHA-256 assertion. That example does not establish that an arbitrary test suite proves a business outcome. A checker must independently observe the exit and candidate; printing a pass is not a receipt.
 
-The [manual command matrix](ai-runner.md#manual-command-matrix) lists current authority requirements and legacy differences. Manual and foreground operations use the same validation, ownership, approval and evidence rules while active, stopped or recovering. Preview identifies the selected plan and runtime without launching a model. Live execution requires the exact approved reference, trusted runtime and explicit authorization.
+The [manual command matrix](ai-runner.md#manual-command-matrix) lists current authority requirements and legacy differences. Manual and foreground operations use the same validation, ownership, approval and evidence rules while active, stopped or recovering. Preview reports the plan reference and requested runtime version without loading the runtime or launching a model. After approval, an uncertain effect, exhausted budget or ineligible assignment can block preview. Live execution requires the exact approved reference, trusted runtime and explicit authorization.
 
 The checker passes an approved argument vector directly to a fixed executable. Paths resolve against the isolated candidate and are checked for escapes and symlinks.
 
@@ -54,7 +54,7 @@ Implementers receive isolated owned worktree views and allowed files. Reviewers 
 
 ## Check evidence
 
-A check receipt identifies the run, approved plan, card or stage and card ID when applicable, unique recipe ID, attempt, candidate tree or HEAD, checker digest, image ID, exact argv, required assertions, observed execution and result. The trusted consumer must select the recipe from the approved profile and compare run, plan, scope, card, recipe ID, name, argv and assertions, as well as candidate, checker and image identities, before relying on a receipt. The expected context includes the exact attempt, candidate, checker digest and image ID. A matching failed observation is evidence of failure and never authorizes a pass. Identical assertions do not make card and stage evidence interchangeable. The application creates it from trusted independent observation. A printed pass, a free-text legacy `check` or an external Git change cannot create one. Failure requires correction and fresh checks; a stage failure pauses for the owner. Synthetic schema acceptance is not evidence that Docker checking has been implemented.
+A check receipt identifies the run, approved plan, card or stage and card ID when applicable, unique recipe ID, attempt, candidate tree or HEAD, checker digest, image ID, exact argv, required assertions, observed execution and result. The trusted consumer must select the recipe from the approved profile and compare run, plan, scope, card, recipe ID, name, argv and assertions, as well as candidate, checker and image identities, before relying on a receipt. The expected context includes the exact attempt, candidate, checker digest and image ID. A matching failed observation is evidence of failure and never authorizes a pass. Identical assertions do not make card and stage evidence interchangeable. The application creates it from trusted independent observation. A printed pass, a free-text legacy `check` or an external Git change cannot create one. Failure requires correction and fresh checks; a stage failure pauses for the owner. The [Docker integration tests](../ai-runner/tests/integration/checks/offline-checker.test.ts) exercise the checker with a reviewed local image when [explicitly enabled](ai-runner.md#verify-the-package).
 
 ## Git ownership
 
@@ -82,12 +82,13 @@ On explicit restart, reconcile durable reservations, attempts, questions, limits
 
 ## Views
 
-The system context shows the owner and external systems. The single-machine design uses private host-local SQLite and local processes, avoiding a shared service at the cost of host-local availability and operator-managed backup. It does not write the legacy Docker volume.
+These views cover registered delivery. The system context shows the owner and external systems. The single-machine design uses private host-local SQLite and local processes, avoiding a shared service at the cost of host-local availability and operator-managed backup. It does not write the legacy Docker volume.
 
 ```mermaid
 flowchart LR
   owner[Owner] -->|Approves, operates and accepts| runner[Local TypeScript runner]
   runner -->|Shows private usage and estimates| owner
+  issuer[External review integration] -->|Records verified plan review| runner
   runner -->|Starts reserved role attempts| model[External model provider]
   runner -->|Checks and records exact candidates| git[Local Git repository]
   runner -->|Fetches only on authorized refresh| pricing[Public OpenAI pricing table]
@@ -98,7 +99,7 @@ The container view is scoped to one host. Separate supervisor processes use sepa
 ```mermaid
 flowchart LR
   owner[Owner] --> cli[Local CLI and supervisor]
-  cli -->|Reads local evidence and dated rate records| store[(Private SQLite)]
+  cli -->|Stores plans, evidence and dated rates| store[(Private SQLite)]
   cli -->|Writes authorized export| report[Private JSON report]
   cli --> git[Git worktrees]
   cli --> roles[Isolated role processes]
@@ -133,17 +134,19 @@ flowchart TD
   projection -->|Reconciles usage and estimates| usage[Domain usage and API equivalent]
 ```
 
-The delivery sequence shows the target foreground flow for one implementation and review cycle.
+The sequence follows one card through registered delivery with target synchronization disabled. It starts with a saved draft. A [trusted issuer](ai-runner.md#independent-plan-review-prerequisite) records the passing plan review before approval. The stage must pass its own checks and review before handoff.
 
 ```mermaid
 sequenceDiagram
   actor Owner
+  participant Issuer as External issuer
   participant Runner
   participant Store as Local SQLite
   participant Worker
   participant Checker as Offline checker
   participant Reviewer
-  participant Consumer
+  Issuer->>Store: Record passing review of saved plan
+  Owner->>Runner: Attach review receipt
   Owner->>Runner: Approve exact plan
   Owner->>Runner: Explicitly start approved run
   Runner->>Store: Reserve implementation attempt
@@ -153,7 +156,7 @@ sequenceDiagram
   Checker-->>Runner: Independently observed result
   alt Check failed
     Runner->>Store: Record failed result and event
-    Runner-->>Owner: Pause stage or request card correction
+    Runner-->>Owner: Report correction or pause
   else Check passed
     Runner->>Store: Reserve independent review attempt
     Runner->>Reviewer: Review read-only candidate
@@ -163,25 +166,29 @@ sequenceDiagram
       Runner-->>Owner: Pause or request bounded correction
     else No blocking findings
       Runner->>Store: Atomically record outcome, evidence and event
-      Store-->>Consumer: Deliver event at least once
-      Consumer->>Store: Record delivery or acknowledge
-      Runner->>Store: Record commit intent and verified local commit
-      Runner->>Checker: Verify exact resulting revision
-      Checker-->>Runner: Verification evidence
-      Runner-->>Owner: Hand off verified revision for decision
+      Runner->>Store: Reserve commit and record intent
+      Runner->>Runner: Commit the reviewed tree on the task branch
+      Runner->>Store: Record the observed commit
+      Runner->>Checker: Run stage checks on the resulting HEAD
+      Checker-->>Runner: Stage evidence
+      alt Stage checks failed
+        Runner-->>Owner: Pause for a decision
+      else Stage checks passed
+        Runner->>Reviewer: Request independent stage review
+        Reviewer-->>Runner: Stage findings
+        alt Blocking findings
+          Runner-->>Owner: Pause for a decision
+        else No blockers
+          Runner->>Store: Record verification of the clean task HEAD
+          Runner-->>Owner: Hand off the exact HEAD and receipt for acceptance
+        end
+      end
     end
   end
 ```
 
 ## Local package checks
 
-From the repository root, Node.js 26.15.1 and npm are required. The package is independent of the installer.
+Follow the [build and model preview](ai-runner.md#build-and-preview-models) and [package verification](ai-runner.md#verify-the-package) instructions. The [manifest](../ai-runner/package.json) defines the commands and direct dependencies. The [lockfile](../ai-runner/package-lock.json) records the resolved versions.
 
-```sh
-npm --prefix ai-runner ci
-npm --prefix ai-runner audit --audit-level=low
-npm --prefix ai-runner run build
-npm --prefix ai-runner run check
-```
-
-Use these same commands in CI with the pinned Node patch. The check runs strict type checking, lint, formatting, dependency boundaries and the defined offline unit and contract tests. `test:integration`, `test:component` and `test:docker` are separate suite entry points; empty suites do not demonstrate those capabilities. On 2026-12-24, the [Node.js release information](https://nodejs.org/en/about/previous-releases) identified 26 as stable and 27 as alpha; the [Node.js download](https://nodejs.org/en/download/) and npm registry identified 26.15.1 as the latest stable patch. Queries of the [npm registry](https://registry.npmjs.org/) `latest` metadata selected these direct versions: `@openai/codex-sdk` 0.180.0, `@opentelemetry/api` 1.10.0, `pino` 10.4.0, `zod` 4.6.7, `@types/node` 26.6.12, `dependency-cruiser` 18.9.1, `prettier` 3.10.3, `typescript` 7.1.2, `vitest` 5.1.2, `oxlint` 1.99.0, `oxc-parser` 0.164.0 and `oxc-resolver` 11.25.1. Declared direct Node engines allow 26.15.1 or are absent; `npm ls --all` found no peer errors. Latest `typescript-eslint` 8.77.0 requires TypeScript `>=4.8.4 <6.1.0`, so it cannot resolve alongside TypeScript 7.1.2. Oxlint provides local linting, and Oxc parser and resolver retain executable negative boundary fixtures. The npm audit covered the resolved direct and transitive lockfile graph and reported zero known advisories. This does not exclude undiscovered vulnerabilities. Run `test:contracts` directly for the schema examples. No command above launches a model.
+At initial selection on 2026-12-24, `typescript-eslint` 8.77.0 required TypeScript below 6.1.0, incompatible with the selected TypeScript 7.1.2. The package uses Oxlint and the Oxc parser and resolver for linting and executable boundary checks. The audit on that date reported no known advisories for the then-resolved graph. Follow the [package checks](../ai-runner/AGENTS.md#build-and-verification) for a fresh audit.

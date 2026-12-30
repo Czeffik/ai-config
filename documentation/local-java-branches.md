@@ -4,11 +4,11 @@ Use a task branch when you want to inspect a small Java change between assignmen
 
 ## Start and inspect
 
-Build the package and configure the [local Java prerequisites](ai-runner.md#run-a-local-java-experiment) first. Use a terminal for the live command. From the ai-config root, replace the example repository and task. The first command can spend ChatGPT credits.
+Build the package and run the [local Java preflight](ai-runner.md#run-a-local-java-experiment) first. In the same terminal, keep the verified `image` ID and stay in the ai-config root. Replace the example repository and task. The `local` command can spend ChatGPT credits.
 
 ```sh
 repo=/path/to/clean-java-repo
-bin/ai-runner local --repo "$repo" --branch feature/add-order-lookup \
+bin/ai-runner local --repo "$repo" --image "$image" --branch feature/add-order-lookup \
   --task 'Find an order by ID and test the absent case.' --accept-credit-risk
 bin/ai-runner local-status
 ```
@@ -42,7 +42,7 @@ bin/ai-runner local-recover "$id"
 
 Recovery compares the private journal with Git. It records a proven allocation or an exact checked child once. It never creates a missing branch, removes a partial worktree, launches a model or grants execution. An absent allocation retains its reservation. An uncertain writer, interrupted role, unbound link, staged change, replaced path or unexpected commit requires manual inspection. Keep the saved work intact. A declined plan stays declined.
 
-If recovery reports `absent`, start a new task if the work is still needed. If it reports `resumable`, check the reported branch and remaining assignments. The original task owner must renew execution and credit authorization in a terminal. It uses the recorded settings. A recovered allocation without an approved plan starts planning. An approved checkpoint continues from verified commits, which can include resuming at cumulative review.
+Read the task phase (`task.phase` in the JSON recovery response). For `absent`, start a new task if the work is still needed. For `resumable`, check the reported branch and remaining assignments. The original task owner must renew execution and credit authorization in a terminal. It uses the recorded settings. A recovered allocation without an approved plan starts planning. An approved checkpoint continues from verified commits, which can include resuming at cumulative review.
 
 ```sh
 bin/ai-runner local-resume "$id" --authorize --accept-credit-risk
@@ -50,16 +50,22 @@ bin/ai-runner local-resume "$id" --authorize --accept-credit-risk
 
 ## Integrate a reviewed branch
 
-Use the same owner, host and private home. Run this command to inspect the proposed local fast-forward. It uses no model or credits.
+Use the same owner, host and private home. Redirect standard input to inspect the proposed local fast-forward without entering the confirmation flow. This uses no model or credits.
 
 ```sh
-bin/ai-runner local-integrate "$id"
+bin/ai-runner local-integrate "$id" </dev/null
 ```
 
 The preview shows the repository, exact refs, full commit IDs, prospective tree, plan digest, cumulative diff, checks, review, outstanding actions and risks. A noninteractive invocation inspects recorded evidence and current refs. The fresh Java check and confirmation prompts require a terminal on both standard input and standard error. Main must still point to the original starting commit. Both refs need Git reflog coverage. If automatic branch reflogs are disabled and either log is absent, integration stops. A changed target, divergent work or unresolved review requires separate inspection. Movement of either ref during confirmation invalidates the preview, including a move away and back.
 
 If main is checked out, inspect `git -C "$repo" worktree list`. Release main in every checkout yourself when safe and request a new preview. Keep the task checkout intact. Inspect locked registrations or unfinished Git operations before continuing.
 
-For a write, use an interactive terminal. Review the fresh offline Java check and the complete proposal. Pause **all other Git and IDE writers across this repository until the command exits**, including other worktrees. Type the first displayed code to confirm the maintenance window, then type the second code to confirm the exact commit pair and tree. Press Enter to decline either prompt. A manual checkout can race the final registration check and leave files and index inconsistent with main. The runner coordinates its own writes on this host.
+To request a write, rerun the command in an interactive terminal from the ai-config root.
+
+```sh
+bin/ai-runner local-integrate "$id"
+```
+
+Review the fresh offline Java check and the complete proposal. Pause **all other Git and IDE writers across this repository until the command exits**, including other worktrees. Type the first displayed code to confirm the maintenance window, then type the second code to confirm the exact commit pair and tree. Press Enter to decline either prompt. A manual checkout can race the final registration check and leave files and index inconsistent with main. The runner coordinates its own writes on this host.
 
 A successful command advances only local main, leaving the task branch and journal available. Use `local-status "$id"` to check the recorded result. After interruption, stop the prior writer and use `local-recover "$id"`. Recovery requires the exact recorded transaction and Git writer evidence. Uncertain effects require manual inspection. Recovery never repeats or reverses a ref update.

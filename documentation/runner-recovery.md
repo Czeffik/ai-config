@@ -1,8 +1,14 @@
-# Recover a local runner task
+# Recover a registered delivery
 
-This guide applies to the TypeScript runner and its private host-local SQLite store. Use the same checkout of the runner, Node version, runtime module and store that you used to start the task. The [local delivery guide](../ai-runner/src/interfaces/application/README.md) describes the runtime and checker prerequisites. Existing legacy runs use their original runner and store.
+Use this guide for runs created with `ai-runner start`. Keep the original account, runner checkout, Node version, [runtime](../ai-runner/src/interfaces/application/README.md) and private SQLite store. Other workflows have their own recovery procedures.
 
-From the runner checkout root, define a command for the private store. Replace the store path and run ID. Copy the exact approved plan reference from status.
+- [Project tasks](project-tasks.md#inspection-and-recovery) use `task status` and `task report`. **`task resume ID --live` can start paid sessions.**
+- [Local Java branches](local-java-branches.md#recover-an-interrupted-task) use `local-status` and `local-recover`. For [in-place Java experiments](ai-runner.md#run-a-local-java-experiment), inspect the files and private report manually.
+- [Legacy deliveries](#keep-legacy-runs-on-the-pinned-launcher) stay with their original launcher and Docker volume.
+
+## Inspect the checkpoint
+
+From the runner checkout root, replace the store path and run ID. Both commands below read the saved state without starting sessions. Plain `resume` is read-only for registered deliveries.
 
 ```sh
 store='/absolute/path/to/private/runner-home'
@@ -10,33 +16,59 @@ run='your-run-id'
 runner() { bin/ai-runner --home "$store" "$@"; }
 runner --json status "$run"
 runner --json resume "$run"
-ref='sha256:your-approved-plan-reference'
-runner --json reconcile "$run" --ref "$ref" --inspect
 ```
 
-Status shows the recorded HEAD, open question generations, session and budget limits, pending effects, subscriber deliveries and any target hold. Plain `resume` reads the checkpoint. These commands start no model session. If Git differs, a process may still own work or an effect is uncertain, locate the task checkout using the approved plan. Read the target repository and branch in the plan, then set the repository path below.
+Check the recorded HEAD, open questions, session and budget limits, pending effects, subscriber deliveries and any target hold. Before the first plan is saved (revision zero with no plan history), inspect the writer without a reference.
 
 ```sh
+runner --json reconcile "$run" --effect supervisor --inspect
+```
+
+Once a plan exists, copy its full current reference from status. Inspect the writer and pending effects, then locate the target repository in the plan.
+
+```sh
+ref='sha256:your-current-plan-reference'
+runner --json reconcile "$run" --ref "$ref" --effect supervisor --inspect
+runner --json reconcile "$run" --ref "$ref" --inspect
 runner --json plan "$run"
 repository='/absolute/target/repository-from-plan'
 git -C "$repository" worktree list --porcelain
 ```
 
-Match the exact `refs/heads/<target branch>` to its worktree path and compare the reported Git HEAD with the recorded checkpoint. If the match is missing or ambiguous, stop and retain the custody records. Recovery requires the exact recorded checkout. Keep the private store, runtime artifacts, worktrees, refs and reflogs available for inspection. A lost foreground or expired lease can leave an outstanding reservation or effect.
+For a run with a task worktree, match the exact `refs/heads/<target branch>` to its path and compare the Git HEAD with the recorded checkpoint. If the match is missing or ambiguous, stop and retain the custody records. Keep the private store, runtime artifacts, worktrees, refs and reflogs available for inspection. A lost foreground or expired lease can leave an outstanding reservation or effect.
+
+### Clear a stopped CLI writer
+
+An interrupted manual command can leave a writer recorded even during planning. Use the supervisor inspection above. If it reports `stopped-no-owner`, there is no writer to clear. For `active-or-unknown`, a null `observation` or any outstanding effects, preserve the records and investigate before taking further action.
+
+Only when the writer is confirmed `stopped`, `outstanding` is empty and the owner authorizes clearing that writer, set the shell variable `observation` to the exact digest from that inspection. Choose the command for the inspected revision.
+
+| Inspected state | Authorized command |
+| --- | --- |
+| Before the first plan, with `planRef` null | `runner --json reconcile "$run" --effect supervisor --observation "$observation" --authorize` |
+| With a saved plan, using its current reference | `runner --json reconcile "$run" --ref "$ref" --effect supervisor --observation "$observation" --authorize` |
+
+Expect `reconciled`, then repeat the [checkpoint inspection](#inspect-the-checkpoint). This clears the recorded writer without replaying the interrupted operation. Check which decision was saved before returning to planning or execution. A rejected or stale digest requires fresh inspection.
 
 ## Answer a question or resume work
 
-For a clarification, copy the question ID and generation from the checkpoint and record your answer. A changed requirement uses `--kind requirement-change` and returns the task to planning. Independent work can continue under its own active approval.
+For an execution question, copy the ID and generation from the checkpoint and supply the actual answer. A clarification can release the blocked card. A changed requirement uses `--kind requirement-change` and returns the task to planning. An active supervisor can process the answer and continue authorized work. For a planning question, use [`decide`](ai-runner.md#manual-command-matrix).
 
 ```sh
 question='recorded-question-id'
 generation='1'
 runner resolve-question "$run" "$question" --ref "$ref" \
   --generation "$generation" --kind clarification --answer 'Your answer' --authorize
+runner --json status "$run"
+```
+
+**Restart only after confirming the prior writer has stopped and the plan is still approved.** The next command can start paid sessions. Use it for an approved reference already started by `execute --live` or `assign --live`. For a [first start](ai-runner.md#start-an-approved-run), omit `--resume`.
+
+```sh
 runner execute "$run" --ref "$ref" --resume --live --authorize
 ```
 
-Execute resumes an already started approved run. It attempts to restore only the original effects for which the runtime can verify completion. Then it advances eligible work, possibly starting later approved sessions. Inspect status again after it checkpoints. A lost or ambiguous launch, incomplete check observation, or unknown worktree state may require an owner decision. Keep the original reservation and charge evidence. Repeated live starts and manual Git effects can obscure the original effect.
+The runner restores effects whose completion it can verify, then advances eligible work. Inspect status again after it checkpoints. A lost or ambiguous launch, incomplete check observation or unknown worktree state may require an owner decision. Keep the original reservation and charge evidence.
 
 ## Inspect an interrupted effect
 
@@ -79,6 +111,22 @@ If the required token counts are present and an API equivalent is missing, check
 
 An interruption can leave a saved SDK stop and no committed usage receipt. The report keeps counters unknown until it can verify both. The `evidence` command above is limited to delivery events and supported check, review, integration and verification records. When authorized to continue delivery, follow the [live resume procedure](#answer-a-question-or-resume-work). The runtime can record the original usage receipt if the retained evidence matches. Rerun the report after the next checkpoint. If delivery must stay stopped or the runtime cannot verify the evidence, retain the partial report, private store and original runtime artifacts for owner inspection.
 
+## Back up and inspect a store
+
+Registered delivery uses `~/.ai-runner-v2` by default. An explicit `--home` selects a separate store. Use a new directory on a local filesystem outside any Git checkout. An authorized `start` can create a store. An existing home must contain a compatible private database owned by the operator.
+
+Use the [store and run variables above](#inspect-the-checkpoint). Replace the backup path with a new directory under an existing private parent. For a disposable example, follow the [draft walkthrough](ai-runner.md#try-a-disposable-draft).
+
+```sh
+backup='/absolute/path/to/new-backup'
+runner backup --to "$backup" --authorize
+bin/ai-runner --home "$backup" --json status "$run"
+```
+
+Expect `backed-up` and the selected destination, then the saved checkpoint for the run. The [SQLite snapshot](../ai-runner/src/infrastructure/sqlite/storage.ts) includes committed write-ahead log (WAL) data for the whole store. Preserve the Git repositories, worktrees, runtime files and other private artifacts separately. Read commands can update SQLite coordination files while leaving the database contents and schema unchanged.
+
+Before using the copy for recovery, stop all writers for the affected runs and preserve the original store and WAL. Select the backup with `--home` and repeat the [checkpoint inspection](#inspect-the-checkpoint) against the actual Git state. If effects may have occurred since the snapshot, keep execution stopped until you can account for them. Never run both copies against the same worktrees. A missing run, owner mismatch or unsupported schema requires investigation. The CLI does not fall back to another store.
+
 ## Keep legacy runs on the pinned launcher
 
 For a run started with the original Python runner, preserve that exact checkout revision, original Docker context and named volume, Git repository and worktrees. Continue to let only one writer operate on the run. The new launcher uses a separate store and has no fallback to the old volume. Keep the original checkout alongside the new one and use its absolute launcher path for legacy operations. At `86a64f09254a415a2f90b835dcef5b4f2af6acbe` the legacy launcher is at the repository root. In revisions that relocated the legacy executable it is in `bin/`.
@@ -93,7 +141,7 @@ AI_DELIVERY_VOLUME="$legacy_volume" "$legacy_runner" --json status "$legacy_id"
 AI_DELIVERY_VOLUME="$legacy_volume" "$legacy_runner" --json resume "$legacy_id"
 ```
 
-Check the old plan and Git checkpoint against the preserved state before continuing with the original procedure. Restoring that absolute invocation is the rollback route for a legacy run. Keep both stores and all existing worktrees intact. The [frozen evaluator inventory](runner-parity.md#compatibility-inputs-and-distribution-rehearsal) is for tests and historical measurement reproduction.
+Check the old plan and Git checkpoint against the preserved state before continuing with the original procedure. Restoring that absolute invocation is the rollback route for a legacy run. Keep both stores and all existing worktrees intact. The [frozen evaluator inventory](../tests/evals_runner/legacy_runtime/inventory.json) is for tests and historical measurement reproduction.
 
 ## Run the offline rehearsal
 

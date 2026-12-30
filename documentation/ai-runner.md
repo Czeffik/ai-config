@@ -1,12 +1,12 @@
 # Use the local ai-runner
 
-The optional runner coordinates approved delivery tasks in local Git repositories. It keeps one foreground supervisor per run, persists work and evidence in private SQLite and launches model sessions for bounded roles only. Standalone [skills and rules](installation.md) work independently of the application.
+The optional TypeScript CLI runs from a local checkout, independently of the [shared skills installer](installation.md). Choose a workflow before starting. Its commands, approvals and recovery steps apply only to that workflow.
 
-For ordinary engineering work in a trusted Git checkout, [use project tasks](project-tasks.md). These commands include their own planner and independent reviewer, support linked worktrees and use project-defined host checks. The external receipt and runtime prerequisites below apply to registered delivery.
-
-To measure actual sessions on a small Java checkout, [run a local Java experiment](#run-a-local-java-experiment).
-
-After installing or updating the skills, you can [rehearse a delivery offline](#rehearse-a-delivery-offline) or [try a draft](#try-a-disposable-draft) with the built CLI. For live delivery, [check the two external prerequisites](#prepare-for-live-delivery) before planning a real run. Neither comes with the skills update or the application build.
+| Goal | Start here | Verification and result |
+| --- | --- | --- |
+| Change a trusted Git project | [`task doctor`, then `task plan` or `task run`](project-tasks.md) | Codex reviews the plan and code. Project commands run on the host. Inspect verified commits on a local branch. |
+| Measure a small Java change | [`local --preview`](#preview-the-local-iteration-budget) and [`local`](#run-a-local-java-experiment) | Fixed Java checks run in offline Docker. Inspect edits in place or use a [task branch](local-java-branches.md). |
+| Track delivery with trusted receipts | [Disposable draft](#try-a-disposable-draft) or [offline rehearsal](#rehearse-a-delivery-offline) | A new installation can inspect drafts. Live work needs [an external review issuer and a trusted runtime](#prepare-for-live-delivery). The owner decides whether to accept the verified HEAD. |
 
 ## Build and preview models
 
@@ -32,20 +32,28 @@ Use this opt-in experiment to measure Codex sessions, elapsed time and token use
 
 Use a standard SHA-1 Git index, default attributes and no active hooks, untracked or ignored files. The [Git adapter](../ai-runner/src/infrastructure/git/repository.ts) rejects unsupported local configuration. Both layouts accept up to 64 tracked files, 32 KiB per selected file, 256 KiB of selected context and a 64 KiB patch. A plan may assign up to four sequential tasks. Keep the checkout exclusively available until the command exits. Use the [fixed Java checks](../ai-runner/src/infrastructure/config/local-workspace.ts) with this experiment. Maven, Gradle and Spring builds require a different workflow.
 
-[Build the package](#build-and-preview-models), then check the following from the ai-config root. The tested host uses macOS, the standalone Codex CLI 0.177.4 at `~/.local/bin/codex`, Docker Desktop at `/usr/local/bin/docker` and an already approved local Eclipse Temurin 25 JDK image. If the installed image matches the [default ID](../ai-runner/src/interfaces/cli/local.ts), you can omit `--image`. Replace the example checkout and requirement. Use only a trusted local image with the required JDK tools.
+[Build the package](#build-and-preview-models), then run the preflight below from the ai-config root. The tested host uses macOS, the standalone Codex CLI 0.177.4 at `~/.local/bin/codex`, Docker Desktop at `/usr/local/bin/docker` and an already approved local Eclipse Temurin 25 JDK image. If the installed image matches the [default ID](../ai-runner/src/interfaces/cli/local.ts), you can omit `--image`. Use the same socket as the runner and confirm the image ID matches your approved local image.
 
 ```sh
 export PATH="$PWD/bin:$PATH"
 ~/.local/bin/codex login status
-image=$(docker image inspect eclipse-temurin:25 --format '{{.Id}}')
-cd /path/to/clean-java-repo
+socket="$HOME/.docker/run/docker.sock"
+[ -S "$socket" ] || socket=/var/run/docker.sock
+image=$(/usr/local/bin/docker --host "unix://$socket" image inspect eclipse-temurin:25 --format '{{.Id}}')
+printf '%s\n' "$image"
+```
+
+Continue only with a confirmed ChatGPT login and the expected image ID. For a separate branch, go directly to [local Java task branches](local-java-branches.md). For edits in place, replace the example checkout and requirement in the same terminal. This command can spend credits.
+
+```sh
+cd /path/to/clean-java-repo && \
 ai-runner local --repo . --image "$image" --accept-credit-risk \
   --task 'Add lookup by order ID. Return Optional.empty for missing IDs and test both cases.'
 ```
 
 The flag authorizes real sessions for this invocation. [ChatGPT login](https://developers.openai.com/codex/auth/) is required. The CLI uses the default login, ignores user configuration for execution and receives no API key environment. [Usage limits and credits](https://developers.openai.com/codex/pricing/) depend on the account. Paid credits may apply. There is no verified no-overage guarantee. Omit the flag if you need that protection. The production subscription gate remains closed.
 
-To record verified increments on a separate branch, use [local Java task branches](local-java-branches.md). The following review and approval rules apply to the default mode without `--branch`.
+The following review and approval rules apply to the default mode without `--branch`.
 
 The runner checks the baseline in offline Docker, then starts fresh Codex sessions for analysis, planning and independent review. Inspect the displayed plan, baseline reference, [history snapshot](#inspect-local-review-history) and paths. Review the `files` list for write permission. Each task receives its editable files, the selected read-only paths from `contextFiles` and files from required earlier tasks. The runner applies only the approved paths, tests a private copy and sends the actual diff and results for independent review. The [local iteration budget](#preview-the-local-iteration-budget) governs additional drafts and corrections. An unresolved mandatory finding or failed required check stops inspection. Advisory findings and their responses remain visible in the report.
 
@@ -238,21 +246,7 @@ paused consumers and placeholder checker identities, so it is for planning
 inspection. The Git fixture has one initial commit on `main` and no task or
 worker branch. Keep using the explicit store path when reopening the example. Once finished, remove the disposable directory named by `$runner_scratch`.
 
-`backup --to ABSOLUTE_NEW_DIRECTORY --authorize` uses SQLite's snapshot API.
-Inspect the copy with `--home ABSOLUTE_NEW_DIRECTORY status ID`. Inspect and
-stop writers before using a backup for recovery. The original store, its WAL
-and the backup are separate. A missing store on a read, unknown run, mismatched
-owner, or unsupported database schema does not select old data. The default
-new-store namespace is `~/.ai-runner-v2`; `--home` selects a distinct directory.
-An authorized `start` creates the store only at a fresh home. An existing
-home must identify a compatible private runner database and schema. Read
-commands open SQLite in read-only mode and see committed WAL data. SQLite may
-create or update WAL coordination sidecars while validating a SQLite file with
-matching runner header markers. Read-only validation preserves database contents
-and schema even if the remaining schema checks fail.
-
-The local store and Git checkout must be disjoint. The Git adapter checks a
-canonical primary, local SHA-1 checkout with a `main` ref before plan approval.
+See [backup and recovery](runner-recovery.md#back-up-and-inspect-a-store) for the store requirements and what the snapshot includes. The Git adapter checks a canonical primary, local SHA-1 checkout with a `main` ref before plan approval.
 
 ## Choose a delivery mode
 
@@ -289,16 +283,16 @@ If the message is missing, check the path and permissions. Use the [command matr
 
 ### Start an approved run
 
-Live v2 execution supports OpenAI with Codex. The Anthropic model preview supports settings resolution for standalone use. Both modes below require the same approved plan and configured runtime.
+The v2 CLI executes registered deliveries with a **version-1 profile** and OpenAI/Codex roles. [JVM profile version 2](#jvm-draft-compatibility) supports drafts only. The Anthropic preview resolves settings for standalone use. Both execution modes require the same approved plan and configured runtime.
 
 - **Manual mode.** Preview the eligible assignment with `assign ID CARD --ref REF --preview`. Request each trusted operation from the same CLI when its checkpoint admits it. This supports stepping through delivery with the automatic supervisor stopped. The same run ID, profile, authority, ownership and receipts apply.
-- **Automated mode.** Preview with `execute ID --preview`. The owner starts a foreground delivery with `execute ID --ref REF --live --authorize`. It advances through eligible assignments, required checks, independent reviews and local commits, then reports its checkpoint. Use `--resume --live --authorize` for an explicit restart after reviewing the checkpoint. No model session is needed to coordinate, poll or wait. There is one live writer per run, and separate runs can use the same host and repository with their own owned resources.
+- **Automated mode.** Preview with `execute ID --preview`. The owner starts a foreground delivery with `execute ID --ref REF --live --authorize`. It advances through eligible assignments, required checks, independent reviews and local commits, then reports its checkpoint. Once either `assign --live` or `execute --live` has recorded a start for this run and plan reference, [inspect the checkpoint](runner-recovery.md#inspect-the-checkpoint) before continuing with `execute ID --ref REF --resume --live --authorize`. No model session is needed to coordinate, poll or wait. There is one live writer per run, and separate runs can use the same host and repository with their own owned resources.
 
 The runner persists open questions, releases only authorized work and can continue independent cards while a dependency waits. A changed requirement returns control to planning. Mandatory checks run against the exact copy after worker exit, with Docker networking disabled. Must fix and Should fix block commits and handoff. The owner reviews the current handoff and decides whether to accept the exact verified HEAD. The runner operates on its approved task branch. Optional target synchronization with the pinned local main tip requires approved policy, fresh checks and independent review. The [conflict procedure](../skills/resolve-conflict/SKILL.md) also works as an explicitly invoked standalone skill with the relevant revisions, hunks, scope and intent supplied by the caller.
 
 ## Manual command matrix
 
-Run each command with `bin/ai-runner --home "$store"` from the runner checkout, or use that launcher's absolute path. `ID` is the recorded run, `REF` is its exact plan reference and `RECEIPT` is a trusted receipt identifier. Replace placeholders before invoking an operation. Run `--json status ID` between effects to read the next checkpoint. `--json` changes the output format.
+For [project tasks](project-tasks.md#script-individual-decisions), use the separate `task` commands. For the table below, run each command with `bin/ai-runner --home "$store"` from the runner checkout, or use that launcher's absolute path. `ID` is the recorded run, `REF` is its exact plan reference and `RECEIPT` is a trusted receipt identifier. Replace placeholders before invoking an operation. Run `--json status ID` between effects to read the next checkpoint. `--json` changes the output format.
 
 | Phase | Current CLI | Legacy differences |
 | --- | --- | --- |
@@ -317,7 +311,7 @@ Run each command with `bin/ai-runner --home "$store"` from the runner checkout, 
 | Assign work | `assign ID [CARD] --ref REF --preview` or `assign ID [CARD] --ref REF --live --authorize` | The trusted runner owns worktree creation and launch. The worker name argument, `worker`, `register-claim` and `release-claim` are legacy only. |
 | Test, review, correct and record | Run the eligible `check`, `review`, `fix` or `verify` as `COMMAND ID --ref REF --live --authorize`. Run `record ID --ref REF --authorize` to incorporate approved evidence. | Free-text results and external Git effects cannot mint receipts. `fix` uses current trusted correction evidence. |
 | Hand off and accept | `ready ID --ref REF --authorize`, then inspect the HEAD and `evidence ID RECEIPT`. Only the owner runs `accept ID --ref REF --receipt RECEIPT --authorize` with the current verified receipt. | Handoff and acceptance use the trusted evidence for an exact local HEAD. They reject legacy text attestations. |
-| Reconcile and back up | `reconcile ID --ref REF --inspect`, `backup --to ABSOLUTE_NEW_DIRECTORY --authorize` | Follow [the recovery guide](runner-recovery.md) for individual effects and observed commits. |
+| Reconcile and back up | `reconcile ID --ref REF --inspect`, `backup --to ABSOLUTE_NEW_DIRECTORY --authorize` | See [writer inspection before or after a draft](runner-recovery.md#inspect-the-checkpoint), [interrupted effects](runner-recovery.md#inspect-an-interrupted-effect) and [backup scope](runner-recovery.md#back-up-and-inspect-a-store). |
 | Report and export | `report ID [--session SESSION \| --card CARD \| --role ROLE]`, `export ID --to ABSOLUTE_NEW_FILE --authorize` | Reports show recorded time, context, usage, charges, failures, retries and review outcomes by session, role, card and task where observed. Use `compare` for multiple runs. Export supports the same slice selectors. |
 | Check comparison prices | `prices`, `refresh-prices --authorize`, `import-prices --date YYYY-MM-DD --digest SHA256 --authorize < pricing.md` | [API equivalents](#token-usage-and-api-equivalents) use their own evidence in this store. |
 | Attach external usage | `import-usage ID --ref REF --file PATH --binding PATH --source SOURCE --digest SHA256 --authorize` | Usage is reporting evidence for an approved revision. See [source and scope requirements](#external-planning-and-coordinator-usage). |
@@ -368,17 +362,16 @@ A selected approval may be historical while a replacement is pending or after th
 
 ## Verify the package
 
-From the checkout root with the pinned Node and locked dependencies installed, run the unit and contract checks, then the adapter and component levels.
+From the checkout root, [select the pinned Node version and install the locked dependencies](#build-and-preview-models). Run these commands in sequence. Compiled CLI tests can rebuild the same `dist/` directory.
 
 ```sh
-npm --prefix ai-runner run build
 npm --prefix ai-runner run check
-npm --prefix ai-runner run test:integration
-npm --prefix ai-runner run test:docker
-npm --prefix ai-runner run test:component
+npm --prefix ai-runner run test:fast
 ```
 
-The unit and contract checks cover pure behavior, version deltas and architecture. Integration exercises real adapters and disposable dependencies. Component checks exercise the built application, including end-to-end synthetic delivery, recovery and fresh distribution. For Docker-backed checks, use [the reviewed offline checker fixture](../ai-runner/src/interfaces/application/README.md) with an immutable image already available locally. For an offline distribution build, use a populated local npm cache with `NPM_CONFIG_OFFLINE=true`. These checks use synthetic data, zero live provider traffic and disposable homes.
+`check` runs type checking, lint, formatting, architecture checks, unit tests and contracts. `test:fast` runs unit, contract and integration tests with two workers. For focused coverage of [project tasks](project-tasks.md), use `npm --prefix ai-runner run test:project` to include the assembled workflow. These tests use disposable fixtures and start no live model sessions.
+
+For complete verification, follow the [local image and test instructions](../ai-runner/src/interfaces/application/README.md#verify-a-local-checkout). Run `test:docker` with `AI_RUNNER_CHECKS_DOCKER=1` and the reviewed checker image. Run `test:e2e` separately for timed component coverage. It checks the image before starting. The [native Codex](../ai-runner/tests/integration/codex/AGENTS.md) and [Java image](../ai-runner/tests/integration/cli/local-java.md) tests have their own opt-ins. Report skipped cases separately. See [test levels and timing](../ai-runner/tests/AGENTS.md#feedback-time) and [offline distribution setup](../ai-runner/tests/component/distribution/AGENTS.md).
 
 ## Troubleshooting
 
@@ -386,4 +379,4 @@ The unit and contract checks cover pure behavior, version deltas and architectur
 - If a run is missing, check its exact ID, owner, store and runner version. Legacy tasks stay with their original checkout, Docker volume and integration worktree.
 - If a live preflight fails, check the exact approved runtime version, provider/client, checker manifest, local image ID, socket and policy. Preserve the plan and inspect the reason before changing any setting.
 - If Git or receipts differ, or a writer or effect is uncertain, use the [recovery guide](runner-recovery.md) to inspect custody and the observed effect before resuming.
-- Keep the private store, reports, worktrees, provider traces, credentials, personal information and unredacted project data out of tracked files and public reports. Use the [single-host recovery procedure](runner-recovery.md) for backup and restoration.
+- Keep the private store, reports, worktrees, provider traces, credentials, personal information and unredacted project data out of tracked files and public reports. Use the [backup and inspection procedure](runner-recovery.md#back-up-and-inspect-a-store) before selecting a restored store.
