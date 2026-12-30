@@ -7,7 +7,7 @@ The optional TypeScript CLI runs from a local checkout, independently of the [sh
 | Change a trusted Git project | [`task preview --recipe`, then `task plan` or `task run`](project-tasks.md) | Codex edits approved files in a disposable copy. The runner checks them in offline Docker and records independently reviewed commits on a local branch. For interrupted tasks, see [inspection and recovery](project-tasks.md#inspection-and-recovery). |
 | Track delivery with trusted receipts | [Disposable draft](#try-a-disposable-draft) or [offline rehearsal](#rehearse-a-delivery-offline) | A new installation can inspect drafts. Live work needs [an external review issuer and a trusted runtime](#prepare-for-live-delivery). The owner decides whether to accept the verified HEAD. |
 
-For a stopped in-place experiment or Java branch, preserve the original installation and follow [Java inspection and recovery](runner-recovery.md#inspect-a-stopped-java-experiment).
+Before upgrading, preserve [registered TypeScript deliveries](runner-recovery.md#preserve-a-registered-typescript-delivery) and [Python runs](runner-recovery.md#keep-legacy-runs-on-the-pinned-launcher) with their own launchers. For a stopped in-place experiment or Java branch, preserve the original installation and follow [Java inspection and recovery](runner-recovery.md#inspect-a-stopped-java-experiment).
 
 ## Build and preview models
 

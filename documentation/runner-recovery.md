@@ -6,14 +6,21 @@ Use this guide for runs created with `ai-runner start`. Keep the original accoun
 - [Historical Java experiments](#inspect-a-stopped-java-experiment) require their original reports or branch journals.
 - [Legacy deliveries](#keep-legacy-runs-on-the-pinned-launcher) stay with their original launcher and Docker volume.
 
+## Preserve a registered TypeScript delivery
+
+Identify the run from the original operator's launch record. Match the host, account and UID, absolute checkout and launcher path, full Git revision, Node executable and patch, locked build, runtime module (`AI_RUNNER_RUNTIME` when configured), its dependencies and private artifacts. Keep that installation separate from upgrades. For example, a draft created at `e3ede29bacaa06340382bfaa727e95eb848381cc` uses that checkout's `bin/ai-runner` and Node 26.15.1. Use the actual revision for each run.
+
+Stop all writers first. Preserve the whole private home including `runner.sqlite`, its WAL and any coordination files, plus the original repository, common Git directory, refs, reflogs, indexes and all linked worktrees. Check the original explicit `--home` or recorded default `~/.ai-runner-v2`, owner and permissions before opening it. Stop on missing or conflicting evidence. Never search another store by run ID. SQLite inspection can create or change `-shm` and `-wal`. Retain an untouched snapshot before inspection.
+
 ## Inspect the checkpoint
 
-From the runner checkout root, replace the store path and run ID. Both commands below read the saved state without starting sessions. Plain `resume` is read-only for registered deliveries.
+From the preserved TypeScript checkout root with its original Node on PATH, replace the store path and run ID. Both commands below read the saved state without starting sessions. Plain `resume` is read-only for registered deliveries.
 
 ```sh
 store='/absolute/path/to/private/runner-home'
 run='your-run-id'
-runner() { bin/ai-runner --home "$store" "$@"; }
+pinned="$PWD/bin/ai-runner"
+runner() { "$pinned" --home "$store" "$@"; }
 runner --json status "$run"
 runner --json resume "$run"
 ```
@@ -120,10 +127,10 @@ Use the [store and run variables above](#inspect-the-checkpoint). Replace the ba
 ```sh
 backup='/absolute/path/to/new-backup'
 runner backup --to "$backup" --authorize
-bin/ai-runner --home "$backup" --json status "$run"
+"$pinned" --home "$backup" --json status "$run"
 ```
 
-Expect `backed-up` and the selected destination, then the saved checkpoint for the run. The [SQLite snapshot](../ai-runner/src/infrastructure/sqlite/storage.ts) includes committed write-ahead log (WAL) data for the whole store. Preserve the Git repositories, worktrees, runtime files and other private artifacts separately. Read commands can update SQLite coordination files while leaving the database contents and schema unchanged.
+Expect `backed-up` and the selected destination, then the saved checkpoint for the run. Compare both JSON status results, including the owner, repository, HEAD, revision, reference, history and outstanding effects. Stop on any mismatch. The [SQLite snapshot](../ai-runner/src/infrastructure/sqlite/storage.ts) includes committed write-ahead log (WAL) data for the whole store. Preserve the Git repositories, worktrees, runtime files and other private artifacts separately. Read commands can update SQLite coordination files while leaving the database contents and schema unchanged.
 
 Before using the copy for recovery, stop all writers for the affected runs and preserve the original store and WAL. Select the backup with `--home` and repeat the [checkpoint inspection](#inspect-the-checkpoint) against the actual Git state. If effects may have occurred since the snapshot, keep execution stopped until you can account for them. Never run both copies against the same worktrees. A missing run, owner mismatch or unsupported schema requires investigation. The CLI does not fall back to another store.
 
@@ -204,19 +211,34 @@ Keep reconciliation separate. On the original version, `local-recover` can write
 
 ## Keep legacy runs on the pinned launcher
 
-For a run started with the original Python runner, preserve that exact checkout revision, original Docker context and named volume, Git repository and worktrees. Continue to let only one writer operate on the run. The new launcher uses a separate store and has no fallback to the old volume. Keep the original checkout alongside the new one and use its absolute launcher path for legacy operations. At `86a64f09254a415a2f90b835dcef5b4f2af6acbe` the legacy launcher is at the repository root. In revisions that relocated the legacy executable it is in `bin/`.
+A Python delivery belongs to its original account, launcher path and revision, Docker endpoint and named volume. Preserve the target repository, common Git directory, refs, worktrees, saved plan, reviews and approval evidence. Keep all writers stopped and retain a consistent offline snapshot. The [frozen evaluator](../tests/evals_runner/legacy_runtime/inventory.json) is only for historical measurements.
 
-From the exact original integration worktree, use the launcher path and volume recorded when the run started. Legacy `resume` also requires the original approved plan. If the run is still in planning, use legacy `status` and continue planning with its original procedure. When the original Docker context was selected with `DOCKER_HOST`, use that same host and inspect `docker context show` or the explicit connection before proceeding.
+### Verify custody before any legacy invocation
+
+1. Recover the exact launch settings from independent operator records. Check the original absolute path and full Git revision. At `86a64f09254a415a2f90b835dcef5b4f2af6acbe` the executable is `ai-runner` at the repository root. Other revisions may use `bin/`. Keep its adapter, Python source and locally recorded image ID together.
+2. Select the recorded Docker context **or** explicit `DOCKER_HOST`. Eliminate conflicting overrides. For a context compare the endpoint from `docker context inspect` with the record. Check the effective daemon ID with `docker info --format '{{.ID}}'`, the original image with `docker image inspect python:3.12-slim` for this revision, and the exact existing volume with `docker volume inspect "$legacy_volume"`. Match the recorded driver, creation and ownership evidence. A context name or volume name alone is insufficient.
+3. Check independent inventory binding the run ID to that volume and repository. No mount is a safe existence test. Docker can create a missing named volume, even with a read-only mount. Require exclusive control against replacement and repeat the identity checks immediately before use. If anything is missing, unverified or conflicting, stop before mounting or invoking the launcher.
+4. Verify the stopped snapshot on a private copy without writes. For this revision compare `runs.payload` for the exact ID in `runs.sqlite3` with the recorded ID, `config_revision`, integration root, base, HEAD and approved reference if present. For a quiescent complete database without a journal or WAL, use SQLite URI mode `mode=ro&immutable=1`. Otherwise retain all sidecars and obtain a consistent snapshot with the storage owner before proceeding. Match the linked integration root, branch `codex/delivery-ID`, HEAD, workers and claims with the preserved Git state. Stop on ambiguity.
+
+### Inspect the Python checkpoint
+
+Rehearse only on a verified, existing disposable volume copy with the original writers stopped. Repeat the checks above for the copy, including its provenance and endpoint. Use the exact original integration root. At this revision even `status` and `resume` open writable SQLite transactions and can initialize metadata. Resume can also update Git's index or object store. Preserve the original before allowing any such access.
 
 ```sh
-legacy_runner='/absolute/path/to/original-checkout/ai-runner'
-legacy_volume='your-original-volume-name'
-legacy_id='your-legacy-run-id'
+legacy_runner='/absolute/path/to/preserved/ai-runner'
+legacy_volume='verified-existing-copy-name'
+legacy_id='recorded-run-id'
 AI_DELIVERY_VOLUME="$legacy_volume" "$legacy_runner" --json status "$legacy_id"
+```
+
+For `PLANNING`, inspect status and stop. No execution checkpoint exists. For an approved plan, compare the saved plan and the active, reviewed and approved references with the original evidence. Only after they agree, inspect the execution checkpoint on that same isolated copy.
+
+```sh
+AI_DELIVERY_VOLUME="$legacy_volume" "$legacy_runner" --json plan "$legacy_id"
 AI_DELIVERY_VOLUME="$legacy_volume" "$legacy_runner" --json resume "$legacy_id"
 ```
 
-Check the old plan and Git checkpoint against the preserved state before continuing with the original procedure. Restoring that absolute invocation is the rollback route for a legacy run. Keep both stores and all existing worktrees intact. The [frozen evaluator inventory](../tests/evals_runner/legacy_runtime/inventory.json) is for tests and historical measurement reproduction.
+A checkpoint grants no authority to restart work. Preserve uncertain effects for manual inspection. For separately authorized continuation return to the original revision's procedure, repeat the custody checks and select exactly one authoritative volume and writer. Never alternate stores or run two writers against the same checkout.
 
 ## Run the offline rehearsal
 
