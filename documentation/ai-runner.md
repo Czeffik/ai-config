@@ -56,7 +56,7 @@ npm --prefix ai-runner run check
 npm --prefix ai-runner run test:fast
 ```
 
-`check` runs type checking, lint, formatting, architecture checks, unit tests and contracts. `test:fast` runs unit, contract and integration tests with two workers. The [pricing](../ai-runner/tests/integration/cli/api-pricing.test.ts) tests need permission to listen on temporary ports on `127.0.0.1`. Each fast test has at most ten seconds including setup and cleanup. Some operations have shorter deadlines.
+`check` runs type checking, lint, formatting, architecture checks, unit tests and contracts. `test:fast` runs unit, contract and integration tests with two workers. The [pricing tests](../ai-runner/tests/integration/cli/api-pricing.test.ts) verify the bundled rates offline. Each fast test has at most ten seconds including setup and cleanup. Some operations have shorter deadlines.
 
 For focused coverage of [project tasks](project-tasks.md), use `npm --prefix ai-runner run test:project` to include the assembled workflow. These tests use disposable fixtures and start no live model sessions.
 
