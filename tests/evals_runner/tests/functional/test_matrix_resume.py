@@ -5,12 +5,12 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 
 from infrastructure.matrix_checkpoint import load, save
 from functional.test_decision_matrix import MatrixFixture
-from functional.test_evaluate import ATTEMPTS
 
 
 ONE = ("--suite", "rules", "--case", "architecture", "--tier", "standard", "--effort", "low")
@@ -110,7 +110,7 @@ class MatrixRecovery(unittest.TestCase):
 
     def test_filtered_resume_requires_the_same_draft_runner_inputs(self):
         # Given a filtered preview started with a draft measured input.
-        runner = self.fixture.repo / "tests/evals_runner/src/interfaces/research_report.py"
+        runner = self.fixture.repo / "tests/evals_runner/src/infrastructure/decision_collection.py"
         draft = runner.read_text() + "\n# Draft runner input.\n"
         runner.write_text(draft)
         root = self.fail_second(*ONE)
@@ -145,7 +145,7 @@ class MatrixRecovery(unittest.TestCase):
         root = self.fail_second("--tier", "lightweight", "--effort", "low")
         state = (root / "matrix.json").read_bytes()
         original = json.loads(state)["context"]["revision"]
-        runner = self.fixture.repo / "tests/evals_runner/src/interfaces/research_report.py"
+        runner = self.fixture.repo / "tests/evals_runner/src/infrastructure/decision_collection.py"
         with runner.open("a") as source:
             source.write("\n# Changed runner input.\n")
         subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
@@ -166,51 +166,101 @@ class MatrixRecovery(unittest.TestCase):
                 self.assertFalse((self.fixture.bin / "version-check").exists())
                 self.assertEqual(2, len(self.fixture.calls()))
 
-    def test_legacy_partial_grid_survives_an_unrelated_revision_and_unrecorded_call(self):
-        # Given the old runner's manifest and prefix-only records without final receipts.
-        root = self.fail_second("--tier", "lightweight", "--effort", "low")
-        manifest = root / "matrix.json"
-        data = json.loads(manifest.read_text())
-        legacy = {key: data[key] for key in ("provider", "suite", "case", "models", "efforts", "prices")}
-        manifest.write_text(json.dumps({**legacy, "version": 1}))
-        saved = manifest.read_bytes()
-        batch = root / "001/batch.json"
-        cell = json.loads(batch.read_text())
-        del cell["checkpoint_sha256"]
-        cell["records"] = cell["records"][:1]
-        batch.write_text(json.dumps(cell))
-        # When a revision only updates a published report.
-        report = self.fixture.repo / "tests/evals/README.md"
-        with report.open("a") as generated:
-            generated.write("\nGenerated archive update.\n")
-        subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                        "commit", "-qam", "Update generated report"],
-                       cwd=self.fixture.repo, env=self.fixture.env, check=True, timeout=10)
-        preview = self.fixture.invoke("--plan", "--resume", root)
-        self.assertEqual(0, preview.returncode, preview.stderr)
-        self.assertIn(f"Verified 1/{ATTEMPTS}", preview.stdout)
-        self.assertIn("001/002", preview.stdout)
-        self.assertNotEqual(0, self.fixture.invoke("--live", "--resume", root).returncode)
-        self.assertEqual(2, len(self.fixture.calls()))
-        # Then the original revision, interrupted trace and historical manifest survive recovery.
-        result = self.fixture.invoke("--live", "--resume", root, "--retry-incomplete", "--jobs", "4")
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(ATTEMPTS + 1, len(self.fixture.calls()))
-        self.assertEqual(saved, (root / "matrix.v1.json").read_bytes())
-        self.assertEqual(cell["revision"], json.loads(batch.read_text())["revision"])
-        self.assertNotEqual(cell["revision"], json.loads(manifest.read_text())["runs"][0]["revision"])
-        archive, = (root / "001").glob("interrupted-002-*")
-        self.assertTrue((archive / "trace.jsonl").exists())
-        self.assertEqual((root / "summary.md").read_text(), self.fixture.invoke("--collect", root).stdout)
-        # And a later cell in the serial legacy layout proves all earlier cells ran.
-        (root / "summary.md").unlink()
-        manifest.write_text(json.dumps({**legacy, "version": 1, "efforts": ["low", "medium", "high"]}))
-        (root / "003").mkdir()
-        options = ("--live", "--resume", root, "--retry-incomplete")
-        self.assertIn("Missing legacy checkpoint", self.fixture.invoke(*options).stderr)
-        (root / "001").rename(root / "lost")
-        self.assertNotEqual(0, self.fixture.invoke(*options).returncode)
-        self.assertEqual(ATTEMPTS + 1, len(self.fixture.calls()))
+    def test_unsupported_and_corrupt_checkpoints_never_create_writer_artifacts(self):
+        # Given a publishable partial grid and no existing writer lock.
+        published = self.fixture.base / "reports"
+        root = self.fail_second(*ONE, "--publish", "--publish-dir", published)
+        (root / ".matrix.lock").unlink()
+        (self.fixture.bin / "version-check").unlink()
+        manifest, cell = root / "matrix.json", root / "001/batch.json"
+        original = load(manifest)
+        for path, contents, checksummed, error in (
+                (manifest, {**original, "version": 1}, False, "Unsupported checkpoint version"),
+                (manifest, {**original, "version": 1}, True, "Unsupported checkpoint version"),
+                (manifest, {**original, "version": 3}, True, "Unsupported checkpoint version"),
+                (manifest, original, False, "Saved measurement changed"),
+                (cell, {**load(cell), "version": 1}, True, "Unsupported matrix cell checkpoint"),
+                (cell, load(cell), False, "Saved measurement changed")):
+            with self.subTest(path=path, version=contents.get("version"), checksummed=checksummed):
+                saved = path.read_bytes()
+                if checksummed:
+                    save(path, contents)
+                else:
+                    path.write_text(json.dumps(contents))
+                before = self.snapshot(root, published)
+
+                # When inspecting, continuing or publishing that checkpoint.
+                for options in (("--plan", "--resume", root),
+                                ("--live", "--resume", root, "--retry-incomplete"),
+                                ("--collect", root, "--publish", "--publish-dir", published)):
+                    with self.subTest(options=options):
+                        result = self.fixture.invoke(*options)
+
+                        # Then the run, its published evidence and their directory contents are untouched.
+                        self.assertEqual(2, result.returncode, result.stderr)
+                        self.assertIn(error, result.stderr)
+                        self.assertEqual(before, self.snapshot(root, published))
+                        self.assertFalse((root / ".matrix.lock").exists())
+                        self.assertFalse((self.fixture.bin / "version-check").exists())
+                        self.assertEqual(2, len(self.fixture.calls()))
+                path.write_bytes(saved)
+
+    def test_writers_revalidate_existing_evidence_after_acquiring_the_lock(self):
+        # Given a valid check before locking and a concurrent change during lock acquisition.
+        published = self.fixture.base / "reports"
+        root = self.fail_second(*ONE, "--publish", "--publish-dir", published)
+        cell = root / "001/batch.json"
+        original = cell.read_bytes()
+        (self.fixture.bin / "version-check").unlink()
+        driver = """
+from contextlib import contextmanager
+import sys
+sys.path.insert(0, 'tests/evals_runner/src')
+import infrastructure.matrix_checkpoint as checkpoint
+from interfaces.decision_matrix import main
+
+writer = checkpoint.writer
+
+@contextmanager
+def with_concurrent_change(root):
+    with writer(root):
+        cell = root / '001/batch.json'
+        cell.write_bytes(cell.read_bytes().replace(b'"protocol"', b'"changed"'))
+        yield
+
+checkpoint.writer = with_concurrent_change
+raise SystemExit(main(sys.argv[1:]))
+"""
+        for options in (("--live", "--resume", root, "--retry-incomplete"),
+                        ("--collect", root, "--publish", "--publish-dir", published)):
+            with self.subTest(options=options):
+                before = self.snapshot(root, published)
+
+                # When executing a writer command with the concurrent change.
+                result = subprocess.run([sys.executable, "-B", "-c", driver, *options],
+                                        cwd=self.fixture.repo, env=self.fixture.env,
+                                        text=True, capture_output=True, timeout=30)
+
+                # Then it sees the new state and leaves all other evidence untouched.
+                self.assertEqual(2, result.returncode, result.stderr)
+                self.assertIn("Saved measurement changed", result.stderr)
+                self.assertEqual(original.replace(b'"protocol"', b'"changed"'), cell.read_bytes())
+                before[cell] = cell.read_bytes()
+                self.assertEqual(before, self.snapshot(root, published))
+                self.assertFalse((self.fixture.bin / "version-check").exists())
+                self.assertEqual(2, len(self.fixture.calls()))
+                cell.write_bytes(original)
+
+    @staticmethod
+    def snapshot(*directories):
+        files = {}
+        for root in directories:
+            for path in root.rglob("*"):
+                if path.is_symlink():
+                    files[path] = path.readlink()
+                else:
+                    files[path] = path.read_bytes() if path.is_file() else None
+        return files
 
     def test_clean_stop_between_calls_needs_no_retry_and_counts_priced_usage(self):
         # Given a matrix stopped between calls with one verified result and an unused slot.

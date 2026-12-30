@@ -134,11 +134,13 @@ def resume_progress(root, batches, uncertain, progress):
     progress.show()
 
 
-def measure(root, selection, cases, args, resume_revision):
+def measure(root, selection, cases, args, resumed):
     """Preflight the whole matrix, then continue only verified-compatible work."""
-    revision = resume_revision or checkpoint.revision(selection["suite"], selection.get("publication", False))
-    batches, uncertain = checkpoint.inspect(root, selection, cases, revision,
-                                            None if args.resume else client_version())
+    if resumed is None:
+        revision = checkpoint.revision(selection["suite"], selection.get("publication", False))
+        batches, uncertain = checkpoint.inspect(root, selection, cases, revision, client_version())
+    else:
+        revision, batches, uncertain = resumed
     context = selection["context"]
     jobs = list(trials(cases))
     progress = Progress(selection, len(jobs) * len(batches))
@@ -151,7 +153,7 @@ def measure(root, selection, cases, args, resume_revision):
         if progress.completed < progress.total and client_version() != context["client"]:
             raise ValueError("Codex client version changed since the saved measurement")
     auth = login() if progress.completed < progress.total else None
-    checkpoint.begin_run(root, selection, batches, revision, args.jobs, progress.reused)
+    checkpoint.begin_run(root, selection, revision, args.jobs, progress.reused)
     checkpoint.archive(root, batches, uncertain)
     progress.started = time.monotonic()
     for cell, ((tier, model), effort) in enumerate(matrix_rules.settings(selection), 1):

@@ -39,7 +39,8 @@ def protocol(cases, model, effort, client, observed_effort=None):
 
 def measured_revision():
     changes = subprocess.check_output(
-        ["git", "status", "--porcelain", "--untracked-files=all", "--", *MEASURED_PATHS], cwd=REPO, text=True)
+        ["git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--", *MEASURED_PATHS],
+        cwd=REPO, text=True)
     if changes:
         raise ValueError(f"Commit the measured inputs before publishing a comparison:\n{changes}")
     return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()

@@ -1,7 +1,7 @@
 """External operations used by the evaluation CLI."""
 
-from domain.parsing import parse_answer
 from infrastructure.artifacts import SUITE
+from infrastructure.matrix_checkpoint import load_standalone
 
 
 def published_report():
@@ -10,4 +10,4 @@ def published_report():
 
 
 def batch_suite(directory):
-    return parse_answer((directory / "batch.json").read_text())["suite"]
+    return load_standalone(directory)["suite"]

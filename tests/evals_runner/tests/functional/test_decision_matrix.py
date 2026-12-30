@@ -70,21 +70,31 @@ class MatrixCLI(unittest.TestCase):
         self.assertFalse((self.fixture.bin / "version-check").exists())
         self.assertEqual([], self.fixture.calls())
 
-    def test_single_rule_case_has_only_two_controls_per_setting_and_replays_offline(self):
-        # Given one selected scenario and two reasoning levels.
+    def test_matched_models_and_efforts_share_the_same_scenario_and_controls(self):
+        # Given one scenario and a grid with two models and two reasoning levels.
         options = ("--suite", "rules", "--case", "architecture", "--tier", "standard",
-                   "--effort", "low", "--effort", "high")
+                   "--tier", "advanced", "--effort", "low", "--effort", "high")
         # When previewing then running against the private participant stub.
-        self.assertIn("4 attempts", self.fixture.invoke("--plan", *options).stdout)
+        self.assertIn("8 attempts", self.fixture.invoke("--plan", *options).stdout)
         run = self.fixture.invoke("--live", *options)
         self.assertEqual(0, run.returncode, run.stderr)
-        # Then all four prompts are identical and replay keeps the selected case.
+        # Then all four settings get two controls with identical prompts and sources.
+        root = self.fixture.batch(run)
+        manifest = load(root / "matrix.json")
         calls = self.fixture.calls()
-        self.assertEqual(4, len(calls))
+        self.assertEqual(8, len(calls))
         self.assertEqual(1, len({c["prompt"] for c in calls}))
+        self.assertEqual(1, len({json.dumps(c["sources"], sort_keys=True) for c in calls}))
+        for model in manifest["models"].values():
+            for effort in ("low", "high"):
+                selected = [c["contents"] for c in calls
+                            if c["args"][c["args"].index("--model") + 1] == model
+                            and f'model_reasoning_effort="{effort}"' in c["args"]]
+                self.assertCountEqual([["sources"], ["AGENTS.md", "config", "rules", "sources"]], selected)
         (self.fixture.bin / "codex").unlink()
-        report = self.fixture.invoke("--collect", self.fixture.batch(run))
+        report = self.fixture.invoke("--collect", root)
         self.assertEqual(0, report.returncode, report.stderr)
+        self.assertEqual((root / "summary.md").read_text(), report.stdout)
         self.assertIn("Single case · rules / architecture", report.stdout)
         self.assertNotIn("review-scope", report.stdout)
 

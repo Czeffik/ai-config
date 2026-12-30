@@ -198,39 +198,31 @@ Compare only settings with complete pricing and evidence. The report highlights 
 
 ### Resume an interrupted matrix
 
-Keep the entire private directory printed after `Raw runs`. Move it intact to a private location outside the checkout before temporary storage expires. Wait for the previous process and its children to exit, especially with older runners that lack a writer lock. Set `batch` to the saved directory. Inspect it offline first.
+Keep the entire private directory printed after `Raw runs`. Move it intact to a private location outside the checkout before temporary storage expires. Wait for the previous process and its children to exit. Set `batch` to the saved directory. Inspect it offline first.
 
 ```bash
 evaluator=tests/evals_runner/evaluate.py
 uv run "$evaluator" matrix --plan --resume "$batch" --jobs 4
 ```
 
-The preview validates the recorded grid, case protocol, prepared inputs, stored evidence and observed settings. Collection uses the recorded Codex effort identifiers. A live resume also checks the installed client version before spending usage. Full-catalog runs require committed inputs. Keep the saved scope and prices when resuming. You may adjust `--jobs`.
+The preview validates the recorded grid, case protocol, prepared inputs, stored evidence and observed settings. Collection uses the recorded Codex effort identifiers. The evaluator accepts checksummed version 2 matrix and standalone decision checkpoints in their respective commands. It checks existing matrix evidence before taking the writer lock for live resume or collection with `--publish`, then checks it again under the lock. Keep unsupported checkpoints and their evidence intact.
 
-If the current runner rejects an incompatible snapshot, use a separate worktree at the original commit. Find the commit in the saved batch.
+A live resume also checks the installed client version before spending usage. Full-catalog runs require committed inputs. Keep the saved scope and prices when resuming. You may adjust `--jobs`.
 
-- For a full-catalog batch, use `context.revision` in the private `matrix.json`. If an older batch lacks that field, use `revision` in `001/batch.json`.
-- For a filtered batch with `context.revision` set to `local preview`, use `context.source_revision` when present. If an older filtered checkpoint lacks that field, identify the original checkout and its commit from independent records.
-
-Set `revision` to the original commit, `recovery` to an unused absolute path, and `batch` to the saved batch's absolute path. Start from the current checkout.
+If the measured inputs changed, identify the original revision in the private `matrix.json`. Use `context.revision` for committed runs and `context.source_revision` when `context.revision` is `local preview`. Starting from the current checkout, set `revision` to that commit, `recovery` to an unused absolute path, and `batch` to the saved matrix's absolute path.
 
 ```bash
 git worktree add --detach "$recovery" "$revision"
 cd "$recovery"
 ```
 
-For a filtered run that used draft inputs, restore the exact draft inputs in the recovery checkout. Then select the evaluator from that checkout and run the offline preview.
+For a filtered run that used draft inputs, restore the exact draft inputs in the recovery checkout. Repeat the offline preview from that checkout.
 
 ```bash
-if [ -f tests/evals_runner/evaluate.py ]; then
-  evaluator=tests/evals_runner/evaluate.py
-else
-  evaluator=tests/evals/evaluate.py
-fi
 uv run "$evaluator" matrix --plan --resume "$batch" --jobs 4
 ```
 
-If you cannot recover the original commit and exact inputs, or the original runner cannot validate the batch, retain the batch as partial evidence. Resume only after the offline validation succeeds.
+Resume only after offline validation succeeds. If the original inputs cannot be recovered or the checkpoint still fails validation, retain the batch as partial evidence.
 
 Only with approval for the remaining calls, continue a cleanly interrupted batch from the checkout where the offline preview succeeded. Use that checkout's evaluator path.
 

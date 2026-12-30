@@ -10,7 +10,6 @@ from domain.matrix_results import candidates, has_repeated_settings
 from domain.price_card import price_card
 from domain.pricing import TOKEN_TYPES
 from domain.trials import trials
-import domain.matrix_checkpoint as matrix_rules
 from infrastructure.decision_matrix import execute, PROCESS_ERROR
 from interfaces.trends import CONDITIONS, row
 from interfaces.report_pages import pages
@@ -38,7 +37,7 @@ def report(first, groups, selection):
         lines[2:2] = [f"Single case · {selection['suite']} / {selection['case']}", ""]
     if "elapsed" in selection:
         seconds = sum(result["seconds"] for results in groups.values() for result in results)
-        lines[2:2] = [f"Mode {selection.get('mode', 'legacy')} · wall time {selection['elapsed']:.1f}s "
+        lines[2:2] = [f"Mode {selection['mode']} · wall time {selection['elapsed']:.1f}s "
                       f"including pauses · summed participant time {seconds:.2f}s", ""]
         if selection["runs"][-1]["revision"] != first["revision"]:
             lines[2:2] = [f"Original input revision retained. Final runner revision {selection['runs'][-1]['revision']}.", ""]
@@ -93,11 +92,11 @@ def emit(event, **data):
         models, efforts = selection["models"], selection["efforts"]
         count = len(list(trials(cases))) * len(models) * len(efforts)
         print(f"{count} attempts · {', '.join(sorted({case.suite for case in cases}))}")
-        print(f"Mode {selection.get('mode', 'legacy')} · concurrent case limit {min(data['jobs'], len(cases))}")
+        print(f"Mode {selection['mode']} · concurrent case limit {min(data['jobs'], len(cases))}")
         if selection.get("case"):
             print(f"Case · {selection['case']}")
         print(f"OpenAI · {selection['prices']['basis']}")
-        mapped = matrix_rules.effort_map(selection)
+        mapped = selection["effort_map"]
         labels = [effort if mapped[effort] == effort else f"{effort} ({mapped[effort]})" for effort in efforts]
         for tier, model in models.items():
             note = "" if model in selection["prices"]["rates"] else " · unpriced"

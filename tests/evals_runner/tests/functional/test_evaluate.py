@@ -159,6 +159,36 @@ class EvaluationCLI(unittest.TestCase):
                     self.assertNotEqual(0, altered.returncode)
                     self.assertIn("Saved measurement changed", altered.stderr)
 
+    def test_standalone_collection_rejects_unsupported_and_corrupt_checkpoints(self):
+        # Given a standalone measurement that can be collected offline.
+        run = self.fixture.invoke("--live", "--suite", "rules")
+        self.assertEqual(0, run.returncode, run.stderr)
+        root = Path(next(line.removeprefix("Raw runs: ") for line in run.stdout.splitlines()
+                         if line.startswith("Raw runs: ")))
+        batch = root / "batch.json"
+        snapshot = self.fixture.published.read_bytes()
+        (self.fixture.bin / "codex").unlink()
+        replay = self.fixture.invoke("--collect", root)
+        self.assertEqual(0, replay.returncode, replay.stderr)
+
+        # When supplying a standalone checkpoint from another version or missing its checksum.
+        data = json.loads(batch.read_text())
+        for changed, error in (({**data, "version": 1}, "Unsupported checkpoint version"),
+                               ({**data, "version": 3}, "Unsupported checkpoint version"),
+                               ({key: value for key, value in data.items() if key != "checkpoint_sha256"},
+                                "Saved measurement changed")):
+            with self.subTest(version=changed["version"]):
+                batch.write_text(json.dumps(changed))
+                before = batch.read_bytes()
+                for options in ((), ("--publish",)):
+                    result = self.fixture.invoke("--collect", root, *options)
+
+                    # Then neither regrading nor publication changes the saved evidence.
+                    self.assertEqual(1, result.returncode, result.stderr)
+                    self.assertIn(error, result.stderr)
+                    self.assertEqual(before, batch.read_bytes())
+                    self.assertEqual(snapshot, self.fixture.published.read_bytes())
+
     def test_operational_skills_preserve_the_measured_decision_inventory(self):
         # Given the installed procedure alongside the frozen measured cases.
         for name in ("resolve-conflict", "ai-runner"):

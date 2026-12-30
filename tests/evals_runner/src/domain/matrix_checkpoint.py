@@ -4,12 +4,8 @@ from itertools import product
 import re
 
 
-def effort_map(selection):
-    return selection.get("effort_map", {effort: effort for effort in selection["efforts"]})
-
-
 def settings(selection):
-    mapped = effort_map(selection)
+    mapped = selection["effort_map"]
     return product(selection["models"].items(), (mapped[effort] for effort in selection["efforts"]))
 
 

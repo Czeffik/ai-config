@@ -4,12 +4,15 @@ from domain.benchmark import grade
 from domain.collection import validate_attempt, validate_batch, validate_protocol
 from infrastructure.decision_inputs import protocol
 from domain.trials import trials
-from infrastructure.matrix_checkpoint import load
+from infrastructure.matrix_checkpoint import load_standalone
 from infrastructure.participant import submission
 
 
 def collect(root, cases):
-    data = load(root / "batch.json", legacy=True)
+    return regrade(root, cases, load_standalone(root))
+
+
+def regrade(root, cases, data):
     model, effort = data["model"], data["effort"]
     observed_effort = data.get("observed_effort")
     expected_protocol = protocol(cases, model, effort, data["client"], observed_effort)

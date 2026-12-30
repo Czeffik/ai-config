@@ -15,8 +15,12 @@ from infrastructure.decision_inputs import measured_revision, protocol
 from domain.trials import digest, trials
 from infrastructure.artifacts import MEASURED_PATHS, REPO, file_digest
 from domain.parsing import parse_answer
-from domain.matrix_checkpoint import _archive_slot, effort_map, recovery, settings
+from domain.matrix_checkpoint import _archive_slot, recovery, settings
 from infrastructure.participant import prepare, submission
+
+
+MATRIX_VERSION = 2
+STANDALONE_VERSION = 2
 
 
 def utc_now():
@@ -34,12 +38,30 @@ def save(path, data):
     atomic_write(path, json.dumps(snapshot, indent=2) + "\n")
 
 
-def load(path, *, legacy=False):
+def load(path, *, version=None):
     data = parse_answer(path.read_text())
+    if version is not None and (type(data.get("version")) is not int or data["version"] != version):
+        raise ValueError(f"Unsupported checkpoint version in {path}")
     checksum = data.pop("checkpoint_sha256", None)
-    if (checksum is not None or not legacy or data.get("version") == 2) and digest(data) != checksum:
+    if digest(data) != checksum:
         raise ValueError(f"Saved measurement changed in {path}")
     return data
+
+
+def load_standalone(root):
+    return load(root / "batch.json", version=STANDALONE_VERSION)
+
+
+def load_matrix(root):
+    return load(root / "matrix.json", version=MATRIX_VERSION)
+
+
+def load_cell(root):
+    path = root / "batch.json"
+    batch = load(path)
+    if "version" in batch:
+        raise ValueError(f"Unsupported matrix cell checkpoint in {path}")
+    return batch
 
 
 @contextmanager
@@ -95,21 +117,13 @@ def check_preview(context):
         raise ValueError(f"Measured inputs changed since this matrix started. {recovery(context)}")
 
 
-def resume_context(root, selection):
-    if selection["version"] == 1:
-        return load(root / "001/batch.json", legacy=True)
-    return selection["context"]
-
-
-def resume_revision(root, selection):
-    context = resume_context(root, selection)
+def resume_revision(selection):
+    context = selection["context"]
     try:
         current = revision(selection["suite"], selection.get("publication", False))
     except ValueError as error:
         raise ValueError(f"{error}\n{recovery(context)}") from error
     if selection["suite"] and not selection.get("publication"):
-        if selection["version"] == 1:
-            raise ValueError(f"Legacy previews lack a snapshot of measured inputs. {recovery(context)}")
         check_preview(context)
     else:
         check_revision(context["revision"], current)
@@ -139,7 +153,7 @@ def verify_record(directory, record, trial, expected, batch):
     return submission(directory, record, case, batch["model"], batch["effort"])[0] == "completed"
 
 
-def validate_context(root, selection, cases, revision, new_client):
+def validate_context(selection, cases, revision, new_client):
     inputs = fingerprints(trials(cases))
     catalog = protocol(cases, "", "", "")
     if new_client is not None:
@@ -148,10 +162,6 @@ def validate_context(root, selection, cases, revision, new_client):
         if selection["suite"] and not selection.get("publication"):
             source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
             selection["context"].update(source_revision=source, measured_sha256=preview_inputs())
-    elif selection["version"] == 1:
-        context = resume_context(root, selection)
-        selection["context"] = {"revision": context["revision"], "client": context["client"],
-                                "inputs": inputs, "started": context["utc"], "catalog": catalog}
     context = selection["context"]
     if context["inputs"] != inputs:
         raise ValueError(f"Participant inputs changed since this matrix started. {recovery(context)}")
@@ -193,9 +203,12 @@ def verify_archives(path, batch, *, allow_pending=False):
         actual[directory.name] = _archive_receipt(directory)
     if actual != expected:
         raise ValueError(f"Retry archive inventory changed in {path}")
+    for name, receipt in actual.items():
+        if receipt is not None:
+            load(path / name / "interrupted.json")
 
 
-def verify_started_slots(path, batch, count, *, legacy=False):
+def verify_started_slots(path, batch, count):
     """Distinguish a reservation from a call permitted to launch."""
     started = batch.get("active_slots", {})
     reserved = batch.get("reserved_slots", {})
@@ -217,8 +230,6 @@ def verify_started_slots(path, batch, count, *, legacy=False):
         if (index < len(records) and records[index] is not None
                 or directory.exists() and (not directory.is_dir() or directory.is_symlink() or any(directory.iterdir()))):
             raise ValueError(f"Unexpected evidence for reserved attempt in {directory}")
-    if legacy:
-        return
     pending = batch.get("pending_archive", {})
     for directory in path.glob("[0-9][0-9][0-9]"):
         slot = directory.name
@@ -254,36 +265,28 @@ def retain_receipt(batch, index, record):
     batch["active_slots"].pop(f"{index:03d}", None)
 
 
-def check_legacy_prefix(path, records, last_cell):
-    # The serial v1 runner could leave only its very last attempt without a receipt.
-    prefix = next((i for i, record in enumerate(records) if record is None), len(records))
-    if (any(record is not None for record in records[prefix:])
-            or (int(path.name) < last_cell and prefix != len(records))
-            or last_numbered_directory(path) > min(prefix + 1, len(records))):
-        raise ValueError(f"Missing legacy checkpoint or attempt in {path}")
-
-
 def inspect(root, selection, cases, revision, new_client=None):
     """Validate every existing cell before granting even the first new call."""
     if "batch_sha256" in selection or (root / "summary.md").exists():
         raise ValueError("Matrix already finished. Use --collect for offline replay.")
-    validate_context(root, selection, cases, revision, new_client)
-    legacy = selection["version"] == 1
-    last_cell = last_numbered_directory(root)
-    if last_cell > len(selection["models"]) * len(selection["efforts"]):
+    if new_client is not None:
+        validate_context(selection, cases, revision, new_client)
+    if last_numbered_directory(root) > len(selection["models"]) * len(selection["efforts"]):
         raise ValueError("Unexpected cells outside the recorded grid")
     inputs = selection["context"]["inputs"]
     jobs = list(trials(cases))
+    if not isinstance(inputs, list) or len(inputs) != len(jobs):
+        raise ValueError(f"Invalid participant inputs in {root}")
     batches = []
     uncertain = []
     for cell, ((_, model), effort) in enumerate(settings(selection), 1):
         path = root / f"{cell:03d}"
         header = cell_header(selection, cases, model, effort)
         if (path / "batch.json").exists():
-            batch = load(path / "batch.json", legacy=legacy)
+            batch = load_cell(path)
             if any(batch[key] != value for key, value in header.items()):
                 raise ValueError(f"Settings or protocol changed in {path}")
-        elif not legacy and (cell <= selection.get("started_cells", 0) or (path.exists() and any(path.iterdir()))):
+        elif cell <= selection.get("started_cells", 0) or (path.exists() and any(path.iterdir())):
             raise ValueError(f"Missing checkpoint in {path}")
         else:
             batch = {**header, "records": []}
@@ -291,10 +294,8 @@ def inspect(root, selection, cases, revision, new_client=None):
         records = batch["records"]
         if not isinstance(records, list) or len(records) > len(jobs):
             raise ValueError(f"Invalid record count in {path}")
-        verify_started_slots(path, batch, len(jobs), legacy=legacy)
+        verify_started_slots(path, batch, len(jobs))
         records.extend([None] * (len(jobs) - len(records)))
-        if legacy:
-            check_legacy_prefix(path, records, last_cell)
         for index, record in enumerate(records, 1):
             directory = path / f"{index:03d}"
             if record is None:
@@ -302,25 +303,14 @@ def inspect(root, selection, cases, revision, new_client=None):
                     continue
             elif verify_record(directory, record, jobs[index - 1], inputs[index - 1], batch):
                 continue
-            if legacy and (cell < last_cell or any(records[index:])):
-                raise ValueError(f"Unverified attempt before later legacy work in {directory}")
             uncertain.append((cell, index))
         batches.append(batch)
+    if new_client is None:
+        validate_context(selection, cases, revision, None)
     return batches, uncertain
 
 
-def begin_run(root, selection, batches, revision, jobs, reused):
-    if selection["version"] == 1:
-        # A v1 batch has no grid receipts until the last cell finishes.
-        original = root / "matrix.v1.json"
-        if not original.exists():
-            atomic_write(original, (root / "matrix.json").read_text())
-        for cell, batch in enumerate(batches, 1):
-            path = root / f"{cell:03d}"
-            if path.exists():
-                save(path / "batch.json", batch)
-                selection["started_cells"] = cell
-        selection["version"] = 2
+def begin_run(root, selection, revision, jobs, reused):
     selection.setdefault("runs", []).append({"utc": utc_now(), "revision": revision,
                                              "jobs": jobs, "reused": reused})
     save(root / "matrix.json", selection)

@@ -18,7 +18,7 @@ def publish_decisions(root, cases, *, active_revision=None, pages):
     import domain.matrix_checkpoint as matrix_rules
     from infrastructure.report_store import publish
 
-    batch = checkpoint.load(root / "batch.json")
+    batch = checkpoint.load_standalone(root)
     revision = measured_revision()
     if active_revision is not None and revision != active_revision:
         raise ValueError("The measured revision changed during the comparison")
@@ -52,7 +52,7 @@ def measure(cases, model, effort, suite, tier, portable_effort, pages):
     auth = login()
     client = subprocess.check_output(["codex", "--version"], text=True, timeout=15).strip()
     root = Path(tempfile.mkdtemp(prefix="ai-config-eval-")).resolve()
-    batch = {"version": 2, "id": uuid4().hex, "utc": checkpoint.utc_now(),
+    batch = {"version": checkpoint.STANDALONE_VERSION, "id": uuid4().hex, "utc": checkpoint.utc_now(),
              "revision": revision, "client": client, "model": model, "effort": effort,
              "suite": suite, "tier": tier, "portable_effort": portable_effort, "inputs": inputs,
              "protocol": protocol(cases, model, effort, client), "records": [None] * len(jobs)}
