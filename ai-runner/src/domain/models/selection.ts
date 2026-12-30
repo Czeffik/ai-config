@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { freeze } from "../contracts.js";
+import { freeze } from "../contract-values.js";
 
 type Obj = Record<string, unknown>;
 type Setting = { value: string; source: string };

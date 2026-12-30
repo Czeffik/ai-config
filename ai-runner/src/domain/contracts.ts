@@ -1,7 +1,5 @@
 import { z } from "zod";
 
-export { freeze } from "./contract-values.js";
-
 export const relativePath = z
   .string()
   .regex(/^[A-Za-z0-9._/-]+$/)
