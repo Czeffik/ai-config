@@ -1,54 +1,47 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { modelPreview } from "../../src/infrastructure/config/models.js";
-import { decode, runCli } from "../../src/interfaces/cli/cli.js";
+import { runCli } from "../../src/interfaces/cli/cli.js";
 
-const legacyModels = JSON.parse(
+const previews = JSON.parse(
   readFileSync(
-    new URL("../../../tests/runner-contract/models.json", import.meta.url),
+    new URL("../fixtures/model-previews.json", import.meta.url),
     "utf8",
   ),
-) as {
-  scenarios: {
-    name: string;
-    arguments: string[];
-    exit_code: number;
-    stdout: string;
-  }[];
-};
+) as { provider: string }[];
 
 describe("package-local CLI contracts", () => {
-  it.each(
-    legacyModels.scenarios.filter(({ name }) => name.startsWith("models-")),
-  )(
-    "preserves the pinned $name payload and selection provenance",
-    ({ arguments: args, stdout, exit_code }) => {
-      const request = decode(args);
-      expect(request.operation).toBe("models");
-      const result = modelPreview(
-        request.args[0]!,
-        String(request.flags.provider),
+  it.each(previews)(
+    "reports every configured role and its selection sources for $provider",
+    async (expected) => {
+      // given: the packaged configuration and a JSON request
+      const io = { output: vi.fn(), error: vi.fn() };
+      const args = [
+        "--json",
+        "models",
+        "deliver-task",
+        "--provider",
+        expected.provider,
+      ];
+      // when: requesting an offline preview
+      const status = await runCli(
+        args,
+        async (request) => {
+          expect(request.operation).toBe("models");
+          return modelPreview(request.args[0]!, String(request.flags.provider));
+        },
+        io,
       );
-      expect(exit_code).toBe(0);
-      expect(result.data).toEqual(JSON.parse(stdout));
+      // then: the full public payload retains configuration provenance
+      expect(status).toBe(0);
+      expect(io.error).not.toHaveBeenCalled();
+      expect(io.output).toHaveBeenCalledOnce();
+      expect(JSON.parse(io.output.mock.calls[0]![0])).toEqual(expected);
     },
   );
 
-  it("rejects the historical unknown command before a service is invoked", async () => {
-    const scenario = legacyModels.scenarios.find(
-      ({ name }) => name === "unknown-command",
-    )!;
-    const service = vi.fn();
-    const io = { output: vi.fn(), error: vi.fn() };
-    expect(await runCli(scenario.arguments, service, io)).toBe(
-      scenario.exit_code,
-    );
-    expect(service).not.toHaveBeenCalled();
-    expect(io.output).not.toHaveBeenCalled();
-    expect(io.error).toHaveBeenCalledWith(expect.stringContaining("[usage]"));
-  });
-
   it.each([
+    ["not-a-command"],
     ["task", "approve", "0123456789ab", "--ref", "one", "--ref", "two"],
     [
       "task",

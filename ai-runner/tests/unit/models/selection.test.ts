@@ -11,7 +11,7 @@ const config = JSON.parse(
 const command = { config, provider: "openai", skill: "deliver-task" };
 
 describe("team selection", () => {
-  it("matches the legacy OpenAI and Anthropic preview assignments", () => {
+  it("resolves the configured OpenAI and Anthropic teams", () => {
     // given: the shared provider configuration
     // when: preview resolves both providers
     const openai = resolveTeam(command);
@@ -130,43 +130,6 @@ it("uses the historical research role alias independently at each precedence lev
     kind: "resolved",
     configured: [{ tier: "lightweight" }],
   });
-});
-
-it("matches both captured legacy preview assignment fields", () => {
-  // given: the recorded F1a provider previews
-  const fixture = JSON.parse(
-    readFileSync(
-      new URL("../../../../tests/runner-contract/models.json", import.meta.url),
-      "utf8",
-    ),
-  );
-  for (const provider of ["openai", "anthropic"]) {
-    const expected = JSON.parse(
-      fixture.scenarios.find(
-        (item: { name: string }) => item.name === `models-${provider}`,
-      ).stdout,
-    );
-    // when: the same supplied configuration is resolved
-    const result = resolveTeam({ config, provider, skill: "deliver-task" });
-    // then: all selection fields agree with the recorded result
-    expect(result.kind).toBe("resolved");
-    if (result.kind !== "resolved") continue;
-    const actual = result.configured.map((item) => ({
-      role: item.role,
-      tier: item.tier,
-      model: item.model,
-      effort: item.effort,
-      tier_source: item.tierSource,
-      effort_source: item.effortSource,
-      model_state: item.modelState,
-      portable_effort: item.portableEffort,
-    }));
-    expect(actual).toEqual(
-      expected.roles.map(
-        ({ model_source: _source, ...rest }: { model_source: string }) => rest,
-      ),
-    );
-  }
 });
 
 it("rejects cycles and unsupported client effort mappings", () => {

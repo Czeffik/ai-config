@@ -1,0 +1,108 @@
+[
+  {
+    "skill": "deliver-task",
+    "provider": "openai",
+    "client": "codex",
+    "mode": "configured",
+    "status": "configured",
+    "roles": [
+      {
+        "role": "coordinator",
+        "tier": "frontier",
+        "model": "gpt-6.3-astra",
+        "effort": null,
+        "tier_source": "defaults.coordinator",
+        "effort_source": "client default",
+        "model_state": "model",
+        "portable_effort": null,
+        "model_source": "providers.openai.frontier"
+      },
+      {
+        "role": "planner",
+        "tier": "advanced",
+        "model": "gpt-6.2-sol",
+        "effort": "high",
+        "tier_source": "defaults.worker.tier",
+        "effort_source": "defaults.worker.effort",
+        "model_state": "model",
+        "portable_effort": "high",
+        "model_source": "providers.openai.advanced"
+      },
+      {
+        "role": "implementer",
+        "tier": "advanced",
+        "model": "gpt-6.2-sol",
+        "effort": "high",
+        "tier_source": "defaults.worker.tier",
+        "effort_source": "defaults.worker.effort",
+        "model_state": "model",
+        "portable_effort": "high",
+        "model_source": "providers.openai.advanced"
+      },
+      {
+        "role": "reviewer",
+        "tier": "advanced",
+        "model": "gpt-6.2-sol",
+        "effort": "high",
+        "tier_source": "defaults.reviewer.tier",
+        "effort_source": "defaults.reviewer.effort",
+        "model_state": "model",
+        "portable_effort": "high",
+        "model_source": "providers.openai.advanced"
+      }
+    ]
+  },
+  {
+    "skill": "deliver-task",
+    "provider": "anthropic",
+    "client": "claude",
+    "mode": "configured",
+    "status": "configured",
+    "roles": [
+      {
+        "role": "coordinator",
+        "tier": "session",
+        "model": null,
+        "effort": null,
+        "tier_source": "provider_overrides.anthropic.defaults.coordinator",
+        "effort_source": "client default",
+        "model_state": "session",
+        "portable_effort": null,
+        "model_source": "active session"
+      },
+      {
+        "role": "planner",
+        "tier": "inherit",
+        "model": null,
+        "effort": null,
+        "tier_source": "provider_overrides.anthropic.defaults.worker.tier",
+        "effort_source": "provider_overrides.anthropic.defaults.worker.effort",
+        "model_state": "inherit",
+        "portable_effort": "default",
+        "model_source": "coordinator"
+      },
+      {
+        "role": "implementer",
+        "tier": "lightweight",
+        "model": "claude-haiku-5-5",
+        "effort": null,
+        "tier_source": "provider_overrides.anthropic.roles.deliver-task.implementer",
+        "effort_source": "provider_overrides.anthropic.defaults.worker.effort",
+        "model_state": "model",
+        "portable_effort": "default",
+        "model_source": "providers.anthropic.lightweight"
+      },
+      {
+        "role": "reviewer",
+        "tier": "standard",
+        "model": "claude-sonnet-5-5",
+        "effort": null,
+        "tier_source": "provider_overrides.anthropic.defaults.reviewer.tier",
+        "effort_source": "provider_overrides.anthropic.defaults.reviewer.effort",
+        "model_state": "model",
+        "portable_effort": "default",
+        "model_source": "providers.anthropic.standard"
+      }
+    ]
+  }
+]
