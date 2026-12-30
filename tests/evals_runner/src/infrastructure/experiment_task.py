@@ -1,6 +1,6 @@
 """Run a frozen Wallet experiment variant through the ai-runner task CLI."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import os
 from pathlib import Path
@@ -31,6 +31,15 @@ class Invocation:
     data: dict | None = None
     stop: str | None = None
     uncertain: bool = False
+
+
+@dataclass(frozen=True)
+class TaskDispatch:
+    stage: str = "preflight"
+    current: Invocation = Invocation(stop="error")
+    task_id: str | None = None
+    reviewed: dict | None = None
+    executed: bool = False
 
 
 def _invoke(command, action, args, evidence, project, env, deadline, label):
@@ -86,12 +95,12 @@ def _task_id(store):
     return entries[0].name
 
 
-def _matches(data, variant, binding, task_id):
+def _matches(data, variant, binding, dispatch):
     return (
         data is not None
         and data.get("version") == 2
         and not ({"queue", "legacyQueue"} & data.keys())
-        and data.get("id") == task_id
+        and data.get("id") == dispatch.task_id
         and data.get("repo") == str(binding.project)
         and data.get("base") == binding.base
         and data.get("launcher") == variant["launcher"]
@@ -102,6 +111,8 @@ def _matches(data, variant, binding, task_id):
         and data.get("team") == variant["task_settings"]["team"]
         and isinstance(data.get("ref"), str)
         and PLAN_REF.fullmatch(data["ref"]) is not None
+        and (dispatch.reviewed is None
+             or all(data.get(key) == value for key, value in dispatch.reviewed.items()))
     )
 
 
@@ -330,121 +341,115 @@ def _stop(invocation, checkpoint):
     return "error"
 
 
-def run_task(root: Path, binding: Binding, variant: dict, env: dict, deadline: float, *,
-             runner: Path, verify_runtime) -> dict:
-    """Approve one reviewed scope under the delegated policy and execute its frozen recipe."""
-    evidence = root / "task"
-    evidence.mkdir(mode=0o700, exist_ok=True)
-    store = evidence / "store"
-    recipe_path = evidence / "recipe.json"
-    expected_team = variant["task_settings"]["team"]
+def _prepare_recipe(path, root, binding, variant):
     recipe = variant["recipe"]
-    if (recipe["setup"] != [] or not recipe["checks"] or recipe["models"] != expected_team
+    if (recipe["setup"] != [] or not recipe["checks"] or recipe["models"] != variant["task_settings"]["team"]
             or recipe["parallel"] != variant["parallelism"] or binding.project != root / "project"
             or variant["requested"]["provider"] != "openai" or variant["requested"]["service_tier"] != "default"):
         raise ValueError("Task adapter requires the frozen Wallet recipe and starter")
-    if recipe_path.exists() and json.loads(recipe_path.read_text()) != recipe:
-        raise ValueError("Task recipe changed after preview")
-    if not recipe_path.exists():
-        recipe_path.write_text(json.dumps(recipe, indent=2) + "\n", encoding="utf-8")
-    command = [str(runner), "--home", str(store), "--json", "task"]
+    if path.exists():
+        if json.loads(path.read_text()) != recipe:
+            raise ValueError("Task recipe changed after preview")
+    else:
+        path.write_text(json.dumps(recipe, indent=2) + "\n", encoding="utf-8")
+    return recipe
 
-    def invoke(action, *args, until=deadline, label=None):
-        verify_runtime()
-        if json.loads(_regular_file(recipe_path)) != recipe:
-            raise ValueError("Frozen task recipe changed before invocation")
-        return _invoke(command, action, args, evidence, binding.project, env, until, label or action)
 
-    gaps = []
-    stage, task_id, executed = "preflight", None, False
-    current = Invocation(stop="error")
-    reviewed = None
-
-    def matches(data):
-        return (_matches(data, variant, binding, task_id)
-                and (reviewed is None or all(data.get(key) == value for key, value in reviewed.items())))
-
+def _dispatch(invoke, store, recipe_path, binding, variant, gaps):
+    dispatch = TaskDispatch()
     try:
         _verify_source(binding)
-        stage = "plan"
-        current = invoke(stage, variant["prompt"], "--config", str(recipe_path), "--live")
-        task_id = _task_id(store)
-        plan = current.data
-        if current.code == 0:
-            if task_id is None or not matches(plan):
-                gaps.append("Task plan did not match the frozen launcher, source, request, recipe and team")
-            elif not _reviewed(plan, binding):
-                gaps.append("Task plan needs a passing review, pinned guidance and Wallet-scoped editable files")
-            else:
-                reviewed = {key: plan[key] for key in ("ref", "guidanceDigest", "plan", "review")}
-                receipt = invoke("report", task_id, label="reviewed")
-                if (receipt.code != 0 or not matches(receipt.data) or not _reviewed(receipt.data, binding)
-                        or not _planning_receipts(receipt.data)):
-                    gaps.append("The reviewed report did not verify the exact plan and independent planning receipts")
-                else:
-                    _verify_source(binding)
-                    stage = "approve"
-                    current = invoke(stage, task_id, "--ref", plan["ref"], "--delegated")
-                    approved = current.data
-                    if current.code == 0:
-                        if (not matches(approved) or approved.get("approval") != "delegated"
-                                or approved.get("phase") != "approved" or approved.get("pending", True) is not None):
-                            gaps.append("Task approval did not match the reviewed plan and delegated policy")
-                        else:
-                            _verify_source(binding)
-                            stage = "execute"
-                            current = invoke(stage, task_id, "--live", "--trust-project")
-                            executed = current.code is not None or current.uncertain
+        dispatch = replace(dispatch, stage="plan")
+        result = invoke("plan", variant["prompt"], "--config", str(recipe_path), "--live")
+        dispatch = replace(dispatch, current=result)
+        dispatch = replace(dispatch, task_id=_task_id(store))
+        if result.code != 0:
+            return dispatch
+
+        plan = result.data
+        if dispatch.task_id is None or not _matches(plan, variant, binding, dispatch):
+            gaps.append("Task plan did not match the frozen launcher, source, request, recipe and team")
+            return dispatch
+        if not _reviewed(plan, binding):
+            gaps.append("Task plan needs a passing review, pinned guidance and Wallet-scoped editable files")
+            return dispatch
+
+        reviewed = {key: plan[key] for key in ("ref", "guidanceDigest", "plan", "review")}
+        dispatch = replace(dispatch, reviewed=reviewed)
+        receipt = invoke("report", dispatch.task_id, label="reviewed")
+        if (receipt.code != 0 or not _matches(receipt.data, variant, binding, dispatch)
+                or not _reviewed(receipt.data, binding) or not _planning_receipts(receipt.data)):
+            gaps.append("The reviewed report did not verify the exact plan and independent planning receipts")
+            return dispatch
+
+        _verify_source(binding)
+        dispatch = replace(dispatch, stage="approve")
+        result = invoke("approve", dispatch.task_id, "--ref", reviewed["ref"], "--delegated")
+        dispatch = replace(dispatch, current=result)
+        if result.code != 0:
+            return dispatch
+
+        approved = result.data
+        if (not _matches(approved, variant, binding, dispatch) or approved.get("approval") != "delegated"
+                or approved.get("phase") != "approved" or approved.get("pending", True) is not None):
+            gaps.append("Task approval did not match the reviewed plan and delegated policy")
+            return dispatch
+
+        _verify_source(binding)
+        dispatch = replace(dispatch, stage="execute")
+        result = invoke("execute", dispatch.task_id, "--live", "--trust-project")
+        return replace(dispatch, current=result, executed=result.code is not None or result.uncertain)
     except (OSError, ValueError, subprocess.SubprocessError):
         gaps.append("Could not verify the task store, runtime or frozen starter checkout")
+        return dispatch
 
-    report, conflicting_report = None, False
-    if task_id is not None:
+
+def _read_report(invoke, dispatch, variant, binding, gaps):
+    report, conflicting = None, False
+    if dispatch.task_id is None:
+        gaps.append("No private task identity was available")
+    else:
         # Collection is read-only and has its own short bound after execution stops.
         try:
-            receipt = invoke("report", task_id, until=time.monotonic() + REPORT_SECONDS)
+            receipt = invoke("report", dispatch.task_id, until=time.monotonic() + REPORT_SECONDS)
         except (OSError, ValueError, subprocess.SubprocessError):
             receipt = Invocation(stop="error")
-        if receipt.code == 0 and matches(receipt.data):
+        if receipt.code == 0 and _matches(receipt.data, variant, binding, dispatch):
             report = receipt.data
         elif receipt.data is not None:
-            conflicting_report = True
+            conflicting = True
             gaps.append("The cumulative task report did not match the frozen task")
         else:
             gaps.append("The cumulative task report was unavailable")
-    else:
-        gaps.append("No private task identity was available")
 
-    if executed and current.data is not None and not matches(current.data):
-        conflicting_report = True
+    execution = dispatch.current.data
+    if dispatch.executed and execution is not None and not _matches(execution, variant, binding, dispatch):
+        conflicting = True
         gaps.append("Task execution did not match the reviewed task and guidance")
-    checkpoint = report or current.data or {}
-    pending = checkpoint.get("pending", True if executed else None) is not None
-    uncertain = current.uncertain or pending or (report is None and (
-        executed or (task_id is not None and current.code is not None and not conflicting_report)
-    ))
-    if uncertain:
-        gaps.append("The stopped state of task writers could not be verified")
-    if isinstance(checkpoint.get("phase"), str):
-        stage = checkpoint["phase"]
+    return report, conflicting
 
-    target, handoff = None, None
-    if executed and not uncertain and not conflicting_report:
-        if not matches(report) or report.get("approval") != "delegated":
-            gaps.append("The final task checkpoint did not match the delegated approval")
-        elif report.get("phase") == "ready" and not _delivery_receipts(report):
-            gaps.append("The final task report did not verify runner commits, reviews and both approved check observations")
-        else:
-            try:
-                target = _linked_binding(binding, store, task_id, report)
-            except (OSError, ValueError, subprocess.SubprocessError):
-                gaps.append("The designated task worktree, branch or source ancestry could not be verified")
-        if target is not None:
-            handoff = json.dumps({key: report.get(key) for key in (
-                "id", "phase", "ref", "head", "plan", "review", "committedSteps", "verification", "codeReviews", "stop",
-                "launcher", "guidanceDigest", "project", "approval", "changes",
-            )}, indent=2, ensure_ascii=False) + "\n"
 
+def _candidate_binding(report, dispatch, binding, store, gaps):
+    if report.get("approval") != "delegated":
+        gaps.append("The final task checkpoint did not match the delegated approval")
+        return None
+    if report.get("phase") == "ready" and not _delivery_receipts(report):
+        gaps.append("The final task report did not verify runner commits, reviews and both approved check observations")
+        return None
+    try:
+        return _linked_binding(binding, store, dispatch.task_id, report)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        gaps.append("The designated task worktree, branch or source ancestry could not be verified")
+        return None
+
+
+def _outcome(dispatch, report, checkpoint, target, uncertain, expected_team, gaps):
+    handoff = None
+    if target is not None:
+        handoff = json.dumps({key: report.get(key) for key in (
+            "id", "phase", "ref", "head", "plan", "review", "committedSteps", "verification", "codeReviews", "stop",
+            "launcher", "guidanceDigest", "project", "approval", "changes",
+        )}, indent=2, ensure_ascii=False) + "\n"
     sessions, usage_complete = _sessions(report or {}, expected_team)
     usage_complete = usage_complete and not uncertain
     if not usage_complete:
@@ -454,15 +459,50 @@ def run_task(root: Path, binding: Binding, variant: dict, env: dict, deadline: f
     if sessions and any(any(value is None for value in session["observed"].values()) for session in sessions):
         gaps.append("Task report does not verify all observed model, effort, service tier and provider settings")
     internal_ready = target is not None and report.get("phase") == "ready"
-    completed = current.code == 0 and internal_ready
+    completed = dispatch.current.code == 0 and internal_ready
     corrections = None
     if report is not None and not uncertain and _counter(report.get("callCount")) == len(sessions):
         corrections = sum(session["role"] == "corrector" for session in sessions)
+    phase = checkpoint.get("phase")
     return {
-        "workflow": {"stop": "completed" if completed else _stop(current, checkpoint), "stage": stage,
+        "workflow": {"stop": "completed" if completed else _stop(dispatch.current, checkpoint),
+                     "stage": phase if isinstance(phase, str) else dispatch.stage,
                      "corrections": corrections, "handoff_present": handoff is not None,
                      "internal_ready": internal_ready},
         "detail_activity": _detail_activity(report or {}),
         "sessions": sessions, "usage_complete": usage_complete, "approval_seconds": 0.0, "gaps": gaps,
         "binding": target, "handoff": handoff, "uncertain": uncertain,
     }
+
+
+def run_task(root: Path, binding: Binding, variant: dict, env: dict, deadline: float, *,
+             runner: Path, verify_runtime) -> dict:
+    """Approve one reviewed scope under the delegated policy and execute its frozen recipe."""
+    evidence = root / "task"
+    evidence.mkdir(mode=0o700, exist_ok=True)
+    store = evidence / "store"
+    recipe_path = evidence / "recipe.json"
+    recipe = _prepare_recipe(recipe_path, root, binding, variant)
+    command = [str(runner), "--home", str(store), "--json", "task"]
+
+    def invoke(action, *args, until=deadline, label=None):
+        verify_runtime()
+        if json.loads(_regular_file(recipe_path)) != recipe:
+            raise ValueError("Frozen task recipe changed before invocation")
+        return _invoke(command, action, args, evidence, binding.project, env, until, label or action)
+
+    gaps = []
+    dispatch = _dispatch(invoke, store, recipe_path, binding, variant, gaps)
+    report, conflicting = _read_report(invoke, dispatch, variant, binding, gaps)
+    checkpoint = report or dispatch.current.data or {}
+    pending = checkpoint.get("pending", True if dispatch.executed else None) is not None
+    missing_report = report is None and (dispatch.executed or (
+        dispatch.task_id is not None and dispatch.current.code is not None and not conflicting
+    ))
+    uncertain = dispatch.current.uncertain or pending or missing_report
+    if uncertain:
+        gaps.append("The stopped state of task writers could not be verified")
+    target = None
+    if dispatch.executed and report is not None and not uncertain and not conflicting:
+        target = _candidate_binding(report, dispatch, binding, store, gaps)
+    return _outcome(dispatch, report, checkpoint, target, uncertain, variant["task_settings"]["team"], gaps)
