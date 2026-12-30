@@ -3,8 +3,11 @@
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
+from infrastructure import experiment_task_runtime
 from infrastructure.experiment_task_runtime import dependency_digest, require_private_build
 
 
@@ -43,3 +46,42 @@ class TaskBuild(unittest.TestCase):
         self.package.parent.chmod(0o777)
         with self.assertRaisesRegex(ValueError, "owner"):
             require_private_build(self.package)
+
+
+class TaskCheckerEndpoint(unittest.TestCase):
+    def test_task_preflight_uses_the_runner_account_socket_and_ignores_docker_context(self):
+        image = "sha256:" + "a" * 64
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name).resolve()
+            executable = root / "docker"
+            executable.touch(mode=0o700)
+            account_socket = root / ".docker/run/docker.sock"
+            account_socket.parent.mkdir(parents=True)
+            account_socket.touch()
+            with (
+                patch.object(experiment_task_runtime, "TASK_DOCKER_BINARIES", (executable,)),
+                patch.object(experiment_task_runtime, "TASK_DOCKER_SOCKET", root / "missing.sock"),
+                patch.object(experiment_task_runtime.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(root))),
+                patch.object(Path, "is_socket", return_value=True),
+                patch.object(experiment_task_runtime, "resolve_image", return_value=image) as inspect,
+                patch.dict("os.environ", {"HOME": str(root / "disposable"), "DOCKER_HOST": "unix:///other.sock"}),
+            ):
+                self.assertEqual(image, experiment_task_runtime.resolve_task_image(image))
+            args = inspect.call_args.kwargs["docker"]
+            self.assertEqual(["/usr/bin/env", "-i"], args[:2])
+            self.assertEqual([str(executable), "--host", f"unix://{account_socket}"], args[4:7])
+
+    def test_task_preflight_rejects_a_non_socket_at_the_primary_runner_path(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            executable, endpoint = root / "docker", root / "docker.sock"
+            executable.touch(mode=0o700)
+            endpoint.write_text("invalid socket")
+            with (
+                patch.object(experiment_task_runtime, "TASK_DOCKER_BINARIES", (executable,)),
+                patch.object(experiment_task_runtime, "TASK_DOCKER_SOCKET", endpoint),
+                patch.object(experiment_task_runtime, "resolve_image") as inspect,
+            ):
+                with self.assertRaisesRegex(ValueError, "trusted Docker CLI and local Unix socket"):
+                    experiment_task_runtime.resolve_task_image("sha256:" + "a" * 64)
+                inspect.assert_not_called()

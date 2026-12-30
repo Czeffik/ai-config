@@ -113,7 +113,7 @@ task_image=$(docker image inspect --format '{{.Id}}' ai-config-wallet-checker:ta
 AI_WALLET_TASK_CHECK_IMAGE="$task_image" uv run python -m unittest discover -s tests/evals_runner -p test_wallet_runner_checks.py
 ```
 
-The example pins the locally qualified checker ID. A fresh build can have a different ID. After qualification, enter its exact ID as `environment.task_image` in your private configuration. Keep `environment.image` set to the external grading image. The task CLI runs the approved public and submitted commands and independent observations in separate offline containers. The external grader still checks behavior, architecture and submitted regression coverage from the frozen source.
+The example pins the locally qualified checker ID. A fresh build can have a different ID. After qualification, enter its exact ID as `environment.task_image` in your private configuration. Keep `environment.image` set to the external grading image on the selected Docker context. The evaluator preflights the task image on the socket the task CLI uses, either `/var/run/docker.sock` or the local account's `~/.docker/run/docker.sock`. The task CLI runs the approved public and submitted commands and independent observations in separate offline containers. The external grader still checks behavior, architecture and submitted regression coverage from the frozen source.
 
 The offline protocol uses the runner's test transport and synthetic Codex responses in fresh credential-free homes. The reference fixture gives both task arms the same one-step plan. The optional `multi-step` fixture gives both a common two-step plan and measures overlap among detail calls, with the same final reference patch.
 

@@ -4,6 +4,7 @@ from functools import lru_cache
 import json
 import os
 from pathlib import Path
+import pwd
 import shutil
 import stat
 import subprocess
@@ -11,8 +12,12 @@ import tempfile
 
 from domain.trials import digest
 from infrastructure.artifacts import REPO, file_digest, fixture_file
+from infrastructure.delivery_checks import resolve_image
 from infrastructure.delivery_project import git, tree_hash
 
+
+TASK_DOCKER_BINARIES = (Path("/usr/local/bin/docker"), Path("/usr/bin/docker"))
+TASK_DOCKER_SOCKET = Path("/var/run/docker.sock")
 
 SOURCE_INPUTS = (
     "bin/ai-runner", "bin/ai-runner-task", "ai-runner/src", "ai-runner/.nvmrc",
@@ -105,6 +110,21 @@ def task_runtime():
     _verify_build(app, str(node), build_sha256, source_sha256, dependencies_sha256, node_sha256, tree_hash(compiler))
     return {**pin, "launcher": str(launcher), "build_sha256": build_sha256, "node": str(node),
             "node_sha256": node_sha256, "node_version": version, "dependencies_sha256": dependencies_sha256}
+
+
+def resolve_task_image(image):
+    # Match the runner gate's fixed local Docker discovery instead of the grader's
+    # selected context. A disposable HOME does not change the account socket.
+    account = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    executable = next((path for path in TASK_DOCKER_BINARIES if path.exists()), None)
+    sockets = (TASK_DOCKER_SOCKET, account / ".docker/run/docker.sock")
+    socket = next((path for path in sockets if path.exists()), None)
+    if executable is None or socket is None or not socket.is_socket():
+        raise ValueError("Current task checks require the runner's trusted Docker CLI and local Unix socket")
+    with tempfile.TemporaryDirectory(prefix="wallet-task-docker-") as config:
+        command = ["/usr/bin/env", "-i", f"HOME={config}", "PATH=/usr/bin:/bin",
+                   str(executable), "--host", f"unix://{socket}", "--config", config]
+        return resolve_image(image, docker=command)
 
 
 def task_source(runtime, path):

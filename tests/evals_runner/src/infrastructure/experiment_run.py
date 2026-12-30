@@ -13,6 +13,7 @@ from infrastructure.experiment_codex import run_codex
 from infrastructure.experiment_launcher import launch_task
 from infrastructure.experiment_plan import case_inputs, preview, runtime_inputs, task_configuration, variant_inputs
 from infrastructure.experiment_store import begin, checkpoint, freeze, grade, private_root, start, writer
+from infrastructure.experiment_task_runtime import resolve_task_image
 from infrastructure.participant import login
 
 
@@ -27,22 +28,22 @@ def preflight(plan, live, expected, isolated_host, interactive):
             raise ValueError("Live standalone plan approval requires an interactive terminal")
         if adapters - {"task"} and (not plan["codex_sha256"] or not os.access(Path.home() / ".local/bin/codex", os.X_OK)):
             raise ValueError("Install the standalone Codex client before live execution")
-    images = [plan["shared"]["environment"]["image"]]
+    environment = plan["shared"]["environment"]
     if "task" in adapters:
         runtime = plan["task_runtime"]
         if runtime["launcher"] is None:
             raise ValueError("Build the current checkout's task launcher and put the pinned Node version on PATH")
-        images.append(plan["shared"]["environment"]["task_image"])
+        if resolve_task_image(environment["task_image"]) != environment["task_image"]:
+            raise ValueError("Local task checker image drifted")
         if live:
             with tempfile.TemporaryDirectory() as temp:
                 binding = prepare(Path(temp), linked=False)
                 variant = next(v for v in plan["variants"].values() if v["adapter"] == "task")
                 task_configuration(runtime, binding, variant["recipe"], variant["launcher"], login=True)
-    for image in dict.fromkeys(images):
-        if delivery_checks.resolve_image(image) != image:
-            raise ValueError("Local checker image drifted")
+    if delivery_checks.resolve_image(environment["image"]) != environment["image"]:
+        raise ValueError("Local grading image drifted")
     if live:
-        java_delivery.preflight(images[0])
+        java_delivery.preflight(environment["image"])
     return login() if live and adapters - {"task"} else None, delivery_checks._local_docker(os.devnull)[-1]
 
 
