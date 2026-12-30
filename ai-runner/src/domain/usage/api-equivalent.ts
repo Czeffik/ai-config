@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { identityKey, type Identity } from "./accounting.js";
-import { addAmounts, decimal, decimalScale, scaledInteger } from "./decimal.js";
-import { usageAmount, usageCount, usageIdentity } from "./validation.js";
+import { decimal, decimalScale, scaledInteger } from "./decimal.js";
 
 export const RATE_SOURCE = "https://developers.openai.com/api/docs/pricing/";
 export const RATE_TIER = "standard-short-context";
 
+const usageCount = z.number().int().nonnegative().safe().nullable();
+const usageAmount = z.string().regex(/^(0|[1-9][0-9]*)(\.[0-9]+)?$/);
 const modelName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
 const priceDate = z.iso.date();
 const attemptStart = z.iso.datetime({ offset: true });
@@ -18,9 +18,9 @@ const rateRecord = z
     tier: z.literal(RATE_TIER),
     acquiredAt: z.iso.datetime(),
     evidenceDigest: z.string().regex(/^[a-f0-9]{64}$/),
-    inputUsdPerMillion: usageAmount.unwrap(),
-    cachedInputUsdPerMillion: usageAmount.unwrap(),
-    outputUsdPerMillion: usageAmount.unwrap(),
+    inputUsdPerMillion: usageAmount,
+    cachedInputUsdPerMillion: usageAmount,
+    outputUsdPerMillion: usageAmount,
   })
   .refine((value) => value.acquiredAt.slice(0, 10) >= value.priceDate);
 const rateCommand = z.strictObject({ snapshots: z.array(rateRecord) });
@@ -73,10 +73,8 @@ export function utcPriceDate(timestamp: string | null): string | null {
   return date.length === 10 ? date : null;
 }
 
-const segmentEvidence = z.strictObject({
-  // Reconciliation supplies other evidence such as charge and reasoning. Pricing uses these fields.
+const localEvidence = z.strictObject({
   segment: z.object({
-    identity: usageIdentity,
     input: usageCount,
     cachedInput: usageCount,
     output: usageCount,
@@ -88,19 +86,6 @@ const segmentEvidence = z.strictObject({
   requestedModel: z.string().min(1).nullable(),
   rateSnapshot: rateRecord.nullable(),
 });
-const aggregateCommand = z.strictObject({
-  expected: z.array(usageIdentity),
-  segments: z.array(segmentEvidence),
-});
-
-export type ApiEquivalentSegment = Readonly<{
-  segment: Readonly<z.infer<typeof segmentEvidence.shape.segment>>;
-  attemptStartedAt: string | null;
-  observedModel: string | null;
-  requestedModel: string | null;
-  rateSnapshot: RateSnapshot | null;
-}>;
-
 type Estimate = Readonly<{
   kind: "estimated";
   amountUsd: string;
@@ -110,17 +95,9 @@ type Estimate = Readonly<{
 
 type EstimateOutcome = typeof rejected | typeof unavailable | Estimate;
 
-function validateEstimateInput(command: ApiEquivalentSegment) {
-  const parsed = segmentEvidence.safeParse(command);
-  return parsed.success ? parsed.data : null;
-}
-
-const localEvidence = segmentEvidence.extend({
-  segment: segmentEvidence.shape.segment.omit({ identity: true }),
-});
 type PriceInput = Readonly<z.infer<typeof localEvidence>>;
 
-/** Local turns have no production identity. Use the same dated rates and decimal arithmetic. */
+/** Price a project turn using the rate for its model and UTC start date. */
 export function estimateLocalUsage(
   call: Omit<PriceInput, "rateSnapshot">,
   rates: readonly RateSnapshot[],
@@ -176,92 +153,5 @@ function calculateEstimate(segment: PriceInput): EstimateOutcome {
     amountUsd: decimal(amount, scale + 6),
     modelBasis: observedModel === null ? "requested" : "observed",
     rateSnapshot: Object.freeze(rateSnapshot),
-  });
-}
-
-/** Estimate a reconciled segment against its explicit rate binding. */
-export function estimateApiEquivalent(
-  command: ApiEquivalentSegment,
-): EstimateOutcome {
-  const segment = validateEstimateInput(command);
-  return segment === null ? rejected : calculateEstimate(segment);
-}
-
-type AggregateInput = Readonly<{
-  expected: readonly Identity[];
-  segments: readonly ApiEquivalentSegment[];
-}>;
-
-function validateAggregateInput(command: AggregateInput) {
-  const parsed = aggregateCommand.safeParse(command);
-  if (!parsed.success) return null;
-  const { expected, segments } = parsed.data;
-  const inventory = new Set(expected.map(identityKey));
-  if (inventory.size !== expected.length) return null;
-  const unique = new Map<string, ApiEquivalentSegment>();
-  const attempts = new Map<string, string>();
-  const rates = new Map<string, RateSnapshot>();
-  for (const value of segments) {
-    const {
-      segment,
-      attemptStartedAt,
-      observedModel,
-      requestedModel,
-      rateSnapshot,
-    } = value;
-    const key = identityKey(segment.identity);
-    const prior = unique.get(key);
-    const { runId, attemptId } = segment.identity;
-    const attemptKey = JSON.stringify([runId, attemptId]);
-    const binding = JSON.stringify([
-      attemptStartedAt,
-      observedModel,
-      requestedModel,
-    ]);
-    const previousBinding = attempts.get(attemptKey);
-    if (
-      !inventory.has(key) ||
-      (prior !== undefined &&
-        JSON.stringify(prior) !== JSON.stringify(value)) ||
-      (previousBinding !== undefined && previousBinding !== binding) ||
-      (rateSnapshot !== null && conflictingRate(rates, rateSnapshot))
-    )
-      return null;
-    unique.set(key, value);
-    attempts.set(attemptKey, binding);
-    if (rateSnapshot !== null) rates.set(rateKey(rateSnapshot), rateSnapshot);
-  }
-  return { inventory, unique };
-}
-
-type AggregateOutcome = Readonly<
-  | typeof rejected
-  | {
-      kind: "aggregated";
-      knownUsd: string | null;
-      totalUsd: string | null;
-      complete: boolean;
-    }
->;
-
-/** Sum declared, reconciled segments once and expose the subtotal even when evidence is incomplete. */
-export function aggregateApiEquivalents(
-  command: AggregateInput,
-): AggregateOutcome {
-  const input = validateAggregateInput(command);
-  if (input === null) return rejected;
-  const amounts: string[] = [];
-  for (const segment of input.unique.values()) {
-    const estimate = calculateEstimate(segment);
-    if (estimate.kind === "rejected") return rejected;
-    if (estimate.kind === "estimated") amounts.push(estimate.amountUsd);
-  }
-  const complete = amounts.length === input.inventory.size;
-  const total = addAmounts(amounts);
-  return Object.freeze({
-    kind: "aggregated",
-    knownUsd: amounts.length > 0 ? total : null,
-    totalUsd: complete ? total : null,
-    complete,
   });
 }

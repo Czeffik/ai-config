@@ -1,7 +1,5 @@
-# Usage accounting
+# Project turn accounting
 
-Test segmented observations, inventory, estimates and comparison eligibility with supplied evidence and the [unit guide](../AGENTS.md). Leave provider collection and import storage to integration tests.
+Follow the [unit guide](../AGENTS.md). Use exact decimal strings and supply the model, rate evidence and UTC start day in the case. Exercise missing counts, measured zeroes and invalid subsets separately. Verify that an unpriced turn leaves the total unknown and preserves the known subtotal.
 
-Pair an explicitly empty planning inventory with a declared session missing its charge. Check the planning subtotal and all-in amount in each case. Treating every missing value as zero hides incomplete evidence. For replay, use the same receipt twice and separately change one amount to test conflict handling.
-
-Use exact decimal strings. Start fresh counters and receipt lists for each case, then discard them. Keep historical estimate dates explicit.
+Run the [usage cases](api-equivalent.test.ts) for both the estimator and turn totals. Keep provider capture in the [adapter tests](../../integration/codex/project-task.test.ts).
