@@ -1,11 +1,13 @@
+import {
+  environmentSchema,
+  writerSchema,
+  validateWriter,
+} from "../../src/domain/project-policy.js";
 import { it, expect } from "vitest";
 import {
   gateRequest,
   observeGate,
   passedGates,
-  writerSchema,
-  validateWriter,
-  environmentSchema,
 } from "../../src/domain/project-gates.js";
 import { plannedTask } from "../fixtures/project-task.js";
 

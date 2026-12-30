@@ -175,3 +175,53 @@ it("only dispatches disjoint independent work before the next dependency", () =>
   expect(validateDraft({ ...draft, steps: [steps[2], step] })).toBeNull();
   expect(validateDraft({ ...draft, steps: [step, step] })).toBeNull();
 });
+
+it("validates the direct policy, independent suites and draft models before approval", () => {
+  // given: two commands with only one observed suite
+  const hash = "sha256:" + "a".repeat(64);
+  const environment = {
+    image: hash,
+    suites: [
+      {
+        id: "test",
+        probe: ["/usr/local/bin/node", "-e", "process.stdout.write('ok')"],
+        input: "",
+        expectedDigest: hash,
+      },
+    ],
+  };
+  const policy = {
+    environment,
+    checks: [["test"]],
+    testDraft: true,
+    commitSubject: "draft-or-title",
+    checkInitiation: "runner",
+    models: { testDrafter: { model: "cheap", effort: "low" } },
+  };
+  // when: the recipe is decoded
+  // then: missing suite observations or unknown policies cannot be frozen
+  expect(validateProject(policy)).toMatchObject(policy);
+  expect(
+    validateProject({ ...policy, checks: [["build"], ["test"]] }),
+  ).toBeNull();
+  expect(validateProject({ ...policy, commitSubject: "maybe" })).toBeNull();
+  expect(validateProject({ ...policy, checkInitiation: "skip" })).toBeNull();
+  expect(validateProject({})).toMatchObject({
+    commitSubject: "title",
+    testDraft: false,
+    checkInitiation: "writer",
+  });
+});
+
+it.each([
+  ["a", "A"],
+  [".gIt/config"],
+  ["git~1/x"],
+  ["f", "f/x"],
+  ["x."],
+  ["a", "a"],
+])("refuses ambiguous task path %s", (...files) => {
+  // when: the plan aliases protected or mutually overlapping files
+  // then: no executable plan is available
+  expect(validateDraft({ ...draft, steps: [{ ...step, files }] })).toBeNull();
+});

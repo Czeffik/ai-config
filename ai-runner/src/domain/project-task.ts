@@ -4,6 +4,7 @@ import {
   containsCredential,
   type DeepReadonly,
 } from "./contract-values.js";
+import { commandSchema, environmentSchema } from "./project-policy.js";
 import { relativePath } from "./contracts.js";
 import type { GuidanceEvidence } from "./project-instructions.js";
 import { subjects } from "./project-guidance-map.js";
@@ -61,16 +62,6 @@ const roles = z.strictObject({
 });
 export type TaskTeam = DeepReadonly<z.infer<typeof roles>>;
 export type TaskRole = keyof TaskTeam;
-const argv = z
-  .array(
-    z
-      .string()
-      .max(4096)
-      .refine((a) => !a.includes("\0")),
-  )
-  .min(1)
-  .max(64)
-  .refine((args) => !!args[0]?.trim());
 const taskFiles = z.array(relativePath).min(1).max(24);
 const scopeSchema = z
   .array(
@@ -104,18 +95,38 @@ function validScope(scope: TaskScope, files?: readonly string[]) {
   );
 }
 
-const settings = z.strictObject({
-  scope: scopeSchema.optional(),
-  setup: z.array(argv).max(8).default([]),
-  checks: z.array(argv).max(16).default([]),
-  models: roles.partial().default({}),
-  maxTokens: z.int().positive().optional(),
-  maxCalls: z.int().min(1).max(48).default(16),
-  planRevisions: z.int().min(0).max(3).default(1),
-  corrections: z.int().min(0).max(4).default(2),
-  parallel: z.int().min(1).max(4).default(2),
-  timeoutSeconds: z.int().min(1).max(1800).default(360),
-});
+const settings = z
+  .strictObject({
+    scope: scopeSchema.optional(),
+    setup: z.array(commandSchema).max(8).default([]),
+    checks: z.array(commandSchema).max(16).default([]),
+    models: roles
+      .extend({
+        testDrafter: model,
+        subjectDrafter: model,
+        detailPlanner: model,
+        finalReviewer: model,
+      })
+      .partial()
+      .default({}),
+    environment: environmentSchema.optional(),
+    checkInitiation: z.enum(["writer", "runner"]).default("writer"),
+    commitSubject: z
+      .enum(["title", "draft", "draft-or-title"])
+      .default("title"),
+    testDraft: z.boolean().default(false),
+    maxTokens: z.int().positive().optional(),
+    maxCalls: z.int().min(1).max(48).default(16),
+    planRevisions: z.int().min(0).max(3).default(1),
+    corrections: z.int().min(0).max(4).default(2),
+    parallel: z.int().min(1).max(4).default(2),
+    timeoutSeconds: z.int().min(1).max(1800).default(360),
+  })
+  .refine(
+    (value) =>
+      !value.environment ||
+      value.checks.length === value.environment.suites.length,
+  );
 export type Project = DeepReadonly<z.infer<typeof settings>>;
 export function validateProject(value: unknown): Project | null {
   const result = settings.safeParse(value);
@@ -127,9 +138,20 @@ export function validateProject(value: unknown): Project | null {
 }
 const text = z.string().trim().min(1).max(4000);
 const messages = z.array(text).max(20);
+export const subjectSchema = z
+  .string()
+  .min(1)
+  .max(140)
+  .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u)
+  .refine(
+    (v) =>
+      v.trim() === v &&
+      /[\p{L}\p{N}]/u.test(v) &&
+      !/^(?:#|[-*] |\x60|subject:)/i.test(v),
+  );
 const stepSchema = z.strictObject({
   id: z.string().regex(/^[A-Za-z0-9_-]{1,32}$/),
-  title: text.max(140).regex(/^[^\r\n]+$/),
+  title: subjectSchema,
   dependsOn: z.array(text).max(8),
   files: taskFiles,
   approach: text,
@@ -178,9 +200,27 @@ export function validateDraft(value: unknown): TaskPlan | null {
   const { criteria, questions, steps } = parsed.data;
   if (!questions.length && (!criteria.length || !steps.length)) return null;
   const seen = new Set<string>();
+  const spelling = new Map<string, string>();
+  const paths = new Set(steps.flatMap((s) => s.files));
   for (const { id, dependsOn, files, scope } of steps) {
     if (seen.has(id) || dependsOn.some((d) => !seen.has(d))) return null;
     if (!validScope(scope, files)) return null;
+    for (const file of files) {
+      if (file.toLowerCase() === ".ai-runner.json") return null;
+      let prefix = "";
+      for (const part of file.split("/")) {
+        if (
+          /^(?:\.git|git~1)$/i.test(part) ||
+          part.endsWith(".") ||
+          paths.has(prefix)
+        )
+          return null;
+        prefix = prefix ? prefix + "/" + part : part;
+        const key = prefix.toLowerCase();
+        if (spelling.has(key) && spelling.get(key) !== prefix) return null;
+        spelling.set(key, prefix);
+      }
+    }
     seen.add(id);
   }
   return freeze(parsed.data);
@@ -369,6 +409,8 @@ export function decideTask(task: ProjectTask, decision: Decision): TaskOutcome {
       task.review.blocking.length
     )
       return rejectTask("An independent passing review is required.");
+    if (task.project.environment)
+      return rejectTask("Direct policies require a version 2 task.");
     if (!task.project.checks.length)
       return rejectTask(
         "Configure checks and revise the plan before approval.",
