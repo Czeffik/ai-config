@@ -503,6 +503,36 @@ async function runContainer(
   }
 }
 
+type ContainerExit = Awaited<ReturnType<typeof runContainer>>;
+
+function probeEvidence(
+  suite: NonNullable<ProjectGate["suite"]>,
+  command: ContainerExit,
+  probe: ContainerExit,
+) {
+  const digest =
+    "sha256:" + createHash("sha256").update(probe.stdout).digest("hex");
+  const commandDigest =
+    "sha256:" + createHash("sha256").update(command.stdout).digest("hex");
+  const observation = { exit: probe.exit, digest, commandDigest };
+  const commandWarning =
+    commandDigest === suite.commandDigest
+      ? ""
+      : "\nRequired command output was missing or differed from the approval.";
+  if (probe.exit === 0 && digest === suite.expectedDigest)
+    return { observation, suffix: commandWarning, log: null };
+
+  const log = boundDiagnostic(
+    diagnosticText(probe.stdout, probe.stderr),
+    4096,
+    true,
+  );
+  const suffix =
+    commandWarning +
+    `\nRequired suite observation did not match the approval (probe exit ${probe.exit}).\n${log.output}`;
+  return { observation, suffix, log };
+}
+
 /** The caller owns the durable reservation and exclusive custody of the exact source copy. */
 export async function runProjectGate(
   gate: ProjectGate,
@@ -603,9 +633,7 @@ export async function runProjectGate(
       phase: "command",
       stdin: Buffer.alloc(0),
     });
-    let observation: GateObservation["observation"] = null;
-    let suffix = "";
-    let probeLog = { output: "", truncated: false };
+    let probe: ReturnType<typeof probeEvidence> | null = null;
     if (command.exit === 0 && gate.suite !== null) {
       const observed = await runContainer({
         ...common,
@@ -620,34 +648,20 @@ export async function runProjectGate(
         phase: "probe",
         stdin: Buffer.from(gate.suite.input),
       });
-      const digest =
-        "sha256:" + createHash("sha256").update(observed.stdout).digest("hex");
-      const commandDigest =
-        "sha256:" + createHash("sha256").update(command.stdout).digest("hex");
-      observation = { exit: observed.exit, digest, commandDigest };
-      if (commandDigest !== gate.suite.commandDigest)
-        suffix =
-          "\nRequired command output was missing or differed from the approval.";
-
-      if (observed.exit !== 0 || digest !== gate.suite.expectedDigest) {
-        probeLog = boundDiagnostic(
-          diagnosticText(observed.stdout, observed.stderr),
-          4096,
-          true,
-        );
-        suffix += `\nRequired suite observation did not match the approval (probe exit ${observed.exit}).\n${probeLog.output}`;
-      }
+      probe = probeEvidence(gate.suite, command, observed);
     }
     const stopped = interruption(deadline, signal);
     if (stopped) throw new Error(`Project check stopped (${stopped}).`);
+    const suffix = probe?.suffix ?? "";
+    const probeLog = probe?.log;
     const commandLog = boundDiagnostic(
       diagnosticText(command.stdout, command.stderr),
       outputBytes - Buffer.byteLength(suffix),
     );
     const logStatus =
-      commandLog.truncated || probeLog.truncated
+      commandLog.truncated || probeLog?.truncated
         ? "truncated"
-        : commandLog.output || probeLog.output
+        : commandLog.output || probeLog?.output
           ? "available"
           : "unavailable";
     return {
@@ -655,7 +669,7 @@ export async function runProjectGate(
       output: commandLog.output + suffix,
       logStatus,
       durationMs: Math.round(performance.now() - started),
-      observation,
+      observation: probe?.observation ?? null,
     };
   } finally {
     await rm(configDir, { recursive: true, force: true }).catch(() => {
