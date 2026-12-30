@@ -1,13 +1,15 @@
 import { readFileSync } from "node:fs";
-import { localContextFixture, sha256 } from "./local-context.js";
+import {
+  guidanceDistributionFixture,
+  sha256,
+} from "./guidance-distribution.js";
 import { exampleDraft as draft } from "./project-task.js";
 
-// Reuse only the decoded standalone documents and pinned settings fixture.
-// A project task has its own scope and a separate commit preparation step.
 export function previewInputs() {
-  const { distribution, models } = localContextFixture();
+  const { documents: distributionDocuments, models } =
+    guidanceDistributionFixture();
   const documents = new Map(
-    distribution!.documents.map((doc) => [doc.path, doc]),
+    distributionDocuments.map((doc) => [doc.path, doc]),
   );
   const path = "rules/commits.md";
   const text = readFileSync(
