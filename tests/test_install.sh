@@ -422,7 +422,7 @@ done
 for name in define-task implement-change research-topic; do
     grep -qx '  allow_implicit_invocation: true' "$user_dir/.agents/skills/$name/agents/openai.yaml"
 done
-for name in deliver-task design-test-cases explore-architecture resolve-conflict review-change verify-change; do
+for name in ai-runner deliver-task design-test-cases explore-architecture resolve-conflict review-change verify-change; do
     grep -qx '  allow_implicit_invocation: false' "$user_dir/.agents/skills/$name/agents/openai.yaml"
     grep -qx 'disable-model-invocation: true' "$user_dir/.agents/skills/$name/SKILL.md"
     grep -qx 'disable-model-invocation: true' "$user_dir/.claude/skills/$name/SKILL.md"

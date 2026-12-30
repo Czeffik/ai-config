@@ -25,6 +25,7 @@ The shared installer provides the skills below. The optional [agent-temp plugin]
 
 | Skill | Result | Invocation |
 | --- | --- | --- |
+| [ai-runner](../skills/ai-runner/SKILL.md) | A project task inspection or exact owner decision request from the [task helper](../bin/ai-runner-task). | Explicit |
 | [define-task](../skills/define-task/SKILL.md) | An agreed plan for an initiative or selected services. See the [task-plan format](../skills/define-task/references/task-plan.md) and [original decisions](define-task-requirements.md). | Explicit or automatic |
 | [deliver-task](../skills/deliver-task/SKILL.md) | A reviewed and approved delivery plan with its next authorized operation. See the [delivery guide](delivery.md). | Explicit |
 | [design-test-cases](../skills/design-test-cases/SKILL.md) | Test scenarios mapped to acceptance criteria, with coverage gaps. | Explicit |

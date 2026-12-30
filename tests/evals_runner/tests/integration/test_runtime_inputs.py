@@ -95,6 +95,7 @@ class RuntimeInputs(unittest.TestCase):
         for name in MAINTAINER_FILES:
             self.write_source(name, "maintainer guidance\n")
         self.write_source("skills/retired/SKILL.md", " \n")
+        self.write_source("skills/ai-runner/SKILL.md", "Operator access only.")
         references = self.checkout / "skills/deliver-task/references"
         (references / "linked.md").symlink_to("AGENTS.md")
 

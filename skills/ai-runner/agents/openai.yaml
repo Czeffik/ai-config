@@ -1,0 +1,5 @@
+interface:
+  display_name: "Operate a project task"
+  short_description: "Inspect or propose an exact ai-runner task operation."
+policy:
+  allow_implicit_invocation: false

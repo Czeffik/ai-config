@@ -27,6 +27,9 @@ def copy_shared_inputs(repo, project):
 
 def copy_skill_inputs(repo, project, name):
     """Copy an active skill and report whether it is available for discovery."""
+    # Participant environments have no operator authority or trusted launcher.
+    if name == "ai-runner":
+        return False
     skill = repo / "skills" / name
     manifest = skill / "SKILL.md"
     if not _valid_name(name) or skill.is_symlink() or manifest.is_symlink() or not _active_file(manifest):

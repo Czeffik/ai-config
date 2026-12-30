@@ -21,8 +21,8 @@ def catalog():
             raise ValueError(f"{path}: {error}") from error
     suites = {case.suite for case in cases}
     expected = skills | {"rules"}
-    # The runner integration suite verifies conflict resolution without changing the measured decision catalog.
-    missing = expected - suites - {"resolve-conflict"}
+    # Real runner integration tests exercise operator authority and conflict resolution.
+    missing = expected - suites - {"resolve-conflict", "ai-runner"}
     unknown = suites - expected
     if missing or unknown:
         raise ValueError(f"Unmatched skill or suite: {sorted(missing | unknown)}")

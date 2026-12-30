@@ -4,7 +4,7 @@ The optional TypeScript CLI runs from a local checkout, independently of the [sh
 
 | Goal | Start here | Verification and result |
 | --- | --- | --- |
-| Change a trusted Git project | [`task doctor`, then `task plan` or `task run`](project-tasks.md) | Codex reviews the plan and code. Project commands run on the host. Inspect verified commits on a local branch. For interrupted tasks, see [inspection and recovery](project-tasks.md#inspection-and-recovery). |
+| Change a trusted Git project | [`task preview --recipe`, then `task plan` or `task run`](project-tasks.md) | Codex edits approved files in a disposable copy. The runner checks them in offline Docker and records independently reviewed commits on a local branch. For interrupted tasks, see [inspection and recovery](project-tasks.md#inspection-and-recovery). |
 | Measure a small Java change | [`local --preview`](#preview-the-local-iteration-budget) and [`local`](#run-a-local-java-experiment) | Fixed Java checks run in offline Docker. Inspect edits in place or use a [task branch](local-java-branches.md). |
 | Track delivery with trusted receipts | [Disposable draft](#try-a-disposable-draft) or [offline rehearsal](#rehearse-a-delivery-offline) | A new installation can inspect drafts. Live work needs [an external review issuer and a trusted runtime](#prepare-for-live-delivery). The owner decides whether to accept the verified HEAD. |
 
@@ -22,6 +22,12 @@ bin/ai-runner --json models deliver-task --provider anthropic
 ```
 
 The preview shows configured assignments, effort and selection sources for both providers. It starts zero sessions and needs Node only after the locked build. Use the launcher by absolute path from another working directory. To use `ai-runner` by name in your current shell, run `export PATH="$PWD/bin:$PATH"` from the checkout root and check `command -v ai-runner`. Use the explicit original launcher path for legacy runs. See [the legacy rollback route](runner-recovery.md#keep-legacy-runs-on-the-pinned-launcher).
+
+## Use the installed operator skill
+
+Install the explicit [$ai-runner skill](../skills/ai-runner/SKILL.md) with `bash install.sh skill ai-runner --apply` from the source checkout. The installer publishes the skill and reference links for Codex and Claude Code. The [build](#build-and-preview-models) records the current Node executable, helper, launcher, compiled files and runtime dependencies. Rebuild with the pinned Node patch after moving or changing those inputs. Keep the build under the operator's control and separate from the target Git checkout and private task store.
+
+Use the [task helper](../bin/ai-runner-task) with one [typed request](../skills/ai-runner/references/operations.md). Start with `help` or an offline `preview` of the selected project. Inspection produces a structured result. An effect returns the exact operation and targets for the owner to confirm in a separate trusted terminal. Keep the project, store, generation, full reference and expected HEAD from the request. If those bindings change, inspect again before deciding. Preserve any pending reservation and inspect its report.
 
 ## Run a local Java experiment
 

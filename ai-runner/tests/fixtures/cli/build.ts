@@ -24,6 +24,22 @@ export default function setup(project: TestProject) {
       ["node_modules/typescript/bin/tsc", "-p", "tsconfig.build.json"],
       { cwd: root, stdio: ["ignore", "inherit", "inherit"], timeout: 25_000 },
     );
+    if (
+      paths.some(
+        (path) =>
+          relative(root, path) ===
+          "tests/integration/cli/project-operator.test.ts",
+      )
+    )
+      execFileSync(
+        process.execPath,
+        ["scripts/task-helper-build.mjs", "--record"],
+        {
+          cwd: root,
+          stdio: ["ignore", "inherit", "inherit"],
+          timeout: 25_000,
+        },
+      );
   }
 
   // Vitest collects selected paths before global setup and starts workers afterwards.

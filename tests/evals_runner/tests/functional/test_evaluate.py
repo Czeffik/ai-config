@@ -156,9 +156,10 @@ class EvaluationCLI(unittest.TestCase):
                     self.assertNotEqual(0, altered.returncode)
                     self.assertIn("Saved measurement changed", altered.stderr)
 
-    def test_execution_conflict_skill_preserves_the_measured_decision_inventory(self):
+    def test_operational_skills_preserve_the_measured_decision_inventory(self):
         # Given the installed procedure alongside the frozen measured cases.
-        self.assertTrue((self.fixture.repo / "skills/resolve-conflict/SKILL.md").is_file())
+        for name in ("resolve-conflict", "ai-runner"):
+            self.assertTrue((self.fixture.repo / "skills" / name / "SKILL.md").is_file())
         # When previewing all decision suites.
         result = self.fixture.invoke("--plan")
         # Then it keeps the original measured inventory and starts no participant.
@@ -166,7 +167,7 @@ class EvaluationCLI(unittest.TestCase):
         header, *cases = result.stdout.splitlines()
         self.assertTrue(header.startswith("84 attempts ·"), header)
         self.assertEqual(30, len(cases))
-        self.assertFalse(any(case.startswith("resolve-conflict/") for case in cases))
+        self.assertFalse(any(case.startswith(("resolve-conflict/", "ai-runner/")) for case in cases))
         self.assertFalse((self.fixture.bin / "version-check").exists())
         self.assertEqual([], self.fixture.calls())
 

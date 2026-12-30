@@ -32,7 +32,7 @@ Use `--home PATH` to choose another user directory. The Codex instruction and co
 | `~/.agents/skills/NAME` and `~/.claude/skills/NAME` | Procedure files for each implemented [skill](contributing.md#skills). |
 | `~/.ai/config/models.json` and `~/.ai/config/agent-tiers.md` | [Model settings](../config/models.json) and [selection guide](../config/agent-tiers.md), selected by `all` or `rule review`. |
 
-Both clients receive links to `agents/openai.yaml` and immediate Markdown files under `references/` except `AGENTS.md`. Claude Code also receives a link to `SKILL.md`. The procedures and rules work without Node or the npm application. To use the optional launcher from a procedure, build it in the source checkout by following the [local runner guide](ai-runner.md#build-and-preview-models). The lifecycle scripts do not build, start or enable it.
+Both clients receive links to `agents/openai.yaml` and immediate Markdown files under `references/` except `AGENTS.md`. Claude Code also receives a link to `SKILL.md`. The procedures and rules work without Node or the npm application. To use the optional launcher from a procedure, build it in the source checkout by following the [local runner guide](ai-runner.md#build-and-preview-models). The lifecycle scripts do not build, start or enable it. The explicit [$ai-runner skill](../skills/ai-runner/SKILL.md) resolves its [task helper](../bin/ai-runner-task) from that source checkout. Its [operations reference](../skills/ai-runner/references/operations.md) is published for both clients. The launcher, helper and compiled application stay in the source checkout.
 
 Codex scans a regular `SKILL.md` containing the source YAML frontmatter and instructions to load the live procedure. The adjacent `SKILL.md.ai-config` records the absolute source path on line one and the SHA-256 digest of the installed file on line two. Use a checkout path without newlines. Keep rules, skills and config together so relative references and `ai-runner` resolve from the source directory. Procedure edits are live. After changing frontmatter, run an update to refresh Codex discovery.
 
@@ -52,7 +52,7 @@ From the same checkout path that installed them, preview `/bin/bash update.sh sk
 
 ## Verify discovery
 
-Start a fresh session in your target project. In Claude Code, inspect `/memory` or `/context` and the skill menu. In Codex, open the skill picker, for example `/skills` in the CLI. After installing `all`, expect nine [shared skills](contributing.md#skills), including explicit-only ones such as `$deliver-task` and `$resolve-conflict`. Check [agent roles](codex.md#delegate-a-role) separately. For a real task, check the instructions actually read, expected artifacts and applicable review and test evidence.
+Start a fresh session in your target project. In Claude Code, inspect `/memory` or `/context` and the skill menu. In Codex, open the skill picker, for example `/skills` in the CLI. After installing `all`, expect ten [shared skills](contributing.md#skills), including explicit-only ones such as `$ai-runner` and `$deliver-task`. Check [agent roles](codex.md#delegate-a-role) separately. For a real task, check the instructions actually read, expected artifacts and applicable review and test evidence.
 
 A remote or cloud session needs its own supported way to load the package. For another Mac, copy or clone the full checkout and preview there.
 
