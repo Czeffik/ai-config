@@ -192,12 +192,28 @@ it(
     const f = projectCli();
     onTestFinished(f.dispose);
     f.configure();
-    const { id } = f.ok("plan", "Change old to new", "--live");
-    const directory = join(f.home, ".ai-runner-projects", "project-tasks", id);
+    const { directory, task: id } = projectCheckpoints(f).seed("reviewed");
     {
       using owner = taskWriter(directory, false);
+      const saved = loadTask(directory);
+      const calls = (["planner", "planReviewer"] as const).map((role, i) => ({
+        role,
+        requested: saved.team[role],
+        step: null,
+        sessionId: "settled-" + i,
+        started: i + 1,
+        durationMs: 1,
+        error: null,
+        usage: {
+          inputTokens: 31,
+          cachedInputTokens: 7,
+          outputTokens: 5,
+          reasoningOutputTokens: 2,
+        },
+      }));
       owner.save({
-        ...loadTask(directory),
+        ...saved,
+        calls,
         phase: "plan-review",
         pending: "planReviewer",
       });
@@ -224,12 +240,12 @@ it(
           cachedInputTokens: 14,
           cacheWriteInputTokens: null,
           outputTokens: 10,
-          reasoningOutputTokens: null,
+          reasoningOutputTokens: 4,
         },
         totalUsd: null,
       },
     });
-    expect(existsSync(join(f.home, "call-2"))).toBe(false);
+    expect(existsSync(join(f.home, "call-0"))).toBe(false);
   },
 );
 
