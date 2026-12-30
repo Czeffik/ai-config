@@ -100,6 +100,23 @@ it("rejects candidate-hosted probe executables and pre-cancelled launches", asyn
   );
 });
 
+it("rejects a candidate-owned probe even when an approved interpreter launches it", async () => {
+  // given: the proposed test script itself can print the reviewed observation
+  using f = fixture();
+  writeFileSync(join(f.source, "test.cjs"), "console.log('success')");
+  const suite = {
+    id: "test",
+    input: "",
+    expectedDigest: digest("success\n"),
+    probe: [node, "/candidate/test.cjs"],
+  };
+  // when: a recipe uses the mutable script as its own assertion
+  // then: it never reaches Docker
+  await expect(runProjectGate({ ...f.options, suite })).rejects.toThrow(
+    "trusted probe",
+  );
+});
+
 describe.runIf(enabled)(
   "direct project check against the approved local Docker image",
   () => {
@@ -129,13 +146,10 @@ describe.runIf(enabled)(
         const probe = `
       const assert = require('node:assert/strict');
       const fs = require('node:fs');
-      assert.equal(fs.existsSync(process.env.HOME + '/check-marker'), false);
+      assert.throws(() => fs.existsSync(process.env.HOME + '/check-marker'), {code:'ERR_ACCESS_DENIED'});
       assert.equal(fs.readFileSync(0, 'utf8'), 'input=7');
-      const candidate = require('node:child_process').spawnSync(
-        process.execPath, ['-e', "console.log(require('./source.cjs'))"], { encoding: 'utf8' }
-      );
-      assert.equal(candidate.status, 0);
-      assert.equal(candidate.stdout, '42\\n');
+      assert.throws(() => require('node:child_process').spawnSync(process.execPath), {code:'ERR_ACCESS_DENIED'});
+      assert.equal(fs.readFileSync('source.cjs','utf8'), 'module.exports = 42;\\n');
       console.log('suite completed');
     `;
         // when: check and probe run with a custom host HOME and misleading environment
@@ -186,7 +200,11 @@ describe.runIf(enabled)(
           argv: [node, "-e", 'console.log("suite completed")'],
           suite: {
             id: "unit",
-            probe: [node, "-e", ""],
+            probe: [
+              node,
+              "-e",
+              "console.error('Expected assertion at suite:3\\ntoken=private')",
+            ],
             input: "",
             expectedDigest,
           },
@@ -197,6 +215,8 @@ describe.runIf(enabled)(
           observation: { exit: 0, digest: digest("") },
         });
         expect(observed.output).toContain("suite observation");
+        expect(observed.output).toContain("Expected assertion at suite:3");
+        expect(observed.output).not.toContain("private");
         f.assertClean();
       },
     );

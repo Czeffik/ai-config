@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { lstat, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
-import { isAbsolute, join, posix } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual, stripVTControlCharacters } from "node:util";
 import { z } from "zod";
 import { interruption, runProcess, type ProcessResult } from "./process.js";
@@ -219,11 +219,13 @@ function checkRequest(gate: ProjectGate, signal?: AbortSignal) {
     throw new Error("Invalid project check arguments.");
   if (gate.suite !== null) {
     const { probe, input, expectedDigest, id } = gate.suite;
-    const executable = probe[0] ?? "";
+
     if (
       !argvValid(probe) ||
-      !/^\/(?:usr\/local\/bin|usr\/bin|bin|opt)\/.+/u.test(executable) ||
-      posix.normalize(executable) !== executable ||
+      probe.length !== 3 ||
+      probe[0] !== "/usr/local/bin/node" ||
+      probe[1] !== "-e" ||
+      !probe[2]?.trim() ||
       !imageDigest.test(expectedDigest) ||
       !id ||
       Buffer.byteLength(input) > outputBytes
@@ -270,11 +272,11 @@ function diagnostics(stdout: Buffer, stderr: Buffer, suffix = ""): string {
     )
     .replace(
       /\b(authorization\s*[:=]\s*)(?:bearer|basic)\s+[^\s,;]+/giu,
-      "$1[redacted]",
+      "[redacted]",
     )
     .replace(
       /((?:api[_-]?key|token|password|passwd|secret|access[_-]?key)[\w-]*["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)/giu,
-      "$1[redacted]",
+      "[redacted]",
     )
     .replace(
       /\b(?:sk-[\w-]{8,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|xox[baprs]-[\w-]{8,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[\w-]{35}|eyJ[\w-]+\.[\w-]+\.[\w-]+)\b/gu,
@@ -600,7 +602,13 @@ export async function runProjectGate(
       const observed = await runContainer({
         ...common,
         name: `${gate.name}-probe`,
-        argv: gate.suite.probe,
+        argv: [
+          "/usr/local/bin/node",
+          "--permission",
+          "--allow-fs-read=/candidate",
+          "-e",
+          gate.suite.probe[2]!,
+        ],
         phase: "probe",
         stdin: Buffer.from(gate.suite.input),
       });
@@ -608,7 +616,7 @@ export async function runProjectGate(
         "sha256:" + createHash("sha256").update(observed.stdout).digest("hex");
       observation = { exit: observed.exit, digest };
       if (observed.exit !== 0 || digest !== gate.suite.expectedDigest) {
-        suffix = `\nRequired suite observation did not match the approval (probe exit ${observed.exit}).`;
+        suffix = `\nRequired suite observation did not match the approval (probe exit ${observed.exit}).\n${diagnostics(observed.stdout, observed.stderr).slice(-4096)}`;
       }
     }
     const stopped = interruption(deadline, signal);

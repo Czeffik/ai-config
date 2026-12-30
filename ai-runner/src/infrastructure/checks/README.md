@@ -83,16 +83,15 @@ with empty scratch. Dependencies must already be in the approved image or
 available from the approved read-only source. Setup output and caches do not
 carry into later check containers.
 
-Pin the check's separate suite executable, arguments, synthetic stdin and
-expected stdout SHA-256 digest in the approved recipe. The probe executable
-must resolve inside the approved image's executable directories. Design the
-trusted probe to run candidate code in a child process and assert a meaningful
-result before emitting its expected bytes. Treat candidate output as data. For
-example, an image-owned probe can start a program from `/candidate`, verify its
-status and result against an approved synthetic input, and emit the reviewed
-observation. A check's printed success and exit cannot substitute for that
-observation. A matched digest only establishes the approved assertion. It
-cannot establish suite completeness beyond the reviewed harness.
+Pin a separate assertion, synthetic stdin and expected stdout SHA-256 digest
+in the approved recipe. The only supported probe is an owner-reviewed literal
+`["/usr/local/bin/node", "-e", "<assertions>"]`. The runner adds Node permission
+mode with read access to `/candidate` and no child process permission. Use
+built-in modules and treat every candidate file as inert data. Never load or
+evaluate candidate code in the probe. Review the literal itself for meaningful
+assertions before approving it. A command's printed success and exit cannot
+substitute for this separate observation. A matched digest establishes only
+the approved assertion. It cannot prove anything about omitted coverage.
 
 The host compares Docker's attached command exit with the inspected exit and hashes
 the exact probe stdout. It returns a bounded diagnostic with recognizable
