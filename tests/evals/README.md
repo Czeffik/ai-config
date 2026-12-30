@@ -1,9 +1,5 @@
 # Evaluation results
 
-## Deliver-task workflows
-
-Deliver-task workflow performance is unmeasured.
-
 A dash marks unavailable evidence. The [full report](latest.json) includes all conditions, source IDs, evidence coverage and usage. Coverage shows checks reviewed over total. See the [evaluation guide](../../documentation/evaluations.md) for methods.
 
 [Decision probes and research diagnostics](skills.md).

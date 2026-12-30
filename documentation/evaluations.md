@@ -119,7 +119,7 @@ Before starting another attempt, the runner verifies the observed model and reas
 
 ## Publish and inspect results
 
-The [generated results](../tests/evals/README.md) cover the canonical series. “Unmeasured” for deliver-task workflows refers to that series. The local experiments below have separate protocols and reports.
+The [implementation team results](../tests/evals/README.md) and [skill results](../tests/evals/skills.md) cover the canonical series. The local experiments below have separate protocols and reports.
 
 The 29 December 2026 [Orders](../tests/evals/orders-workflows-2026-12-29.md) and [Wallet](../tests/evals/wallet-workflows-2026-12-29.md) comparisons add the project task runner to the four earlier P1 workflows. On revision `faa0bfa0`, the project task reached `ready` for Orders but failed the independent product grade (80/100). On Wallet, it timed out during correction and left usage incomplete. Each comparison had one attempt per workflow. Neither measured final human acceptance.
 
@@ -127,9 +127,9 @@ The [Wallet reviewer comparison](../tests/evals/wallet-reviewers-2026-12-28.md) 
 
 The [Java Wallet workflow comparison](../tests/evals/wallet-workflows-2026-12-28.md) measures standalone skills and the local runner at three model settings, alongside two solo baselines. It uses the Java grader and separates tested patches, review stops and release acceptance. This eight-attempt experiment has its own comparison series.
 
-The [Orders pilot](../tests/evals/orders-p1-2026-12-28.md) compares plain Codex, shared rules, standalone skills and the local TypeScript runner on the same Java task. It uses a separate product rubric and reports costs by role. Its results are outside the generated delivery and workflow series.
+The [Orders pilot](../tests/evals/orders-p1-2026-12-28.md) compares plain Codex, shared rules, standalone skills and the local TypeScript runner on the same Java task. It uses a separate product rubric and reports costs by role.
 
-The [canonical JSON](../tests/evals/latest.json) contains the latest observations, partials and comparable deltas. Publication validates evidence, updates JSON under a lock and regenerates [workflow and implementation team results](../tests/evals/README.md) and [decision probes and research diagnostics](../tests/evals/skills.md). If publication stops while writing Markdown, rerender both pages from JSON before reviewing the diff.
+The [canonical JSON](../tests/evals/latest.json) contains the latest observations, partials and comparable deltas. Publication validates evidence, updates JSON under a lock and regenerates the two Markdown views. If publication stops while writing Markdown, rerender both pages from JSON before reviewing the diff.
 
 ```bash
 evaluator=tests/evals_runner/evaluate.py

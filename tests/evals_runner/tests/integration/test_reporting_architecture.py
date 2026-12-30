@@ -11,7 +11,7 @@ DOMAIN_DEPENDENCIES = {
     "domain.metric_fields": set(),
     "domain.measurements": {"domain.metric_fields"},
     "domain.report_data": {"domain.measurements", "domain.metric_fields"},
-    "interfaces.report_pages": {"domain.measurements", "domain.metric_fields"},
+    "interfaces.report_pages": {"domain.metric_fields"},
 }
 ADAPTER_IMPORTS = {
     "infrastructure.artifacts": {"hashlib", "json", "pathlib", "shutil"},

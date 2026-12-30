@@ -104,6 +104,17 @@ class ReportDataTests(unittest.TestCase):
         refreshed = update(other, [observation("a-new", second=3, score=Decimal(88))])
         self.assertNotEqual(scope_digest(self.snapshot, KEY), scope_digest(refreshed, KEY))
 
+    def test_retired_workflow_measurement_kind_is_rejected(self):
+        # given: a canonical partial with its measurement kind changed to workflow
+        partial = observation(status="interrupted", verified=False, score=None, usd=None)
+        snapshot = update(Snapshot(), [partial])
+        report = json.loads(encode(snapshot, {}))
+        report["shared"]["kind"] = ["workflow"]
+
+        # when / then: reading the report rejects the retired kind even for a partial
+        with self.assertRaisesRegex(ValueError, "Invalid measurement kind"):
+            decode(json.dumps(report))
+
     def test_rejects_malformed_noncanonical_or_computationally_inconsistent_reports(self):
         def changed(mutator):
             value = json.loads(encode(self.snapshot, {}))

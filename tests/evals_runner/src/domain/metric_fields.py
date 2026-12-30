@@ -161,11 +161,6 @@ REPORTED_MODEL_COST = {
     "price_kind": _price_kind,
     "price_basis": lambda value: _matching(value, r"list|managed"),
 }
-CHECKPOINT = {
-    "id": _digest,
-    "revision": _revision,
-    "correction": _boolean,
-}
 METRICS = {
     **MEASUREMENT,
     **ASSIGNMENT,
@@ -176,7 +171,7 @@ METRICS = {
     **_fields(_boolean, "loaded clean inputs_intact"),
     **_fields(_revision, "revision delivered_revision base_revision source_revision"),
     **_fields(_digest, "starter_hash grader_hash architecture_hash image_hash result_hash assessment_hash "
-                      "receipt_hash input_hash evidence_hash configuration_hash decisions_hash"),
+                      "receipt_hash input_hash evidence_hash configuration_hash"),
     "agents": (AGENT,),
     "segments": (SEGMENT,),
     "checks": (CHECK,),
@@ -184,12 +179,6 @@ METRICS = {
     "model_costs": (REPORTED_MODEL_COST,),
     "coverage": COVERAGE,
     "candidate_id": _candidate,
-    "checkpoint": CHECKPOINT,
-    "checkpoint_ancestors": (CHECKPOINT,),
-    "provisional_grade": {
-        "revision": _revision, "checkpoint_id": _digest, "assessment_hash": _digest, "score": _score,
-        "verified": _boolean, "critical": _count, "coverage": COVERAGE,
-    },
     "date": _date,
     "routing": _status,
     "score": _score,

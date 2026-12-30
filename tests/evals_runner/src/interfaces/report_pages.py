@@ -2,7 +2,6 @@
 
 from collections import Counter
 
-from domain.measurements import eligible
 from domain.metric_fields import thaw_metrics
 
 
@@ -58,14 +57,10 @@ def _values(item, kind):
     values = [item.variant]
     if kind != "decision":
         values.append(item.condition)
-    if kind == "workflow":
-        values.append(item.provider)
     values.extend([_assignments(item, details), item.status])
-    if kind in ("workflow", "delivery"):
+    if kind == "delivery":
         values.append(_acceptance(item))
     values.extend([_number(item.critical), _grade_coverage(details), _number(item.usd), _number(item.score)])
-    if kind == "workflow":
-        values.append("Yes" if eligible(item) else "No")
     return values
 
 
@@ -77,14 +72,10 @@ def _observations_table(rows, partials, kind):
     header = ["Team"]
     if kind != "decision":
         header.append("Condition")
-    if kind == "workflow":
-        header.append("Provider")
     header.extend(["Observed model / effort", "Result"])
-    if kind in ("workflow", "delivery"):
+    if kind == "delivery":
         header.append("Acceptance")
     header.extend(["Critical failures", "Coverage", "Cost USD", "Score / 100"])
-    if kind == "workflow":
-        header.append("Recommendation eligible")
     if rows:
         header.extend(DELTAS)
     lines = [_row(header), _row(["---"] * len(header))]
@@ -155,13 +146,11 @@ def _historical_sources(groups):
 def pages(snapshot, advice, groups=None):
     """Render the canonical two-page Markdown view without external effects."""
     history = _historical_sources(groups or {})
-    workflows = _task_sections(snapshot, advice, "workflow")
     teams = _task_sections(snapshot, advice, "delivery")
     decisions = _task_sections(snapshot, advice, "decision", collapsed=True)
     diagnostics = _task_sections(snapshot, advice, "diagnostic", collapsed=True)
     readme = [
-        "# Evaluation results", "", "## Deliver-task workflows", "",
-        *(workflows or ["Deliver-task workflow performance is unmeasured.", ""]),
+        "# Evaluation results", "",
         SUMMARY, "", "[Decision probes and research diagnostics](skills.md).", "",
         "## Implementation team experiments", "",
         "Java and Shuttle implementation team trials use separate grading and acceptance evidence.", "",
@@ -170,7 +159,7 @@ def pages(snapshot, advice, groups=None):
     ]
     skills = [
         "# Skill evaluation results", "", SUMMARY, "",
-        "[Workflow comparisons and implementation team experiments](README.md).", "",
+        "[Implementation team experiments](README.md).", "",
         "## Decision probes", "",
         "Deliver-task decision probes measure individual assistant decisions.", "",
         _decision_summary(snapshot), "",

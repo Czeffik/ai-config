@@ -13,7 +13,7 @@ LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 REVISION = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 UTC = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)")
-KINDS = ("decision", "workflow", "delivery", "diagnostic")
+KINDS = ("decision", "delivery", "diagnostic")
 GRADED = ("pass", "fail")
 STATUSES = GRADED + ("unverified", "error", "interrupted")
 ADDITIVE_USAGE = ("tokens", "seconds", "participant_seconds", "usd", "retries", "failures")
@@ -151,12 +151,10 @@ def _aggregate_values(record, usd=None):
     return amounts
 
 
-def _validate_segment_totals(record, amounts, *, workflow):
+def _validate_segment_totals(record, amounts):
     _validate_attempts(record)
     for (field, category), amount in amounts.items():
         total = _covered_total(record, field, category)
-        if workflow and total is None:
-            raise ValueError("Workflow aggregate requires complete usage coverage at its scope")
         subtotal = total if total is not None else _segment_total(record, field, category, partial=True)
         if ((total is not None and amount != total)
                 or (subtotal is not None and amount < subtotal)):
@@ -255,46 +253,12 @@ def _validate_actor_scope(agent, segment_views):
         raise ValueError("Actor coverage omits known segments in its declared scope")
 
 
-def _workflow_price_basis(item, metrics, reconciled):
-    if item.usd is None:
-        return item.basis
-    # The covered amount has already established one set of terms for all priced segments.
-    terms = {key: reconciled["segments"][0][key] for key in PRICE_TERMS}
-    basis = f'{terms["price_kind"]}:{terms["price_basis"]}'
-    if not _matches(LABEL, basis) or item.basis not in (None, basis):
-        raise ValueError("Workflow price basis disagrees with its priced segments")
-    metrics.update(terms)
-    return basis
-
-
 def _validate_grade_coverage(record):
     coverage = record.get("coverage") or {}
     passed, checked, total = (coverage.get(key) for key in ("passed", "checked", "total"))
     if (passed is not None and checked is not None and passed > checked
             or total is not None and any(count is not None and count > total for count in coverage.values())):
         raise ValueError("Inconsistent grade coverage")
-
-
-def _validate_checkpoints(metrics):
-    checkpoint = metrics.get("checkpoint")
-    ancestors = metrics.get("checkpoint_ancestors") or []
-    grade = metrics.get("provisional_grade")
-    if checkpoint is None and not ancestors and grade is None:
-        return
-    records = [checkpoint, *ancestors]
-    if (any(not isinstance(record, dict) or not record.get("id") or not record.get("revision")
-            or type(record.get("correction")) is not bool for record in records)
-            or len({record["id"] for record in records}) != len(records)
-            or checkpoint["correction"]
-            or metrics.get("delivered_revision") not in (None, checkpoint["revision"])):
-        raise ValueError("Invalid workflow checkpoint lineage")
-    if grade is not None:
-        if (grade.get("score") is None or not any(
-                entry["correction"] and (entry["id"], entry["revision"]) == (grade.get("checkpoint_id"), grade.get("revision"))
-                for entry in ancestors
-        )):
-            raise ValueError("Provisional grade must belong to a prior corrected checkpoint")
-        _validate_grade_coverage(grade)
 
 
 def _normalize(item):
@@ -324,12 +288,9 @@ def _normalize(item):
     if (type(item.verified) is not bool or (item.accepted is not None and type(item.accepted) is not bool)
             or (item.critical is not None and not _nonnegative_integer(item.critical))):
         raise ValueError("Invalid measurement evidence status")
-    graded_workflow = item.kind == "workflow" and item.status in GRADED
-    pending_workflow = item.kind == "workflow" and item.status == "unverified"
     if (item.status in GRADED and not item.verified
             or item.kind == "decision" and item.status in GRADED and item.score is None
-            or item.status not in GRADED and item.score is not None and not pending_workflow
-            or (graded_workflow or pending_workflow and item.score is not None) and item.critical is None):
+            or item.status not in GRADED and item.score is not None):
         raise ValueError("Grade requires complete verified evidence")
     try:
         metrics = thaw_metrics(item.details)
@@ -338,26 +299,19 @@ def _normalize(item):
     except ValueError:
         raise ValueError("Invalid frozen measurement metrics") from None
     _validate_segment_counts(metrics)
-    _validate_checkpoints(metrics)
     for agent in metrics.get("agents") or []:
         _validate_segment_counts(agent)
     reconciled, segment_views = _reconcile_segment_views(metrics)
-    is_workflow = item.kind == "workflow"
-    _validate_segment_totals(reconciled, _aggregate_values(reconciled, item.usd), workflow=is_workflow)
+    _validate_segment_totals(reconciled, _aggregate_values(reconciled, item.usd))
     agents = reconciled.get("agents") or []
     identified = [key for agent in agents if (key := _actor_key(agent)) is not None]
     if len(set(identified)) != len(identified):
         raise ValueError("Repeated actor scope in measurement")
     for agent in agents:
         _validate_actor_scope(agent, segment_views)
-        _validate_segment_totals(agent, _aggregate_values(agent), workflow=is_workflow)
-    basis = _workflow_price_basis(item, metrics, reconciled) if is_workflow else item.basis
+        _validate_segment_totals(agent, _aggregate_values(agent))
     _validate_grade_coverage(metrics)
-    if graded_workflow and (item.score is None or item.accepted is None or not metrics.get("decisions_hash")
-                            or _effective_team(item) is None):
-        raise ValueError("A complete workflow requires grade, acceptance, decisions and observed team evidence")
-    return replace(item, at=at, basis=basis, team=(item.team[0], *sorted(item.team[1:])),
-                   details=freeze_metrics(metrics))
+    return replace(item, at=at, team=(item.team[0], *sorted(item.team[1:])))
 
 
 def _complete(item):
@@ -377,40 +331,22 @@ def _effective_team(item):
     agents = metrics.get("agents") or []
     if not agents and len(item.team) == 1:
         agents = [{"role": "coordinator", **metrics}]
-    workflow = item.kind == "workflow"
-    roles = {role for role, _, _ in item.team}
-    if workflow and (len(roles) != len(item.team) or {agent.get("role") for agent in agents} != roles):
-        return None
     effective = []
     for role, model, effort in item.team:
         actors = [agent for agent in agents if agent.get("role") == role]
         matches = [agent for agent in actors if agent.get("requested_model") in (None, model)
                    and agent.get("requested_effort") in (None, effort)]
-        if actors and (not matches or workflow and len(matches) != len(actors)):
+        if actors and not matches:
             return None
         observed = {(agent.get("observed_model"), agent.get("observed_effort")) for agent in matches}
-        if workflow or effort == "default":
-            if not observed or any(not seen_model or not seen_effort or seen_effort == "default"
-                                   for seen_model, seen_effort in observed):
-                return None
-        if workflow and any(seen_model != model or effort not in ("default", seen_effort)
-                            for seen_model, seen_effort in observed):
+        if effort == "default" and (not observed or any(
+                not seen_model or not seen_effort or seen_effort == "default" for seen_model, seen_effort in observed)):
             return None
         assignments = {(seen_model or model, seen_effort or effort) for seen_model, seen_effort in observed}
         if len(assignments) > 1:
             return None
         effective.append((role, *(next(iter(assignments)) if assignments else (model, effort))))
     return tuple(sorted(effective))
-
-
-def eligible(item):
-    """Whether a workflow has a complete independent grade and human acceptance."""
-    try:
-        item = _normalize(item)
-    except (ValueError, DecimalException):
-        return False
-    return (item.kind == "workflow" and item.status == "pass"
-            and item.accepted is True and item.critical == 0)
 
 
 def _segment_ids(record):
@@ -428,7 +364,7 @@ def _segment_total(record, field, category=None, *, partial=False):
             if len(terms) > 1:
                 return None
     for segment in segments:
-        # Workflow timelines can record an execution failure even when no usage was collected.
+        # A recorded segment can account for a failure even when no usage was collected.
         default = 0 if field == "failures" and "usage_observed" in segment else None
         value = segment.get(field, default)
         if category is not None:
@@ -452,77 +388,11 @@ def _covered_total(record, field, category=None):
     return _segment_total(record, field, category)
 
 
-def _timeline_grew(old, new):
-    prior, current = old.get("expected_segments"), new.get("expected_segments")
-    return prior is not None and current is not None and current > prior
-
-
-def _execution_grew(old, new):
-    return _timeline_grew(old, new) or _segment_ids(old) < _segment_ids(new)
-
-
-def _usage_coverage_lost(old, new, field, category=None):
-    return _execution_grew(old, new) and _covered_total(new, field, category) is None
-
-
-def _resumed_usage(old, new, field, before, after, category=None):
-    if after is None:
-        return (_covered_total(old, field, category) == Decimal(before)
-                and _usage_coverage_lost(old, new, field, category))
-    return Decimal(after) >= Decimal(before) and _covered_total(new, field, category) == Decimal(after)
-
-
-def _price_term_is_retained(old, key, value):
-    segments = old.get("segments") or []
-    return bool(segments) and all(part.get("usd") is not None and part.get(key) == value for part in segments)
-
-
-def _basis_is_retained(old, basis):
-    segments = old.get("segments") or []
-    return bool(segments) and all(
-        part.get("price_basis") and part.get("price_date") and part.get("price_kind")
-        and basis in (part["price_basis"], f'{part["price_kind"]}:{part["price_basis"]}')
-        for part in segments
-    )
-
-
-def _resumed_metric(old, new, key):
-    before, after = old[key], new.get(key)
-    if before is None:
-        return False
-    if key in ADDITIVE_USAGE:
-        return _resumed_usage(old, new, key, before, after)
-    if key == "usage":
-        return all(value is None or value == (after or {}).get(category)
-                   or _resumed_usage(old, new, key, value, (after or {}).get(category), category)
-                   for category, value in before.items())
-    if key in PRICE_TERMS:
-        return (after is None and new.get("usd") is None
-                and _usage_coverage_lost(old, new, "usd")
-                and _price_term_is_retained(old, key, before))
-    if after is None:
-        return False
-    if key == "expected_segments":
-        return after >= before
-    if key == "attempts":
-        prior_expected, expected = old.get("expected_segments"), new.get("expected_segments")
-        if prior_expected is not None and expected is not None:
-            additional_attempts = expected - prior_expected
-        else:
-            additional_attempts = len(set(_segment_attempt_ids(new)) - set(_segment_attempt_ids(old)))
-        return 0 <= after - before <= additional_attempts
-    if key == "elapsed_seconds":
-        return _execution_grew(old, new) and Decimal(after) >= Decimal(before)
-    if key in ("observed_segments", "finalized_segments", "priced_segments"):
-        return new.get("segments") is not None and after >= before
-    return False
-
-
-def _extends_actor_inventory(old, new, *, resuming):
+def _extends_actor_inventory(old, new):
     identified = {key: agent for agent in old if (key := _actor_key(agent)) is not None}
     by_key = {key: agent for agent in new if (key := _actor_key(agent)) is not None}
     for key, agent in identified.items():
-        if key not in by_key or not _extends_metrics(agent, by_key[key], resuming=resuming):
+        if key not in by_key or not _extends_metrics(agent, by_key[key]):
             return False
     remaining = [agent for agent in new if _actor_key(agent) not in identified]
     for agent in old:
@@ -531,15 +401,14 @@ def _extends_actor_inventory(old, new, *, resuming):
         if agent in remaining:
             remaining.remove(agent)
             continue
-        match = next((index for index, candidate in enumerate(remaining)
-                      if _extends_metrics(agent, candidate, resuming=resuming)), None)
+        match = next((index for index, candidate in enumerate(remaining) if _extends_metrics(agent, candidate)), None)
         if match is None:
             return False
         del remaining[match]
     return True
 
 
-def _extends_metrics(old, new, field="", *, resuming=False):
+def _extends_metrics(old, new, field=""):
     if old is None or old == new:
         return True
     if isinstance(old, dict) and isinstance(new, dict):
@@ -548,110 +417,38 @@ def _extends_metrics(old, new, field="", *, resuming=False):
             return all(key in new and (value in (None, new[key])
                        or key in progressing and new[key] is not None and new[key] >= value)
                        for key, value in old.items())
-        return all(_extends_metrics(value, new.get(key), key, resuming=resuming)
-                   or resuming and _resumed_metric(old, new, key) for key, value in old.items())
+        return all(_extends_metrics(value, new.get(key), key) for key, value in old.items())
     if isinstance(old, list) and isinstance(new, list):
         if field == "agents":
-            return _extends_actor_inventory(old, new, resuming=resuming)
+            return _extends_actor_inventory(old, new)
         if field == "segments" and all(record.get("id") for record in old + new):
             by_id = {record["id"]: record for record in new}
-            return all(_extends_metrics(record, by_id.get(record["id"]), resuming=resuming) for record in old)
-        return len(old) <= len(new) and all(_extends_metrics(a, b, resuming=resuming) for a, b in zip(old, new))
+            return all(_extends_metrics(record, by_id.get(record["id"])) for record in old)
+        return len(old) <= len(new) and all(_extends_metrics(a, b) for a, b in zip(old, new))
     if field in DECIMAL_SEGMENT_FIELDS and new is not None:
         return Decimal(old) == Decimal(new)
-    return (field == "status" and old == "unverified" and new in GRADED
-            or resuming and field in {"complete", "usage_observed"} and old is False and new is True)
-
-
-def _checkpoint_progress(before, after):
-    """Match adapter-validated checkpoints. Prefix IDs alone carry no trust."""
-    old, new = before.get("checkpoint"), after.get("checkpoint")
-    prior = before.get("checkpoint_ancestors") or []
-    later = after.get("checkpoint_ancestors") or []
-    if not old or not new or old == new:
-        return False, False
-    if len(later) <= len(prior):
-        return False, False
-    if any((old_entry["id"], old_entry["revision"]) != (new_entry["id"], new_entry["revision"])
-           or old_entry["correction"] and not new_entry["correction"]
-           for old_entry, new_entry in zip(prior, later)):
-        return False, False
-    ancestor = later[len(prior)]
-    matches = (ancestor["id"], ancestor["revision"]) == (old["id"], old["revision"])
-    return matches, matches and ancestor["correction"]
+    return field == "status" and old == "unverified" and new in GRADED
 
 
 def _extends(old, new):
     # A late assessment may establish missing facts. Already observed execution and grade facts persist.
-    before, _ = _reconcile_segment_views(thaw_metrics(old.details))
-    after, _ = _reconcile_segment_views(thaw_metrics(new.details))
-    workflow = old.kind == "workflow"
-    progressed, correction = _checkpoint_progress(before, after) if workflow else (False, False)
-    corrected = (correction and not _complete(old) and old.accepted is None
-                 and (new.status in {"interrupted", "error"}
-                      or before["checkpoint"]["revision"] != after["checkpoint"]["revision"]))
-    if before.get("checkpoint") is not None and before.get("checkpoint") != after.get("checkpoint") and not progressed:
-        return False
-    if before.get("checkpoint") == after.get("checkpoint") and before.get("checkpoint_ancestors") != after.get("checkpoint_ancestors"):
-        return False
-    same_checkpoint = before.get("checkpoint") is not None and before["checkpoint"] == after.get("checkpoint")
-    resuming = workflow and not _complete(old) and (
-        progressed or same_checkpoint or old.status == "interrupted" and before.get("checkpoint") is None
-    )
-    facts = ("score", "accepted")
-    if any(getattr(old, name) not in (None, getattr(new, name)) for name in facts) and not corrected:
-        return False
-    if old.usd not in (None, new.usd) and not (resuming and _resumed_usage(before, after, "usd", old.usd, new.usd)):
-        return False
-    if old.basis not in (None, new.basis) and not (
-        resuming and new.basis is None and old.usd is not None and new.usd is None
-        and _basis_is_retained(before, old.basis)
-    ):
+    facts = ("score", "accepted", "usd", "basis")
+    if any(getattr(old, name) not in (None, getattr(new, name)) for name in facts):
         return False
     if (old.critical is not None
             and (new.critical is None or new.critical < old.critical
-                 or _complete(old) and new.critical != old.critical)) and not corrected:
+                 or _complete(old) and new.critical != old.critical)):
         return False
-    recoverable_error = workflow and old.status == "error" and progressed
-    if old.status != new.status and not (old.status == "interrupted" or recoverable_error or corrected
-                                        or old.status == "unverified" and _complete(new)):
+    if old.status != new.status and not (old.status == "interrupted" or old.status == "unverified" and _complete(new)):
         return False
-    if old.verified and not new.verified and not corrected:
+    if old.verified and not new.verified:
         return False
-    if old.match != new.match and not (
-        workflow and not _complete(old)
-        and "decisions_hash" in before and (
-            corrected or before["decisions_hash"] is None and after.get("decisions_hash")
-        )
-    ):
+    if replace(new, status=old.status, verified=old.verified, critical=old.critical, details=old.details,
+               **{name: getattr(old, name) for name in facts}) != old:
         return False
-    for metrics in (before, after):
-        for field in ("checkpoint", "checkpoint_ancestors", "provisional_grade"):
-            metrics.pop(field, None)
-        if corrected:
-            for field in ("delivered_revision", "assessment_hash", "coverage", "checks", "decisions_hash"):
-                metrics.pop(field, None)
-    return (replace(new, match=old.match, status=old.status, verified=old.verified, critical=old.critical,
-                    details=old.details, usd=old.usd, basis=old.basis, **{name: getattr(old, name) for name in facts}) == old
-            and _extends_metrics(before, after, resuming=resuming))
-
-
-def _retain_provisional_grade(old, new):
-    before, after = thaw_metrics(old.details), thaw_metrics(new.details)
-    if new.kind != "workflow" or _complete(new) or new.score is not None:
-        return new
-    prior_grade = before.get("provisional_grade")
-    _, correction = _checkpoint_progress(before, after)
-    if correction and old.score is not None and before.get("delivered_revision"):
-        prior_grade = {
-            "checkpoint_id": before["checkpoint"]["id"], "revision": before["delivered_revision"],
-            "assessment_hash": before.get("assessment_hash"), "score": old.score,
-            "verified": old.verified, "critical": old.critical, "coverage": before.get("coverage"),
-        }
-    if prior_grade:
-        after["provisional_grade"] = prior_grade
-        return replace(new, details=freeze_metrics(after))
-    return new
+    before, _ = _reconcile_segment_views(thaw_metrics(old.details))
+    after, _ = _reconcile_segment_views(thaw_metrics(new.details))
+    return _extends_metrics(before, after)
 
 
 def _difference(value, prior):
@@ -673,11 +470,10 @@ def _compatible_prices(item, prior):
         [part for part in _reconcile_segment_views(record)[1] if part.get("usd") is not None]
         for record in (current_metrics, prior_metrics)
     ]
-    workflow = item.kind == "workflow"
     for field in PRICE_TERMS:
         current = {part[field] for part in (current_metrics, *current_parts) if part.get(field) is not None}
         previous = {part[field] for part in (prior_metrics, *prior_parts) if part.get(field) is not None}
-        if len(current | previous) > 1 or workflow and (not current or not previous):
+        if len(current | previous) > 1:
             return False
     return True
 
@@ -753,7 +549,6 @@ def update(previous: Snapshot, incoming: Iterable[Observation],
                     continue
                 if not _extends(old, item):
                     raise ValueError("Conflicting evidence for a measurement UID")
-                item = _retain_provisional_grade(old, item)
             key = _key(item)
             target = complete if _complete(item) else partials
             current = target.get(key)

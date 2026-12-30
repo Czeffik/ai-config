@@ -34,6 +34,7 @@ class MetricFieldsTests(unittest.TestCase):
                 {"id": "public", "passed": 2, "total": 2, "status": "pass"},
                 {"id": "submitted", "passed": 1, "total": 1, "status": "reported"},
                 {"id": "handoff", "status": "fail", "critical": True},
+                {"id": "workflow", "status": "pass", "scope": "process"},
             ],
         }
         original = deepcopy(metrics)
@@ -47,14 +48,13 @@ class MetricFieldsTests(unittest.TestCase):
         self.assertNotIn("usd", result["agents"][1])
         self.assertNotIn("seconds", result["agents"][0])
 
-    def test_keeps_workflow_time_segment_usage_and_data_gaps_distinct(self):
-        # Given a workflow with a known linked segment and incomplete coverage.
+    def test_keeps_elapsed_time_segment_usage_and_data_gaps_distinct(self):
+        # Given a delivery with a known linked segment and incomplete coverage.
         metrics = {
-            "task": "deliver-task/shuttle",
+            "task": "implement-change/java",
             "elapsed_seconds": "11.28",
             "participant_seconds": "3.01",
             "attempts": 1,
-            "decisions_hash": None,
             "expected_segments": 2,
             "observed_segments": 1,
             "priced_segments": 0,

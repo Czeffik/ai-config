@@ -2,7 +2,7 @@
 
 A dash marks unavailable evidence. The [full report](latest.json) includes all conditions, source IDs, evidence coverage and usage. Coverage shows checks reviewed over total. See the [evaluation guide](../../documentation/evaluations.md) for methods.
 
-[Workflow comparisons and implementation team experiments](README.md).
+[Implementation team experiments](README.md).
 
 ## Decision probes
 

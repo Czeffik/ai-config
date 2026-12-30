@@ -6,44 +6,44 @@ from domain.measurements import Snapshot, update
 from domain.metric_fields import freeze_metrics
 from domain.report_data import decode, encode, scope_digest
 from interfaces.report_pages import pages
-from unit.test_measurements import observation, workflow
+from unit.test_measurements import delivery_observation, observation
 
 
 class ReportPagesTests(unittest.TestCase):
-    def test_empty_snapshot_has_workflow_first_and_working_relative_links(self):
+    def test_empty_snapshot_reports_unmeasured_deliveries_and_links_to_skill_results(self):
         rendered = pages(Snapshot(), {})
         readme = rendered["README.md"]
-        self.assertIn("## Deliver-task workflows", readme)
-        self.assertLess(readme.index("Deliver-task workflow performance is unmeasured"),
-                        readme.index("## Implementation team experiments"))
+        self.assertIn("## Implementation team experiments", readme)
+        self.assertIn("Implementation team experiments are unmeasured.", readme)
+        self.assertNotIn("## Deliver-task workflows", readme)
         self.assertIn("](skills.md)", readme)
         self.assertIn("](README.md)", rendered["skills.md"])
         for page in rendered.values():
             self.assertIn("](latest.json)", page)
             self.assertIn("](../../documentation/evaluations.md)", page)
 
-    def test_workflow_observed_roles_grades_partial_evidence_and_deltas(self):
+    def test_delivery_observed_roles_grades_partial_evidence_and_deltas(self):
         team = (("coordinator", "model-a", "medium"), ("worker", "model-w", "high"))
         agents = [
             {"role": role, "observed_model": model, "observed_effort": effort}
             for role, model, effort in team
         ]
-        metrics = freeze_metrics({"decisions_hash": "d" * 64, "agents": agents,
+        metrics = freeze_metrics({"agents": agents,
                                   "coverage": {"checked": 5, "passed": 4, "total": 5}})
-        a = workflow(variant="control", team=team, details=metrics)
-        b = workflow(uid="b", variant="B", order=1, score=Decimal("91.25"),
-                     team=(team[0], ("worker", "model-v", "low")),
-                     details=freeze_metrics({"decisions_hash": "d" * 64, "agents": [
-                         agents[0], {"role": "worker", "observed_model": "model-v", "observed_effort": "low"},
-                     ]}))
+        a = delivery_observation(variant="control", team=team, details=metrics)
+        b = delivery_observation(uid="b", variant="B", order=1, score=Decimal("91.25"),
+                                 team=(team[0], ("worker", "model-v", "low")),
+                                 details=freeze_metrics({"agents": [
+                                     agents[0], {"role": "worker", "observed_model": "model-v", "observed_effort": "low"},
+                                 ]}))
         prior = update(Snapshot(), [replace(b, uid="prior-b", score=Decimal("95.50"))])
-        pending = workflow(uid="pending", variant="C", order=2, verified=False, status="unverified",
-                           accepted=None, score=None, critical=None, details=())
-        failed = workflow(uid="failed", variant="D", order=3, status="fail", critical=1,
-                          details=freeze_metrics({"decisions_hash": "d" * 64,
-                                                  "observed_model": "model-a", "observed_effort": "medium"}))
+        pending = delivery_observation(uid="pending", variant="C", order=2, verified=False, status="unverified",
+                                       accepted=None, score=None, critical=None)
+        failed = delivery_observation(uid="failed", variant="D", order=3, status="fail", critical=1,
+                                      accepted=False,
+                                      details=freeze_metrics({"observed_model": "model-a", "observed_effort": "medium"}))
         current = update(prior, [a, replace(b, at="2026-12-24T12:00:00Z"), pending, failed])
-        key = "workflow/deliver-task/shuttle"
+        key = "delivery/implement-change/java"
         report = pages(current, {key: {"digest": scope_digest(current, key),
                                        "text": "Variant B had limited evidence."}})["README.md"]
         self.assertIn("Δ team USD | Δ team points | Δ prior run USD | Δ prior run points", report)
@@ -52,11 +52,10 @@ class ReportPagesTests(unittest.TestCase):
         self.assertIn("| pass | Accepted | 0 | 5/5 |", report)
         self.assertIn("Partial or unverified observations", report)
         self.assertIn("| unverified | Unverified |", report)
-        self.assertIn("| Score / 100 | Recommendation eligible |", report)
-        control_row = next(line for line in report.splitlines() if line.startswith("| control | skill | openai |"))
-        self.assertIn("| pass | Accepted | 0 | 5/5 | — | 90 | Yes |", control_row)
-        failed_row = next(line for line in report.splitlines() if line.startswith("| D | skill | openai |"))
-        self.assertIn("| fail | Accepted | 1 | — | — | 90 | No |", failed_row)
+        control_row = next(line for line in report.splitlines() if line.startswith("| control | release |"))
+        self.assertIn("| pass | Accepted | 0 | 5/5 | — | 90 |", control_row)
+        failed_row = next(line for line in report.splitlines() if line.startswith("| D | release |"))
+        self.assertIn("| fail | Declined | 1 | — | — | 90 |", failed_row)
         self.assertIn("Variant B had limited evidence.", report)
 
     def test_priced_rows_show_four_exact_deltas_in_declared_order(self):
