@@ -1,4 +1,4 @@
-import { writerSchema } from "../../domain/project-policy.js";
+import { writerSchema, correctionSchema } from "../../domain/project-policy.js";
 import { collectProjection } from "./project-projection.js";
 import { z } from "zod";
 import { join } from "node:path";
@@ -57,7 +57,7 @@ const schemas = {
   "test-draft": testDraftSchema,
   "subject-draft": subjectDraftSchema,
   implementing: writerSchema,
-  correcting: writerSchema,
+  correcting: correctionSchema,
   committing: null,
 };
 function objectReader(repo: string): ObjectReader {

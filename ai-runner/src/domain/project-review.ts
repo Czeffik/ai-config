@@ -1,3 +1,4 @@
+import { disputedFinding } from "./project-verification.js";
 import { checkSummary, maxInlineCheckOutputBytes } from "./project-evidence.js";
 import type {
   EvidenceQuestion,
@@ -20,7 +21,6 @@ export function correction(
     feedback,
     reviewed: null,
     reviewedChange: null,
-    subject: null,
     stop:
       task.correction >= task.project.corrections
         ? "Correction limit reached. Inspect the worktree and report."
@@ -98,6 +98,16 @@ function blocked(reason: string, feedback: readonly string[]): Patch {
 export function reviewedCode(t: ProjectTask, review: CodeReview): Patch {
   const questions = review.evidenceQuestions ?? [];
   const required = [...(t.evidenceRequests ?? []), ...questions];
+  if (
+    t.reconsideration === "rebuttal" &&
+    (questions.length || review.blocking.length)
+  )
+    return blocked(
+      "Unresolved rebuttal on tree " +
+        t.tree +
+        ". The operator must settle the dispute before starting a new task.",
+      review.blocking,
+    );
   if (review.blocking.length)
     return {
       ...correction(t, review.blocking),
@@ -146,4 +156,38 @@ export function reviewedCode(t: ProjectTask, review: CodeReview): Patch {
         evidenceRequests: [],
         reconsideration: null,
       };
+}
+
+export function reconsiderFinding(
+  t: ProjectTask,
+  summary: string,
+  support: string,
+  diff: string | undefined,
+): Patch {
+  const quoted = diff
+    ?.split("\n")
+    .some(
+      (line) =>
+        /^[+-]/u.test(line) &&
+        !/^(?:\+\+\+|---) /u.test(line) &&
+        line.trim() === support &&
+        /[\p{L}\p{N}]/u.test(line),
+    );
+  if (!quoted || !disputedFinding(t))
+    return blocked(
+      "A rebuttal requires a source finding, passing checks and a changed line from the current diff. The operator must inspect the report.",
+      t.feedback,
+    );
+  const proof = answers(t, t.evidenceRequests ?? []);
+  if (proof.missing)
+    return blocked(
+      proof.missing +
+        " The check adapter owner must supply the missing observation in a newly approved recipe.",
+      proof.feedback,
+    );
+  return {
+    phase: "code-review",
+    reconsideration: "rebuttal",
+    feedback: [...t.feedback, summary, support, ...proof.feedback],
+  };
 }

@@ -329,7 +329,7 @@ export type ProjectTask = DeepReadonly<
     checks: readonly TaskCheck[];
     feedback: string[];
     evidenceRequests?: readonly EvidenceQuestion[];
-    reconsideration?: "evidence" | null;
+    reconsideration?: "evidence" | "rebuttal" | null;
     pending: string | null;
     stop: string | null;
     calls: readonly TaskCall[];

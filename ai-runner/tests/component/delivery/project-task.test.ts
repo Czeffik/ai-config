@@ -881,3 +881,65 @@ it.for(["test", "PublicChecks"])(
     expect(f.git("rev-parse", report.head + "^{tree}")).toBe(after.tree);
   },
 );
+
+it("passes an unchanged measured writer rebuttal to a fresh final reviewer", ({
+  onTestFinished,
+}) => {
+  // given: the check passed and a reviewer overlooked a changed line
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  f.configure();
+  const response = {
+    summary: "The candidate already has the requested value",
+    support: "+new",
+    checks: [],
+    guidanceIssue: null,
+  };
+  f.script([
+    f.plan,
+    review,
+    {
+      summary: "Change the value",
+      checks: ["test"],
+      guidanceIssue: null,
+      writes: {
+        "src/input.ts": "new",
+        "src/input.test.cjs": "process.stdout.write('ok')",
+      },
+    },
+    { ...review, blocking: ["Replace old with new"] },
+    response,
+    review,
+  ]);
+  const plan = f.ok("plan", "Change old to new", "--live");
+  f.ok("approve", plan.id, "--ref", plan.ref);
+  // when: the built writer adapter observes an unchanged private copy
+  const ready = f.ok("execute", plan.id, "--live", "--trust-project");
+  const report = f.ok("report", plan.id);
+  // then: only the latest verdict authorizes the original checked tree
+  expect(ready.phase).toBe("ready");
+  expect(report.verification).toHaveLength(1);
+  expect(report.changes).toMatchObject([
+    {
+      attempt: 1,
+      tree: report.verification[0].tree,
+      reviewSession: "offline-5",
+    },
+  ]);
+  expect(f.submission(4).schema).toMatchObject({
+    required: ["summary", "checks", "support"],
+  });
+  const fresh = JSON.parse(f.prompt(5).split("\n").at(-1)!);
+  expect(fresh.feedback).toEqual([
+    "Replace old with new",
+    response.summary,
+    response.support,
+  ]);
+  expect(fresh.discussion).toContainEqual(
+    expect.objectContaining({
+      role: "corrector",
+      response: expect.objectContaining(response),
+    }),
+  );
+  expect(fresh.tree).toBe(f.git("rev-parse", ready.head + "^{tree}"));
+}, 90000);

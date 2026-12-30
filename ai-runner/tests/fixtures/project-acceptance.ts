@@ -448,7 +448,7 @@ export const ordersAcceptance = {
       paths,
       subjects,
       choice: model,
-      schemaRequired: ["summary", "checks"],
+      schemaRequired: ["summary", "checks", "support"],
       sources: [...common, reviewScope, ...author, correction, ...ordersWork],
       exclusions: [
         ...outsideOrders,

@@ -1,4 +1,9 @@
-import { correction, reviewedCode, carriedAnswers } from "./project-review.js";
+import {
+  correction,
+  reviewedCode,
+  carriedAnswers,
+  reconsiderFinding,
+} from "./project-review.js";
 import { checkSummary } from "./project-evidence.js";
 import { verifiedCheckpoint } from "./project-verification.js";
 import { prepareTaskCommit, reviewedChange } from "./project-commit.js";
@@ -190,6 +195,7 @@ function decodeAnswer(t: ProjectTask, answer: unknown) {
         answer,
         t.project.environment!,
         t.project.checkInitiation,
+        t.phase === "correcting",
       );
   }
 }
@@ -292,6 +298,8 @@ function afterTurns(
   if ("draft" in first) return { phase: "implementing", draft: first.draft };
   if ("subject" in first)
     return { phase: "code-review", subject: first.subject };
+  if ("support" in first && typeof first.support === "string")
+    return reconsiderFinding(t, first.summary, first.support, diff);
   if (!files?.length)
     return { stop: "No measured change. Inspect the writer turn." };
   const attempt = t.attempt + 1;
@@ -345,6 +353,9 @@ async function observeRoles(
     const answer = decodeAnswer(t, turn.answer);
     files = turn.files;
     partial = turn.partial;
+    if (answer && "support" in answer && answer.support && files?.length !== 0)
+      partial ??=
+        "A rebuttal requires a verified unchanged writer copy. Inspect the reserved copy.";
     const error =
       call.error ??
       (answer && "guidanceIssue" in answer && answer.guidanceIssue
@@ -427,6 +438,7 @@ async function workspaceEffect(
         patch: {
           phase: "checking",
           tree: result.tree,
+          subject: null,
           reconsideration: null,
           feedback: [],
           checks: [],

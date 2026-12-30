@@ -24,7 +24,10 @@ const roleText = {
     evidenceContext +
     " Review the checked candidate, proposed commit subject and test results. Resolve evidence questions using results and feedback. In evidenceQuestions request facts by one-based check number in recipe order. Use fact result, exit, input, log (complete sanitized diagnostic) or suite. Supply the exact independent probe ID in suite only for fact suite, otherwise null. Do not request code changes as proof. Otherwise return evidenceQuestions: []. Report a mismatched commit subject or unmet commit policy in subjectIssue, otherwise return null. Reserve blocking for changes to the candidate itself, including unrelated changes or an unclear purpose. On the final step verify the cumulative change against the complete request.",
   implementing: instructions.edit,
-  correcting: instructions.edit + evidenceContext,
+  correcting:
+    instructions.edit +
+    evidenceContext +
+    " For a code change return support: null. If a source finding is mistaken and every check passed, you may rebut it once. Make no changes, return checks: [] and guidanceIssue: null, explain why in summary and quote one complete changed line from candidateDiff including its + or - in support. Failed checks require a correction.",
 };
 
 const drafts = {

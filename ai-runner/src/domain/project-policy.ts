@@ -48,14 +48,22 @@ export const writerSchema = z.strictObject({
   summary: z.string().trim().min(1).max(4000),
   checks: z.array(id).max(16),
 });
+export const correctionSchema = writerSchema.extend({
+  support: z.string().trim().min(1).max(4000).nullable().default(null),
+});
 export function validateWriter(
   raw: unknown,
   environment: Environment,
   initiation: "writer" | "runner",
+  correcting = false,
 ) {
-  const parsed = writerSchema.safeParse(raw);
+  const parsed = correcting
+    ? correctionSchema.safeParse(raw)
+    : writerSchema.safeParse(raw);
   if (!parsed.success || containsCredential(parsed.data)) return null;
   const { checks } = parsed.data;
+  if ("support" in parsed.data && parsed.data.support)
+    return checks.length ? null : freeze(parsed.data);
   // A turn requests an ordered prefix. The runner always finishes the sequence.
   if (
     (!parsed.data.guidanceIssue &&

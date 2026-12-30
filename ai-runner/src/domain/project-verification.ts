@@ -93,3 +93,31 @@ export function verifiedCheckpoint(t: ProjectTask) {
         validateClearedReview(t)))
   );
 }
+
+export function disputedFinding(t: ProjectTask) {
+  if (
+    t.phase !== "correcting" ||
+    !passedGates(t, t.project.environment!, t.attempt)
+  )
+    return false;
+  const role =
+    t.cursor + 1 === t.plan!.steps.length ? "finalReviewer" : "codeReviewer";
+  const index = t.history.map((row) => row.event).lastIndexOf(role);
+  const evidence = t.history[index]?.evidence;
+  if (
+    !reservation(t, index) ||
+    !Array.isArray(evidence) ||
+    evidence.length !== 1
+  )
+    return false;
+  return validateFinding(evidence[0], t.feedback);
+}
+
+function validateFinding(value: unknown, feedback: readonly string[]) {
+  const verdict = codeReviewSchema.safeParse(value);
+  return (
+    verdict.success &&
+    !!verdict.data.blocking.length &&
+    JSON.stringify(verdict.data.blocking) === JSON.stringify(feedback)
+  );
+}

@@ -74,7 +74,7 @@ const ambiguity = {
   implementing:
     "Report unresolved guidance ambiguity or missing evidence in guidanceIssue and stop.",
   correcting:
-    "Report unresolved guidance ambiguity or missing evidence in guidanceIssue and stop.",
+    "Use guidanceIssue for unresolved guidance. Use support only for a documented dispute of a source finding on a passing candidate.",
   "code-review":
     "Report source or policy violations in blocking findings. Request missing check evidence in evidenceQuestions.",
   committing:
