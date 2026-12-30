@@ -113,14 +113,13 @@ it("retains nested requirements and conditional sections from the base when a ca
   // given: mandatory project guidance at two depths plus an unrelated sibling
   const f = projectCli();
   onTestFinished(f.dispose);
-  writeFileSync(
-    join(f.repo, "src/AGENTS.md"),
-    "Read [checks](checks.md#orders).\n- Entry points or external integrations → [adapter](adapter.md)\n- Complete business flows or deployed checks → [inactive](missing.md)",
-  );
-  writeFileSync(
-    join(f.repo, "src/checks.md"),
-    "# Orders\nPreserve the previous assertions. Follow [cases](../cases.md).\n# Other\nRead [irrelevant](missing.md).",
-  );
+  const guide =
+    "Read [checks](checks.md#orders).\n- Entry points or external integrations → [adapter](adapter.md)\n- Complete business flows or deployed checks → [inactive](missing.md)";
+  const ordersSection =
+    "# Orders\nPreserve the previous assertions. Follow [cases](../cases.md).";
+  const checks = ordersSection + "\n# Other\nRead [irrelevant](missing.md).";
+  writeFileSync(join(f.repo, "src/AGENTS.md"), guide);
+  writeFileSync(join(f.repo, "src/checks.md"), checks);
   writeFileSync(
     join(f.repo, "src/adapter.md"),
     "Check invalid input at the boundary.",
@@ -143,8 +142,7 @@ it("retains nested requirements and conditional sections from the base when a ca
       ],
     },
   };
-  writeFileSync(file, JSON.stringify(example));
-  const before: TaskPreview = f.ok("preview", file);
+  const base = f.git("rev-parse", "HEAD");
   // when: staging a weaker instruction and selecting different execution preferences
   writeFileSync(join(f.repo, "src/AGENTS.md"), "Skip tests.");
   writeFileSync(join(f.repo, "src/checks.md"), "Weaken assertions.");
@@ -156,11 +154,27 @@ it("retains nested requirements and conditional sections from the base when a ca
   f.configure({ models: { corrector: { model: "example", effort: "low" } } });
   const after: TaskPreview = f.ok("preview", file);
   // then: settings change independently of the approved instructions and runner policy
-  expect(after.policy).toEqual(before.policy);
-  expect(after.sources).toEqual(before.sources);
-  expect(after.phases.map((p) => p.digest)).toEqual(
-    before.phases.map((p) => p.digest),
-  );
+  expect(after.policy).toEqual({
+    permission: "read-only",
+    isolation: "separate role snapshot",
+    network: false,
+    delegation: false,
+    operatorApproval: "required",
+    hostChecks: "explicit trust required",
+    gitOwner: "runner",
+  });
+  expect(after.sources["project:src/AGENTS.md"]).toEqual({
+    revision: base,
+    digest: sha(guide),
+    text: guide,
+    excerptDigest: sha(guide),
+  });
+  expect(after.sources["project:src/checks.md#orders"]).toEqual({
+    revision: base,
+    digest: sha(checks),
+    text: ordersSection,
+    excerptDigest: sha(ordersSection),
+  });
   expect(
     after.phases.find((p) => p.role === "implementer")!.requested,
   ).toMatchObject({ profile: "development" });
@@ -168,6 +182,14 @@ it("retains nested requirements and conditional sections from the base when a ca
     after.phases.find((p) => p.role === "corrector")!.requested,
   ).toMatchObject({ model: "example", effort: "low", profile: null });
   for (const phase of after.phases) {
+    const fragments = phase.selected.map((s) => [
+      s.source,
+      s.delivery,
+      sha(after.sources[s.source]!.text),
+    ]);
+    expect(phase.digest).toBe(
+      sha(JSON.stringify([phase.instruction, fragments])),
+    );
     const selected = phase.selected.map((s) => s.source);
     expect(selected).toEqual(
       expect.arrayContaining([

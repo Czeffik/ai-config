@@ -43,6 +43,7 @@ it("freezes canonical selections independently of execution preferences", () => 
     initial.phases.map((p) => p.digest),
   );
   expect(result.policy).toEqual(initial.policy);
+  expect(result.sources).toEqual(initial.sources);
   expect(
     result.phases.find((p) => p.role === "corrector")!.requested,
   ).toMatchObject({ model: "alternate", effort: "medium", profile: null });
