@@ -22,4 +22,4 @@ Advertise `--context` and `--context-config` for preview and execution. [Interac
 
 ## Project tasks
 
-[Task commands](project.ts) are local operator actions. Keep structured output on stdout and progress on stderr. A scripted request must never answer an interactive question implicitly. Check plan and execution consent separately in [the CLI contracts](../../../tests/contracts/project-cli.test.ts). For example, a plan may use `--live` alone. Execution also needs `--trust-project` because its commands run on the host.
+[Task commands](project.ts) are local operator actions. Keep structured output on stdout and progress on stderr. A scripted request must never answer an interactive question implicitly. Check plan and execution consent separately in [the CLI contracts](../../../tests/contracts/project-cli.test.ts). For example, a plan may use `--live` alone. Execution also needs `--trust-project` to run approved commands in disposable offline containers. A missing containment prerequisite must stop the run.

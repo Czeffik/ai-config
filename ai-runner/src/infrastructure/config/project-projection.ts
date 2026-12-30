@@ -8,16 +8,8 @@ import {
   stat,
   type File,
 } from "../git/files.js";
-import { readBlobs, treeEntries, type ObjectReader } from "../git/objects.js";
 import { text } from "../git/repository.js";
-import { projectGit } from "./project-git.js";
-
-export function projectFiles(repo: string, tree: string) {
-  const git: ObjectReader = {
-    operate: (args, options) => projectGit(repo, args, [0], options?.input),
-  };
-  return readBlobs(git, treeEntries(git, tree));
-}
+export { projectFiles } from "./project-git.js";
 
 function editable(file: File) {
   const bytes = file.bytes;

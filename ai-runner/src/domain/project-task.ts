@@ -29,7 +29,7 @@ export type TaskTurn = Readonly<{
   error?: string;
 }>;
 export type MeasuredText = Readonly<{ path: string; content: string }>;
-export type TaskEdit = Readonly<{
+type LegacyEdit = Readonly<{
   path: string;
   before: string;
   after: string;
@@ -196,7 +196,10 @@ export const subjectDraftSchema = z.strictObject({
 export type TaskPlan = DeepReadonly<z.infer<typeof draftSchema>>;
 export type TaskStep = TaskPlan["steps"][number];
 export type TaskReview = DeepReadonly<z.infer<typeof reviewSchema>>;
-type LegacyProposal = Readonly<{ summary: string; edits: readonly TaskEdit[] }>;
+type LegacyProposal = Readonly<{
+  summary: string;
+  edits: readonly LegacyEdit[];
+}>;
 export function validateDraft(value: unknown): TaskPlan | null {
   const parsed = draftSchema.safeParse(value);
   if (!parsed.success || containsCredential(parsed.data)) return null;

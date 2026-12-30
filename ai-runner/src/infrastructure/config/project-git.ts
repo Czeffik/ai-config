@@ -6,9 +6,11 @@ import {
   directory,
   inside,
   readRegular,
+  requireFiles,
   requireGit,
   stat,
 } from "../git/files.js";
+import { readBlobs, treeEntries, type ObjectReader } from "../git/objects.js";
 import { oid, records, text } from "../git/repository.js";
 import { systemGit } from "./system-git.js";
 
@@ -83,6 +85,13 @@ export function projectGit(
   return { bytes: result.stdout, status: result.status };
 }
 
+export function projectFiles(repo: string, tree: string) {
+  const git: ObjectReader = {
+    operate: (args, options) => projectGit(repo, args, [0], options?.input),
+  };
+  return readBlobs(git, treeEntries(git, tree));
+}
+
 function value(cwd: string, ...args: string[]) {
   return text(projectGit(cwd, args).bytes).replace(/\n$/u, "");
 }
@@ -105,6 +114,26 @@ function gitDirectory(cwd: string, option: "--git-dir" | "--git-common-dir") {
   const path = value(cwd, "rev-parse", "--path-format=absolute", option);
   directory(path);
   return path;
+}
+
+export function projectRepositoryPaths(cwd: string) {
+  const paths = value(
+    cwd,
+    "rev-parse",
+    "--path-format=absolute",
+    "--show-toplevel",
+    "--git-dir",
+    "--git-common-dir",
+  ).split("\n");
+  const [repo, git, common] = paths;
+  requireGit(
+    paths.length === 3 && repo === cwd && !!git && !!common,
+    "Cannot determine the canonical project and Git metadata paths.",
+  );
+  directory(repo!);
+  directory(git!);
+  directory(common!);
+  return { repo: repo!, git: git!, common: common! };
 }
 
 function verifyTarget(target: TaskTarget) {
@@ -237,14 +266,16 @@ export function readProjectCandidate(target: TaskTarget): TaskCandidate {
       "-z",
       "--no-renames",
       "--untracked-files=all",
+      "--ignored=traditional",
       "--ignore-submodules=none",
     ]).bytes,
   );
   requireGit(
     status.every((entry) => entry[1] === " " && entry[0] !== "!"),
-    "Project worktree has unstaged or nonignored untracked changes.",
+    "Project worktree has unstaged, untracked or ignored changes.",
   );
   const tree = oid(value(cwd, "write-tree"));
+  requireFiles(cwd, projectFiles(cwd, tree), true);
   const diff = projectGit(cwd, [
     "diff",
     ...diffOptions,

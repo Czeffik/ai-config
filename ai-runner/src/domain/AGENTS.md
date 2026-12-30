@@ -37,7 +37,7 @@ For JVM coverage, [verify the build context](jvm-build-context.ts) from independ
 
 ## Local project tasks
 
-[Task decisions](project-task.ts) freeze an ordered plan and its project settings. [The foreground workflow](project-flow.ts) advances that same state for both interactive and scripted use. Planning has no build prerequisite. Keep each attempt reserved until its outcome and next step are saved together. For example, an edit mismatch can request a bounded correction. An uncertain check exit must leave the intent pending. Local operator decisions confer no registered delivery authority.
+[Task decisions](project-task.ts) freeze an ordered plan and its project settings. [The foreground workflow](project-flow.ts) advances that same state for both interactive and scripted use. Planning has no build prerequisite. Keep each attempt reserved until its outcome and next step are saved together. For example, a failed [suite observation](project-gates.ts) can request a bounded correction of the last frozen candidate. Keep v1 replacement queues inspection-only. An uncertain check exit must leave the intent pending. Local operator decisions confer no registered delivery authority.
 
 [Guidance limits](guidance-limits.ts) supply the same file and instruction byte bounds to task preview and Java role context. Apply the bounds within each workflow's own selection and refusal policy. Count decoded guidance in UTF-8 bytes.
 
