@@ -10,7 +10,7 @@ Follow the [operation flow](../AGENTS.md). Keep a command's shape, required fiel
 
 ## Local project tasks
 
-[Task decisions](project-task.ts) freeze an ordered plan and its project settings. [The foreground workflow](project-flow.ts) advances that same state for both interactive and scripted use. Planning has no build prerequisite. Keep each attempt reserved until its outcome and next step are saved together. For example, a failed [suite observation](project-gates.ts) can request a bounded correction of the last frozen candidate. Keep v1 replacement queues inspection-only. An uncertain check exit must leave the intent pending.
+[Task decisions](project-task.ts) freeze an ordered plan and its project settings. [The foreground workflow](project-flow.ts) advances that same state for both interactive and scripted use. Planning has no build prerequisite. Keep each attempt reserved until its outcome and next step are saved together. For example, a failed [suite observation](project-gates.ts) can request a bounded correction of the last frozen candidate. An uncertain check exit must leave the intent pending.
 
 [Project review](project-review.ts) keeps source findings separate from requests for verification. A rebuttal must cite the current diff and leave the measured writer copy unchanged. Preserve outstanding questions across edits. [Verification](project-verification.ts) requires ordered settled gates and the latest independent verdict for the exact attempt. An approved probe proves only its own assertions. See [review questions](../../../documentation/project-tasks.md#resolve-review-questions).
 

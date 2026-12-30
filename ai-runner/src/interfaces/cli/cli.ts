@@ -44,7 +44,6 @@ export type Request = Readonly<{
 
 type Category =
   | "usage"
-  | "legacy-only"
   | "store"
   | "unauthorized"
   | "not-found"

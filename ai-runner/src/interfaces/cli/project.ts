@@ -84,8 +84,6 @@ export function nextCommand(t: ProjectTask, home?: string) {
   if (t.phase === "ready")
     return prefix + "accept " + t.id + " --ref " + t.head;
   if (t.phase === "accepted") return null;
-  if (!t.launcher)
-    return "Use the original launcher for this task or start a new task.";
   if (
     t.phase === "reviewed" &&
     t.project.environment &&

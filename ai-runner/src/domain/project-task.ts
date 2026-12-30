@@ -29,11 +29,6 @@ export type TaskTurn = Readonly<{
   error?: string;
 }>;
 export type MeasuredText = Readonly<{ path: string; content: string }>;
-type LegacyEdit = Readonly<{
-  path: string;
-  before: string;
-  after: string;
-}>;
 export type TaskTarget = Readonly<{
   repo: string;
   cwd: string;
@@ -217,10 +212,6 @@ export const subjectDraftSchema = z.strictObject({
 export type TaskPlan = DeepReadonly<z.infer<typeof draftSchema>>;
 export type TaskStep = TaskPlan["steps"][number];
 export type TaskReview = DeepReadonly<z.infer<typeof reviewSchema>>;
-type LegacyProposal = Readonly<{
-  summary: string;
-  edits: readonly LegacyEdit[];
-}>;
 export function validateDraft(value: unknown): TaskPlan | null {
   const parsed = draftSchema.safeParse(value);
   if (!parsed.success || containsCredential(parsed.data)) return null;
@@ -295,9 +286,10 @@ export type TaskCall = Readonly<{
   durationMs: number;
   error: string | null;
 }>;
+export const projectTaskVersion = 2;
 export type ProjectTask = DeepReadonly<
   Start & {
-    version: 1 | 2;
+    version: typeof projectTaskVersion;
     revision: number;
     phase: Phase;
     ref: string;
@@ -322,7 +314,6 @@ export type ProjectTask = DeepReadonly<
       diffDigest: string;
       checksDigest: string;
     } | null;
-    queue?: readonly LegacyProposal[];
     attempt: number;
     draft: string | null;
     frozen: {
@@ -350,7 +341,7 @@ export type ProjectTask = DeepReadonly<
 export function startTask(start: Start): ProjectTask {
   return freeze({
     ...start,
-    version: 2 as const,
+    version: projectTaskVersion,
     revision: 1,
     phase: "planning" as const,
     ref: "",
@@ -414,8 +405,6 @@ export const changedTask = (task: ProjectTask): TaskOutcome =>
   Object.freeze({ kind: "changed", task: freeze(task) });
 
 export function decideTask(task: ProjectTask, decision: Decision): TaskOutcome {
-  if (task.version !== 2)
-    return rejectTask("Legacy task. Use its pinned launcher.");
   if (task.pending)
     return rejectTask(
       "An effect is unresolved. Inspect the task before recovery.",

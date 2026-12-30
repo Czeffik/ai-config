@@ -2,6 +2,10 @@
 
 Read the [infrastructure guidance](../AGENTS.md) and [operator guide](../../../../documentation/ai-runner.md). The [public entry](main.ts) separates offline model preview from local account admission for tasks.
 
+## Task snapshots
+
+[Task storage](project-state.ts) loads only version 2 snapshots with a launcher pin and no replacement queue. Validate the existing record read-only before opening a writer lock. Read the checkpoint again under that lock before opening the writable database. Listing marks unreadable tasks unavailable, and the scoped helper omits them. Exercise the format boundary with the [local launcher tests](../../../tests/integration/cli/project-tasks.test.ts).
+
 ## Trusted project worktrees
 
 [Project Git](project-git.ts) supports a linked source checkout and verifies the owned worktree, branch, expected parent and staged tree. [The workspace](project-workspace.ts) stages only measured texts after [full projection checks](project-projection.ts). [Direct execution](project-direct.ts) runs each approved command and independent assertion in separate disposable containers. Ignored or untracked content in the task worktree invalidates the candidate. A change to the checked tree invalidates the attempt. Keep the reservation pending when the process group or effect cannot be verified. Test this boundary in `tests/integration/git/project-workspace.test.ts` with disposable Git fixtures.

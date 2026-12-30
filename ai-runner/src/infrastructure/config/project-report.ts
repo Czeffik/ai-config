@@ -55,7 +55,6 @@ export function projectReport(
   const data = {
     version: t.version,
     generation: t.history.length,
-    ...(t.version === 1 && full ? { legacyQueue: t.queue } : {}),
     id: t.id,
     phase: t.phase,
     pending: t.pending,
@@ -64,7 +63,7 @@ export function projectReport(
     instructions: t.instructions,
     repo: t.repo,
     base: t.base,
-    launcher: t.launcher ?? null,
+    launcher: t.launcher,
     guidanceDigest: t.guidanceDigest ?? null,
     source: "Committed Git snapshot only. Local changes excluded.",
     ref: t.ref,
@@ -110,10 +109,7 @@ export function projectReport(
       .filter((h) => h.event === "codeReviewer" || h.event === "finalReviewer")
       .flatMap((h) => h.evidence),
     ...(full ? { calls, history: t.history } : {}),
-    next:
-      t.version === 1
-        ? "Use the pinned version 1 launcher for any recovery."
-        : nextCommand(t, home),
+    next: nextCommand(t, home),
   };
   return full ? { data } : { data, text: taskText(t, data) };
 }

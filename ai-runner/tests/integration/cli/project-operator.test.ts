@@ -28,7 +28,10 @@ import {
   type OperatorEffect,
   type OperatorResponse,
 } from "../../../src/interfaces/cli/task-operator-contract.js";
-import { projectCheckpoints } from "../../fixtures/project-checkpoint.js";
+import {
+  projectCheckpoints,
+  replaceTaskSnapshot,
+} from "../../fixtures/project-checkpoint.js";
 import { projectCli } from "../../fixtures/project-cli.js";
 
 const checkout = resolve("..");
@@ -299,6 +302,62 @@ for (const client of ["codex", "claude"] as const)
         },
       );
   });
+
+it(
+  "refuses obsolete task snapshots through helper v1 without requesting owner confirmation",
+  { timeout: 10_000 },
+  async ({ onTestFinished }) => {
+    // given: an unpinned ready task alongside a current pinned task
+    const f = projectCli();
+    onTestFinished(f.dispose);
+    const test = operatorFixture(f);
+    const obsolete = test.seed("ready");
+    const current = test.seed("ready");
+    replaceTaskSnapshot(obsolete.directory, {
+      ...loadTask(obsolete.directory),
+      launcher: undefined,
+    });
+    const files = readdirSync(obsolete.directory);
+    const database = join(obsolete.directory, "task.sqlite");
+    const bytes = readFileSync(database);
+    const helper = installedHelper(f.home, "codex").path;
+    const target = { version: 1, project: f.repo, home: test.home } as const;
+
+    // when: the helper selects the obsolete task for reading or acceptance
+    for (const operation of ["preview", "status", "report", "accept"]) {
+      // then: the version 1 response refuses rather than presenting a checkpoint
+      const result = await helperRun(f, test.cwd, helper, {
+        ...target,
+        operation,
+        task: obsolete.task,
+        ...(operation === "accept" ? { expect: obsolete.expect } : {}),
+      });
+      expect(result).toMatchObject({
+        status: 1,
+        response: {
+          version: 1,
+          kind: "error",
+          code: "store",
+          message: expect.stringContaining("Unsupported task snapshot format"),
+        },
+      });
+    }
+    // and: the scoped list includes the current task only
+    const listed = await helperRun(f, test.cwd, helper, {
+      ...target,
+      operation: "list",
+    });
+    expect(listed.response).toMatchObject({
+      kind: "result",
+      version: 1,
+      data: [{ id: current.task }],
+    });
+    expect(readdirSync(obsolete.directory)).toEqual(files);
+    expect(readFileSync(database)).toEqual(bytes);
+    expect(existsSync(test.marker)).toBe(false);
+    expect(existsSync(join(f.home, "call-0"))).toBe(false);
+  },
+);
 
 it(
   "refuses a recipe preview or revision when the task launcher pin cannot be verified",

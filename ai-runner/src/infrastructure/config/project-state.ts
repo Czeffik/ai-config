@@ -2,8 +2,12 @@ import { DatabaseSync } from "node:sqlite";
 import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, realpathSync, readdirSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
+import { z } from "zod";
 import { freeze } from "../../domain/contract-values.js";
-import type { ProjectTask } from "../../domain/project-task.js";
+import {
+  projectTaskVersion,
+  type ProjectTask,
+} from "../../domain/project-task.js";
 import { CliError } from "../../interfaces/cli/cli.js";
 import { hash, isInside } from "./repository.js";
 
@@ -115,14 +119,32 @@ export function loadTask(directory: string): ProjectTask {
     hash(row.payload) !== row.digest
   )
     throw new CliError("store", "Task snapshot is damaged.");
-  const t = JSON.parse(row.payload) as ProjectTask;
-  if (
-    (t.version !== 1 && t.version !== 2) ||
-    t.id !== basename(directory) ||
-    (t.version === 2 && t.queue !== undefined)
-  )
-    throw new CliError("store", "Unknown task format or identity.");
-  return freeze(t);
+  return decodeTaskSnapshot(row.payload, basename(directory));
+}
+
+const snapshotFormat = z.looseObject({
+  version: z.literal(projectTaskVersion),
+  id: z.string(),
+  launcher: z.strictObject({
+    revision: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u),
+    path: z.literal("config/models.json"),
+    digest: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
+  }),
+  queue: z.never().optional(),
+});
+
+function decodeTaskSnapshot(payload: string, id: string): ProjectTask {
+  const snapshot: unknown = JSON.parse(payload);
+  const format = snapshotFormat.safeParse(snapshot);
+  if (!format.success)
+    throw new CliError(
+      "store",
+      "Unsupported task snapshot format. Use the launcher that created it.",
+    );
+  if (format.data.id !== id)
+    throw new CliError("store", "Unknown task identity.");
+  // Keep the stored field order used by reference calculations.
+  return freeze(snapshot as ProjectTask);
 }
 
 // A separate SQLite writer lock survives awaits without hiding committed snapshots from status.
@@ -146,8 +168,11 @@ export function projectAdmission(root: string) {
 }
 
 export function taskWriter(directory: string, create: boolean) {
+  // Reject unsupported records before opening a writer or its lock file.
+  if (!create) loadTask(directory);
   const lock = writerLock(directory, "writer.sqlite");
   try {
+    const checkpoint = create ? null : loadTask(directory);
     const db = openDatabase(directory, "task.sqlite", false);
     try {
       if (create)
@@ -158,6 +183,7 @@ export function taskWriter(directory: string, create: boolean) {
         "INSERT OR REPLACE INTO snapshot VALUES (1,?,?)",
       );
       return {
+        checkpoint,
         save(task: ProjectTask) {
           const payload = JSON.stringify(task);
           replace.run(payload, hash(payload));

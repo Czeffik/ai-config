@@ -94,18 +94,6 @@ it.each([
   expect(accepted).toBe(false);
 });
 
-it("directs unpinned legacy tasks back to their original launcher", async () => {
-  // given: an inspectable pre-guidance snapshot
-  const { plannedTask } = await import("../fixtures/project-task.js");
-  const { nextCommand } = await import("../../src/interfaces/cli/project.js");
-  const legacy = JSON.parse(JSON.stringify(plannedTask()));
-  delete legacy.launcher;
-  // when: requesting the next decision
-  const next = nextCommand(legacy);
-  // then: a refused mutation is never suggested
-  expect(next).toContain("original launcher");
-});
-
 it("quotes the explicit task home in suggested commands", async () => {
   // given: an operator using an alternate private store
   const { plannedTask } = await import("../fixtures/project-task.js");

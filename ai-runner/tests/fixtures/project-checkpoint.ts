@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { projectRoles } from "../../src/infrastructure/config/project-roles.js";
 import { startTask } from "../../src/domain/project-task.js";
@@ -61,4 +62,14 @@ export function projectCheckpoints(
     };
   }
   return { base, settings, seed };
+}
+
+// Seed a historical snapshot without going through the current task writer.
+export function replaceTaskSnapshot(directory: string, snapshot: unknown) {
+  using db = new DatabaseSync(join(directory, "task.sqlite"));
+  const payload = JSON.stringify(snapshot);
+  db.prepare("UPDATE snapshot SET payload = ?, digest = ? WHERE id = 1").run(
+    payload,
+    hash(payload),
+  );
 }

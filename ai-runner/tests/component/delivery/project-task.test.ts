@@ -949,10 +949,10 @@ it("passes an unchanged measured writer rebuttal to a fresh final reviewer", ({
 }, 90000);
 
 it(
-  "accepts an unpinned ready task only at its clean verified HEAD with no pending effect",
+  "accepts a pinned ready task only at its clean verified HEAD with no pending effect",
   { timeout: 90000 },
   ({ onTestFinished }) => {
-    // given: a verified task in the older snapshot format without launcher metadata
+    // given: a pinned task which has verified its change
     const f = projectCli();
     onTestFinished(f.dispose);
     f.configure();
@@ -961,11 +961,10 @@ it(
     const ready = f.ok("execute", id, "--live", "--trust-project");
     expect(ready.phase).toBe("ready");
     const directory = join(f.home, ".ai-runner-projects", "project-tasks", id);
-    const legacy = JSON.parse(JSON.stringify(loadTask(directory)));
-    delete legacy.launcher;
+    const verified = loadTask(directory);
     function seed(pending: string | null) {
       using writer = taskWriter(directory, false);
-      writer.save({ ...legacy, pending });
+      writer.save({ ...verified, pending });
     }
     seed("committing");
 
@@ -975,21 +974,16 @@ it(
     expect(pending.error).toContain("Unsettled task effect");
     expect(f.ok("report", id)).toMatchObject({
       pending: "committing",
-      launcher: null,
+      launcher: verified.launcher,
     });
 
     // given: a separate snapshot with no unresolved effect
     seed(null);
-    // when: the operator requests continuation or presents a stale reference
-    const resume = f.cli("resume", id, "--live", "--trust-project");
+    // when: the operator supplies a stale reference
     const stale = f.cli("accept", id, "--ref", base);
-    // then: only inspection is possible with these inputs
-    expect(resume.error).toContain("original launcher");
+    // then: the task remains ready
     expect(stale.status).not.toBe(0);
-    expect(f.ok("status", id)).toMatchObject({
-      phase: "ready",
-      launcher: null,
-    });
+    expect(f.ok("status", id).phase).toBe("ready");
 
     // when: the checked file changes under the verified HEAD
     const file = join(ready.worktree, "src/input.ts");
@@ -997,12 +991,12 @@ it(
     const changed = f.cli("accept", id, "--ref", ready.head);
     // then: the original evidence is preserved
     expect(changed.status).not.toBe(0);
-    expect(loadTask(directory)).toEqual(legacy);
+    expect(loadTask(directory)).toEqual(verified);
 
     // when: the owner restores the exact verified tree
     writeFileSync(file, "new");
     const accepted = f.ok("accept", id, "--ref", ready.head);
-    // then: acceptance needs no new role call or launcher pin
+    // then: acceptance needs no new role call
     expect(accepted.phase).toBe("accepted");
     expect(accepted.callCount).toBe(ready.callCount);
   },

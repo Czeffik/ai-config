@@ -217,11 +217,6 @@ async function mutate(
   binding?: OperatorBinding,
 ) {
   const { action, ref } = command;
-  if (task.version !== 2)
-    throw new CliError(
-      "recovery-required",
-      "Legacy replacement queue. Inspect status or report and use the original pinned launcher.",
-    );
   if (task.repo !== realpathSync("."))
     throw new CliError("conflict", "Wrong project for this task.");
   if (
@@ -237,11 +232,6 @@ async function mutate(
     throw new CliError(
       "recovery-required",
       "Unsettled task effect. Inspect the report and worktree.",
-    );
-  if (action !== "accept" && !task.launcher)
-    throw new CliError(
-      "conflict",
-      "This task predates pinned launcher guidance. Use its original launcher or start a new task.",
     );
   if (action === "approve") {
     if (task.ref !== planReference(task, hash))
@@ -413,11 +403,6 @@ export async function projectCommand(
       );
     const task = loadTask(join(root, previewTask));
     assertOperatorProject(task, repo);
-    if (task.id !== previewTask || task.version !== 2 || !task.launcher)
-      throw new CliError(
-        "legacy-only",
-        "Use the original pinned launcher to inspect this task.",
-      );
     return preflight(action, command.config, true, task);
   }
   function allocate(store: string) {
@@ -443,8 +428,9 @@ export async function projectCommand(
     writer.save(t);
     if (t.pending) projectProgress(t);
   });
-  let task: ProjectTask;
-  if (start) {
+  let task = writer.checkpoint;
+  if (!task) {
+    if (!start) throw Error("Missing task creation inputs.");
     const fresh = binding?.effect ? readStart() : start;
     task = startTask({ ...fresh, id, created: ports.now() });
     task = recordTask(
@@ -455,9 +441,8 @@ export async function projectCommand(
     );
     ports.save(task);
     projectProgress(task);
-  } else {
-    task = loadTask(directory);
-    if (binding?.effect) assertOperatorTask(task, binding.effect);
+  } else if (binding?.effect) {
+    assertOperatorTask(task, binding.effect);
   }
   try {
     const updated = await mutate(task, command, ports, directory, binding);

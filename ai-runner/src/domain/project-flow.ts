@@ -688,12 +688,7 @@ export async function driveTask(
   task: ProjectTask,
   ports: TaskPorts,
 ): Promise<TaskOutcome> {
-  if (
-    task.version !== 2 ||
-    task.queue?.length ||
-    task.pending ||
-    terminal.includes(task.phase)
-  )
+  if (task.pending || terminal.includes(task.phase))
     return rejectTask("This checkpoint does not allow automatic work.");
   if (
     !isPlanning(task) &&

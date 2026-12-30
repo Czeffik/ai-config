@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { projectTaskVersion } from "../../domain/project-task.js";
 import { CliError } from "./cli.js";
 
 const version = 1;
@@ -19,7 +20,7 @@ const selection = {
 };
 const config = { config: normalized.optional() };
 const checkpoint = z.strictObject({
-  version: z.literal(2),
+  version: z.literal(projectTaskVersion),
   generation: z.number().int().safe().nonnegative(),
   ref: digest,
   head: objectId,
@@ -149,7 +150,7 @@ const sampleBase = "0123456789abcdef0123456789abcdef01234567";
 const sampleRef =
   "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const sampleCheckpoint = {
-  version: 2,
+  version: projectTaskVersion,
   generation: 7,
   ref: sampleRef,
   head: sampleBase,
@@ -217,7 +218,6 @@ const errorCodes = z.enum([
   "stale-state",
   "conflict",
   "git-state",
-  "legacy-only",
   "unauthorized",
   "recovery-required",
 ]);
@@ -231,7 +231,7 @@ const launch = z.strictObject({
 });
 const checkpointResult = z.looseObject({
   id: task,
-  version: z.union([z.literal(1), z.literal(2)]),
+  version: z.literal(projectTaskVersion),
   generation: z.number().safe().nonnegative(),
   repo: normalized,
   base: objectId,

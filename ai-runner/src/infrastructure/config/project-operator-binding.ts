@@ -147,15 +147,10 @@ export function assertOperatorProject(task: ProjectTask, project: string) {
 
 export function assertOperatorTask(task: ProjectTask, request: OperatorEffect) {
   assertOperatorProject(task, request.project);
-  if (Number(task.version) !== 2)
-    throw new CliError(
-      "legacy-only",
-      "Inspect this task or use its pinned legacy launcher for recovery.",
-    );
   if (
     request.operation === "plan" ||
     task.id !== request.task ||
-    Number(task.version) !== request.expect.version ||
+    task.version !== request.expect.version ||
     task.history.length !== request.expect.generation ||
     task.ref !== request.expect.ref ||
     task.head !== request.expect.head

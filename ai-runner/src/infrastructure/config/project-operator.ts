@@ -178,11 +178,6 @@ function exactEffect(
   const task = loadTask(join(store, bound.task));
   assertOperatorTask(task, bound);
   const identity = observeOperatorIdentity(bound, home);
-  if (bound.operation === "revise" && !task.launcher)
-    throw new CliError(
-      "legacy-only",
-      "This task predates pinned launcher guidance. Use its original launcher or start a new task.",
-    );
   const recipe =
     bound.operation === "revise"
       ? configuration(project, config, task.launcher)

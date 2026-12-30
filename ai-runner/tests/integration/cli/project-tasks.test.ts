@@ -5,7 +5,10 @@ import { vi } from "vitest";
 import { projectCommand } from "../../../src/infrastructure/config/project.js";
 import { observeOperatorIdentity } from "../../../src/infrastructure/config/project-operator-binding.js";
 import { it, expect } from "vitest";
-import { projectCheckpoints } from "../../fixtures/project-checkpoint.js";
+import {
+  projectCheckpoints,
+  replaceTaskSnapshot,
+} from "../../fixtures/project-checkpoint.js";
 import { join } from "node:path";
 import {
   chmodSync,
@@ -13,6 +16,8 @@ import {
   cpSync,
   symlinkSync,
   readFileSync,
+  readdirSync,
+  unlinkSync,
   writeFileSync,
   existsSync,
 } from "node:fs";
@@ -883,40 +888,59 @@ it("requires directly referenced AGENTS files and ignores illustrative links", (
   expect(f.ok("plan", "Change old to new", "--live").phase).toBe("reviewed");
 }, 10_000);
 
-it("reports the exact checkpoint generation and preserves a legacy replacement queue", ({
-  onTestFinished,
-}) => {
-  // given: an archived v1 task with a queued change
-  const f = projectCli();
-  onTestFinished(f.dispose);
-  const plan = f.ok("plan", "Change input", "--live");
-  const dir = join(f.home, ".ai-runner-projects", "project-tasks", plan.id);
-  const queue = [
-    {
-      guidanceIssue: null,
-      summary: "Legacy",
-      edits: [{ path: "src/input.ts", before: "old", after: "new" }],
-    },
-  ];
-  const saved = loadTask(dir);
-  {
-    using writer = taskWriter(dir, false);
-    writer.save({ ...saved, version: 1, queue, phase: "applying" });
-  }
-  // when: the operator inspects this task
-  const report = f.ok("report", plan.id);
-  // then: the original instructions remain accessible without reinterpretation
-  expect(report).toMatchObject({
-    version: 1,
-    generation: saved.history.length,
-    legacyQueue: queue,
-  });
-  expect(f.cli("resume", plan.id, "--live", "--trust-project").status).not.toBe(
-    0,
-  );
-  expect(loadTask(dir).queue).toEqual(queue);
-  expect(existsSync(join(f.home, "call-2"))).toBe(false);
-}, 10_000);
+it.for([
+  ["v1 replacement queue", { version: 1, queue: [{ summary: "Archived" }] }],
+  ["v2 without a launcher pin", { launcher: undefined }],
+  ["v2 with a replacement queue", { queue: [] }],
+  ["v2 with an invalid launcher pin", { launcher: {} }],
+  ["unknown version", { version: 3 }],
+] as const)(
+  "rejects unsupported snapshots without opening a writer (%s)",
+  { timeout: 10_000 },
+  ([, fields], { onTestFinished }) => {
+    // given: an archived snapshot with a valid digest and no writer file
+    const f = projectCli();
+    onTestFinished(f.dispose);
+    const {
+      directory,
+      task: id,
+      expect: checkpoint,
+    } = projectCheckpoints(f).seed("ready");
+    replaceTaskSnapshot(directory, { ...loadTask(directory), ...fields });
+    unlinkSync(join(directory, "writer.sqlite"));
+    const database = join(directory, "task.sqlite");
+    const bytes = readFileSync(database);
+    const files = readdirSync(directory);
+    const store = readdirSync(join(directory, ".."));
+    const head = f.git("rev-parse", "HEAD");
+
+    // when: the operator selects the archived ID for inspection or mutation
+    for (const args of [
+      ["status", id],
+      ["report", id],
+      ["revise", id, "Clarify the scope", "--ref", checkpoint.ref, "--live"],
+      ["approve", id, "--ref", checkpoint.ref],
+      ["execute", id, "--live", "--trust-project"],
+      ["resume", id, "--live", "--trust-project"],
+      ["accept", id, "--ref", checkpoint.head],
+    ]) {
+      // then: every operation refuses the snapshot without using its contents
+      expect(f.cli(...args)).toMatchObject({
+        status: 1,
+        data: null,
+        error: expect.stringContaining("Unsupported task snapshot format"),
+      });
+    }
+    // and: listing identifies an unreadable task without decoding its details
+    expect(f.ok("list")).toEqual([{ id, phase: "unavailable", created: 0 }]);
+    // and: no snapshot, file, Git ref or role call changes
+    expect(readFileSync(database)).toEqual(bytes);
+    expect(readdirSync(directory)).toEqual(files);
+    expect(readdirSync(join(directory, ".."))).toEqual(store);
+    expect(f.git("rev-parse", "HEAD")).toBe(head);
+    expect(existsSync(join(f.home, "call-0"))).toBe(false);
+  },
+);
 
 it(
   "rechecks the selected store after async runtime verification under the writer lock",
