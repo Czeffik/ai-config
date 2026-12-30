@@ -784,3 +784,82 @@ it("pins optional draft deliveries without delegating edits or commits", () => {
     ["committing", "subjectDrafter"],
   ]);
 });
+
+const walletDefect = "Test a failed write to an existing wallet.";
+const walletQuestion = "Show that PublicChecks ran.";
+const walletOutput =
+  "CHECKS 2 2\nSubmissionTests passed\nSubmissionTests passed";
+const walletFix = {
+  ...edit,
+  summary: "Verify a failed update preserves the existing wallet",
+};
+
+function walletRun(verdict: unknown, ...further: unknown[]) {
+  const task = plannedTask({ phase: "approved", approval: "operator" });
+  const h = taskHarness([
+    { ...edit, summary: "Implement wallet" },
+    { ...review, blocking: [walletDefect] },
+    walletFix,
+    verdict,
+    ...further,
+  ]);
+  const check = h.ports.check;
+  const ports = {
+    ...h.ports,
+    check: async (...args: Parameters<typeof check>) => ({
+      ...(await check(...args)),
+      output: walletOutput,
+    }),
+  };
+  return { ...h, task, ports };
+}
+
+it("replays the Wallet evidence-only reply to a second blocking review offline", async () => {
+  // given: both suites ran but only SubmissionTests appeared in the combined output
+  const h = walletRun(
+    {
+      ...review,
+      summary: "Existing wallet finding closed",
+      blocking: [walletQuestion],
+    },
+    { ...edit, summary: "Both checks already passed", edits: [] },
+  );
+  // when: the scripted writer proposes no change (the original live turn timed out)
+  const out = await driveTask(h.task, {
+    ...h.ports,
+    ask: async (...args) => {
+      const turn = await h.ports.ask(...args);
+      return h.roles.length === 5 ? { ...turn, files: [] } : turn;
+    },
+  });
+  // then: a blocking verdict dispatches a corrector and a bare assertion cannot authorize Git
+  expect(h.roles).toEqual([
+    "implementer",
+    "finalReviewer",
+    "corrector",
+    "finalReviewer",
+    "corrector",
+  ]);
+  expect(h.effects).toEqual(["branch", "edit", "check", "edit", "check"]);
+  const second = h.states.filter((t) => t.pending === "corrector")[1]!;
+  expect(second).toMatchObject({
+    correction: 1,
+    feedback: [walletQuestion],
+    checks: [],
+  });
+  expect(
+    second.history
+      .filter((row) => row.event === "checking")
+      .map((row) => row.evidence),
+  ).toMatchObject([
+    { passed: true, output: walletOutput, request: { tree: "basex" } },
+    { passed: true, output: walletOutput, request: { tree: "basexx" } },
+  ]);
+  expect(out).toMatchObject({
+    kind: "changed",
+    task: {
+      phase: "correcting",
+      stop: expect.stringMatching(/Invalid role output/),
+    },
+  });
+});
