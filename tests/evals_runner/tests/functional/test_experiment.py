@@ -151,3 +151,6 @@ else:
         self.assertEqual("0.000262", summary["cost_per_accepted_usd"])
         self.assertEqual(approved, json.loads((self.run_dir / "report.json").read_text()))
         self.assertEqual(approved, self.cli("collect", self.run_dir))
+        # And a later failed regrade cannot erase the previously verified receipts.
+        self.assertIn("Previous grades preserved", self.cli("collect", self.run_dir, "--regrade", status=None))
+        self.assertEqual(approved, self.cli("collect", self.run_dir))

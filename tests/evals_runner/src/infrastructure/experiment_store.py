@@ -124,7 +124,7 @@ def verify_candidate(directory, row):
     return source
 
 
-def grade(root, batch):
+def grade(root, batch, *, regrade=False):
     shared = batch["plan"]["shared"]
     if grader_inputs() != shared["grader"]:
         raise ValueError("Wallet grader drift. Regrade with the original inputs")
@@ -138,7 +138,14 @@ def grade(root, batch):
         elapsed = time.monotonic() - started
         if grader_inputs() != shared["grader"]:
             raise ValueError("Wallet grader drift during grading")
+        if regrade and product["incomplete"] and row["product"] and not row["product"]["incomplete"]:
+            failure = {"candidate": row["capture"], "product": product, "grading_seconds": elapsed}
+            atomic(root / row["id"] / "failed-regrade.json", encode(failure))
+            raise ValueError("Incomplete regrade. Previous grades preserved. See failed-regrade.json")
         row.update(product=product, grading_seconds=elapsed)
+        if not regrade:
+            checkpoint(root, batch)
+    if regrade:
         checkpoint(root, batch)
 
 
@@ -181,7 +188,7 @@ def collect(directory, regrade=False):
     if regrade:
         with writer(root):
             batch = read_batch(root)
-            grade(root, batch)
+            grade(root, batch, regrade=True)
     else:
         batch = read_batch(root)
     human = batch["plan"]["shared"]["approval"]["human_release"]
