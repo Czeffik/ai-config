@@ -7,7 +7,7 @@
     "node": "26.15.1"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node scripts/task-helper-build.mjs --record",
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json && node scripts/task-helper-build.mjs --record",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint --deny-warnings .",
     "format": "prettier --check .",

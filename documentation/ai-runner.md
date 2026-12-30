@@ -17,6 +17,8 @@ bin/ai-runner --json models deliver-task --provider openai
 bin/ai-runner --json models deliver-task --provider anthropic
 ```
 
+The build replaces the generated `ai-runner/dist/` directory before compiling and recording the task helper inventory. Keep private data outside it. After updating the checkout repeat the locked install and build. Preserve any historical installation separately before updating.
+
 The preview shows configured assignments, effort and selection sources for both providers. It starts zero sessions and needs Node only after the locked build. Use the launcher by absolute path from another working directory. To use `ai-runner` by name in your current shell, run `export PATH="$PWD/bin:$PATH"` from the checkout root and check `command -v ai-runner`. Use the explicit original launcher path for legacy runs. See [the legacy rollback route](runner-recovery.md#keep-legacy-runs-on-the-pinned-launcher).
 
 ## Use the installed operator skill

@@ -125,12 +125,35 @@ it("builds from the lockfile and runs the local package without Python or a lega
       stdio: "pipe",
       timeout: 40_000,
     });
-    execFileSync(process.execPath, [npm, "--prefix", runner, "run", "build"], {
-      cwd: outside,
-      env: npmEnv,
-      stdio: "pipe",
-      timeout: 30_000,
-    });
+    function build() {
+      execFileSync(
+        process.execPath,
+        [npm, "--prefix", runner, "run", "build"],
+        {
+          cwd: outside,
+          env: npmEnv,
+          stdio: "pipe",
+          timeout: 30_000,
+        },
+      );
+    }
+    build();
+
+    // given: a prior build left a module no longer present in the source
+    const obsolete = join(
+      runner,
+      "dist/infrastructure/config/retired-module.js",
+    );
+    const sibling = join(runner, "operator-note");
+    writeFileSync(obsolete, "throw Error('obsolete build');");
+    writeFileSync(sibling, "keep");
+
+    // when: rebuilding with the documented command
+    build();
+
+    // then: stale output cannot enter the new helper inventory
+    expect(existsSync(obsolete)).toBe(false);
+    expect(readFileSync(sibling, "utf8")).toBe("keep");
 
     // then: the public launcher and both model previews work before any store exists
     expect(readFileSync(lock).equals(originalLock)).toBe(true);
