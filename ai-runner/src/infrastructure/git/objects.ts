@@ -1,17 +1,6 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmdirSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
-import {
-  applyFiles,
-  requireGit,
-  safeInventory,
-  stat,
-  type File,
-  type Mode,
-} from "./files.js";
-import { GitSession, oid, records, text, type Link } from "./repository.js";
-import type { CommitSignature, PreparedCommit } from "./types.js";
-import type { RefUpdate } from "../../domain/coordination/effects.js";
+import { requireGit, safeInventory, type File, type Mode } from "./files.js";
+import { oid, records, text } from "./repository.js";
 
 export type ObjectReader = {
   operate(
@@ -34,8 +23,7 @@ export function treeEntries(git: ObjectReader, tree: string) {
   return inventory(git, tree);
 }
 
-// Project roles read regular Git blobs only. Registered deliveries still reject
-// any inventory that contains a link, regardless of the role's scope.
+// Role guidance skips links but still checks their paths for collisions.
 export function roleInventory(git: ObjectReader, tree: string) {
   const omitted: string[] = [];
   const files = inventory(git, tree, omitted);
@@ -66,37 +54,6 @@ function inventory(git: ObjectReader, tree: string, omitted?: string[]) {
   return entries;
 }
 
-export function attrs(git: GitSession, tree: string, paths: Iterable<string>) {
-  const result = git.operate(
-    ["check-attr", `--source=${oid(tree)}`, "--all", "-z", "--stdin"],
-    {
-      input: Buffer.from([...paths].map((path) => `${path}\0`).join("")),
-    },
-  );
-  const resultFields = records(result.bytes);
-  requireGit(
-    resultFields.length % 3 === 0,
-    "Invalid Git attribute observation",
-  );
-  for (let index = 1; index < resultFields.length; index += 3) {
-    const name = resultFields[index]!;
-    const value = resultFields[index + 1];
-    requireGit(
-      ![
-        "filter",
-        "working-tree-encoding",
-        "ident",
-        "text",
-        "crlf",
-        "eol",
-      ].includes(name) ||
-        value === "unset" ||
-        value === "unspecified",
-      "Git attributes require checkout transformations; manual Git required",
-    );
-  }
-}
-
 /** Resolve and verify the exact tree type in one read before accessing its files. */
 export function treeOf(git: ObjectReader, commit: string) {
   const result = git.operate(
@@ -106,28 +63,6 @@ export function treeOf(git: ObjectReader, commit: string) {
   const tree = /^([0-9a-f]{40}) tree\n$/u.exec(text(result.bytes))?.[1];
   requireGit(tree, "Commit must resolve to an exact tree");
   return tree;
-}
-
-export function filesAtCommit(git: GitSession, commit: string, index?: Link) {
-  const tree = treeOf(git, commit);
-  return { tree, files: readTree(git, tree, index) };
-}
-
-export function filesAt(git: GitSession, tree: string, index?: Link) {
-  const object = git.operate(["cat-file", "-t", oid(tree)]);
-  requireGit(
-    text(object.bytes) === "tree\n",
-    "Candidate must identify an exact tree",
-  );
-  return readTree(git, tree, index);
-}
-
-function readTree(git: GitSession, tree: string, index?: Link) {
-  // Share this one validated inventory only within the current observation.
-  const entries = treeEntries(git, tree);
-  if (index) requireMatchingIndex(git, index, entries);
-  attrs(git, tree, entries.keys());
-  return readBlobs(git, entries);
 }
 
 export function readBlobs(
@@ -158,7 +93,7 @@ export function readBlobs(
       );
       const blob = bytes.subarray(newline + 1, end);
       requireGit(
-        objectId("blob", blob) === hash,
+        blobId(blob) === hash,
         "Git blob content failed its object identity",
       );
       blobs.set(hash, blob);
@@ -172,57 +107,9 @@ export function readBlobs(
   return files;
 }
 
-export function stage(git: GitSession, link: Link, tree: string) {
-  git.operate(["read-tree", "--reset", oid(tree)], { context: link });
-  exactIndex(git, link, tree);
-}
-
-export function indexMatches(git: GitSession, link: Link, tree: string) {
-  return matchesEntries(git, link, treeEntries(git, tree));
-}
-
-function matchesEntries(
-  git: GitSession,
-  link: Link,
-  expected: ReadonlyMap<string, Entry>,
-) {
-  // -v marks skipped and assume-unchanged entries in the same staged record.
-  const result = git.operate(["ls-files", "--stage", "-v", "-z"], {
-    context: link,
-  });
-  const rows = records(result.bytes);
-  if (rows.length !== expected.size) return false;
-  const remaining = new Map(expected);
-  for (const row of rows) {
-    const match = /^H (\d+) ([0-9a-f]{40}) 0\t(.*)$/su.exec(row);
-    const path = match?.[3];
-    if (!path) return false;
-    const entry = remaining.get(path);
-    if (!entry || entry.mode !== match[1] || entry.id !== match[2])
-      return false;
-    remaining.delete(path);
-  }
-  return remaining.size === 0;
-}
-
-export function exactIndex(git: GitSession, link: Link, tree: string) {
-  requireMatchingIndex(git, link, treeEntries(git, tree));
-}
-
-function requireMatchingIndex(
-  git: GitSession,
-  link: Link,
-  entries: ReadonlyMap<string, Entry>,
-) {
-  requireGit(
-    matchesEntries(git, link, entries),
-    "Git index differs from the expected tree",
-  );
-}
-
-function objectId(type: "blob" | "commit", bytes: Buffer) {
+function blobId(bytes: Buffer) {
   return createHash("sha1")
-    .update(`${type} ${bytes.length}\0`)
+    .update(`blob ${bytes.length}\0`)
     .update(bytes)
     .digest("hex");
 }
@@ -237,164 +124,8 @@ export function boundedBlob(git: ObjectReader, entry: Entry, limit: number) {
   );
   const { bytes } = git.operate(["cat-file", "blob", hash]);
   requireGit(
-    bytes.length === size && objectId("blob", bytes) === hash,
+    bytes.length === size && blobId(bytes) === hash,
     "Git blob content failed its object identity",
   );
   return bytes;
-}
-
-export function writeTree(
-  git: GitSession,
-  scratchRoot: string,
-  files: ReadonlyMap<string, File>,
-  baseTree: string,
-) {
-  safeInventory(files.keys());
-  const rows: string[] = [];
-  const existingBlobs = new Set(
-    [...treeEntries(git, baseTree).values()].map(({ id }) => id),
-  );
-  for (const [path, file] of files) {
-    const hash = objectId("blob", file.bytes);
-    if (!existingBlobs.has(hash)) {
-      const written = git.operate(
-        ["hash-object", "-w", "--stdin", "--no-filters"],
-        { input: file.bytes },
-      );
-      requireGit(
-        oid(text(written.bytes).trimEnd()) === hash,
-        "Git wrote a different blob",
-      );
-      existingBlobs.add(hash);
-    }
-    rows.push(`${file.mode} ${hash}\t${path}\0`);
-  }
-  const scratch = mkdtempSync(join(scratchRoot, "index-"));
-  const index = join(scratch, "index");
-  try {
-    git.operate(["read-tree", "--empty"], { index });
-    git.operate(["update-index", "-z", "--index-info"], {
-      index,
-      input: Buffer.from(rows.join("")),
-    });
-    const tree = oid(
-      text(git.operate(["write-tree"], { index }).bytes).trimEnd(),
-    );
-    attrs(git, tree, files.keys());
-    return tree;
-  } finally {
-    if (stat(index)) unlinkSync(index);
-    if (!stat(join(scratch, "index.lock"))) rmdirSync(scratch);
-  }
-}
-
-export function checkAdditions(
-  git: GitSession,
-  link: Link,
-  scratchRoot: string,
-  files: ReadonlyMap<string, File>,
-  additions: readonly string[],
-) {
-  if (additions.length === 0) return;
-  const input = Buffer.from(additions.map((path) => `${path}\0`).join(""));
-  function ignoreCheck(workTree: string) {
-    const result = git.operate(
-      ["check-ignore", "--no-index", "-z", "--stdin"],
-      {
-        context: { gitDir: link.gitDir, workTree },
-        input,
-        statuses: [0, 1],
-      },
-    );
-    requireGit(
-      result.status === 1 && result.bytes.length === 0,
-      "Candidate adds an ignored path",
-    );
-  }
-  ignoreCheck(link.workTree);
-  const scratch = mkdtempSync(join(scratchRoot, "ignore-"));
-  // Ignore rules depend only on .gitignore files, not on the other file contents.
-  const rules = new Map(
-    [...files].filter(
-      ([path]) => path === ".gitignore" || path.endsWith("/.gitignore"),
-    ),
-  );
-  applyFiles(scratch, new Map(), rules);
-  try {
-    ignoreCheck(scratch);
-  } finally {
-    applyFiles(scratch, rules, new Map());
-    rmdirSync(scratch);
-  }
-}
-
-function commitBytes(
-  tree: string,
-  parents: readonly string[],
-  signature: CommitSignature,
-) {
-  const { name, email, timestamp, message } = signature;
-  requireGit(
-    name.length > 0 &&
-      !/[<>\p{Cc}]/u.test(name) &&
-      /^[^\s<>\p{Cc}]+@[^\s<>\p{Cc}]+$/u.test(email) &&
-      Number.isSafeInteger(timestamp) &&
-      timestamp >= 0 &&
-      message.trim() &&
-      !message.includes("\0"),
-    "Invalid Git commit identity or message",
-  );
-  const author = `${name} <${email}> ${timestamp} +0000`;
-  return Buffer.from(
-    `tree ${oid(tree)}\n${parents.map((parent) => `parent ${oid(parent)}\n`).join("")}author ${author}\ncommitter ${author}\n\n${message.endsWith("\n") ? message : `${message}\n`}`,
-  );
-}
-
-export function commitId(
-  git: GitSession,
-  tree: string,
-  parents: readonly string[],
-  signature: CommitSignature,
-  write = false,
-) {
-  const result = git.operate(
-    ["hash-object", ...(write ? ["-w"] : []), "-t", "commit", "--stdin"],
-    {
-      input: commitBytes(tree, parents, signature),
-    },
-  );
-  return oid(text(result.bytes).trimEnd());
-}
-
-export function inspectCommit(git: GitSession, commit: string) {
-  const result = git.operate(["cat-file", "commit", oid(commit)]);
-  requireGit(
-    objectId("commit", result.bytes) === commit,
-    "Git commit content failed its object identity",
-  );
-  const unparsed = text(result.bytes);
-  const headers = unparsed.slice(0, unparsed.indexOf("\n\n")).split("\n");
-  const header = headers[0];
-  requireGit(header && header.startsWith("tree "), "Invalid Git commit object");
-  return {
-    tree: oid(header.slice(5)),
-    parents: headers
-      .filter((row) => row.startsWith("parent "))
-      .map((row) => oid(row.slice(7))),
-  };
-}
-
-export function writeCommit(
-  git: GitSession,
-  prepared: PreparedCommit<RefUpdate>,
-) {
-  const { tree, parents, commit } = prepared.update;
-  requireGit(
-    commitId(git, tree, parents, prepared.signature) === commit,
-    "Commit plan differs from its intent",
-  );
-  requireGit(
-    commitId(git, tree, parents, prepared.signature, true) === commit,
-    "Exact Git commit object could not be written",
-  );
 }
