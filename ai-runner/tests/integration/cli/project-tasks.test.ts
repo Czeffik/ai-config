@@ -300,19 +300,78 @@ it("checks a required sibling guide at the pinned revision before dispatch", ({
   // then: only the planner started
   expect(denied.data.stop).toMatch(/guidance/);
   expect(existsSync(join(f.home, "call-1"))).toBe(false);
+  // and: the planner received the approved base without needing a shell
+  const context = JSON.parse(f.prompt(0).split("\n").at(-1)!);
+  expect(context.inventory).toContain("src/input.ts");
+  expect(context.currentFiles["src/input.ts"]).toBe("old");
+});
+
+it("supplies the pinned sibling guide and scoped source in the first review", ({
+  onTestFinished,
+}) => {
+  // given: the nested instructions reference an available sibling
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  writeFileSync(
+    join(f.repo, "src/AGENTS.md"),
+    "Follow the [project guide](guide.md). Read [policy](policy.md).",
+  );
   // when: the required guide is committed
-  writeFileSync(join(f.repo, "src/guide.md"), "Read this when changing input.");
-  f.git("add", "src/guide.md");
+  writeFileSync(
+    join(f.repo, "src/guide.md"),
+    "Read this when changing input. Follow [policy](policy.md).",
+  );
+  writeFileSync(join(f.repo, "src/policy.md"), "Keep prior inputs valid.");
+  f.git("add", "src/guide.md", "src/policy.md", "src/AGENTS.md");
   f.git("commit", "-qm", "Provide guide");
-  f.script([null, f.plan, { summary: "ok", blocking: [], risks: [] }]);
+  writeFileSync(join(f.repo, "src/policy.md"), "Unapproved replacement.");
   const plan = f.ok("plan", "Change old to new", "--live");
   // then: the reviewer can read the pinned source
   expect(plan.phase).toBe("reviewed");
-  expect(f.prompt(2)).toContain("guide.md");
+  expect(f.prompt(1)).toContain("guide.md");
+  expect(f.prompt(1).match(/Read this when changing input/g)).toHaveLength(1);
+  expect(f.prompt(1).match(/Keep prior inputs valid/g)).toHaveLength(1);
+  expect(f.prompt(1)).not.toContain("Unapproved replacement.");
   // and: the reviewer receives the small scoped source in its first request
-  expect(JSON.parse(f.prompt(2).split("\n").at(-1)!).currentFiles).toEqual({
+  expect(JSON.parse(f.prompt(1).split("\n").at(-1)!).currentFiles).toEqual({
     "src/input.ts": "old",
   });
+});
+
+it("rejects a cycle in mandatory sibling guides before review", ({
+  onTestFinished,
+}) => {
+  // given: two mandatory project guides refer back to each other
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  writeFileSync(join(f.repo, "src/AGENTS.md"), "Read [guide](guide.md).");
+  writeFileSync(join(f.repo, "src/guide.md"), "Read [policy](policy.md).");
+  writeFileSync(join(f.repo, "src/policy.md"), "Read [guide](guide.md).");
+  f.git("add", "src");
+  f.git("commit", "-qm", "Pin cyclic guidance");
+  // when: planning discovers the nested scope
+  const denied = f.cli("plan", "Change old to new", "--live");
+  // then: review cannot start on ambiguous instructions
+  expect(denied.data.stop).toContain("source-cycle");
+  expect(existsSync(join(f.home, "call-1"))).toBe(false);
+});
+
+it("withholds a linked guide containing a credential from the reviewer", ({
+  onTestFinished,
+}) => {
+  // given: an approved base with a sensitive required guide
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  writeFileSync(join(f.repo, "src/AGENTS.md"), "Read [guidance](guide.md).");
+  writeFileSync(join(f.repo, "src/guide.md"), "password=synthetic-fixture");
+  f.git("add", "src");
+  f.git("commit", "-qm", "Pin private guidance");
+  // when: the reviewed scope makes that guide mandatory
+  const denied = f.cli("plan", "Change old to new", "--live");
+  // then: planning skips the sensitive text and the reviewer never starts
+  expect(f.prompt(0)).not.toContain("synthetic-fixture");
+  expect(denied.data.stop).toContain("unsafe-source");
+  expect(existsSync(join(f.home, "call-1"))).toBe(false);
 });
 
 it("plans around unrelated tracked symlinks without exposing their targets", ({
