@@ -8,9 +8,10 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import {
   taskLogin,
   taskTurn,
@@ -20,6 +21,11 @@ import {
   fakeTaskCodex,
   taskEvents,
 } from "../../fixtures/codex/project-task.js";
+
+vi.mock(import("node:fs/promises"), async (load) => {
+  const files = await load();
+  return { ...files, rm: vi.fn(files.rm) };
+});
 
 const choice = { model: "project-test-model", effort: "low" } as const;
 const prompt = "Inspect the project guidance and return the plan.";
@@ -299,6 +305,50 @@ test("keeps the previous preparation after an interrupted reservation", async (c
   expect(readFileSync(evidence, "utf8")).toBe("synthetic interrupted attempt");
   expect(existsSync(join(fixture.home, "observed.json"))).toBe(false);
 });
+
+test.for(["preparation", "completed turn"] as const)(
+  "keeps scratch and rejects the reservation when Codex cleanup after %s fails",
+  async (phase, context) => {
+    // given: an offline writer and a failure at the filesystem removal boundary
+    const fixture = fakeTaskCodex(context, {
+      events: taskEvents({ kind: "complete" }),
+    });
+    const failingSchema = {
+      toJSON() {
+        throw Error("Synthetic setup failure.");
+      },
+    };
+    let scratch: string | undefined;
+    vi.mocked(rm).mockImplementationOnce(async (path) => {
+      if (typeof path === "string") scratch = path;
+      throw Error("Synthetic private filesystem detail.");
+    });
+
+    try {
+      // when: settling a turn whose scratch cannot be removed
+      const observed = fixture.turn(
+        fixture.cwd,
+        choice,
+        prompt,
+        phase === "preparation" ? failingSchema : schema,
+        3,
+        ["src.js"],
+      );
+
+      // then: a rejection preserves the scratch without exposing raw filesystem errors
+      await expect(observed).rejects.toThrow(
+        /^Could not confirm Codex exec scratch cleanup\.$/,
+      );
+      expect(scratch && existsSync(scratch)).toBe(true);
+      expect(existsSync(join(fixture.home, "observed.json"))).toBe(
+        phase === "completed turn",
+      );
+      expect(existsSync(join(fixture.cwd, "src.js"))).toBe(false);
+    } finally {
+      if (scratch) rmSync(scratch, { recursive: true, force: true });
+    }
+  },
+);
 
 test(
   "the launcher reaps the native group after sudden loss of the runner",

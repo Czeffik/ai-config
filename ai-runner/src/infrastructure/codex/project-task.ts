@@ -506,6 +506,14 @@ function noTurn(error: string): TaskTurn {
   return { sessionId: null, usage: null, answer: undefined, error };
 }
 
+async function removePrivateScratch(scratch: string): Promise<void> {
+  try {
+    await rm(scratch, { recursive: true, force: true });
+  } catch {
+    throw Error("Could not confirm Codex exec scratch cleanup.");
+  }
+}
+
 async function isolatedTurn(
   offline: LocalLaunch | undefined,
   cwd: string,
@@ -593,10 +601,7 @@ async function isolatedTurn(
       launch.loopbackResponses,
     );
   } catch {
-    if (scratch)
-      await rm(scratch, { recursive: true, force: true }).catch(
-        () => undefined,
-      );
+    if (scratch) await removePrivateScratch(scratch);
     return noTurn(setupFailure);
   }
   const stopped = await runTurn(
@@ -610,17 +615,8 @@ async function isolatedTurn(
       await rm(launch.authPath, { force: true }).catch(() => undefined);
     throw error;
   });
-  const result = decodeTurn(stopped, directory, writableFiles);
-  try {
-    await rm(scratch, { recursive: true, force: true });
-  } catch {
-    return {
-      ...result,
-      answer: undefined,
-      error: "Could not remove the private Codex schema.",
-    };
-  }
-  return result;
+  await removePrivateScratch(scratch);
+  return decodeTurn(stopped, directory, writableFiles);
 }
 
 export async function taskTurn(
