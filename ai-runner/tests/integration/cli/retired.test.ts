@@ -61,3 +61,18 @@ it("advertises task commands and both offline model providers without retired op
   }
   expect(f.snapshot()).toEqual(before);
 });
+
+it.for(["absent", "switched"] as const)(
+  "refuses task creation under a %s local account",
+  (account, { onTestFinished }) => {
+    // given: no authenticated real UID or a different effective UID
+    const f = retiredFixture(onTestFinished);
+    const before = f.snapshot();
+    // when: requesting an otherwise valid recipe
+    const result = f.launch(["task", "init"], true, true, account);
+    // then: reject before invoking Git or writing to the project
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("[unauthorized]");
+    expect(f.snapshot()).toEqual(before);
+  },
+);

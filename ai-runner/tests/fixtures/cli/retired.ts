@@ -22,6 +22,9 @@ cp.ChildProcess.prototype.spawn=deny;
 for (const name of ["spawnSync","execSync","execFileSync"]) cp[name]=deny;
 require("node:sqlite").DatabaseSync=class {constructor(){deny()}};
 globalThis.fetch=deny;
+require("node:net").Socket.prototype.connect=deny;
+if(process.env.TEST_ACCOUNT==="absent") process.getuid=undefined;
+if(process.env.TEST_ACCOUNT==="switched") process.geteuid=()=>process.getuid()+1;
 require("node:module").syncBuiltinESMExports();
 `,
   );
@@ -38,7 +41,12 @@ require("node:module").syncBuiltinESMExports();
       })
       .sort();
   }
-  function launch(args: string[], json: boolean, custom: boolean) {
+  function launch(
+    args: string[],
+    json: boolean,
+    custom: boolean,
+    account?: "absent" | "switched",
+  ) {
     const result = spawnSync(
       resolve("../bin/ai-runner"),
       [
@@ -48,7 +56,11 @@ require("node:module").syncBuiltinESMExports();
       ],
       {
         cwd: f.repo,
-        env: { ...f.env, NODE_OPTIONS: "--require=" + JSON.stringify(guard) },
+        env: {
+          ...f.env,
+          TEST_ACCOUNT: account,
+          NODE_OPTIONS: "--require=" + JSON.stringify(guard),
+        },
         input: "",
         encoding: "utf8",
         timeout: 4000,

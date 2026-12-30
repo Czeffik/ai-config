@@ -15,7 +15,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { validProfile } from "../../fixtures.js";
 
 const source = fileURLToPath(new URL("../../../..", import.meta.url));
 
@@ -135,11 +134,10 @@ it("builds from the lockfile and runs the local package without Python or a lega
 
     // then: the public launcher and both model previews work before any store exists
     expect(readFileSync(lock).equals(originalLock)).toBe(true);
-    const cli = (args: string[], input?: string) =>
+    const cli = (args: string[], cwd = outside) =>
       execFileSync(linkedLauncher, ["--home", store, ...args], {
-        cwd: outside,
+        cwd,
         env,
-        input,
         encoding: "utf8",
         stdio: ["pipe", "pipe", "pipe"],
         timeout: 10_000,
@@ -211,56 +209,49 @@ it("builds from the lockfile and runs the local package without Python or a lega
       "-m",
       "Fixture baseline",
     );
-    const operator = cli(["identity"]).trim();
-    const head = git("rev-parse", "HEAD");
-    const profile = validProfile();
-    const draft = {
-      profile: {
-        ...profile,
-        target: {
-          repository: project,
-          branch: "codex/distribution",
-          mainTip: head,
-        },
-        identity: { ...profile.identity, operator },
-      },
-      plan: {
-        author: operator,
-        goal: "Qualify an offline distribution",
-        constraints: [],
-        acceptance: ["Save a draft without launching a model"],
-        cards: [
-          {
-            ...profile.cards[0]!,
-            outcome: "Inspect the fixture",
-            dependsOn: [],
-          },
-        ],
-      },
-    };
-
-    // when: separate real CLI processes register the project, save a plan and resume
-    cli(["start", "distribution", "--repo", project, "--authorize"]);
-    const saved = JSON.parse(
-      cli(
-        ["--json", "save-plan", "distribution", "--authorize"],
-        JSON.stringify(draft),
-      ),
+    git("-C", checkout, "init", "--initial-branch=main", "--template=");
+    git("-C", checkout, "add", "config/models.json");
+    git(
+      "-C",
+      checkout,
+      "-c",
+      "user.name=Distribution Fixture",
+      "-c",
+      "user.email=distribution@example.invalid",
+      "commit",
+      "-m",
+      "Pin settings",
     );
-    const state = JSON.parse(cli(["--json", "resume", "distribution"]));
+    const revision = git("-C", checkout, "rev-parse", "HEAD");
+    const task = (...args: string[]) =>
+      JSON.parse(cli(["--json", "task", ...args], project)) as unknown;
 
-    // then: the private SQLite state survives and the checkout has no delivery effects
-    expect(saved.planRef).toMatch(/^sha256:[a-f0-9]{64}$/);
-    expect(state).toMatchObject({
-      runId: "distribution",
-      planRef: saved.planRef,
-      planStatus: "draft",
-      head,
-      sessionsStarted: 0,
+    // when: fresh processes initialize and preview the target recipe offline
+    expect(task("init")).toMatchObject({
+      path: join(project, ".ai-runner.json"),
     });
-    expect(
-      readFileSync(join(store, "runner.sqlite")).subarray(0, 16).toString(),
-    ).toBe("SQLite format 3\0");
+    git("add", ".ai-runner.json");
+    git(
+      "-c",
+      "user.name=Distribution Fixture",
+      "-c",
+      "user.email=distribution@example.invalid",
+      "commit",
+      "-m",
+      "Save planning recipe",
+    );
+    const head = git("rev-parse", "HEAD");
+    const preview = task("preview", "--recipe");
+
+    // then: the launcher settings and project come from their own Git revisions
+    expect(preview).toMatchObject({
+      repo: project,
+      base: head,
+      launcher: { revision, path: "config/models.json" },
+      project: { checks: [] },
+    });
+    expect(task("list")).toEqual([]);
+    expect(existsSync(store)).toBe(false);
     expect(git("status", "--porcelain")).toBe("");
     expect(git("rev-parse", "HEAD")).toBe(head);
   } finally {
