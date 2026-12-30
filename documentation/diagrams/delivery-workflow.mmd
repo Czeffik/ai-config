@@ -1,16 +1,18 @@
 flowchart TD
     accTitle: Review and verify a local project task
-    accDescr: Inspect the recipe and approve the reviewed plan. Execution requires explicit trust. A failed check leads to correction within the approved limits. Only the owner accepts the verified HEAD.
+    accDescr: Inspect the recipe and approve the reviewed plan. Execution requires separate live consent and project trust. Commit only after independent review passes. A failed check leads to correction within the approved limits. Only the owner accepts the verified HEAD.
 
     preview["Preview the recipe offline"] --> plan["Plan from committed files<br/>and review independently"]
-    plan --> approve["Approve the exact plan<br/>and authorize trusted execution"]
-    approve --> edit["Prepare an isolated change"]
+    plan --> approve["Approve the exact plan"]
+    approve --> consent["Authorize live execution<br/>and trust project checks"]
+    consent --> edit["Prepare an isolated change"]
     edit --> checks["Check the candidate<br/>in offline Docker"]
     checks --> correction["Correct failed checks<br/>within limits"]
     checks --> hold["Uncertain result<br/>Stop for inspection"]
     correction --> checks
-    checks --> review["On success, review<br/>the verified change"]
-    review --> commit["Commit the approved step locally"]
+    checks --> review["On success, request<br/>independent review"]
+    review -->|Blocked| stop["Correct within limits and recheck<br/>or stop for inspection"]
+    review -->|Review passes| commit["Record a local commit"]
     commit -->|Next step| edit
     commit -->|Final step| accept["Inspect and accept<br/>the verified HEAD"]
 
