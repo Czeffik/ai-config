@@ -1,6 +1,5 @@
 """Translate verified team and diagnostic receipts to publishable measurements."""
 
-import json
 from pathlib import Path
 import re
 

@@ -39,7 +39,6 @@ def publish_decisions(root, cases, *, active_revision=None, pages):
 def measure(cases, model, effort, suite, tier, portable_effort, pages):
     from domain.decision_publication import validate_setting
     import infrastructure.matrix_checkpoint as checkpoint
-    import domain.matrix_checkpoint as matrix_rules
     from infrastructure.report_store import validate_current
 
     validate_setting(model, effort)

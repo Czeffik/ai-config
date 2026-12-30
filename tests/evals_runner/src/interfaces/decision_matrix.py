@@ -7,7 +7,6 @@ import sys
 
 from domain.decision_publication import EFFORTS, TIERS
 from domain.matrix_results import candidates, has_repeated_settings
-from domain.price_card import price_card
 from domain.pricing import TOKEN_TYPES
 from domain.trials import trials
 from infrastructure.decision_matrix import execute, PROCESS_ERROR

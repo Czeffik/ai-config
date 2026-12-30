@@ -4,7 +4,6 @@ from contextlib import contextmanager
 import fcntl
 import json
 import os
-from pathlib import Path
 import tempfile
 import time
 from uuid import uuid4

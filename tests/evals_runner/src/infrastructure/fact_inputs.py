@@ -1,6 +1,5 @@
 """Strict JSON parsing and deterministic grading of cited answers."""
 
-import json
 
 from infrastructure.artifacts import CASES_DIR
 from domain.parsing import parse_answer

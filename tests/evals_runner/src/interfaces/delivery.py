@@ -3,6 +3,8 @@
 import argparse
 from pathlib import Path
 
+from domain.decision_publication import EFFORTS
+from domain.price_card import price_card
 import infrastructure.java_delivery as java_delivery
 from infrastructure.delivery_project import TEAM_TIERS
 from interfaces.delivery_report import collect
@@ -11,7 +13,6 @@ from infrastructure.delivery_publication import delivery_observations
 from infrastructure.model_settings import configured_grid
 from infrastructure.report_store import publish
 from interfaces.report_pages import pages
-from interfaces.decision_matrix import EFFORTS, price_card
 
 
 def main(argv=None):

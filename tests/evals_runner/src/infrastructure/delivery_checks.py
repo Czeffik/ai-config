@@ -1,6 +1,5 @@
 """Isolate delivery checks in disposable local Docker containers."""
 
-import json
 import os
 from pathlib import Path
 import re

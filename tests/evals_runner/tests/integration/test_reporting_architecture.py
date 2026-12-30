@@ -24,7 +24,7 @@ ADAPTER_IMPORTS = {
     },
     "infrastructure.delivery_publication": {"domain.decision_publication",
         "infrastructure.artifacts", "infrastructure.clients", "domain.delivery_publication", "decimal", "infrastructure.decision_publication", "infrastructure.delivery_report",
-        "domain.delivery_review", "infrastructure.delivery_review", "domain.parsing", "infrastructure.grading", "hashlib", "json", "domain.measurements", "domain.metric_fields",
+        "domain.delivery_review", "infrastructure.delivery_review", "domain.parsing", "infrastructure.grading", "hashlib", "domain.measurements", "domain.metric_fields",
         "pathlib", "re", "infrastructure.research_roles", "infrastructure.snapshots", "domain.workflow_checks",
     },
     "evaluate": {"interfaces.cli", "subprocess", "sys", "pathlib"},

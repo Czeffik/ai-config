@@ -18,14 +18,13 @@ from domain.delivery_report import DELIVERY_VERSION
 from domain.pricing import STANDARD_PRICES
 from infrastructure.artifacts import REPO, SHUTTLE_FILES, copy_fixture, file_digest, fixture_file
 from infrastructure.delivery_checks import preflight, run_checks
-from infrastructure.delivery_project import FIXTURE, SKILL, TEAM_TIERS, fixture_hash, freeze, prepare, prompt, tree_hash, write_json
+from infrastructure.delivery_project import FIXTURE, SKILL, fixture_hash, freeze, prepare, prompt, tree_hash, write_json
 from infrastructure.delivery_publication import delivery_observations, evidence_digest
 from domain.delivery_review import rubric
 from infrastructure.delivery_review import prepare_review
 from infrastructure.delivery_team import interrupted_team, observe
 from infrastructure.decision_inputs import measured_revision
 from domain.parsing import parse_answer
-from infrastructure.model_settings import configured_grid
 from infrastructure.participant import isolated_home, login
 from infrastructure.report_store import publish, validate_current
 from infrastructure.runtime_inputs import copy_shared_inputs, copy_skill_inputs
