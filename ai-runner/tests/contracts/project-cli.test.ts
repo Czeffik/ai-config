@@ -27,6 +27,9 @@ it("decodes a local task separately from a registered plan", async () => {
   });
 });
 it.each([
+  ["preview"],
+  ["preview", "orders.json", "--live"],
+  ["preview", "orders.json", "--trust-project"],
   ["plan", "No consent"],
   ["init", "--live"],
   ["report", "../outside"],

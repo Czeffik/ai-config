@@ -2,6 +2,28 @@
 
 Use `ai-runner task` to turn a request into an independently reviewed plan, then into verified commits on a local branch. You can stop after planning. No coordinator session stays open between steps. This mode serves a local operator or a program acting with the operator's authority. It never pushes, integrates into the original branch or issues [registered delivery receipts](runner-design.md#profile-and-cli).
 
+## Preview guidance offline
+
+Use the preview to see which instructions a proposed step would receive before spending credits or granting access to a project. From an ai-config Git checkout with the [launcher built](ai-runner.md#build-and-preview-models), run the [Orders example](../ai-runner/examples/orders.json).
+
+```sh
+bin/ai-runner --json task preview ai-runner/examples/orders.json
+```
+
+This example keeps prior assertions and independently checks a stored number and a missing number. Its proposed correction addresses a failure in the missing case. The six projections cover root planning, plan review, implementation, correction, code review and runner-owned commit preparation. The proposed paths can be new. No Orders implementation is required. The preview needs no login, starts no session, runs no project command and creates no task, worktree or commit. Live task prompts are unchanged.
+
+Each phase lists its responsibility, selected sections, skipped sections and reasons. Look up a selected key in `sources` to see the exact text, Git revision, file SHA-256 and excerpt SHA-256. An `inline` excerpt belongs in the short instruction. A `reference` is available in that same catalog for the applicable detail. The phase digest covers its instruction and ordered source keys, delivery modes and excerpt digests. Keep the output private because it contains project guidance. Selection proves neither reading nor compliance. Observed use, settings and commit evidence stay unknown.
+
+To try another one-step proposal, supply a regular JSON file up to 64 KiB in the same format. Run the built launcher by absolute path at the target Git root. Use a [task plan](../ai-runner/src/domain/project-task.ts) with one step, explicit criteria and no open questions. The title is the proposed commit message. Supply hypothetical failure feedback in `correction`. In `subjects`, declare the affected boundaries instead of relying on file extensions.
+
+- Use `code`, `domain`, `entry-point` or `adapter` for implementation. The last two select their respective integration checks. Select `complete-flow` and `deployed` separately when needed.
+- Use `design`, `system` or `cloud` for technical decisions, service guarantees or cloud choices. Use `documents`, `diagrams` or `decision-record` for maintained material.
+- Optionally supply profile names by role, for example `"profiles": {"implementer": "development"}`. Names are requests only. No profile is loaded. The usual [recipe](#configure-another-project) or `--config FILE` can override model and effort. The launcher uses the committed [delivery team](../config/models.json) and reports the requested settings separately. Runner ownership, isolation, operator approval and trust stay fixed.
+
+The [selector](../ai-runner/src/domain/project-guidance-map.ts) uses the launcher HEAD for rules and skills, and the target HEAD for root and ancestor `AGENTS.md` files. Staged and working changes cannot replace those sources. The preview follows direct read, follow, apply, use and check instructions with relative Markdown links. It recognizes list items such as `- Code → [checks](checks.md#orders)`, the collaboration and testing map conditions, subject names and phase names. Plain references and fenced examples do not require a read. Use explicit map conditions for conditional obligations. Arbitrary natural-language conditions are outside this preview.
+
+A missing required file or section, unknown map condition, ambiguous excerpt or exceeded [guidance limit](../ai-runner/AGENTS.md#scope-for-a-runner-assignment) stops the preview with a nonzero exit. Both inline and referenced text count toward the phase limit. Fix the source or narrow the proposed scope and repeat the preview.
+
 ## Start in ai-config
 
 Use macOS or a compatible Unix host with Git, the [pinned Node version](ai-runner.md#build-and-preview-models) and the standalone Codex CLI at `~/.local/bin/codex`. Check the existing ChatGPT login. The launcher passes no API key and does not select paid API authentication. **Each `--live` invocation permits real ChatGPT usage.** Credits may apply. A cap on role starts cannot guarantee a currency ceiling.

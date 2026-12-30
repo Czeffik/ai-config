@@ -5,6 +5,7 @@ import { CliError, required, type Request } from "./cli.js";
 const actions = {
   init: [0],
   doctor: [0, "config"],
+  preview: [1, "config"],
   list: [0],
   plan: [1, "config", "live"],
   run: [1, "config", "live", "trust-project"],
@@ -50,13 +51,14 @@ export function decodeTask(request: Request) {
       2,
     );
   const creating = action === "plan" || action === "run";
-  const id = creating ? "" : arg;
-  if (!creating && count > 0 && !/^[a-f0-9]{12}$/.test(id))
+  const preview = action === "preview";
+  const id = creating || preview ? "" : arg;
+  if (!creating && !preview && count > 0 && !/^[a-f0-9]{12}$/.test(id))
     throw new CliError("usage", "Supply the exact task ID.", 2);
   return {
     action,
     id,
-    text: creating ? arg : detail,
+    text: creating || preview ? arg : detail,
     ref: allowed.has("ref") ? required(request, "ref") : "",
     config:
       flags.config === undefined ? undefined : required(request, "config"),

@@ -45,7 +45,7 @@ import {
 } from "./project-workspace.js";
 
 const filename = ".ai-runner.json";
-function configuration(repo: string, config: string | undefined) {
+function recipe(repo: string, config: string | undefined) {
   const path = config ? resolve(config) : join(repo, filename);
   const entry = lstatSync(path, { throwIfNoEntry: false });
   if (config && !entry)
@@ -68,6 +68,11 @@ function configuration(repo: string, config: string | undefined) {
       "preflight",
       "Invalid project recipe or model settings. See documentation/project-tasks.md.",
     );
+  return project;
+}
+
+function configuration(repo: string, config: string | undefined) {
+  const project = recipe(repo, config);
   const { planner, planReviewer, implementer, corrector, codeReviewer } =
     localSettings();
   const team = {
@@ -254,6 +259,15 @@ async function mutate(task: ProjectTask, command: Command, ports: TaskPorts) {
 export async function projectCommand(request: Request) {
   const command = decodeTask(request);
   const { action } = command;
+  if (action === "preview") {
+    const { projectPreview } = await import("./project-preview.js");
+    const repo = realpathSync(".");
+    return projectPreview(
+      repo,
+      command.text,
+      recipe(repo, command.config).models,
+    );
+  }
   if (action === "init" || action === "doctor")
     return preflight(action, command.config);
   const create = action === "plan" || action === "run";

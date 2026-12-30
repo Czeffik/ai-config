@@ -5,6 +5,7 @@ Usage: bin/ai-runner [--home PATH] [--json] COMMAND
 
 Work in a trusted Git project (ChatGPT credits may apply with --live)
   task init | task doctor [--config FILE]
+  task preview FILE [--config FILE]  (offline guidance for one proposed step)
   task plan TEXT --live [--config FILE]
   task run TEXT --live --trust-project [--config FILE]  (interactive)
   task revise ID TEXT --ref REF --live [--config FILE]

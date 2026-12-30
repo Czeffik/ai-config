@@ -1,0 +1,23 @@
+{
+  "subjects": ["code", "domain", "design"],
+  "plan": {
+    "summary": "Let a clerk find an order by number.",
+    "criteria": [
+      "Preserve every prior assertion in the Orders suite.",
+      "With orders 17 and 23 stored, looking up 23 returns order 23.",
+      "With only order 17 stored, looking up 23 returns no order."
+    ],
+    "questions": [],
+    "steps": [
+      {
+        "id": "lookup",
+        "title": "Look up orders by number so clerks can retrieve a specific order",
+        "dependsOn": [],
+        "files": ["src/orders.ts", "test/orders.test.ts"],
+        "approach": "Extend the in-memory lookup and keep existing order behavior.",
+        "tests": "Compare the prior assertions with the base. Independently verify each scenario with fresh state and a separate assertion for the expected result."
+      }
+    ]
+  },
+  "correction": "The missing-number check returned order 17. Correct the lookup, keep the assertion and repeat both scenarios and the original suite."
+}

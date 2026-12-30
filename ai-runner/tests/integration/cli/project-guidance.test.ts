@@ -1,0 +1,276 @@
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { expect, it, onTestFinished } from "vitest";
+import { projectCli } from "../../fixtures/project-cli.js";
+import type { TaskPreview } from "../../../src/domain/project-guidance.js";
+
+const orders = resolve("examples/orders.json");
+const input = JSON.parse(readFileSync(orders, "utf8"));
+const assignment =
+  "skills/implement-change/references/implement-one-assignment.md";
+const sha = (text: string) =>
+  "sha256:" + createHash("sha256").update(text).digest("hex");
+
+it("shows the standalone Orders obligations without project guidance, login or execution", ({
+  onTestFinished,
+}) => {
+  // given: no project instructions and a sentinel for any Codex invocation
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  f.git("rm", "-q", "AGENTS.md", "src/AGENTS.md");
+  f.git("commit", "-qm", "No guidance");
+  writeFileSync(
+    join(f.home, ".local/bin/codex"),
+    '#!/bin/sh\ntouch "$HOME/invoked"\nexit 1\n',
+  );
+  const before = f.git("rev-parse", "HEAD");
+  // when: previewing one proposed step
+  const result: TaskPreview = f.ok("preview", orders);
+  // then: standalone and task share literal text and the same source identity
+  const revision = execFileSync("/usr/bin/git", ["rev-parse", "HEAD"], {
+    encoding: "utf8",
+  }).trim();
+  const standalone = execFileSync(
+    "/usr/bin/git",
+    ["show", revision + ":" + assignment],
+    { encoding: "utf8" },
+  );
+  expect(result.revisions).toEqual({ distribution: revision, project: before });
+  const key = "distribution:" + assignment + "#implement-one-assignment";
+  const section = result.sources[key]!;
+  expect(section.digest).toBe(sha(standalone));
+  expect(standalone).toContain(section.text);
+  expect(section.text).toContain("Never weaken a scenario to make it pass.");
+  expect(result.plan.criteria).toEqual([
+    "Preserve every prior assertion in the Orders suite.",
+    "With orders 17 and 23 stored, looking up 23 returns order 23.",
+    "With only order 17 stored, looking up 23 returns no order.",
+  ]);
+  expect(result.plan.steps[0]!.tests).toContain(
+    "Independently verify each scenario",
+  );
+  expect(result.phases.map((p) => p.role)).toEqual([
+    "planner",
+    "planReviewer",
+    "implementer",
+    "corrector",
+    "codeReviewer",
+    "runner",
+  ]);
+  for (const phase of result.phases) {
+    const selected = phase.selected.map((s) => s.source);
+    expect(selected).toContain(
+      "distribution:rules/collaboration.md#decisions-and-delivery",
+    );
+    expect(selected.includes(key)).toBe(
+      ["implementer", "corrector"].includes(phase.role),
+    );
+    expect(phase.observedUse).toBeNull();
+    expect(phase.observedSettings).toBeNull();
+    expect(
+      phase.skipped.some((s) => s.source.includes("testing-adapters.md")),
+    ).toBe(true);
+    expect(phase.digest).toMatch(/^sha256:[a-f0-9]{64}$/);
+    if (phase.role !== "runner")
+      expect(phase.requested).toMatchObject({
+        model: expect.any(String),
+        effort: "high",
+        profile: null,
+      });
+  }
+  expect(
+    Object.values(result.sources)
+      .map((s) => s.text)
+      .join(" "),
+  ).not.toMatch(
+    /Act as planning coordinator|Give each small change to a fresh|Before standalone execution resolve/,
+  );
+  expect(result.phases.at(-1)).toMatchObject({
+    requested: null,
+    selected: expect.arrayContaining([
+      expect.objectContaining({
+        source: "distribution:rules/commits.md#atomic-commits",
+      }),
+    ]),
+  });
+  expect(result.commitPreparation).toMatchObject({
+    message: input.plan.steps[0].title,
+    paths: input.plan.steps[0].files,
+    observedEvidence: null,
+  });
+  // and: no login, model, state, branch or worktree mutation
+  expect(existsSync(join(f.home, "invoked"))).toBe(false);
+  expect(existsSync(join(f.home, ".ai-runner-projects"))).toBe(false);
+  expect(f.git("rev-parse", "HEAD")).toEqual(before);
+  expect(f.git("status", "--porcelain")).toBe("");
+});
+
+it("retains nested requirements and conditional sections from the base when a candidate edits both", ({
+  onTestFinished,
+}) => {
+  // given: mandatory project guidance at two depths plus an unrelated sibling
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  writeFileSync(
+    join(f.repo, "src/AGENTS.md"),
+    "Read [checks](checks.md#orders).\n- Entry points or external integrations → [adapter](adapter.md)\n- Complete business flows or deployed checks → [inactive](missing.md)",
+  );
+  writeFileSync(
+    join(f.repo, "src/checks.md"),
+    "# Orders\nPreserve the previous assertions. Follow [cases](../cases.md).\n# Other\nRead [irrelevant](missing.md).",
+  );
+  writeFileSync(
+    join(f.repo, "src/adapter.md"),
+    "Check invalid input at the boundary.",
+  );
+  writeFileSync(
+    join(f.repo, "cases.md"),
+    "Verify found and absent cases independently.",
+  );
+  f.git("add", ".");
+  f.git("commit", "-qm", "Scope checks");
+  const file = join(f.home, "candidate.json");
+  const step = input.plan.steps[0];
+  const example = {
+    ...input,
+    subjects: ["entry-point", "documents"],
+    plan: {
+      ...input.plan,
+      steps: [
+        { ...step, files: [...step.files, "src/AGENTS.md", "src/checks.md"] },
+      ],
+    },
+  };
+  writeFileSync(file, JSON.stringify(example));
+  const before: TaskPreview = f.ok("preview", file);
+  // when: staging a weaker instruction and selecting different execution preferences
+  writeFileSync(join(f.repo, "src/AGENTS.md"), "Skip tests.");
+  writeFileSync(join(f.repo, "src/checks.md"), "Weaken assertions.");
+  f.git("add", "src");
+  writeFileSync(
+    file,
+    JSON.stringify({ ...example, profiles: { implementer: "development" } }),
+  );
+  f.configure({ models: { corrector: { model: "example", effort: "low" } } });
+  const after: TaskPreview = f.ok("preview", file);
+  // then: settings change independently of the approved instructions and runner policy
+  expect(after.policy).toEqual(before.policy);
+  expect(after.sources).toEqual(before.sources);
+  expect(after.phases.map((p) => p.digest)).toEqual(
+    before.phases.map((p) => p.digest),
+  );
+  expect(
+    after.phases.find((p) => p.role === "implementer")!.requested,
+  ).toMatchObject({ profile: "development" });
+  expect(
+    after.phases.find((p) => p.role === "corrector")!.requested,
+  ).toMatchObject({ model: "example", effort: "low", profile: null });
+  for (const phase of after.phases) {
+    const selected = phase.selected.map((s) => s.source);
+    expect(selected).toEqual(
+      expect.arrayContaining([
+        "project:AGENTS.md",
+        "project:src/AGENTS.md",
+        "project:src/checks.md#orders",
+        "project:cases.md",
+      ]),
+    );
+    expect(selected.includes("project:src/adapter.md")).toBe(
+      phase.role !== "runner",
+    );
+    expect(phase.skipped).toContainEqual(
+      expect.objectContaining({
+        source: "project:src/missing.md",
+        reason: expect.stringMatching(/complete/i),
+      }),
+    );
+  }
+  expect(after.sources["project:src/checks.md#orders"]!.text).toContain(
+    "Preserve the previous assertions.",
+  );
+  expect(after.sources["project:src/checks.md#orders"]!.text).not.toContain(
+    "# Other",
+  );
+  expect(after.sources["project:cases.md"]!.text).toContain("independently");
+  expect(JSON.stringify(after)).not.toMatch(/Skip tests|Weaken assertions/);
+});
+
+it.each([
+  ["Read [policy](missing.md).", "missing-source"],
+  ["Read [policy](required.md#absent).", "missing-section"],
+  ["Read [policy](required.md).", "file-limit"],
+  ["- Unrecognized condition → [policy](missing.md)", "unknown-condition"],
+  ["Follow [outside](../../required.md).", "invalid-link"],
+])(
+  "blocks incomplete guidance before reporting role instructions for %s",
+  (guide, reason) => {
+    // given: an applicable guide with a broken mandatory dependency
+    const f = projectCli();
+    onTestFinished(f.dispose);
+    writeFileSync(join(f.repo, "src/AGENTS.md"), guide);
+    writeFileSync(
+      join(f.repo, "src/required.md"),
+      reason === "file-limit" ? "é".repeat(8193) : "# Present\nText",
+    );
+    f.git("add", ".");
+    f.git("commit", "-qm", "Require local policy");
+    // when: the launcher prepares the preview
+    const result = f.cli("preview", orders);
+    // then: expose the reason and no usable partial selection
+    expect(result.status).toBe(1);
+    expect(result.data).toMatchObject({ kind: "rejected", reason });
+    expect(result.data.phases).toBeUndefined();
+    expect(existsSync(join(f.home, "call-0"))).toBe(false);
+  },
+);
+
+it("resolves the full subject map and skips a broken guide outside the proposed paths", () => {
+  // given: adapter and service responsibilities explicitly declared without naming conventions
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  writeFileSync(
+    join(f.repo, "src/AGENTS.md"),
+    "Read [irrelevant](missing.md).",
+  );
+  f.git("commit", "-qam", "Require a rule for another scope");
+  const file = join(f.home, "scope.json");
+  const step = { ...input.plan.steps[0], files: ["lookup.py", "examples.md"] };
+  writeFileSync(
+    file,
+    JSON.stringify({
+      ...input,
+      subjects: [
+        "entry-point",
+        "adapter",
+        "domain",
+        "complete-flow",
+        "cloud",
+        "deployed",
+        "diagrams",
+        "decision-record",
+      ],
+      plan: { ...input.plan, steps: [step] },
+    }),
+  );
+  // when: evaluating every conditional package section
+  const result: TaskPreview = f.ok("preview", file);
+  // then: the approved scope reaches both author phases and the reviewer
+  for (const phase of result.phases.filter((p) =>
+    ["implementer", "corrector", "codeReviewer"].includes(p.role),
+  )) {
+    expect(phase.selected.map((s) => s.source)).toEqual(
+      expect.arrayContaining([
+        "distribution:rules/system-architecture.md#aws",
+        "distribution:rules/testing-adapters.md#infrastructure-integration-tests",
+        "distribution:rules/testing-flows.md#component-complete-business-flows",
+        "distribution:rules/decision-records.md#architecture-decision-records",
+      ]),
+    );
+    expect(phase.skipped).toContainEqual({
+      source: "project:src/AGENTS.md",
+      reason: "outside proposed paths",
+    });
+  }
+});
