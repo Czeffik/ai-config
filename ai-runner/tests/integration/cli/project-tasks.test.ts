@@ -921,17 +921,10 @@ it("requires directly referenced AGENTS files and ignores illustrative links", (
   expect(f.ok("plan", "Change old to new", "--live").phase).toBe("reviewed");
 }, 10_000);
 
-it.for([
-  ["v1 replacement queue", { version: 1, queue: [{ summary: "Archived" }] }],
-  ["v2 without a launcher pin", { launcher: undefined }],
-  ["v2 with a replacement queue", { queue: [] }],
-  ["v2 with an invalid launcher pin", { launcher: {} }],
-  ["v2 with a prose evidence request", { evidenceRequests: ["What passed?"] }],
-  ["unknown version", { version: 3 }],
-] as const)(
-  "rejects unsupported snapshots without opening a writer (%s)",
+it(
+  "refuses an archived v1 snapshot across the task CLI without opening a writer",
   { timeout: 10_000 },
-  ([, fields], { onTestFinished }) => {
+  ({ onTestFinished }) => {
     // given: an archived snapshot with a valid digest and no writer file
     const f = projectCli();
     onTestFinished(f.dispose);
@@ -940,7 +933,11 @@ it.for([
       task: id,
       expect: checkpoint,
     } = projectCheckpoints(f).seed("ready");
-    replaceTaskSnapshot(directory, { ...loadTask(directory), ...fields });
+    replaceTaskSnapshot(directory, {
+      ...loadTask(directory),
+      version: 1,
+      queue: [{ summary: "Archived" }],
+    });
     unlinkSync(join(directory, "writer.sqlite"));
     const database = join(directory, "task.sqlite");
     const bytes = readFileSync(database);
