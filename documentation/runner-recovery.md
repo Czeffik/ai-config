@@ -164,6 +164,42 @@ git -C "$legacy" rev-parse HEAD
 
 Compare the printed launcher revision to the record's original revision before following the [pinned project recovery guide](https://github.com/czeffik/ai-config/blob/4e76425c0378c80f1f4cdb8a08529f15133a7674/documentation/project-tasks.md#inspection-and-recovery). Restoring that exact invocation is the rollback route for those queues. Registered delivery's original Python launcher uses a different store and procedure below.
 
+## Inspect a stopped Java experiment
+
+Use the original terminal transcript or operator inventory to find the account, host, absolute launcher and target paths, launch revision, Node executable, locked build, local image ID, selected home and printed report or task ID. Keep the private files, original Git objects and linked worktrees together. Stop writers and exclude other tools before taking a consistent private copy. Never rebuild over the preserved installation. If the identity or revision is uncertain, stop here.
+
+On the original host, set `legacy` to the recorded ai-config root and `repo` to the target root. Compare the following observations with those records. The Git revision alone cannot authenticate a modified build. Verify the saved executable and runtime inventory as well.
+
+```sh
+id -u
+hostname
+git -C "$legacy" rev-parse HEAD
+cat "$legacy/ai-runner/.nvmrc"
+command -v node
+node --version
+git -C "$repo" rev-parse --show-toplevel HEAD
+git -C "$repo" rev-parse --path-format=absolute --git-common-dir
+git -C "$repo" worktree list --porcelain
+```
+
+### In-place changes
+
+Use the exact printed `~/.ai-runner-local-*/report.json` path, even with a custom store. Inspect it privately alongside `summary.txt`, `changes.patch`, `review-history.json` and `review-history.txt` where present. Compare the approved scope, reviewed references, pending attempts, checks and last verified candidate with the actual checkout. For example, a declined plan can leave a stopped report with `approved: false` and no implementation. An interrupted write may leave only partial history or edits. A missing report proves neither success nor absence of changes. Preserve uncommitted and new files. There is no branch journal to resume for this mode.
+
+### Linked Java branches
+
+Use the original unsuffixed home for the pinned launcher. The default `$HOME/.ai-runner-v2` selects `~/.ai-runner-v2-local` for branch evidence. A custom `--home /absolute/store` selects `/absolute/store-local`. Set `store` and `id` to the recorded unsuffixed path and exact task ID. Verify ownership and compare `$store-local/$id/journal.json`, the linked checkout under `$store-local/worktrees/$id`, its Git registration, starting commit, branch ref and the reservation in the Git common directory's `ai-runner-local/$id.json`. Preserve the writer databases and any coordination files with them.
+
+Only after matching those records, use the original build for offline inspection.
+
+```sh
+"$legacy/bin/ai-runner" --home "$store" --json local-status "$id"
+```
+
+Check the task ID, writer, active role, pending work, verification and refs. An interrupted implementer can leave a stopped, unverified branch. A missing journal, ownership mismatch, changed registration, unexpected commit or uncertain effect requires manual inspection. Never infer permission to retry from a stopped process or an empty listing.
+
+Keep reconciliation separate. On the original version, `local-recover` can write the journal, `local-resume` can launch paid sessions and change Git, and interactive `local-integrate` can advance main. Follow that revision's authorization and maintenance-window procedure only after settling ownership and effects. Never recreate, remove or replay a reservation to make inspection succeed.
+
 ## Keep legacy runs on the pinned launcher
 
 For a run started with the original Python runner, preserve that exact checkout revision, original Docker context and named volume, Git repository and worktrees. Continue to let only one writer operate on the run. The new launcher uses a separate store and has no fallback to the old volume. Keep the original checkout alongside the new one and use its absolute launcher path for legacy operations. At `86a64f09254a415a2f90b835dcef5b4f2af6acbe` the legacy launcher is at the repository root. In revisions that relocated the legacy executable it is in `bin/`.

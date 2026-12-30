@@ -8,6 +8,8 @@ The optional TypeScript CLI runs from a local checkout, independently of the [sh
 | Measure a small Java change | [`local --preview`](#preview-the-local-iteration-budget) and [`local`](#run-a-local-java-experiment) | Fixed Java checks run in offline Docker. Inspect edits in place or use a [task branch](local-java-branches.md). |
 | Track delivery with trusted receipts | [Disposable draft](#try-a-disposable-draft) or [offline rehearsal](#rehearse-a-delivery-offline) | A new installation can inspect drafts. Live work needs [an external review issuer and a trusted runtime](#prepare-for-live-delivery). The owner decides whether to accept the verified HEAD. |
 
+For a stopped in-place experiment or Java branch, preserve the original installation and follow [Java inspection and recovery](runner-recovery.md#inspect-a-stopped-java-experiment).
+
 ## Build and preview models
 
 Use Node **26.15.1**, pinned in [`ai-runner/.nvmrc`](../ai-runner/.nvmrc). With nvm, run the following from the ai-config checkout root. Install that Node patch separately if your version manager has yet to provide it.
