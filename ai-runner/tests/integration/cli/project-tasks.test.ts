@@ -254,6 +254,88 @@ it("keeps corrector proof inline, caps logs and screens unsafe evidence", ({
   );
 }, 10_000);
 
+it("keeps recent correction findings when older reviews exceed the prompt budget", ({
+  onTestFinished,
+}) => {
+  // given: earlier verdicts contain long optional risk discussions
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  const finding = "Fix the remaining source defect.";
+  const task = roleCheckpoint(f, {
+    phase: "correcting",
+    attempt: 4,
+    feedback: [finding],
+  });
+  const older = Array.from({ length: 3 }, (_, i) =>
+    roleObservation(
+      task,
+      "finalReviewer",
+      [
+        {
+          ...review,
+          risks: Array.from({ length: 20 }, () => "語".repeat(3900)),
+        },
+      ],
+      { attempt: i + 1 },
+    ),
+  ).flat();
+  const recent = roleObservation(task, "finalReviewer", [
+    { ...review, blocking: [finding] },
+  ]);
+  f.script([edit]);
+  // when: the role has sufficient space for current obligations
+  expect(
+    f.turn(
+      { ...task, history: [...older, ...recent] },
+      { role: "corrector", step: f.plan.steps[0]! },
+    ),
+  ).toMatchObject({ sessionId: "offline-0" });
+  const prompt = f.prompt(0);
+  // then: superseded discussion cannot prevent correction
+  expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(512 * 1024);
+  expect(JSON.parse(prompt.split("\n").at(-1)!)).toMatchObject({
+    feedback: [finding],
+    discussion: [{ response: { blocking: [finding] } }],
+    evidenceOmitted: { discussion: 3 },
+  });
+}, 10000);
+
+it("omits check transcripts from the subject drafter", ({ onTestFinished }) => {
+  // given: slicing a private diagnostic before screening would reveal the value
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  const task = roleCheckpoint(f, {
+    phase: "subject-draft",
+    attempt: 1,
+    checks: [
+      {
+        argv: ["check"],
+        passed: true,
+        durationMs: 3,
+        output: "password=private-fragment" + "x".repeat(5984),
+      },
+    ],
+  });
+  f.script([
+    { subject: "Describe the change", tree: task.tree, parent: task.head },
+  ]);
+  // when: the read-only drafter receives the checked subject input
+  expect(
+    f.turn(task, {
+      role: "subjectDrafter",
+      step: f.plan.steps[0]!,
+      diff: "+new",
+    }),
+  ).toMatchObject({ sessionId: "offline-0" });
+  // then: the draft uses the diff without raw check evidence
+  const prompt = f.prompt(0);
+  expect(prompt).not.toContain("private-fragment");
+  expect(JSON.parse(prompt.split("\n").at(-1)!)).toMatchObject({
+    candidateDiff: "+new",
+    results: [],
+  });
+}, 10000);
+
 it("refuses to dispatch when required correction findings do not fit", ({
   onTestFinished,
 }) => {

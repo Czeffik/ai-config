@@ -228,13 +228,7 @@ function prepareSubmission(
             Buffer.byteLength(introduction + JSON.stringify(context)) -
             1,
         )
-      : {
-          feedback: t.feedback,
-          results: t.checks.map((check) => ({
-            ...check,
-            output: check.output.slice(-6000),
-          })),
-        };
+      : { feedback: draft ? [] : t.feedback, results: [] };
   const input = { ...context, ...evidence };
   const prompt = introduction + JSON.stringify(input);
   if (Buffer.byteLength(prompt) > maxPromptBytes || containsCredential(input))

@@ -110,20 +110,43 @@ function settledEvidence(task: ProjectTask) {
 
 export function codeRoleEvidence(task: ProjectTask, budget: number) {
   const { historical, discussion } = settledEvidence(task);
+  // Reserve the latest verdict and writer response, even across a tree change.
+  // Old risks and closed findings must not displace a necessary correction.
+  const writers = discussion.map(
+    (entry) => entry.role === "corrector" || entry.role === "implementer",
+  );
+  const required = new Set([
+    writers.lastIndexOf(true),
+    writers.lastIndexOf(false),
+  ]);
+  const applicable = () => discussion.filter((_, index) => required.has(index));
   const context = {
     feedback: task.feedback.map(displayEvidence),
     results: task.checks.map(projectedCheck),
-    discussion,
+    discussion: applicable(),
     historicalResults: [] as ReturnType<typeof projectedCheck>[],
-    evidenceOmitted: { historicalResults: historical.length },
+    evidenceOmitted: {
+      historicalResults: historical.length,
+      discussion: discussion.length,
+    },
   };
-  // Current feedback and all applicable findings remain readable without tools.
-  // Earlier checks can use only the space left after those obligations fit.
   let remaining = budget - Buffer.byteLength(JSON.stringify(context));
   if (remaining < 0)
     throw Error(
       "Unsafe or excessive task context. Required correction or review evidence cannot fit the role prompt.",
     );
+  let priorBudget = Math.min(remaining, 64 * 1024);
+  for (let i = discussion.length - 1; i >= 0; i--) {
+    if (required.has(i)) continue;
+    const size = Buffer.byteLength(JSON.stringify(discussion[i])) + 1;
+    if (size > priorBudget) break;
+    required.add(i);
+    priorBudget -= size;
+    remaining -= size;
+  }
+  context.discussion = applicable();
+  context.evidenceOmitted.discussion =
+    discussion.length - context.discussion.length;
   remaining = Math.min(remaining, historicalBytes);
   for (let index = historical.length - 1; index >= 0; index--) {
     const check = projectedCheck(historical[index]!);
