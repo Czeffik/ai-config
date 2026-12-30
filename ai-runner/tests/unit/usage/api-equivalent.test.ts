@@ -447,6 +447,86 @@ describe("API-equivalent estimates", () => {
   });
 });
 
+describe("project turn estimates", () => {
+  const call = {
+    requestedModel: rate.model,
+    observedModel: null,
+    attemptStartedAt: "2026-12-28T01:15:00+02:00",
+    segment: { input: 100, cachedInput: 20, output: 10 },
+  } as const;
+
+  it("uses the UTC start day and prefers an observed model", () => {
+    // given: local time has crossed midnight and the observed model differs
+    const observed = {
+      ...call,
+      requestedModel: "other",
+      observedModel: rate.model,
+    };
+    // when: both days have published rates
+    const estimate = estimateLocalUsage(observed, [laterRate, rate]);
+    // then: the observed model and earlier UTC day determine the amount
+    expect(estimate).toMatchObject({
+      kind: "estimated",
+      modelBasis: "observed",
+      amountUsd: "0.000262",
+      rateSnapshot: rate,
+    });
+    expect(utcPriceDate("2026-02-29T00:00:00Z")).toBeNull();
+    expect(utcPriceDate("2026-12-27T00:00:00")).toBeNull();
+  });
+
+  it("keeps all decimal places for the largest safe input count", () => {
+    // given: very small and high-precision decimal rates
+    const precise = {
+      ...rate,
+      inputUsdPerMillion: "0.000000000000000001",
+      cachedInputUsdPerMillion: "0.000000000000000003",
+      outputUsdPerMillion: "1.1234567890123456789",
+    };
+    const segment = {
+      input: Number.MAX_SAFE_INTEGER,
+      cachedInput: 1,
+      output: 1,
+    };
+    // when: applying rates to a single turn
+    const estimate = estimateLocalUsage({ ...call, segment }, [precise]);
+    // then: the exact per-million result survives addition
+    expect(estimate).toMatchObject({
+      kind: "estimated",
+      amountUsd: "0.0000011324639882670866719",
+    });
+  });
+
+  it.each([
+    { input: -1 },
+    { input: Number.MAX_SAFE_INTEGER + 1 },
+    { cachedInput: 101 },
+    { output: 1.5 },
+  ])("rejects invalid counts %j", (change) => {
+    // given: a matching rate and inconsistent or unsafe counters
+    const segment = { ...call.segment, ...change };
+    // when: pricing the turn
+    const estimate = estimateLocalUsage({ ...call, segment }, [rate]);
+    // then: no estimate is admitted
+    expect(estimate).toEqual({ kind: "rejected" });
+  });
+
+  it.each([
+    { segment: { ...call.segment, input: null } },
+    { segment: { ...call.segment, cachedInput: null } },
+    { segment: { ...call.segment, output: null } },
+    { attemptStartedAt: null },
+    { requestedModel: null },
+    { observedModel: "unlisted" },
+  ])("leaves incomplete evidence unpriced %j", (change) => {
+    // given: a missing observation or an unpriced observed model
+    // when: the original requested model has a known price
+    const estimate = estimateLocalUsage({ ...call, ...change }, [rate]);
+    // then: a missing price stays unknown
+    expect(estimate).toEqual({ kind: "unavailable" });
+  });
+});
+
 it("prices local counters without constructing a production usage identity", () => {
   // given: a local CLI call on the catalog date
   const bundledRates = [rate];
