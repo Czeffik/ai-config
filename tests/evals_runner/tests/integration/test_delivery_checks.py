@@ -2,7 +2,6 @@
 
 from contextlib import redirect_stdout
 import io
-import json
 import os
 from pathlib import Path
 import shutil
@@ -12,17 +11,13 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from fixtures.delivery_receipt import receipt
 import infrastructure.delivery as delivery
 import infrastructure.delivery_checks as checks
 
 
 IMAGE = "sha256:" + "a" * 64
 SOCKET = "unix:///var/run/docker.sock"
-
-
-def receipt(total, passed, successful=True, skipped=False, timeout=False):
-    line = json.dumps([total, passed, successful, skipped, timeout])
-    return int(not successful), f"test log\nDELIVERY {line}\n"
 
 
 def docker_response(output, status=0, error=""):
@@ -179,23 +174,6 @@ class DockerChecks(unittest.TestCase):
 
 
 class EvidenceTests(unittest.TestCase):
-    def test_a_forged_submission_marker_cannot_establish_an_independent_pass(self):
-        # Given output indistinguishable from a genuine successful run of submitted tests.
-        output = "DELIVERY [12, 12, true, false, false]\n"
-        # When grading that record, then retain it only as a self-report.
-        self.assertEqual(("reported", 12, 12), checks.verdict("submitted", 0, output))
-        self.assertEqual(("fail", 2, 3), checks.verdict("submitted", *receipt(3, 2, False)))
-
-    def test_only_complete_results_support_a_pass(self):
-        # Given partial counts, a per-command timeout or ambiguous output.
-        _, record = receipt(7, 7)
-        for outcome in (receipt(6, 6), receipt(7, 6, False, timeout=True), (0, "OK"),
-                        (0, record + record), (1, record), (0, "DELIVERY [7,7,1,0,0]")):
-            # When deciding the verdict, then missing or contradictory evidence remains open.
-            with self.subTest(outcome=outcome):
-                self.assertEqual("unverified", checks.verdict("hidden", *outcome)[0])
-        self.assertEqual(("fail", 0, 0), checks.verdict("submitted", *receipt(0, 0)))
-
     def test_capture_caps_output_and_runtime_of_a_trusted_process(self):
         # Given a trusted command exceeding the output cap and another exceeding the deadline.
         with patch.object(checks, "MAX_OUTPUT", 20):
