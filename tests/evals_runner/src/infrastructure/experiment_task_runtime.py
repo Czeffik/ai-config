@@ -1,13 +1,25 @@
-"""Bind the owner-selected Wallet v1 runner independently of the direct task workflow."""
+"""Inspect the current Wallet task launcher without contacting a client."""
 
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
+import subprocess
+import tempfile
 
 from domain.trials import digest
 from infrastructure.artifacts import REPO, file_digest, fixture_file
 from infrastructure.delivery_project import git, tree_hash
+
+
+SOURCE_INPUTS = (
+    "bin/ai-runner", "bin/ai-runner-task", "ai-runner/src", "ai-runner/.nvmrc",
+    "ai-runner/tsconfig.json", "ai-runner/tsconfig.build.json", "ai-runner/package.json",
+    "ai-runner/package-lock.json", "ai-runner/scripts/task-helper-build.mjs",
+    "ai-runner/tests/fixtures/project-offline.mjs", "config/models.json",
+)
 
 
 def require_private_build(path):
@@ -17,12 +29,12 @@ def require_private_build(path):
         facts = entry.lstat()
         sticky_root = (entry != path and facts.st_uid == 0 and facts.st_mode & stat.S_ISVTX)
         if facts.st_uid not in (0, os.getuid()) or (facts.st_mode & 0o022 and not sticky_root):
-            raise ValueError("Use an owner-controlled pinned Wallet build and parent directories")
+            raise ValueError("Use an owner-controlled Wallet build and parent directories")
 
 
 def dependency_digest(app):
-    # The build pin covers the lockfile. Freeze actual production packages separately
-    # because the installed optional binary depends on the operator's platform.
+    # The lockfile describes versions. Measure the installed content including the
+    # optional native client for this platform separately from compiled application files.
     packages = json.loads((app / "package-lock.json").read_text())["packages"]
     observed = {}
     for name, spec in packages.items():
@@ -34,43 +46,66 @@ def dependency_digest(app):
         require_private_build(package)
         manifest = fixture_file(package, "package.json")
         if json.loads(manifest.read_text()).get("version") != spec["version"]:
-            raise ValueError("Wallet v1 dependencies differ from the pinned lockfile")
+            raise ValueError("Wallet task dependencies differ from the current lockfile")
         observed[name] = tree_hash(package)
     return digest(observed)
 
 
-# The matched task profiles require the five-role replacement protocol, including
-# its private participant shim. An unconfigured preview can still show the matrix.
-TASK_REVISION = "a781e5cc3975069743be91155b3d173c72fa4e6d"
-TASK_BUILD = "82fda3af548946c77418666aa16c14b37bf273491392394443fba7a6c03cd17d"
+def task_env(node, *, home=None):
+    """The launcher sees only the selected Node, trusted tool paths and the intended home."""
+    env = {"PATH": os.pathsep.join((str(Path(node).parent), "/usr/bin", "/bin")),
+           "HOME": str(Path.home() if home is None else home)}
+    if "TMPDIR" in os.environ:
+        env["TMPDIR"] = os.environ["TMPDIR"]
+    return env
+
+
+@lru_cache(maxsize=4)
+def _verify_build(app, node, build_sha256, *_input_fingerprints):
+    # The helper receipt fingerprints the compiled files. A clean rebuild into a
+    # disposable destination also checks that those files came from this source.
+    # Cache only while the launcher, source, Node, compiler and dependencies are unchanged.
+    with tempfile.TemporaryDirectory(prefix="wallet-build-") as temp:
+        result = subprocess.run(
+            [node, str(app / "node_modules/typescript/bin/tsc"), "-p", str(app / "tsconfig.build.json"),
+             "--outDir", temp], env=task_env(node, home=temp), cwd=app,
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=60,
+        )
+        if result.returncode or tree_hash(Path(temp)) != build_sha256:
+            raise ValueError("Build the current Wallet task launcher from the inspected checkout")
 
 
 def task_runtime():
-    pin = {"revision": TASK_REVISION, "build_sha256": TASK_BUILD, "launcher": None}
-    configured = os.environ.get("AI_CONFIG_WALLET_V1_ROOT")
-    if not configured:
+    revision = git(REPO, "rev-parse", "HEAD").decode().strip()
+    app = REPO / "ai-runner"
+    source_sha256 = digest(git(REPO, "ls-tree", "-r", revision, "--", *SOURCE_INPUTS).decode())
+    pin = {"revision": revision, "source_sha256": source_sha256, "launcher": None}
+    entry = app / "dist/infrastructure/config/main.js"
+    node = shutil.which("node")
+    if not node or not entry.is_file():
         return pin
-    root = Path(configured)
-    if not root.is_dir() or root == REPO:
-        raise ValueError(f"Use a separate Wallet checkout pinned to {TASK_REVISION}")
-    require_private_build(root)
-    if git(root, "rev-parse", "--show-toplevel", "HEAD").decode().splitlines() != [str(root), TASK_REVISION]:
-        raise ValueError(f"Use a canonical Wallet checkout pinned to {TASK_REVISION}")
-    paths = ("bin/ai-runner", "ai-runner/package.json", "ai-runner/package-lock.json",
-             "ai-runner/.nvmrc", "config/models.json")
-    inputs = {path: file_digest(fixture_file(root, path)) for path in paths}
-    app = root / "ai-runner"
-    fixture_file(root, "ai-runner/dist/infrastructure/config/main.js")
-    inputs["dist"] = tree_hash(app / "dist")
-    launcher = root / "bin/ai-runner"
-    if (digest(inputs) != TASK_BUILD or not os.access(launcher, os.X_OK)
-            or not (app / "node_modules").is_dir() or (app / "node_modules").is_symlink()):
-        raise ValueError("Build the pinned Wallet v1 runner in a clean, trusted checkout")
-    for path in (launcher, app / "dist", root / "config/models.json"):
+    node = Path(node).resolve()
+    require_private_build(node)
+    version = task_source(pin, "ai-runner/.nvmrc").decode().strip()
+    if subprocess.check_output([node, "-v"], env=task_env(node), text=True, timeout=10).strip() != "v" + version:
+        return pin
+    if git(REPO, "status", "--porcelain", "--untracked-files=all", "--", *SOURCE_INPUTS):
+        raise ValueError("Use the Wallet task launcher built from clean inputs at the inspected checkout HEAD")
+    launcher = fixture_file(REPO, "bin/ai-runner")
+    compiler = app / "node_modules/typescript"
+    for path in (launcher, app / "dist", compiler):
         require_private_build(path)
-    return {**pin, "launcher": str(launcher), "dependencies_sha256": dependency_digest(app)}
+    if not os.access(launcher, os.X_OK):
+        raise ValueError("The Wallet task launcher must be executable")
+    for name in ("task-helper.bind", "task-helper.manifest"):
+        fixture_file(app / "dist", name)
+    build_sha256 = tree_hash(app / "dist", exclude=("task-helper.bind", "task-helper.manifest"))
+    dependencies_sha256 = dependency_digest(app)
+    node_sha256 = file_digest(node)
+    _verify_build(app, str(node), build_sha256, source_sha256, dependencies_sha256, node_sha256, tree_hash(compiler))
+    return {**pin, "launcher": str(launcher), "build_sha256": build_sha256, "node": str(node),
+            "node_sha256": node_sha256, "node_version": version, "dependencies_sha256": dependencies_sha256}
 
 
 def task_source(runtime, path):
-    root = Path(runtime["launcher"]).parents[1] if runtime["launcher"] else REPO
-    return git(root, "cat-file", "blob", f"{runtime['revision']}:{path}")
+    return git(REPO, "cat-file", "blob", f"{runtime['revision']}:{path}")

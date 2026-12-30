@@ -10,7 +10,7 @@ import time
 from uuid import uuid4
 
 from domain.comparison import RUBRIC
-from domain.experiment import expand
+from domain.experiment import PROTOCOL, expand
 from domain.experiment_release import assess, review_template
 from domain.experiment_report import report
 from domain.parsing import parse_answer
@@ -61,7 +61,7 @@ def checkpoint(root, batch):
 
 
 def start(root, plan, mode):
-    batch = {"run": uuid4().hex, "plan": plan, "mode": mode, "attempts": []}
+    batch = {"protocol": PROTOCOL, "run": uuid4().hex, "plan": plan, "mode": mode, "attempts": []}
     checkpoint(root, batch)
     return batch
 
@@ -96,6 +96,8 @@ def freeze(directory, row, outcome, wall):
     uncertain = outcome.get("uncertain", False)
     row.update({key: outcome[key] for key in ("workflow", "sessions", "usage_complete", "approval_seconds", "gaps")})
     row.update(wall_seconds=wall, uncertain=uncertain)
+    if "detail_activity" in outcome:
+        row["detail_activity"] = outcome["detail_activity"]
     if uncertain or target is None:
         row["capture"] = unavailable("Missing designated worktree or unconfirmed writer termination")
         return
@@ -152,11 +154,13 @@ def grade(root, batch, *, regrade=False):
 def read_batch(root):
     envelope = parse_answer((root / "experiment.json").read_text())
     batch = envelope["data"]
+    if not isinstance(batch, dict) or batch.get("protocol") != PROTOCOL:
+        raise ValueError("Unsupported experiment checkpoint protocol. Use its original checkout for historical evidence")
     if digest(batch) != envelope["sha256"]:
         raise ValueError("Experiment checkpoint changed")
     plan = batch["plan"]
     shared = plan["shared"]
-    if (plan["plan_sha256"] != digest({k: v for k, v in plan.items() if k != "plan_sha256"})
+    if (plan.get("protocol") != PROTOCOL or plan["plan_sha256"] != digest({k: v for k, v in plan.items() if k != "plan_sha256"})
             or digest(shared) != plan["shared_sha256"] or digest(shared["grader"]) != plan["grader_sha256"]
             or digest(shared["price"]) != plan["price_sha256"] or shared["rubric"] != RUBRIC
             or expand(plan["config"])["matrix"] != plan["matrix"]):
@@ -185,12 +189,11 @@ def read_batch(root):
 
 def collect(directory, regrade=False):
     root = private_root(directory)
+    batch = read_batch(root)
     if regrade:
         with writer(root):
             batch = read_batch(root)
             grade(root, batch, regrade=True)
-    else:
-        batch = read_batch(root)
     human = batch["plan"]["shared"]["approval"]["human_release"]
     rows = []
     for row in batch["attempts"]:

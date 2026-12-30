@@ -43,11 +43,13 @@ def _token_counts(session):
 def _session_usage(session, requested, rates):
     observed = session.get("observed") or {}
     mismatches = {name: {"requested": requested[name], "observed": observed[name]}
-                  for name in SETTINGS if observed.get(name) is not None and observed[name] != requested[name]}
+                  for name in SETTINGS if observed.get(name) is not None and observed[name] != requested[name]
+                  and (name != "service_tier" or requested[name] != "default")}
     unknown = [name for name in SETTINGS if observed.get(name) is None]
     counts = _token_counts(session)
     price = basis = None
-    if rates is not None and not mismatches and all(counts[name] is not None for name in TOKEN_TYPES):
+    if (rates is not None and not mismatches and observed.get("service_tier") in (None, "standard")
+            and all(counts[name] is not None for name in TOKEN_TYPES)):
         price = cost_usd(counts, rates)
         basis = "requested" if unknown else "observed"
     return {**session, "usage": {**counts, "cost_usd": price, "cost_settings": basis,
@@ -84,7 +86,7 @@ def _duration_difference(wall, approval):
 def _attempt(row, price):
     requested = row["requested"]
     rates = (price["rates"].get(requested["model"])
-             if requested["provider"] == "openai" and requested["service_tier"] == "standard" else None)
+             if requested["provider"] == "openai" and requested["service_tier"] in ("default", "standard") else None)
     sessions = [_session_usage(session, requested, rates) for session in row["sessions"]]
     usage = _usage(sessions, row["usage_complete"])
     gaps = [*row["gaps"], *row["capture"].get("gaps", [])]

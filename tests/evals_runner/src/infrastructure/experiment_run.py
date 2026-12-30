@@ -2,8 +2,7 @@
 
 from pathlib import Path
 import os
-import shutil
-import subprocess
+import tempfile
 import time
 
 from domain.trials import digest
@@ -12,7 +11,7 @@ from infrastructure.comparison_project import prepare
 from infrastructure.delivery_project import git, tree_hash
 from infrastructure.experiment_codex import run_codex
 from infrastructure.experiment_launcher import launch_task
-from infrastructure.experiment_plan import case_inputs, preview, runtime_inputs, variant_inputs
+from infrastructure.experiment_plan import case_inputs, preview, runtime_inputs, task_configuration, variant_inputs
 from infrastructure.experiment_store import begin, checkpoint, freeze, grade, private_root, start, writer
 from infrastructure.participant import login
 
@@ -26,22 +25,26 @@ def preflight(plan, live, expected, isolated_host, interactive):
             raise ValueError("Live dispatch requires --expect, --isolated-host and no offline fixture overrides")
         if "skills" in adapters and not interactive:
             raise ValueError("Live standalone plan approval requires an interactive terminal")
-        if not plan["codex_sha256"] or not os.access(Path.home() / ".local/bin/codex", os.X_OK):
+        if adapters - {"task"} and (not plan["codex_sha256"] or not os.access(Path.home() / ".local/bin/codex", os.X_OK)):
             raise ValueError("Install the standalone Codex client before live execution")
+    images = [plan["shared"]["environment"]["image"]]
     if "task" in adapters:
-        launcher = plan["task_runtime"]["launcher"]
-        if launcher is None:
-            raise ValueError("Set AI_CONFIG_WALLET_V1_ROOT to the built, pinned Wallet v1 checkout before preview")
-        node = shutil.which("node")
-        version = (Path(launcher).parents[1] / "ai-runner/.nvmrc").read_text().strip()
-        if not node or subprocess.check_output([node, "-v"], timeout=10, text=True).strip() != "v" + version:
-            raise ValueError(f"Put Node {version} on PATH for task variants")
-    image = plan["shared"]["environment"]["image"]
-    if delivery_checks.resolve_image(image) != image:
-        raise ValueError("Local JDK image drifted")
+        runtime = plan["task_runtime"]
+        if runtime["launcher"] is None:
+            raise ValueError("Build the current checkout's task launcher and put the pinned Node version on PATH")
+        images.append(plan["shared"]["environment"]["task_image"])
+        if live:
+            with tempfile.TemporaryDirectory() as temp:
+                binding = prepare(Path(temp), linked=False)
+                variant = next(v for v in plan["variants"].values() if v["adapter"] == "task")
+                task_configuration(runtime, binding, variant["recipe"], variant["launcher"], login=True)
+    for image in dict.fromkeys(images):
+        if delivery_checks.resolve_image(image) != image:
+            raise ValueError("Local checker image drifted")
     if live:
-        java_delivery.preflight(image)
-    return login() if live else None, delivery_checks._local_docker(os.devnull)[-1]
+        java_delivery.preflight(images[0])
+    return login() if live and adapters - {"task"} else None, delivery_checks._local_docker(os.devnull)[-1]
+
 
 
 def attempt(root, batch, entry, auth, endpoint, approve):
@@ -55,9 +58,8 @@ def attempt(root, batch, entry, auth, endpoint, approve):
     has_task = any(v["adapter"] == "task" for v in plan["variants"].values())
     runtime = runtime_inputs(has_task)
     task_pin = runtime.get("task_runtime")
-    if (case_inputs(binding, config) != plan["shared"]
-            or variant_inputs(guidance, selection, plan["shared"], runtime=task_pin) != variant
-            or digest(runtime) != plan["runtime_sha256"]
+    if (digest(runtime) != plan["runtime_sha256"] or case_inputs(binding, config) != plan["shared"]
+            or variant_inputs(guidance, selection, plan["shared"], runtime=task_pin, binding=binding) != variant
             or git(binding.project, "status", "--porcelain", "--untracked-files=all")):
         raise ValueError("Frozen experiment inputs drifted before dispatch")
     offline = batch["mode"] == "offline"
@@ -65,8 +67,12 @@ def attempt(root, batch, entry, auth, endpoint, approve):
     started = time.monotonic()
     deadline = started + budget["attempt_seconds"]
     if variant["adapter"] == "task":
-        result = launch_task(directory, binding, variant, auth, deadline, endpoint, offline, plan["codex_sha256"],
-                             runner=Path(task_pin["launcher"]))
+        def verify_runtime():
+            if digest(runtime_inputs(True)) != plan["runtime_sha256"]:
+                raise ValueError("Frozen task runtime changed before invocation")
+        fixture = config.get("fixtures", {}).get(entry["id"], "reference") if offline else None
+        result = launch_task(directory, binding, variant, deadline, fixture, runtime=task_pin,
+                             verify_runtime=verify_runtime)
     else:
         fixture = config.get("fixtures", {}).get(entry["id"], "reference") if offline else None
         if offline:

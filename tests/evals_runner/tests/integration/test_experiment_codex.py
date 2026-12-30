@@ -41,7 +41,8 @@ class StandaloneTest(unittest.TestCase):
         self.assertEqual(4, len({r["session"] for r in result["sessions"]}))
         self.assertEqual(400, sum(r["input"] for r in result["sessions"]))
         self.assertTrue(result["usage_complete"])
-        self.assertTrue(all(r["observed"] == self.variant["requested"] for r in result["sessions"]))
+        observed = {**self.variant["requested"], "service_tier": "standard"}
+        self.assertTrue(all(r["observed"] == observed for r in result["sessions"]))
         self.assertEqual("delivered", capture(result["binding"], self.root / "snapshot")["state"])
 
     def test_no_implementation_without_a_plan_decision(self):

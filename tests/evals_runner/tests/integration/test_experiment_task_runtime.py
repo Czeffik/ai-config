@@ -1,4 +1,4 @@
-"""Check the legacy Wallet task build independently of participant requests."""
+"""Check the current Wallet task build independently of participant requests."""
 
 import json
 from pathlib import Path

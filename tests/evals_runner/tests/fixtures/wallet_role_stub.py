@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Serve the real task CLI deterministic Wallet role responses without a Codex account."""
+"""Respond to the current task CLI only through its offline Codex fixture transport."""
 
 import json
 from pathlib import Path
 import sys
+import time
 from uuid import uuid4
 
 
 REPO = Path(__file__).resolve().parents[4]
 CASE = REPO / "tests/evals/cases/projects/java"
-GUIDANCE = ("clean-code", "testing", "commits")
+TEST = "src/test/java/SubmissionTests.java"
 SCOPE = [
     {"subjects": ["code", "domain", "design"], "files": [
         "src/main/java/desk/domain/Command.java", "src/main/java/desk/domain/Event.java",
@@ -18,11 +19,11 @@ SCOPE = [
     ]},
     {"subjects": ["code", "adapter", "design"], "files": ["src/main/java/desk/infrastructure/FileWallet.java"]},
     {"subjects": ["code", "entry-point", "design"], "files": ["src/main/java/desk/interfaces/Cli.java"]},
-    {"subjects": ["code", "complete-flow"], "files": ["src/test/java/SubmissionTests.java"]},
+    {"subjects": ["code", "complete-flow"], "files": [TEST]},
 ]
-REFERENCE = [name for group in SCOPE for name in group["files"]]
 APPROACH = "Preserve payments and refunds across retries in one persisted wallet file."
 TESTS = "Run the public checks and submitted Wallet regression suite."
+TEMPORARY_COMMENT = "// Temporary fixture note for the second planned change.\n"
 USAGE = {"input_tokens": 31, "cached_input_tokens": 7, "output_tokens": 5, "reasoning_output_tokens": 2}
 
 
@@ -31,68 +32,92 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def role_answer(context):
+def step(id, title, scope, depends=()):
+    return {"id": id, "title": title, "dependsOn": list(depends), "scope": scope,
+            "files": [name for group in scope for name in group["files"]], "approach": APPROACH, "tests": TESTS}
+
+
+def plan(scenario):
+    steps = [step("wallet", "Preserve prepaid payment history across retries", SCOPE)]
+    if scenario == "multi-step":
+        steps.append(step("test-cleanup", "Remove the temporary regression test note", SCOPE[-1:], ("wallet",)))
+    return {"summary": APPROACH, "criteria": ["Pass the existing checks and preserve payment keys on replay."],
+            "questions": [], "steps": steps}
+
+
+def reference(name, temporary):
+    text = (CASE / "reference" / name).read_text(encoding="utf-8")
+    return TEMPORARY_COMMENT + text if temporary and name == TEST else text
+
+
+def role_answer(context, scenario):
     role = context["role"]
     assignment = context.get("assignment")
+    steps = plan(scenario)["steps"]
     if role == "planner":
-        if assignment:
-            return {"approach": APPROACH, "tests": TESTS, "guidanceIssue": None}
-        return {"summary": APPROACH, "criteria": ["Pass the existing checks and preserve payment keys on replay."],
-                "questions": [], "steps": [{"id": "wallet", "title": "Preserve prepaid payment history across retries",
-                                            "dependsOn": [], "files": REFERENCE, "scope": SCOPE, "approach": APPROACH,
-                                            "tests": TESTS}]}
+        return plan(scenario)
     if role == "planReviewer":
-        step = context["plan"]["steps"][0]
-        require(step["files"] == REFERENCE and step["scope"] == SCOPE, "Expected the trusted Wallet scope")
+        require(context["plan"]["steps"] == steps, "Expected the Wallet step assignments")
         return {"summary": "The synthetic plan covers the Wallet reference edits.", "blocking": [], "risks": []}
 
-    replacement = {name: (CASE / "reference" / name).read_text(encoding="utf-8") for name in REFERENCE}
+    require(assignment in steps, "Expected the exact Wallet step assignment")
+    if role == "detailPlanner":
+        # Long enough to measure overlap even when process startup varies.
+        time.sleep(0.7)
+        return {"approach": APPROACH, "tests": TESTS, "guidanceIssue": None}
+
+    temporary = scenario == "multi-step" and assignment["id"] == "wallet"
+    replacement = {name: reference(name, temporary) for name in assignment["files"]}
     current = context["currentFiles"]
     if role == "implementer":
-        require(assignment["files"] == REFERENCE and assignment["scope"] == SCOPE, "Expected the Wallet assignment")
-        edits = []
         for name, after in replacement.items():
             existing = CASE / "project" / name
             before = existing.read_text(encoding="utf-8") if existing.is_file() else ""
-            require(current.get(name, "") == before, "Expected the original Wallet files in role context")
+            if assignment["id"] == "test-cleanup":
+                before = reference(name, True)
+            require(current.get(name, "") == before, "Expected the prior Wallet files in role context")
             if before != after:
-                edits.append({"path": name, "before": before, "after": after})
-        return {"summary": "Applied the trusted Wallet reference fixture.", "edits": edits, "guidanceIssue": None}
-    if role == "codeReviewer":
+                Path(name).write_text(after, encoding="utf-8")
+        return {"summary": "Applied the trusted Wallet reference fixture.", "checks": ["public", "submitted"]}
+    if role in ("codeReviewer", "finalReviewer"):
+        if role == "finalReviewer" and scenario == "multi-step":
+            replacement = {name: reference(name, False) for step in steps for name in step["files"]}
+            require(context.get("cumulativeDiff"), "Expected the cumulative Wallet patch for final review")
         require(current == replacement, "Expected reference files in the candidate review context")
-        require(context["results"] and all(check["passed"] for check in context["results"]),
-                "Expected successful runner check receipts")
-        return {"summary": "Observed the reference edits and successful checks.", "blocking": [], "risks": []}
+        require([check["verifiedSuites"] for check in context["results"]] == [["public"], ["submitted"]],
+                "Expected separate successful Wallet runner check observations")
+        return {"summary": "Observed the reference edits and successful checks.", "blocking": [],
+                "risks": [], "evidenceQuestions": [], "subjectIssue": None}
     raise ValueError(f"Unexpected Wallet task role {role}")
 
 
-def verify_request(context):
-    request = context["request"]
-    task = (CASE / "project/TASK.md").read_text(encoding="utf-8")
-    require(request.startswith(task), "Expected the full Wallet request in role context")
-    require("Selected guidance for all task roles\n" in request, "Expected inline guidance in role context")
-    for name in GUIDANCE:
-        rule = (REPO / "rules" / f"{name}.md").read_text(encoding="utf-8")
-        require(rule in request, f"Expected inline {name} guidance in role context")
-
-
 def main(args):
-    if args[-2:] == ["login", "status"]:
-        print("Logged in using ChatGPT", file=sys.stderr)
-        return
-    require(args[0] == "exec" and args[-3] == "--output-schema" and args[-1] == "-",
-            "Expected a task role execution with the output schema and prompt on stdin")
+    scenario, *args = args
+    require(scenario in ("reference", "multi-step"), "Expected a Wallet task fixture scenario")
+    require(args[0] == "exec" and args[-3] == "--output-schema" and args[-1] == "-"
+            and "--ignore-user-config" in args and "--ephemeral" in args
+            and 'default_permissions="runner-role"' in args
+            and not any(arg.startswith("service_tier=") for arg in args),
+            "Expected isolated task execution at the unforced default service tier")
+    require(not (Path.home() / ".codex/auth.json").exists(), "Offline task roles require a credential-free home")
     schema = json.loads(Path(args[-2]).read_text(encoding="utf-8"))
-    context = json.loads(sys.stdin.read().strip().splitlines()[-1])
-    verify_request(context)
-    answer = role_answer(context)
-    require(set(schema["required"]) == set(answer), "Role response did not match the requested schema")
-    if "steps" in answer:
-        step_schema = schema["properties"]["steps"]["items"]
-        require(set(step_schema["required"]) == set(answer["steps"][0]), "Unexpected plan step schema")
-
+    prompt = sys.stdin.read().strip()
+    guidance, _, raw = prompt.rpartition("\n")
+    context = json.loads(raw)
+    task = (CASE / "project/TASK.md").read_text(encoding="utf-8")
+    require(context["request"].startswith(task), "Expected the full Wallet request")
+    require("distribution:rules/collaboration.md#working-mode" in guidance,
+            "Expected resolved current role guidance")
+    started = time.monotonic_ns()
+    answer = role_answer(context, scenario)
+    require(set(schema["required"]) <= set(answer) <= set(schema["properties"]),
+            "Role response did not match the requested schema")
+    settings = dict(args[index + 1].split("=", 1) for index, arg in enumerate(args) if arg == "-c")
+    row = {"role": context["role"], "step": (context.get("assignment") or {}).get("id"),
+           "model": args[args.index("--model") + 1], "effort": json.loads(settings["model_reasoning_effort"]),
+           "started_ns": started, "finished_ns": time.monotonic_ns()}
     with (Path.home() / "wallet-roles.jsonl").open("a", encoding="utf-8") as marker:
-        marker.write(json.dumps({"role": context["role"], "guidance": list(GUIDANCE)}) + "\n")
+        marker.write(json.dumps(row) + "\n")
     events = (
         {"type": "thread.started", "thread_id": f"wallet-offline-{uuid4().hex}"},
         {"type": "turn.started"},

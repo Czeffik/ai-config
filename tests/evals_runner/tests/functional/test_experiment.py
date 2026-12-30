@@ -9,7 +9,8 @@ import sys
 import tempfile
 import unittest
 
-from infrastructure.artifacts import RUNNER, SUITE
+from domain.trials import digest
+from infrastructure.artifacts import REPO, RUNNER, SUITE
 
 
 class ExperimentCLI(unittest.TestCase):
@@ -55,20 +56,54 @@ else:
 """)
         stub.chmod(0o700)
 
-    def test_task_matrix_requires_a_pinned_v1_launcher_before_any_attempt(self):
-        # Given the default matrix includes both standalone and replacement-based task variants.
+    def test_task_matrix_requires_the_current_built_launcher_before_any_attempt(self):
         plan = self.cli("preview", self.path)
         self.assertIsNone(plan["task_runtime"]["launcher"])
-        # When no compatible runtime was supplied, reject even the first standalone launch.
         error = self.cli("run", self.path, self.run_dir, "--offline", "--expect", plan["plan_sha256"], status=None)
-        self.assertIn("AI_CONFIG_WALLET_V1_ROOT", error)
+        self.assertIn("Build the current checkout", error)
         self.assertFalse(self.run_dir.exists())
-        # The evaluator checkout cannot serve as the separate pinned runtime.
-        self.env["AI_CONFIG_WALLET_V1_ROOT"] = str(RUNNER.parents[1])
-        self.assertIn("pinned", self.cli("preview", self.path, status=None))
-        # Standalone-only variants do not depend on either task build.
+        self.config["settings"]["service_tier"] = "standard"
+        self.assertIn("unforced default service tier", self.cli("preview", self.path, status=None))
         self.config["variants"] = self.config["variants"][:2]
         self.assertIsNone(self.cli("preview", self.path)["task_runtime"])
+
+    def test_old_checkpoint_and_bad_checksum_are_rejected_without_writes(self):
+        self.run_dir.mkdir(mode=0o700)
+        path = self.run_dir / "experiment.json"
+        report = self.run_dir / "report.json"
+        report.write_bytes(b"previous report")
+        for data, error in (({}, "Unsupported experiment checkpoint protocol"),
+                            ({"protocol": "wallet-task-v2"}, "Experiment checkpoint changed")):
+            path.write_text(json.dumps({"data": data, "sha256": digest(data) if not data else "0" * 64}))
+            original = path.read_bytes()
+            for flags in ([], ["--regrade"]):
+                with self.subTest(error=error, flags=flags):
+                    self.assertIn(error, self.cli("collect", self.run_dir, *flags, status=None))
+                    self.assertEqual(original, path.read_bytes())
+                    self.assertEqual(b"previous report", report.read_bytes())
+                    self.assertEqual({"experiment.json", "report.json"}, {entry.name for entry in self.run_dir.iterdir()})
+
+    def test_model_and_effort_comparisons_keep_other_settings_matched(self):
+        self.docker_failure()
+        for factor, other in (("model", "gpt-6.2-sol"), ("effort", "high")):
+            with self.subTest(factor=factor):
+                self.run_dir = self.home / factor
+                self.config.update(factor=factor, variants=[
+                    {"name": "base", "adapter": "plain", "value": self.config["settings"][factor]},
+                    {"name": "other", "adapter": "plain", "value": other},
+                ])
+                report = self.offline(status=2)
+                self.assertEqual([factor], list(report["plan"]["differences"]))
+                left, right = report["attempts"]
+                for key in ("provider", "model", "effort"):
+                    values = (left["requested"][key], right["requested"][key])
+                    self.assertEqual(key == factor, values[0] != values[1])
+                    self.assertEqual(values, (left["sessions"][0]["observed"][key],
+                                              right["sessions"][0]["observed"][key]))
+                self.assertEqual("default", right["requested"]["service_tier"])
+                self.assertEqual("standard", right["sessions"][0]["observed"]["service_tier"])
+                self.assertEqual(0, right["usage"]["settings_mismatches"])
+                self.assertEqual(left["capture"]["snapshot_sha256"], right["capture"]["snapshot_sha256"])
 
     def test_explicit_mode_and_fresh_fingerprint_are_required_before_dispatch(self):
         # Given a plan with no permission to spend.
@@ -125,22 +160,27 @@ else:
         self.assertEqual("invalid", tampered["capture"]["state"])
         self.assertIsNone(tampered["product"])
 
-    @unittest.skipUnless(os.environ.get("AI_WALLET_DOCKER") == "1", "requires local Wallet image, JARs and built task CLI")
-    def test_matched_reference_grades_task_roles_and_synthetic_acceptance(self):
-        # Given the real task CLI and JDK, a permuted starting label and a failed original.
-        self.env.update({key: os.environ[key] for key in ("HOME", "DOCKER_CONFIG", "DOCKER_CONTEXT",
-                                                         "AI_CONFIG_WALLET_V1_ROOT", "AI_CONFIG_JAVA_LIBS", "GRADLE_USER_HOME") if key in os.environ})
+    def real_docker(self):
+        # The production runner locates the trusted host socket independently of HOME.
+        # The external grader uses this disposable caller's explicitly selected local endpoint.
+        self.env.update({key: os.environ[key] for key in ("DOCKER_HOST", "AI_CONFIG_JAVA_LIBS")
+                         if key in os.environ})
         self.env["PATH"] = str(self.home) + os.pathsep + os.environ["PATH"]
+
+    @unittest.skipUnless(os.environ.get("AI_WALLET_DOCKER") == "1", "requires local Wallet images, JARs and built task CLI")
+    def test_matched_reference_grades_task_roles_and_synthetic_acceptance(self):
+        self.real_docker()
         self.config.update(retry={"limit": 1, "on": ["no-output"]}, fixtures={"r1-1": "no-output", "r1-2": "dirty"})
         self.config["variants"][0]["name"] = "parallel-label"
         self.config["variants"][4]["name"] = "plain-label"
-        # When both real task recipes and the standalone sessions receive the same patch.
         runtime = self.cli("preview", self.path)["task_runtime"]
-        self.assertEqual("a781e5cc3975069743be91155b3d173c72fa4e6d", runtime["revision"])
-        self.assertEqual(str(Path(self.env["AI_CONFIG_WALLET_V1_ROOT"]) / "bin/ai-runner"), runtime["launcher"])
+        self.assertEqual(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip(),
+                         runtime["revision"])
+        self.assertEqual(str(REPO / "bin/ai-runner"), runtime["launcher"])
+
         result = self.offline()
         empty, retry, dirty, skills, serial, parallel = result["attempts"]
-        # Then workflow and labels do not change the anonymous grade.
+
         self.assertEqual("pass", retry["product"]["status"])
         self.assertEqual(4, skills["usage"]["calls"])
         for row in (dirty, skills, serial, parallel):
@@ -151,18 +191,29 @@ else:
             self.assertEqual("unverified", task["release"]["status"])
             self.assertEqual(4, task["usage"]["calls"])
             self.assertEqual(124, task["usage"]["input"])
+            self.assertEqual({"calls": 0, "overlap": None}, task["detail_activity"])
+            self.assertIn("requested", task["usage"]["cost_settings"])
+            self.assertTrue(all(session["observed"]["service_tier"] is None for session in task["sessions"]))
             evidence = self.run_dir / task["id"] / "task"
-            self.assertEqual(4, len((evidence / "dispatch.jsonl").read_text().splitlines()))
-            self.assertEqual(4, len((evidence / "wallet-roles.jsonl").read_text().splitlines()))
+            launches = [json.loads(row) for row in (evidence / "wallet-roles.jsonl").read_text().splitlines()]
+            self.assertEqual(["planner", "planReviewer", "implementer", "finalReviewer"], [r["role"] for r in launches])
+            for launch in launches:
+                self.assertEqual("gpt-6.1-terra", launch["model"])
+                self.assertEqual("low", launch["effort"])
             checkpoints = [json.loads((evidence / f"{action}.stdout.json").read_text())
-                           for action in ("plan", "approve", "execute", "report")]
+                           for action in ("plan", "reviewed", "approve", "execute", "report")]
             report = checkpoints[-1]
             self.assertTrue(Path(report["worktree"]).is_dir())
-            launcher = result["plan"]["variants"][task["variant"]]["launcher"]
+            self.assertEqual([["public"], ["submitted"]], [check["verifiedSuites"] for check in report["verification"]])
+            self.assertEqual("delegated", report["approval"])
+            settings = result["plan"]["variants"][task["variant"]]["task_settings"]
             for checkpoint in checkpoints:
-                self.assertEqual(launcher, checkpoint["launcher"])
-                self.assertEqual(report["ref"], checkpoint["ref"])
-                self.assertEqual(report["guidanceDigest"], checkpoint["guidanceDigest"])
+                self.assertEqual(2, checkpoint["version"])
+                self.assertEqual(settings["launcher"], checkpoint["launcher"])
+                self.assertEqual(settings["project"], checkpoint["project"])
+                self.assertEqual(settings["team"], checkpoint["team"])
+                for key in ("plan", "ref", "review", "guidanceDigest"):
+                    self.assertEqual(report[key], checkpoint[key])
             self.assertRegex(report["guidanceDigest"], r"^sha256:[0-9a-f]{64}$")
             self.assertEqual(["planning", "plan-review", "implementing", "code-review"],
                              [call["guidance"]["phase"] for call in report["calls"]])
@@ -170,7 +221,6 @@ else:
             for field in [call["guidance"] for call in report["calls"]] + [report["changes"][0]["guidance"]]:
                 for key in ("templateDigest", "deliveredDigest"):
                     self.assertRegex(field[key], r"^sha256:[0-9a-f]{64}$")
-        # And a synthetic independent decision includes spending on both original and retry.
         path = self.run_dir / retry["id"] / "assessment.json"
         form = json.loads(path.read_text())
         form.update(reviewer="synthetic assessor", independent=True)
@@ -184,6 +234,32 @@ else:
         self.assertEqual("0.000262", summary["cost_per_accepted_usd"])
         self.assertEqual(approved, json.loads((self.run_dir / "report.json").read_text()))
         self.assertEqual(approved, self.cli("collect", self.run_dir))
-        # And a later failed regrade cannot erase the previously verified receipts.
         self.assertIn("Previous grades preserved", self.cli("collect", self.run_dir, "--regrade", status=None))
         self.assertEqual(approved, self.cli("collect", self.run_dir))
+
+    @unittest.skipUnless(os.environ.get("AI_WALLET_DOCKER") == "1", "requires local Wallet images, JARs and built task CLI")
+    def test_matched_detail_parallelism_changes_overlap_for_the_same_two_step_plan(self):
+        self.real_docker()
+        self.config.update(factor="parallelism", variants=self.config["variants"][3:],
+                           fixtures={"r1-1": "multi-step", "r1-2": "multi-step"})
+
+        result = self.offline()
+        serial, parallel = result["attempts"]
+
+        self.assertEqual({"calls": 2, "overlap": False}, serial["detail_activity"])
+        self.assertEqual({"calls": 2, "overlap": True}, parallel["detail_activity"])
+        self.assertEqual(serial["capture"]["snapshot_sha256"], parallel["capture"]["snapshot_sha256"])
+        self.assertEqual(serial["product"], parallel["product"])
+        self.assertEqual("pass", serial["product"]["status"])
+        plans = []
+        for attempt in (serial, parallel):
+            evidence = self.run_dir / attempt["id"] / "task"
+            report = json.loads((evidence / "report.stdout.json").read_text())
+            plans.append(report["plan"])
+            launches = [json.loads(row) for row in (evidence / "wallet-roles.jsonl").read_text().splitlines()]
+            details = [row for row in launches if row["role"] == "detailPlanner"]
+            self.assertEqual({"wallet", "test-cleanup"}, {row["step"] for row in details})
+            overlap = max(row["started_ns"] for row in details) < min(row["finished_ns"] for row in details)
+            self.assertEqual(attempt["detail_activity"]["overlap"], overlap)
+            self.assertEqual(2, report["committedSteps"])
+        self.assertEqual(plans[0], plans[1])

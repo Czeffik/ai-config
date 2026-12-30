@@ -71,7 +71,7 @@ AI_WALLET_DOCKER=1 uv run python -m unittest discover -s tests/evals_runner/test
 
 ## Configure a matched experiment
 
-Use the [version-one example](../tests/evals/experiments/java-wallet.json) to check a comparison before authorizing any usage. Run from the checkout root with Git, uv and Python 3.12. Preview needs no client, login, JARs or running Docker daemon.
+Use the [current five-variant example](../tests/evals/experiments/java-wallet.json) to check a comparison before authorizing any usage. Run from the checkout root with Git, uv and Python 3.12. Preview needs no client, login, JARs or running Docker daemon.
 
 ```sh
 config=tests/evals/experiments/java-wallet.json
@@ -80,27 +80,42 @@ uv run tests/evals_runner/evaluate.py experiment preview "$config"
 
 Expect 15 original attempts across three rounds. Each round rotates the starting position by one from the zero-based `start`, alternating a pair. The JSON shows the order, changed dimensions, case and variant fingerprints and maximum session starts including configured retries. A skill can launch children. Neither a provider response count nor a token or cost ceiling can be inferred from session starts. Unknown estimates are null.
 
-For task variants the preview shows the frozen v1 Git revision and committed model configuration. It reads the inline task rules from that same revision. Standalone variants use the evaluator checkout. Each task attempt rechecks its pin before dispatch. The [task guidance](project-guidance.md) for the proposed paths becomes known during planning. The adapter compares its digest and the reviewed plan reference at approval, execution and report collection. A mismatch prevents candidate handoff.
+Task variants use the current V2 task CLI from the same checkout. Preview records the exact source revision and committed launcher settings. With a build available, it also records the nine requested role settings, resolved recipe and execution policy. The runner resolves [task guidance](project-guidance.md) for the actual plan paths. The adapter verifies its digest, exact plan and passing independent review before approving the full plan reference. Execution and collection compare the same frozen inputs and verify the designated worktree and runner-owned commits.
 
-Copy the file outside the checkout to edit it. Keep just the named variants you need. Use `factor: "parallelism"` with only task entries to compare one to four parallel workers. To compare `model`, `effort` or `service_tier`, use that field name as the factor, keep the same adapter and parallelism and add a distinct `value` to each variant. All roles request the resulting settings. Workflow bundles support descriptive comparisons only.
+Copy the configuration outside the checkout to edit it. Use `factor: "parallelism"` with only task entries to compare one to four parallel detail planners. This applies when a plan has multiple steps to detail. Implementers and their reviews proceed step by step. Use `model`, `effort` or `service_tier` as the factor and set a distinct `value` on each variant to compare that setting. Keep the adapter and parallelism fixed. Task variants require `service_tier: "default"`, the unforced native tier. Standalone variants can also request explicit `standard` or `priority`. The five-variant example bundles workflow differences for descriptive comparison.
 
 ### Run and replay an offline experiment
 
 The [December Wallet](../tests/evals/wallet-workflows-2026-12-29.md) and [Orders](../tests/evals/orders-workflows-2026-12-29.md) comparisons used different evidence and grading scales. This experiment uses Wallet's existing categorical rubric. It starts a separate private series and never publishes, updates historical grades or changes the HEAD-based `delivery` command.
 
-Use the [local image and verified JARs](#preview-and-qualify-the-grader). The matched task variants depend on the five-role v1 protocol, private client shim and fixed Wallet checks. Build the [pinned source revision](../tests/evals_runner/src/infrastructure/experiment_task_runtime.py) with Node 26.15.1 on PATH. From the evaluator checkout, create a separate private worktree and keep its build under exclusive control.
+Use the [independently qualified JDK image and verified JARs](#preview-and-qualify-the-grader) for standalone checks and external grading. For task variants, build the launcher in the evaluator checkout with the Node version from [ai-runner/.nvmrc](../ai-runner/.nvmrc) on PATH. With the npm packages already cached, run:
 
 ```sh
-wallet_root=$(mktemp -d)
-git worktree add --detach "$wallet_root/v1" a781e5cc3975069743be91155b3d173c72fa4e6d
-export AI_CONFIG_WALLET_V1_ROOT="$(cd "$wallet_root/v1" && pwd -P)"
-npm --offline --prefix "$AI_CONFIG_WALLET_V1_ROOT/ai-runner" ci --no-audit --no-fund
-npm --offline --prefix "$AI_CONFIG_WALLET_V1_ROOT/ai-runner" run build
+npm --prefix ai-runner ci --offline --no-audit
+npm --prefix ai-runner run build
 ```
 
-Preview reports the required revision and build digest in `task_runtime`. A null launcher permits preview. A task-containing run requires the pinned build before dispatching its first attempt. The evaluator verifies the launcher, package metadata, Node pin, model settings and compiled files against the frozen digest. It separately fingerprints installed production packages and compares their versions against the pinned lockfile. A changed installation requires fresh inspection. Standalone-only experiments and report collection need no v1 build.
+A null launcher in `task_runtime` allows preview. Before running any task-containing experiment, use a preview with a build. The evaluator compares the compiled files with a fresh compilation from clean runner inputs and fingerprints Node and the installed production dependencies. If source, build or dependency inputs change, build again and inspect a fresh preview. Standalone-only experiments and report collection can run without the launcher.
 
-The offline protocol supplies synthetic Codex responses to the real task CLI and standalone adapters. No Codex installation or authentication is needed. The task CLI's internal live switches target only the isolated fixture executable in this mode. The offline task fixture returns a one-step plan, so it tests the serial and parallel settings without measuring a concurrency speedup.
+Task variants also require the local Java and Node checker in `environment.task_image`. The [Dockerfile](../tests/evals/experiments/Wallet-checker.Dockerfile) lists its two pinned Linux arm64 base images. Confirm both exact IDs are already available on the selected local daemon before building. Run these commands from the repository root:
+
+```sh
+docker image inspect sha256:29c7aa180e2d0ab6a8ef00deb96ecd625ba76b061016b5bb52e314e60b72906a >/dev/null &&
+docker image inspect sha256:5be2de72020e933ab2be18918bcfaaa644d162dd370ea556dc2270c235c5ed77 >/dev/null &&
+COPYFILE_DISABLE=1 tar --no-xattrs -cf - \
+  tests/evals/experiments/Wallet-checker.Dockerfile \
+  tests/evals/experiments/wallet-check.sh \
+  tests/evals/cases/projects/java/project/src/test/java/PublicChecks.java |
+  DOCKER_BUILDKIT=0 docker build --force-rm --network=none --pull=false \
+    --file tests/evals/experiments/Wallet-checker.Dockerfile \
+    --tag ai-config-wallet-checker:task-v2-arm64 -
+task_image=$(docker image inspect --format '{{.Id}}' ai-config-wallet-checker:task-v2-arm64)
+AI_WALLET_TASK_CHECK_IMAGE="$task_image" uv run python -m unittest discover -s tests/evals_runner -p test_wallet_runner_checks.py
+```
+
+The example pins the locally qualified checker ID. A fresh build can have a different ID. After qualification, enter its exact ID as `environment.task_image` in your private configuration. Keep `environment.image` set to the external grading image. The task CLI runs the approved public and submitted commands and independent observations in separate offline containers. The external grader still checks behavior, architecture and submitted regression coverage from the frozen source.
+
+The offline protocol uses the runner's test transport and synthetic Codex responses in fresh credential-free homes. The reference fixture gives both task arms the same one-step plan. The optional `multi-step` fixture gives both a common two-step plan and measures overlap among detail calls, with the same final reference patch.
 
 ```sh
 config=tests/evals/experiments/java-wallet.json
@@ -113,9 +128,9 @@ cmp "$private/first.json" "$private/replay.json"
 uv run tests/evals_runner/evaluate.py experiment collect "$private/run" --regrade > "$private/regraded.json"
 ```
 
-Keep the new run directory outside Git and under exclusive owner control. Both operations write `report.json` and `report.md` there. Collection reads the journal, frozen source, commit history, handoff and any assessments. It needs no Git, Docker or model client. Regrading reruns the independent checks in Docker and updates grading times. Use the original grader and image. If a previously complete grade becomes incomplete, the journal retains the old grades and the attempt directory receives `failed-regrade.json`. A checksum detects accidental changes but cannot authenticate the owner. Never share raw worktrees, task databases, answers, reports or logs as public results.
+Keep the new run directory outside Git and under exclusive owner control. Both operations write `report.json` and `report.md` there. Collection reads the current experiment protocol, frozen source, commit history, handoff and any assessments. It needs no Git, Docker or model client. Incompatible historical checkpoints are rejected before writes. Regrading reruns the independent checks in Docker and updates grading times. Use the original grader and image. If a previously complete grade becomes incomplete, the journal retains the old grades and the attempt directory receives `failed-regrade.json`. A checksum detects accidental changes but cannot authenticate the owner. Never share raw worktrees, task databases, answers, reports or logs as public results.
 
-The following controls are optional in a private copy of the JSON. Set `"fixtures": {"r1-1": "no-output", "r1-2": "dirty"}` to stop the first participant and leave the second reference patch uncommitted. Keys identify positions in the expanded matrix. Standalone fixtures also include `reference`, `timeout`, `starter`, `tampered`, `weak-tests`, `known-bad`, `incomplete`, `mismatch` and, for skills, `denied`. Task fixtures use the reference. A timeout actually waits for the configured deadline. To exercise one retry use `"retry": {"limit": 1, "on": ["no-output"]}`. A fixture retry uses a fresh reference control. Each retry retains its original round and attempt ID in `retry_of`. Only explicitly listed `timeout`, `error` or `no-output` stops can trigger new attempts.
+The following controls are optional in a private copy of the JSON. Set `"fixtures": {"r1-1": "no-output", "r1-2": "dirty"}` to stop the first participant and leave the second reference patch uncommitted. Keys identify positions in the expanded matrix. Standalone fixtures also include `reference`, `timeout`, `starter`, `tampered`, `weak-tests`, `known-bad`, `incomplete`, `mismatch` and, for skills, `denied`. Task fixtures accept `reference` and `multi-step`. For a single-factor comparison, use the same fixture in every variant of each round. A timeout actually waits for the configured deadline. To exercise one retry use `"retry": {"limit": 1, "on": ["no-output"]}`. A fixture retry uses a fresh reference control. Each retry retains its original round and attempt ID in `retry_of`. Only explicitly listed `timeout`, `error` or `no-output` stops can trigger new attempts.
 
 The attempt journal is written before launch and after freeze. A hard interruption can leave an interrupted entry with no verified snapshot. Check the original processes and private store before doing any further work. Collection never resumes a participant or reconstructs a missing snapshot from a mutable checkout. An unsettled task writer blocks capture and further dispatch. Use a fresh directory for a separately authorized replacement experiment. Exit code 2 with a report indicates incomplete grading or uncertain execution. Inspect each stop and evidence gap even after exit code 0.
 
@@ -130,9 +145,9 @@ Run `collect` again to incorporate the decisions. The following **synthetic exam
 | plain | 0/1 | 1/1 | 1 | 2 | 2 | 0.000262 | 0.000262 |
 | rules | 1/1 | 0/1 | 0 | 1 | 1 | 0.000131 | unavailable |
 
-Rates use planned rounds. Paired differences and median [minimum, maximum] use observed original samples with a count for each metric. The report lists each attempt including retries, then individual suites, release gates, roles and sessions. Timing uses elapsed wall time less known approval wait for active time. Session times can overlap. External grading is separate and identical snapshots reuse one grade per invocation. Cached tokens are part of input, reasoning is part of output. Estimates use the dated standard USD rates per million tokens, with requested settings labeled where observations are missing. Priority service has no standard estimate. Incomplete costs and zero acceptances leave unit cost unavailable. All comparable attempts, including stops and retries, contribute to the numerator. Actual charges and external grading costs remain unknown.
+Rates use planned rounds. Paired differences and median [minimum, maximum] use observed original samples with a count for each metric. The report lists each attempt including retries, then individual suites, release gates, roles and sessions. Timing uses elapsed wall time less known approval wait for active time. Session times can overlap. External grading is separate and identical snapshots reuse one grade per invocation. Cached tokens are part of input, reasoning is part of output. Estimates use the dated standard USD rates per million tokens. The report labels estimates based on requested settings when observations are missing, including an unobserved tier under the unforced default. Priority service has no standard estimate. Incomplete costs and zero acceptances leave unit cost unavailable. All comparable attempts, including stops and retries, contribute to the numerator. Actual charges and external grading costs remain unknown.
 
-To run the public adapter test with real checks, keep `AI_CONFIG_WALLET_V1_ROOT` and the pinned Node version from the setup above.
+To run the public CLI tests with real checks, use the built launcher and both qualified images above. With a Docker context outside the disposable home, set `DOCKER_HOST` to its local Unix socket endpoint before running the tests.
 
 ```sh
 AI_WALLET_DOCKER=1 uv run python -m unittest discover -s tests/evals_runner/tests/functional -t tests/evals_runner -p test_experiment.py
@@ -146,9 +161,11 @@ AI_WALLET_DOCKER=1 uv run python -m unittest discover -s tests/evals_runner/test
 uv run tests/evals_runner/evaluate.py experiment run "$config" "$private/live" --live --isolated-host --expect "$plan"
 ```
 
-Live mode rejects fixture overrides. Both task configurations share the same named role assignments, selected inline rules and fixed recipe. The pinned v1 task CLI receives a private store, reviewed-scope delegated approval and isolated public and submitted commands. The dispatch receipt covers the original request including the three inline rules. The private task report separately records the scoped guidance delivered to each role. These records cannot prove reading, compliance or effective settings. Standalone sessions receive separate homes and restricted shell permissions. A local helper offers the same two checks without exposing the Docker socket. No setup command is allowed. Only after capture does the external grader see the anonymous source. The [Java isolation limits](#run-one-authorized-trial) apply to all candidates.
+Live mode rejects fixture overrides. Task variants use the runner's supported [native client and private file-backed login](project-tasks.md). The evaluator supplies the private task store and delegates approval only for the reviewed scope. The native client receives the approved request and scoped guidance at its unforced tier. The task report records deliveries, exact checks, review receipts and committed candidates. Observed settings remain unknown when the client supplies no evidence.
 
-The skills variant requires a terminal and a human to verify passing independent review and authorize the displayed plan fingerprint. Refusal stops before the second session. The actor and approval rules differ between workflows, which limits causal interpretation. Use `low`, `medium` or `high` effort, a [known model](../tests/evals_runner/src/domain/pricing.py), and `standard` or `priority` service. The [Codex service option](https://developers.openai.com/codex/config-reference) requests default or fast service respectively. The launcher checks the frozen executable hash and requests these settings on standalone roots and each task role. Standalone children receive assignments through the skill prompt and role configuration. They can diverge from the request. An account or policy may reject the selection. Inspect observed settings and gaps before comparing.
+Standalone sessions receive separate homes and restricted shell permissions. A local helper offers the public and submitted checks without exposing the Docker socket. No setup command is allowed. Only after capture does the external grader see the anonymous source. The [Java isolation limits](#run-one-authorized-trial) apply to all candidates.
+
+The skills variant requires a terminal and a human to verify passing independent review and authorize the displayed plan fingerprint. Refusal stops before the second session. Actor and approval rules differ between workflows. All adapters accept `low`, `medium` or `high` effort and a [known model](../tests/evals_runner/src/domain/pricing.py). For standalone variants, `standard` explicitly requests the Codex default service and `priority` requests fast service. The unforced `default` setting omits the tier option, and it is the only supported setting for a task variant. Standalone children receive assignments through their skill prompt and role configuration. Inspect each observed setting and evidence gap before making a comparison.
 
 `attempt_seconds` bounds one attempt including approval, and `call_seconds` bounds a standalone session or individual task role or command. Process cleanup and reporting can take additional time. `task_calls` limits runner role starts, including corrections. A non-null `task_token_threshold` stops new runner batches at the configured measured token threshold. A batch can cross it. There is no enforceable per-response, hard token or currency cap. Do not authorize a live run requiring such a guarantee.
 

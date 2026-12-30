@@ -190,6 +190,10 @@ def _attempt(row):
     measurements = ("calls", *COUNTS, "cache_hit_rate")
     lines += ["", *_table((*(LABELS[key] for key in measurements), "API-equivalent USD"),
                           [(*(_measure(usage, key) for key in measurements), _cost(usage))])]
+    detail = row.get("detail_activity")
+    if detail is not None:
+        overlap = {True: "overlap observed", False: "no overlap observed", None: "no treatment observed"}
+        lines += ["", f"Plan detailing used {_number(detail['calls'])} calls. {overlap[detail['overlap']].capitalize()}."]
     lines += ["", *_product(row.get("product")), "", *_release(row["release"], row["workflow"], capture),
               "", *_sessions(row["sessions"])]
     if row["evidence_gaps"]:

@@ -34,7 +34,8 @@ def command(directory, project, guidance, requested, skills, scratch, planning):
                   str(project): "read" if planning else "write", str(guidance): "read", str(scratch): "write"}
     paths = ", ".join(f"{json.dumps(k)}={json.dumps(v)}" for k, v in filesystem.items())
     settings = ['default_permissions="wallet"', 'approval_policy="never"', 'forced_login_method="chatgpt"',
-                f'service_tier="{SERVICES[requested["service_tier"]]}"',
+                *([f'service_tier="{SERVICES[requested["service_tier"]]}"']
+                  if requested["service_tier"] != "default" else []),
                 "permissions.wallet.filesystem={" + paths + "}", "permissions.wallet.network.enabled=false",
                 "agents.enabled=" + str(skills).lower(), "skills.bundled.enabled=false", "allow_login_shell=false",
                 'web_search="disabled"', "project_doc_max_bytes=0", "mcp_servers={}",

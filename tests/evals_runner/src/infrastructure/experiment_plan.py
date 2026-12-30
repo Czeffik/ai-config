@@ -4,7 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
-import sys
+import subprocess
 import tempfile
 
 from domain.experiment import expand
@@ -13,23 +13,19 @@ from domain.trials import digest
 from infrastructure.artifacts import REPO, RUNNER, file_digest, fixture_file
 from infrastructure.comparison_project import prepare
 from infrastructure.delivery_project import tree_hash, write_json
-from infrastructure.experiment_task_runtime import task_runtime, task_source
+from infrastructure.experiment_task_runtime import task_env, task_runtime, task_source
+from infrastructure.wallet_runner_checks import recipe_checks
 from infrastructure.runtime_inputs import copy_shared_inputs, copy_skill_inputs
 from infrastructure.wallet_comparison import ADAPTERS, shared_case
 
 
-ROLES = ("planner", "planReviewer", "implementer", "corrector", "codeReviewer")
-TASK_RULES = ("clean-code", "testing", "commits")
+ROLES = ("planner", "detailPlanner", "planReviewer", "implementer", "corrector", "codeReviewer",
+         "finalReviewer", "testDrafter", "subjectDrafter")
 
 
-def prepare_guidance(directory, adapter, requested, runtime):
+def prepare_guidance(directory, adapter, requested):
     directory.mkdir()
-    if adapter == "plain":
-        return
-    if adapter == "task":
-        for name in TASK_RULES:
-            filename = name + ".md"
-            (directory / filename).write_bytes(task_source(runtime, "rules/" + filename))
+    if adapter in ("plain", "task"):
         return
     copy_shared_inputs(REPO, directory)
     models = directory / "config/models.json"
@@ -53,10 +49,9 @@ def prepare_guidance(directory, adapter, requested, runtime):
 def task_recipe(shared, variant):
     budget = shared["budgets"]
     model = {k: variant["requested"][k] for k in ("model", "effort")}
-    check = str(RUNNER / "src/infrastructure/wallet_check.py")
-    environment = shared["environment"]
-    commands = [[sys.executable, "-I", "-B", check, environment["image"], suite] for suite in environment["checks"]]
-    return {"setup": [], "checks": commands, "models": dict.fromkeys(ROLES, model),
+    commands, environment = recipe_checks(shared["environment"]["task_image"])
+    return {"setup": [], "checks": commands, "environment": environment, "models": dict.fromkeys(ROLES, model),
+            "checkInitiation": "writer", "commitSubject": "title", "testDraft": False,
             "maxCalls": budget["task_calls"], "timeoutSeconds": budget["call_seconds"],
             "parallel": variant["parallelism"], "planRevisions": 1, "corrections": 2,
             **({"maxTokens": budget["task_token_threshold"]} if budget["task_token_threshold"] is not None else {})}
@@ -75,31 +70,56 @@ def task_launcher(runtime):
     return {"revision": runtime["revision"], "path": path, "digest": "sha256:" + hashlib.sha256(models).hexdigest()}
 
 
-def variant_inputs(directory, variant, shared, *, runtime=None):
+def task_configuration(runtime, binding, recipe, launcher, *, login=False):
+    """Resolve the current CLI's recipe from the same relative path used for dispatch."""
+    if runtime["launcher"] is None:
+        return None
+    directory = binding.project.parent / "task"
+    directory.mkdir(exist_ok=True)
+    path = directory / "recipe.json"
+    write_json(path, recipe)
+    operation = ["doctor"] if login else ["preview", "--recipe"]
+    result = subprocess.run(
+        [runtime["launcher"], "--json", "task", *operation, "--config", str(path)],
+        cwd=binding.project, env=task_env(runtime["node"]), stdin=subprocess.DEVNULL,
+        capture_output=True, timeout=30, text=True,
+    )
+    if result.returncode:
+        raise ValueError("Current task recipe or native runtime preflight failed")
+    data = parse_answer(result.stdout)
+    project = data["project"]
+    controls = set(project) - {"origins", "policy", "recipePath"}
+    if ({key: project[key] for key in controls} != recipe or data["team"] != recipe["models"]
+            or data["launcher"] != launcher or data["base"] != binding.base or data["repo"] != str(binding.project)
+            or project["recipePath"] != "../task/recipe.json" or not project["policy"]
+            or set(project["origins"]) != set(ROLES) or login and data.get("login") is not True):
+        raise ValueError("Resolved task recipe, settings, launcher or source differed from the experiment")
+    return {"project": project, "team": data["team"], "launcher": data["launcher"],
+            **({} if login else {"settings": data["settings"]})}
+
+
+def variant_inputs(directory, variant, shared, *, runtime=None, binding=None):
     adapter = variant["adapter"]
     task = adapter == "task"
-    prepare_guidance(directory, adapter, variant["requested"], runtime)
+    prepare_guidance(directory, adapter, variant["requested"])
     capability = ADAPTERS["task-serial" if task else adapter]
     prompt = participant_request(shared)
-    if task:
-        prompt += "\nSelected guidance for all task roles\n" + "\n".join(
-            (directory / (name + ".md")).read_text() for name in TASK_RULES)
-        if len(prompt) > 16000:
-            raise ValueError("Selected task guidance exceeds the task CLI request limit")
-    else:
+    if not task:
         prompt += "\n" + capability["instructions"]
     material = {**variant, "prompt": prompt, "guidance_sha256": tree_hash(directory),
                 "rules": capability["rules"], "skills": capability["skills"],
                 "worktree": "linked" if task else "primary",
                 "recipe": task_recipe(shared, variant) if task else None}
     if task:
-        material["launcher"] = task_launcher(runtime)
+        launcher = task_launcher(runtime)
+        material.update(launcher=launcher, task_settings=task_configuration(
+            runtime, binding, material["recipe"], launcher,
+        ))
     return {**material, "variant_sha256": digest(material)}
 
 
 def case_inputs(binding, config):
     case = shared_case(binding, config["environment"]["image"])
-    # The legacy rehearsal's requested model and illustrative budgets are not controls here.
     del case["requested"]
     case["environment"].update(config["environment"])
     case["budgets"] = {**config["budgets"], **{k: v for k, v in case["budgets"].items() if k.startswith("suite_")}}
@@ -111,6 +131,7 @@ def runtime_inputs(task):
     for path in ("wallet_codex_stub.py", "wallet_role_stub.py"):
         sources[path] = file_digest(RUNNER / "tests/fixtures" / path)
     if task:
+        sources["offline_transport"] = file_digest(fixture_file(REPO, "ai-runner/tests/fixtures/project-offline.mjs"))
         sources["task_runtime"] = task_runtime()
     return sources
 
@@ -122,12 +143,14 @@ def preview(config):
     task_pin = runtime.get("task_runtime")
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp).resolve()
-        shared = case_inputs(prepare(root, linked=False), config)
-        variants = {name: variant_inputs(root / f"arm-{i}", v, shared, runtime=task_pin)
+        binding = prepare(root, linked=False)
+        shared = case_inputs(binding, config)
+        variants = {name: variant_inputs(root / f"arm-{i}", v, shared, runtime=task_pin, binding=binding)
                     for i, (name, v) in enumerate(expanded["variants"].items())}
+    standalone = any(v["adapter"] != "task" for v in variants.values())
     client = Path.home() / ".local/bin/codex"
     plan = {**expanded, "config": config, "shared": shared, "variants": variants,
-            "codex_sha256": file_digest(client) if client.is_file() else None,
+            "codex_sha256": file_digest(client) if standalone and client.is_file() else None,
             "shared_sha256": digest(shared), "grader_sha256": digest(shared["grader"]),
             "price_sha256": digest(shared["price"]), "runtime_sha256": digest(runtime), "task_runtime": task_pin}
     return {**plan, "plan_sha256": digest(plan)}

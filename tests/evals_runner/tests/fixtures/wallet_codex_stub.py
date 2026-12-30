@@ -98,7 +98,7 @@ def main(arguments):
     model = args[args.index("--model") + 1] if scenario != "mismatch" else "unexpected-fixture-model"
     settings = dict(args[index + 1].split("=", 1) for index, arg in enumerate(args) if arg == "-c")
     effort = json.loads(settings["model_reasoning_effort"])
-    service_tier = json.loads(settings["service_tier"])
+    service_tier = json.loads(settings.get("service_tier", '"default"'))
     child_role = next((role for prefix, role in (
         ("$deliver-task", "/root/planner"), ("$implement-change", "/root/implementer"),
     ) if prompt.startswith(prefix)), None)

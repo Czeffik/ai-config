@@ -30,22 +30,41 @@ class ExperimentTest(unittest.TestCase):
     def test_one_setting_at_a_time(self):
         # Given the same named task adapter with two levels of one setting.
         for factor, other in [("model", "gpt-6.2-sol"), ("effort", "high"), ("service_tier", "priority")]:
-            base = self.config["variants"][-1]
+            base = self.config["variants"][0 if factor == "service_tier" else -1]
             variants = [dict(base, value=self.config["settings"][factor]), dict(base, name="other", value=other)]
             config = dict(self.config, variants=variants, factor=factor)
             # When expanding, then the comparison rejects an extra change in parallelism.
             self.assertEqual([factor], list(expand(config)["differences"]))
-            variants[1]["parallelism"] = 1
+            if factor == "service_tier":
+                variants[1]["adapter"] = "rules"
+            else:
+                variants[1]["parallelism"] = 1
             with self.assertRaisesRegex(ValueError, "workflow fixed"):
                 expand(config)
+
+    def test_different_fixture_scenarios_cannot_be_compared_as_one_factor(self):
+        task = dict(self.config, factor="parallelism", variants=self.config["variants"][3:])
+        standalone = dict(self.config, factor="model", variants=[
+            {"name": "base", "adapter": "plain", "value": "gpt-6.1-terra"},
+            {"name": "other", "adapter": "plain", "value": "gpt-6.2-sol"},
+        ])
+        for config, scenario in ((task, "multi-step"), (standalone, "dirty")):
+            with self.subTest(factor=config["factor"]):
+                with self.assertRaisesRegex(ValueError, "same offline fixture scenario"):
+                    expand(dict(config, fixtures={"r1-2": scenario}))
+                expand(dict(config, fixtures={"r1-1": scenario, "r1-2": scenario}))
+
+        workflow = dict(self.config, fixtures={"r1-1": "no-output", "r1-5": "multi-step"})
+        self.assertEqual(15, expand(workflow)["planned_attempts"])
 
     def test_reject_unsupported_settings_unenforceable_budgets_and_untrusted_inputs(self):
         # Given caller overrides that a client or grader may not honor.
         c = self.config
-        for changes in ({"version": True}, {"live": True}, {"case": "../java"}, {"rounds": False},
+        for changes in ({"version": True}, {"version": 1}, {"live": True}, {"case": "../java"}, {"rounds": False},
                         {"start": 5}, {"settings": dict(c["settings"], model="unknown")},
                         {"settings": dict(c["settings"], effort="auto")},
                         {"settings": dict(c["settings"], service_tier="unknown")},
+                        {"settings": dict(c["settings"], service_tier="standard")},
                         {"budgets": dict(c["budgets"], tokens=1)}, {"budgets": dict(c["budgets"], calls=4)},
                         {"budgets": dict(c["budgets"], task_calls=49)}, {"retry": {"limit": 1, "on": ["completed"]}},
                         {"approval": dict(c["approval"], human_release=1)},

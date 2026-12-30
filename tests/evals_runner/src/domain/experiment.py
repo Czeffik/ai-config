@@ -1,9 +1,12 @@
-"""The version-one matched Wallet experiment. No client or file access."""
+"""The matched Wallet experiment. No client or file access."""
 
 from datetime import date
 import re
 
 from domain.pricing import RATES, TOKEN_TYPES
+
+
+PROTOCOL = "wallet-task-v2"
 
 
 def fields(obj, *names):
@@ -30,8 +33,10 @@ def validate_price(price):
 
 def validate_controls(config):
     environment = config["environment"]
-    fields(environment, "image", "network", "setup", "checks")
-    if (not re.fullmatch(r"sha256:[0-9a-f]{64}", environment["image"]) or environment["network"] is not False
+    fields(environment, "image", "network", "setup", "checks",
+           *(["task_image"] if "task_image" in environment else []))
+    if (any(not isinstance(environment[key], str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", environment[key])
+            for key in ("image", "task_image") if key in environment) or environment["network"] is not False
             or environment["setup"] != [] or environment["checks"] != ["public", "submitted"]):
         raise ValueError("Use a pinned offline JDK, no setup and only the Wallet public and submitted checks")
     approval = config["approval"]
@@ -58,15 +63,15 @@ def validate_controls(config):
 def validate_settings(request):
     fields(request, "model", "effort", "service_tier")
     if (request["model"] not in RATES or request["effort"] not in ("low", "medium", "high")
-            or request["service_tier"] not in ("standard", "priority")):
+            or request["service_tier"] not in ("default", "standard", "priority")):
         raise ValueError("Unsupported Codex model, effort or service tier")
 
 
 def selections(config):
     fields(config, "version", "case", "factor", "variants", "settings", "rounds", "start",
            "environment", "approval", "budgets", "retry", "price", *(["fixtures"] if "fixtures" in config else []))
-    if type(config["version"]) is not int or config["version"] != 1 or config["case"] != "java-wallet":
-        raise ValueError("Expected version 1 and trusted case java-wallet")
+    if type(config["version"]) is not int or config["version"] != 2 or config["case"] != "java-wallet":
+        raise ValueError("Expected version 2 and trusted case java-wallet")
     validate_controls(config)
     validate_settings(config["settings"])
     factor, variants = config["factor"], config["variants"]
@@ -88,6 +93,8 @@ def selections(config):
         parallel = integer(entry["parallelism"], 1, 4) if task else None
         settings = {**config["settings"], **({factor: entry["value"]} if varies_setting else {})}
         validate_settings(settings)
+        if task and (settings["service_tier"] != "default" or "task_image" not in config["environment"]):
+            raise ValueError("Current task variants require the unforced default service tier and a pinned task image")
         result[name] = {"adapter": adapter, "parallelism": parallel, "requested": {"provider": "openai", **settings}}
     workflows = {(v["adapter"], v["parallelism"]) for v in result.values()}
     if factor in config["settings"]:
@@ -109,24 +116,31 @@ def expand(config):
     fixtures = config.get("fixtures", {})
     if not isinstance(fixtures, dict) or set(fixtures) - {entry["id"] for entry in matrix}:
         raise ValueError("Offline fixtures must identify planned original attempts")
+    factor = config["factor"]
+    round_scenarios = {}
     for entry in matrix:
         scenario = fixtures.get(entry["id"], "reference")
         adapter = variants[entry["variant"]]["adapter"]
-        if (scenario not in ("reference", "dirty", "timeout", "starter", "no-output", "tampered", "weak-tests",
-                             "known-bad", "incomplete", "mismatch", "denied")
-                or adapter == "task" and scenario != "reference" or scenario == "denied" and adapter != "skills"):
+        allowed = {"reference", "multi-step"} if adapter == "task" else {
+            "reference", "dirty", "timeout", "starter", "no-output", "tampered", "weak-tests",
+            "known-bad", "incomplete", "mismatch",
+        }
+        if adapter == "skills":
+            allowed.add("denied")
+        if not isinstance(scenario, str) or scenario not in allowed:
             raise ValueError("Unsupported offline fixture for the selected adapter")
+        if factor != "workflow" and scenario != round_scenarios.setdefault(entry["round"], scenario):
+            raise ValueError("Use the same offline fixture scenario in every variant of a matched round")
     limits = {"plain": 1, "rules": 1, "skills": None, "task": config["budgets"]["task_calls"]}
     maximum = {name: limits[v["adapter"]] for name, v in variants.items()}
     tries = config["rounds"] * (1 + config["retry"]["limit"])
     bounded = None if None in maximum.values() else sum(maximum.values()) * tries
-    factor = config["factor"]
     differences = {}
     for key in ("adapter", "parallelism", *config["settings"]):
         values = {name: v.get(key, v["requested"].get(key)) for name, v in variants.items()}
         if len(set(values.values())) > 1:
             differences[key] = values
-    return {"factor": factor, "variants": variants, "matrix": matrix, "differences": differences,
+    return {"protocol": PROTOCOL, "factor": factor, "variants": variants, "matrix": matrix, "differences": differences,
             "interpretation": ("Descriptive only. Workflows bundle multiple changes." if factor == "workflow"
                                else "Single factor by design. Check observed settings and matched evidence first."),
             "planned_attempts": len(matrix), "max_attempts": len(variants) * tries,

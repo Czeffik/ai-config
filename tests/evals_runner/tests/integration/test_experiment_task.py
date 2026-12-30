@@ -10,6 +10,7 @@ import time
 import unittest
 
 from infrastructure.comparison_project import capture, prepare
+from infrastructure.experiment_plan import ROLES
 from infrastructure.experiment_task import run_task
 from infrastructure.participant import isolated_home
 
@@ -25,28 +26,31 @@ class ExperimentTask(unittest.TestCase):
         self.runner.chmod(0o700)
 
     def plan(self, parallelism):
-        roles = ("planner", "planReviewer", "implementer", "corrector", "codeReviewer")
         choice = {"model": "gpt-6.1-terra", "effort": "low"}
+        team = dict.fromkeys(ROLES, choice)
+        recipe = {
+            "setup": [], "checks": [["trusted-wallet-check", "public"], ["trusted-wallet-check", "submitted"]],
+            "models": team, "parallel": parallelism,
+            "environment": {"suites": [{"id": "public"}, {"id": "submitted"}]},
+            "maxCalls": 14, "planRevisions": 1, "corrections": 2, "timeoutSeconds": 10,
+        }
+        launcher = {"revision": "a" * 40, "path": "config/models.json", "digest": "sha256:" + "b" * 64}
         return {
-            "launcher": {"revision": "a" * 40, "path": "config/models.json", "digest": "sha256:" + "b" * 64},
-            "requested": {"provider": "openai", "service_tier": "standard", **choice},
-            "recipe": {
-                "setup": [], "checks": [["trusted-wallet-check", "public"], ["trusted-wallet-check", "submitted"]],
-                "models": dict.fromkeys(roles, choice), "parallel": parallelism,
-                "maxCalls": 14, "planRevisions": 1, "corrections": 2, "timeoutSeconds": 10,
-            },
-            "parallelism": parallelism,
+            "launcher": launcher, "requested": {"provider": "openai", "service_tier": "default", **choice},
+            "recipe": recipe, "parallelism": parallelism,
+            "task_settings": {"project": {**recipe, "policy": "a" * 64, "recipePath": "../task/recipe.json"},
+                              "team": team, "launcher": launcher},
             "prompt": "Make the Wallet change within the stated scope.\n\nUse the fixed check descriptions.",
         }
 
-    def invoke(self, mode, parallelism=1, seconds=30, *, dirty_source=False):
+    def invoke(self, mode, parallelism=1, seconds=30, *, dirty_source=False, verify_runtime=lambda: None):
         root = self.root / f"{mode}-{parallelism}"
         binding = prepare(root, linked=False)
         if dirty_source:
             (binding.project / "README.md").write_text("Drifted starter\n")
         with isolated_home(None) as env:
             result = run_task(root, binding, self.plan(parallelism), {**env, "TASK_STUB_MODE": mode},
-                              time.monotonic() + seconds, runner=self.runner)
+                              time.monotonic() + seconds, runner=self.runner, verify_runtime=verify_runtime)
         return root, binding, result
 
     def commands(self, root):
@@ -61,17 +65,18 @@ class ExperimentTask(unittest.TestCase):
                 root, starter, result = self.invoke("ready", parallelism)
 
                 # Then approval uses the reviewed full reference, and accounting uses one cumulative report.
-                plan, approve, execute, report = self.commands(root)
+                plan, reviewed, approve, execute, report = self.commands(root)
                 self.assertEqual(self.plan(parallelism)["prompt"], plan[1])
                 self.assertEqual(self.plan(parallelism)["recipe"], json.loads(Path(plan[3]).read_text()))
                 self.assertEqual(["approve", "a0123456789b", "--ref", "1" * 64, "--delegated"], approve)
                 self.assertEqual(["execute", "a0123456789b", "--live", "--trust-project"], execute)
-                self.assertEqual(["report", "a0123456789b"], report)
+                self.assertEqual(["report", "a0123456789b"], reviewed)
+                self.assertEqual(reviewed, report)
                 self.assertEqual({"stop": "completed", "stage": "ready", "corrections": 0,
                                   "handoff_present": True, "internal_ready": True}, result["workflow"])
                 self.assertEqual(0, result["approval_seconds"])
                 self.assertTrue(result["usage_complete"], result)
-                self.assertEqual(["planner", "planReviewer", "implementer", "codeReviewer"],
+                self.assertEqual(["planner", "planReviewer", "implementer", "finalReviewer"],
                                  [call["role"] for call in result["sessions"]])
                 self.assertEqual(40, sum(call["input"] for call in result["sessions"]))
                 self.assertTrue(all(call["responses"] is None for call in result["sessions"]))
@@ -94,9 +99,10 @@ class ExperimentTask(unittest.TestCase):
         # Given rejected editable scope or mismatched approval inputs.
         for mode, actions in {
             "scope": ["plan", "report"], "recipe": ["plan", "report"], "team": ["plan", "report"],
-            "base": ["plan", "report"], "approval": ["plan", "approve", "report"],
+            "base": ["plan", "report"], "approval": ["plan", "report", "approve", "report"],
             "launcher": ["plan", "report"], "missing-guidance": ["plan", "report"],
-            "approval-guidance": ["plan", "approve", "report"],
+            "approval-guidance": ["plan", "report", "approve", "report"],
+            "reviewed-report": ["plan", "report", "report"],
         }.items():
             with self.subTest(mode=mode):
                 # When the adapter evaluates the evidence.
@@ -122,6 +128,17 @@ class ExperimentTask(unittest.TestCase):
                 self.assertEqual(stop, result["workflow"]["stop"])
                 self.assertEqual([], self.commands(root))
                 self.assertFalse(result["uncertain"])
+
+    def test_changed_runtime_prevents_the_next_effect(self):
+        def changed_runtime():
+            if self.commands(self.root / "ready-1"):
+                raise ValueError("Frozen task runtime changed")
+
+        root, _, result = self.invoke("ready", verify_runtime=changed_runtime)
+
+        self.assertEqual(["plan"], [command[0] for command in self.commands(root)])
+        self.assertIsNone(result["binding"])
+        self.assertEqual("error", result["workflow"]["stop"])
 
     def test_reported_role_timeout_can_preserve_a_stopped_dirty_patch(self):
         # Given a model-call timeout with a settled reservation and a dirty linked worktree.
@@ -158,7 +175,7 @@ class ExperimentTask(unittest.TestCase):
 
         # Then task accounting is partial and no worktree binding or handoff is issued.
         os.kill(int(pid_file.read_text()), 0)
-        self.assertEqual(["plan", "approve", "execute", "report"], [row[0] for row in self.commands(root)])
+        self.assertEqual(["plan", "report", "approve", "execute", "report"], [row[0] for row in self.commands(root)])
         self.assertEqual("timeout", result["workflow"]["stop"])
         self.assertTrue(result["uncertain"])
         self.assertFalse(result["usage_complete"])
@@ -181,7 +198,8 @@ class ExperimentTask(unittest.TestCase):
 
     def test_changed_task_target_cannot_bind_a_candidate(self):
         # Given a redirected worktree, changed branch, moved HEAD, or stale approval reference.
-        for mode in ("redirect", "different-branch", "wrong-tip", "reported-ref", "execute-guidance", "report-guidance"):
+        for mode in ("redirect", "different-branch", "wrong-tip", "reported-ref", "execute-guidance", "report-guidance",
+                     "unverified-suite", "unverified-review"):
             with self.subTest(mode=mode):
                 # When the workflow reports completion.
                 _, _, result = self.invoke(mode)

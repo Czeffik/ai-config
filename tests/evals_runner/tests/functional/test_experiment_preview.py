@@ -47,20 +47,19 @@ class ExperimentPreview(unittest.TestCase):
         self.assertEqual(plan["shared_sha256"], digest(subset["shared"]))
         serial = plan["variants"]["serial"]
         self.assertEqual(serial, subset["variants"]["another"])
-        revision = "a781e5cc3975069743be91155b3d173c72fa4e6d"
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
         self.assertEqual(revision, plan["task_runtime"]["revision"])
         self.assertIsNone(plan["task_runtime"]["launcher"])
+        self.assertIsNone(serial["task_settings"])
         models = subprocess.check_output(["git", "show", f"{revision}:config/models.json"], cwd=REPO)
         self.assertEqual({"revision": revision, "path": "config/models.json",
                           "digest": "sha256:" + hashlib.sha256(models).hexdigest()}, serial["launcher"])
         self.assertEqual(serial["launcher"], plan["variants"]["parallel"]["launcher"])
         self.assertNotIn("launcher", plan["variants"]["plain"])
-        for name in ("clean-code", "testing", "commits"):
-            rules = subprocess.check_output(["git", "show", f"{revision}:rules/{name}.md"], cwd=REPO, text=True)
-            self.assertIn(rules, serial["prompt"])
         recipe = serial["recipe"]
         self.assertEqual(dict(recipe, parallel=2), plan["variants"]["parallel"]["recipe"])
-        self.assertEqual(5, len(recipe["models"]))
+        self.assertEqual(9, len(recipe["models"]))
+        self.assertEqual(["public", "submitted"], [s["id"] for s in recipe["environment"]["suites"]])
         self.assertEqual(["public", "submitted"], [argv[-1] for argv in recipe["checks"]])
         self.assertEqual(5, len({v["variant_sha256"] for v in plan["variants"].values()}))
         for variant in plan["variants"].values():

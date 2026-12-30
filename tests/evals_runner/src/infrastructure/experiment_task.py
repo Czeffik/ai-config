@@ -15,7 +15,9 @@ from infrastructure.comparison_project import (
 from infrastructure.delivery_project import git
 
 
-ROLES = ("planner", "planReviewer", "implementer", "corrector", "codeReviewer")
+PHASES = {"planner": "planning", "detailPlanner": "detailing", "planReviewer": "plan-review",
+          "implementer": "implementing", "corrector": "correcting", "codeReviewer": "code-review",
+          "finalReviewer": "code-review", "testDrafter": "implementing", "subjectDrafter": "committing"}
 TASK_ID = re.compile(r"[0-9a-f]{12}")
 PLAN_REF = re.compile(r"[0-9a-f]{64}")
 GUIDANCE_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
@@ -31,12 +33,12 @@ class Invocation:
     uncertain: bool = False
 
 
-def _invoke(command, action, args, evidence, project, env, deadline):
+def _invoke(command, action, args, evidence, project, env, deadline, label):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         return Invocation(stop="timeout")
-    stdout = evidence / f"{action}.stdout.json"
-    stderr = evidence / f"{action}.stderr.log"
+    stdout = evidence / f"{label}.stdout.json"
+    stderr = evidence / f"{label}.stderr.log"
     with stdout.open("xb") as out, stderr.open("xb") as err:
         try:
             process = subprocess.Popen(
@@ -84,9 +86,11 @@ def _task_id(store):
     return entries[0].name
 
 
-def _matches(data, variant, binding, task_id, expected_team):
+def _matches(data, variant, binding, task_id):
     return (
         data is not None
+        and data.get("version") == 2
+        and not ({"queue", "legacyQueue"} & data.keys())
         and data.get("id") == task_id
         and data.get("repo") == str(binding.project)
         and data.get("base") == binding.base
@@ -94,8 +98,8 @@ def _matches(data, variant, binding, task_id, expected_team):
         and data.get("request") == variant["prompt"]
         and data.get("instructions") == []
         and _counter(data.get("revision")) == 1
-        and data.get("project") == variant["recipe"]
-        and data.get("team") == expected_team
+        and data.get("project") == variant["task_settings"]["project"]
+        and data.get("team") == variant["task_settings"]["team"]
         and isinstance(data.get("ref"), str)
         and PLAN_REF.fullmatch(data["ref"]) is not None
     )
@@ -117,14 +121,109 @@ def _reviewed(data, binding):
     if not isinstance(steps, list) or not steps:
         return False
     protected = {name.lower() for name in SCOPE["immutable"]}
+    step_ids = set()
     for step in steps:
-        if not isinstance(step, dict) or not isinstance(step.get("files"), list) or not step["files"]:
+        if not isinstance(step, dict) or not isinstance(step.get("id"), str) or step["id"] in step_ids:
             return False
-        for name in step["files"]:
-            if (not isinstance(name, str) or not _safe_path(name) or not _editable(name)
-                    or name.lower() in protected):
-                return False
+        step_ids.add(step["id"])
+        files, scope = step.get("files"), step.get("scope")
+        if (not isinstance(files, list) or not files or not isinstance(scope, list)
+                or any(not isinstance(group, dict) or not isinstance(group.get("files"), list) for group in scope)):
+            return False
+        if any(not isinstance(name, str) or not _safe_path(name) or not _editable(name)
+               or name.lower() in protected for name in files):
+            return False
+        declared = [name for group in scope for name in group["files"]]
+        if any(not isinstance(name, str) for name in declared) or sorted(files) != sorted(declared):
+            return False
     return True
+
+
+def _guidance(call, launcher, base):
+    guidance = call.get("guidance")
+    if not isinstance(guidance, dict) or not isinstance(guidance.get("selected"), list) or not guidance["selected"]:
+        return False
+    for field in ("digest", "templateDigest", "deliveredDigest"):
+        if not GUIDANCE_DIGEST.fullmatch(_observed_text(guidance.get(field)) or ""):
+            return False
+    revisions = {"distribution": launcher["revision"], "project": base}
+    for part in guidance["selected"]:
+        if not isinstance(part, dict):
+            return False
+        prefix = (_observed_text(part.get("source")) or "").split(":", 1)[0]
+        if prefix not in revisions or part.get("revision") != revisions[prefix]:
+            return False
+        if any(not GUIDANCE_DIGEST.fullmatch(_observed_text(part.get(field)) or "")
+               for field in ("digest", "excerptDigest")):
+            return False
+    return True
+
+
+def _planning_receipts(report):
+    steps = report["plan"]["steps"]
+    calls = report.get("calls")
+    if (not isinstance(calls, list) or report.get("reservedCalls") != len(calls)
+            or report.get("callCount") != len(calls) or len(calls) < 2):
+        return False
+    details = [("detailPlanner", step["id"]) for step in steps] if len(steps) > 1 else []
+    expected = [("planner", None), *details, ("planReviewer", None)]
+    last = calls[-len(expected):]
+    return (len(last) == len(expected)
+            and all(isinstance(call, dict) and (call.get("role"), call.get("step")) == pair
+                    and call.get("error", True) is None and _observed_text(call.get("sessionId"))
+                    and call.get("requested") == report["team"][pair[0]]
+                    and _guidance(call, report["launcher"], report["base"])
+                    for call, pair in zip(last, expected)))
+
+
+def _delivery_receipts(report):
+    steps = report["plan"]["steps"]
+    changes = report.get("changes")
+    if (report.get("committedSteps") != len(steps) or not isinstance(changes, list)
+            or len(changes) != len(steps) or not isinstance(report.get("calls"), list)
+            or not isinstance(report.get("verification"), list)):
+        return False
+    suites = report["project"]["environment"]["suites"]
+    commands = report["project"]["checks"]
+    calls = {call.get("sessionId"): call for call in report["calls"] if isinstance(call, dict)}
+    parent = report["base"]
+    for index, (step, change) in enumerate(zip(steps, changes)):
+        if not isinstance(change, dict) or change.get("step") != step["id"] or change.get("parent") != parent:
+            return False
+        head, tree, attempt = change.get("head"), change.get("tree"), change.get("attempt")
+        if (not REVISION.fullmatch(_observed_text(head) or "") or not REVISION.fullmatch(_observed_text(tree) or "")
+                or _counter(attempt) is None or not _guidance(change, report["launcher"], report["base"])
+                or change["guidance"].get("role") != "runner" or change["guidance"].get("scope") != step["scope"]):
+            return False
+        review = calls.get(change.get("reviewSession"), {})
+        role = "finalReviewer" if index == len(steps) - 1 else "codeReviewer"
+        if (review.get("role") != role or review.get("step") != step["id"] or review.get("error", True) is not None
+                or review.get("requested") != report["team"][role]
+                or not _guidance(review, report["launcher"], report["base"])):
+            return False
+        checks = [check for check in report["verification"] if isinstance(check, dict)
+                  and check.get("tree") == tree and check.get("attempt") == attempt]
+        if (len(checks) != len(suites)
+                or any(check.get("argv") != command or check.get("passed") is not True
+                       or check.get("exitCode") != 0 or check.get("verifiedSuites") != [suite["id"]]
+                       for check, suite, command in zip(checks, suites, commands))):
+            return False
+        parent = head
+    return parent == report["head"]
+
+
+def _detail_activity(report):
+    details = [call for call in report.get("calls", []) if isinstance(call, dict) and call.get("role") == "detailPlanner"]
+    windows = []
+    for call in details:
+        start, duration = _counter(call.get("started")), _counter(call.get("durationMs"))
+        if start is not None and duration is not None:
+            windows.append((start, start + duration))
+    if len(windows) < 2:
+        return {"calls": len(details), "overlap": None}
+    overlap = max((min(a[1], b[1]) - max(a[0], b[0])
+                   for i, a in enumerate(windows) for b in windows[i + 1:]), default=0)
+    return {"calls": len(details), "overlap": overlap > 0}
 
 
 def _linked_binding(source, store, task_id, data):
@@ -178,7 +277,8 @@ def _sessions(report, expected_team):
     calls = report.get("calls")
     if not isinstance(calls, list):
         return [], False
-    complete = report.get("pending", True) is None and _counter(report.get("callCount")) == len(calls)
+    complete = (report.get("pending", True) is None
+                and report.get("reservedCalls") == _counter(report.get("callCount")) == len(calls))
     sessions, seen = [], set()
     for call in calls:
         if not isinstance(call, dict):
@@ -204,14 +304,12 @@ def _sessions(report, expected_team):
                 or session is None or None in (inputs, cached, outputs)):
             complete = False
         duration = _counter(call.get("durationMs"))
-        phase = {"planner": "plan-detail" if call.get("step") else "plan", "planReviewer": "plan-review",
-                 "implementer": "implementation", "corrector": "correction", "codeReviewer": "code-review"}
         observed = {key: _observed_text(call.get(field)) for key, field in (
             ("model", "actualModel"), ("effort", "actualEffort"), ("service_tier", "actualServiceTier"),
             ("provider", "actualProvider"),
         )}
         sessions.append({
-            "phase": phase.get(role, "unknown"), "role": role or "unknown", "session": session, "observed": observed,
+            "phase": PHASES.get(role, "unknown"), "role": role or "unknown", "session": session, "observed": observed,
             "input": inputs, "cached_input": cached, "output": outputs, "reasoning": reasoning,
             "seconds": None if duration is None else duration / 1000, "responses": _counter(call.get("responseCount")),
             "error": _observed_text(call.get("error")),
@@ -233,33 +331,38 @@ def _stop(invocation, checkpoint):
 
 
 def run_task(root: Path, binding: Binding, variant: dict, env: dict, deadline: float, *,
-             runner: Path) -> dict:
+             runner: Path, verify_runtime) -> dict:
     """Approve one reviewed scope under the delegated policy and execute its frozen recipe."""
     evidence = root / "task"
-    evidence.mkdir(mode=0o700)
+    evidence.mkdir(mode=0o700, exist_ok=True)
     store = evidence / "store"
     recipe_path = evidence / "recipe.json"
-    choice = {key: variant["requested"][key] for key in ("model", "effort")}
-    expected_team = dict.fromkeys(ROLES, choice)
+    expected_team = variant["task_settings"]["team"]
     recipe = variant["recipe"]
     if (recipe["setup"] != [] or not recipe["checks"] or recipe["models"] != expected_team
             or recipe["parallel"] != variant["parallelism"] or binding.project != root / "project"
-            or variant["requested"]["provider"] != "openai"):
+            or variant["requested"]["provider"] != "openai" or variant["requested"]["service_tier"] != "default"):
         raise ValueError("Task adapter requires the frozen Wallet recipe and starter")
-    recipe_path.write_text(json.dumps(recipe, indent=2) + "\n", encoding="utf-8")
+    if recipe_path.exists() and json.loads(recipe_path.read_text()) != recipe:
+        raise ValueError("Task recipe changed after preview")
+    if not recipe_path.exists():
+        recipe_path.write_text(json.dumps(recipe, indent=2) + "\n", encoding="utf-8")
     command = [str(runner), "--home", str(store), "--json", "task"]
 
-    def invoke(action, *args, until=deadline):
-        return _invoke(command, action, args, evidence, binding.project, env, until)
+    def invoke(action, *args, until=deadline, label=None):
+        verify_runtime()
+        if json.loads(_regular_file(recipe_path)) != recipe:
+            raise ValueError("Frozen task recipe changed before invocation")
+        return _invoke(command, action, args, evidence, binding.project, env, until, label or action)
 
     gaps = []
-    stage, task_id, approved, executed = "preflight", None, None, False
+    stage, task_id, executed = "preflight", None, False
     current = Invocation(stop="error")
     reviewed = None
 
     def matches(data):
-        return (_matches(data, variant, binding, task_id, expected_team)
-                and (reviewed is None or (data["ref"], data.get("guidanceDigest")) == reviewed))
+        return (_matches(data, variant, binding, task_id)
+                and (reviewed is None or all(data.get(key) == value for key, value in reviewed.items())))
 
     try:
         _verify_source(binding)
@@ -273,28 +376,35 @@ def run_task(root: Path, binding: Binding, variant: dict, env: dict, deadline: f
             elif not _reviewed(plan, binding):
                 gaps.append("Task plan needs a passing review, pinned guidance and Wallet-scoped editable files")
             else:
-                reviewed = (plan["ref"], plan["guidanceDigest"])
-                _verify_source(binding)
-                stage = "approve"
-                current = invoke(stage, task_id, "--ref", plan["ref"], "--delegated")
-                approved = current.data
-                if current.code == 0:
-                    if (not matches(approved) or approved.get("approval") != "delegated"
-                            or approved.get("phase") != "approved" or approved.get("pending", True) is not None
-                            or approved.get("plan") != plan["plan"] or approved.get("review") != plan["review"]):
-                        gaps.append("Task approval did not match the reviewed plan and delegated policy")
-                    else:
-                        _verify_source(binding)
-                        stage = "execute"
-                        current = invoke(stage, task_id, "--live", "--trust-project")
-                        executed = current.code is not None or current.uncertain
+                reviewed = {key: plan[key] for key in ("ref", "guidanceDigest", "plan", "review")}
+                receipt = invoke("report", task_id, label="reviewed")
+                if (receipt.code != 0 or not matches(receipt.data) or not _reviewed(receipt.data, binding)
+                        or not _planning_receipts(receipt.data)):
+                    gaps.append("The reviewed report did not verify the exact plan and independent planning receipts")
+                else:
+                    _verify_source(binding)
+                    stage = "approve"
+                    current = invoke(stage, task_id, "--ref", plan["ref"], "--delegated")
+                    approved = current.data
+                    if current.code == 0:
+                        if (not matches(approved) or approved.get("approval") != "delegated"
+                                or approved.get("phase") != "approved" or approved.get("pending", True) is not None):
+                            gaps.append("Task approval did not match the reviewed plan and delegated policy")
+                        else:
+                            _verify_source(binding)
+                            stage = "execute"
+                            current = invoke(stage, task_id, "--live", "--trust-project")
+                            executed = current.code is not None or current.uncertain
     except (OSError, ValueError, subprocess.SubprocessError):
-        gaps.append("Could not verify the task store or frozen starter checkout")
+        gaps.append("Could not verify the task store, runtime or frozen starter checkout")
 
     report, conflicting_report = None, False
     if task_id is not None:
         # Collection is read-only and has its own short bound after execution stops.
-        receipt = invoke("report", task_id, until=time.monotonic() + REPORT_SECONDS)
+        try:
+            receipt = invoke("report", task_id, until=time.monotonic() + REPORT_SECONDS)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            receipt = Invocation(stop="error")
         if receipt.code == 0 and matches(receipt.data):
             report = receipt.data
         elif receipt.data is not None:
@@ -310,7 +420,9 @@ def run_task(root: Path, binding: Binding, variant: dict, env: dict, deadline: f
         gaps.append("Task execution did not match the reviewed task and guidance")
     checkpoint = report or current.data or {}
     pending = checkpoint.get("pending", True if executed else None) is not None
-    uncertain = current.uncertain or pending
+    uncertain = current.uncertain or pending or (report is None and (
+        executed or (task_id is not None and current.code is not None and not conflicting_report)
+    ))
     if uncertain:
         gaps.append("The stopped state of task writers could not be verified")
     if isinstance(checkpoint.get("phase"), str):
@@ -318,18 +430,19 @@ def run_task(root: Path, binding: Binding, variant: dict, env: dict, deadline: f
 
     target, handoff = None, None
     if executed and not uncertain and not conflicting_report:
-        if (matches(checkpoint) and checkpoint.get("approval") == "delegated"
-                and checkpoint.get("plan") == approved["plan"] and checkpoint.get("review") == approved["review"]):
+        if not matches(report) or report.get("approval") != "delegated":
+            gaps.append("The final task checkpoint did not match the delegated approval")
+        elif report.get("phase") == "ready" and not _delivery_receipts(report):
+            gaps.append("The final task report did not verify runner commits, reviews and both approved check observations")
+        else:
             try:
-                target = _linked_binding(binding, store, task_id, checkpoint)
+                target = _linked_binding(binding, store, task_id, report)
             except (OSError, ValueError, subprocess.SubprocessError):
                 gaps.append("The designated task worktree, branch or source ancestry could not be verified")
-        else:
-            gaps.append("The final task checkpoint did not match the delegated approval")
-        if target is not None and report is not None:
+        if target is not None:
             handoff = json.dumps({key: report.get(key) for key in (
                 "id", "phase", "ref", "head", "plan", "review", "committedSteps", "verification", "codeReviews", "stop",
-                "launcher", "guidanceDigest",
+                "launcher", "guidanceDigest", "project", "approval", "changes",
             )}, indent=2, ensure_ascii=False) + "\n"
 
     sessions, usage_complete = _sessions(report or {}, expected_team)
@@ -340,8 +453,7 @@ def run_task(root: Path, binding: Binding, variant: dict, env: dict, deadline: f
         gaps.append("Task report does not include model response counts for all role sessions")
     if sessions and any(any(value is None for value in session["observed"].values()) for session in sessions):
         gaps.append("Task report does not verify all observed model, effort, service tier and provider settings")
-    internal_ready = (executed and not uncertain and not conflicting_report
-                      and checkpoint.get("phase") == "ready")
+    internal_ready = target is not None and report.get("phase") == "ready"
     completed = current.code == 0 and internal_ready
     corrections = None
     if report is not None and not uncertain and _counter(report.get("callCount")) == len(sessions):
@@ -350,6 +462,7 @@ def run_task(root: Path, binding: Binding, variant: dict, env: dict, deadline: f
         "workflow": {"stop": "completed" if completed else _stop(current, checkpoint), "stage": stage,
                      "corrections": corrections, "handoff_present": handoff is not None,
                      "internal_ready": internal_ready},
+        "detail_activity": _detail_activity(report or {}),
         "sessions": sessions, "usage_complete": usage_complete, "approval_seconds": 0.0, "gaps": gaps,
         "binding": target, "handoff": handoff, "uncertain": uncertain,
     }
