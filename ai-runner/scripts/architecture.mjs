@@ -135,4 +135,25 @@ function visit(file) {
   visited.add(file);
 }
 for (const file of files) visit(file);
+
+// Follow the task command, not the top-level dispatcher shared by all workflows.
+const taskDependencies = new Set([
+  resolve(root, "src/infrastructure/config/project.ts"),
+]);
+for (const file of taskDependencies) {
+  for (const target of graph.get(file) ?? []) {
+    const path = relative(root, target).replaceAll("\\", "/");
+    if (
+      /^src\/(domain|interfaces\/cli|infrastructure\/(codex|config|git))\/local[.-]/.test(
+        path,
+      ) ||
+      path.startsWith("src/domain/review/history/") ||
+      path.startsWith("src/infrastructure/review-history/")
+    )
+      report(
+        `${relative(root, file)}: project task depends on Java experiment ${path}`,
+      );
+    else taskDependencies.add(target);
+  }
+}
 if (failed) process.exitCode = 1;

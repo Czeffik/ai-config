@@ -6,6 +6,8 @@ First extend the [architecture fixtures](../tests/unit/architecture.test.ts) wit
 
 From the repository root run `npm --prefix ai-runner run architecture` against actual source and `npm --prefix ai-runner run test:unit` for the fixtures. See the [package setup](../AGENTS.md).
 
+The checker follows imports from the [project task command](../src/infrastructure/config/project.ts), including types and re-exports. Keep shared adapters independent of the Java experiment. For example, both workflows can use the same Codex arguments, but importing Java review history for token field names would couple task reports to that workflow. Update the path check and its fixtures together if the command or Java modules move.
+
 ## Validation boundaries
 
 [Validation checks](validation.mjs) use the same syntax tree as the dependency checker. Keep schema calls in named validation or decoding functions such as `validateOrderInput`, `decodeMessage` or `verifyReceipt`. Predicates may express a smaller fact with names such as `isEligible` or `receiptMatches`. An anonymous callback inside an operation still belongs to that operation.
