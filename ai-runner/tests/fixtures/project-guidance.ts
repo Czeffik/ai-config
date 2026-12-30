@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { localContextFixture, sha256 } from "./local-context.js";
-import { draft } from "./project-task.js";
+import { exampleDraft as draft } from "./project-task.js";
 
 // Reuse only the decoded standalone documents and pinned settings fixture.
 // A project task has its own scope and a separate commit preparation step.

@@ -4,7 +4,7 @@ import { resolveTeam } from "./models/selection.js";
 import { localGuidanceLimits, utf8Bytes } from "./local-context-facts.js";
 import {
   validateDraft,
-  draftSchema,
+  examplePlanSchema,
   validateProject,
   type Project,
   type TaskRole,
@@ -54,7 +54,7 @@ const assignments = {
 } as const satisfies Record<TaskRole, string>;
 const roleNames = Object.keys(assignments) as TaskRole[];
 const example = z.strictObject({
-  plan: draftSchema,
+  plan: examplePlanSchema,
   subjects: z.array(subjects).min(1),
   correction: z.string().trim().min(1).max(4000),
   profiles: z
@@ -68,9 +68,15 @@ const example = z.strictObject({
 function validatePreview(input: unknown) {
   const result = example.safeParse(input);
   if (!result.success || containsCredential(result.data)) return null;
-  const plan = validateDraft(result.data.plan);
-  if (!plan || plan.steps.length !== 1 || plan.questions.length) return null;
-  return { ...result.data, plan };
+  const { plan, subjects } = result.data;
+  const step = plan.steps[0];
+  if (!step || plan.steps.length !== 1 || plan.questions.length) return null;
+  return validateDraft({
+    ...plan,
+    steps: [{ ...step, scope: [{ files: step.files, subjects }] }],
+  })
+    ? result.data
+    : null;
 }
 type Example = NonNullable<ReturnType<typeof validatePreview>>;
 

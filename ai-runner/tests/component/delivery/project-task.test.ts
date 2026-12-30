@@ -104,6 +104,7 @@ it(
       id: "B",
       title: "Add notes",
       files: ["notes.txt"],
+      scope: [{ files: ["notes.txt"], subjects: ["documents"] }],
     };
     const detail = {
       approach: "Update the assigned file",
@@ -161,7 +162,13 @@ it("reviews an edited mandatory guide against its original instructions", ({
   f.configure({ checks: [["/usr/bin/grep", "-q", "new", path]] });
   const plan = {
     ...f.plan,
-    steps: [{ ...f.plan.steps[0]!, files: [path] }],
+    steps: [
+      {
+        ...f.plan.steps[0]!,
+        files: [path],
+        scope: [{ files: [path], subjects: ["documents"] }],
+      },
+    ],
   };
   f.script([
     plan,

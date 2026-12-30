@@ -3,7 +3,7 @@ import {
   validateProject,
   type ProjectTask,
 } from "../../src/domain/project-task.js";
-export const step = {
+const exampleStep = {
   id: "A",
   title: "Handle input",
   files: ["input.ts"],
@@ -11,12 +11,17 @@ export const step = {
   approach: "Decode conservatively",
   tests: "Check valid and invalid input",
 };
-export const draft = {
+export const exampleDraft = {
   summary: "Decode input",
   criteria: ["Keep valid input"],
   questions: [],
-  steps: [step],
+  steps: [exampleStep],
 };
+export const step = {
+  ...exampleStep,
+  scope: [{ files: exampleStep.files, subjects: ["code" as const] }],
+};
+export const draft = { ...exampleDraft, steps: [step] };
 export const review = {
   summary: "Considered edge cases",
   blocking: [],

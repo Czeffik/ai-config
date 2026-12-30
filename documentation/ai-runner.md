@@ -296,7 +296,7 @@ For [project tasks](project-tasks.md#script-individual-decisions), use the separ
 
 | Phase | Current CLI | Legacy differences |
 | --- | --- | --- |
-| [Project guidance preview](project-tasks.md#preview-guidance-offline) | `task preview FILE [--config FILE]` reads a one-step example and pinned sources offline. | Live role requests remain unchanged. |
+| [Project guidance preview](project-tasks.md#preview-guidance-offline) | `task preview FILE [--config FILE]` reads a one-step example and pinned sources offline. | Live steps declare subjects for their exact paths. |
 | Local experiment | [`local --preview [--settings FILE]`](#preview-the-local-iteration-budget), then [`local --repo PATH --task TEXT --accept-credit-risk`](#run-a-local-java-experiment) | Preview is read-only. Execution is interactive and separate from registered runs. |
 | Local Java task branch | [`local --branch TYPE/DESCRIPTION`](local-java-branches.md) with the local experiment flags, then `local-status [ID]` | Private task history and read-only inspection. |
 | Integrate a reviewed branch | [`local-integrate ID`](local-java-branches.md#integrate-a-reviewed-branch) | Inspect a local fast-forward. A write requires a maintenance window and separate terminal confirmation of the exact pair. |

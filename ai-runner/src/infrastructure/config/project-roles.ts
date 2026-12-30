@@ -25,7 +25,7 @@ import { projectGit } from "./project-git.js";
 
 const instructions = {
   planning:
-    "Inspect the repository and applicable instructions. Analyze the idea, existing solution and acceptance criteria. Ask only necessary owner questions in questions (then steps may be empty). Otherwise supply questions: [] and one to eight independently verifiable steps in dependency order. Prefer one step for a small change. Give each a unique simple ID, single-line commit title, dependsOn with earlier IDs, exact repo-relative files including tests and affected guides, approach and tests. No globs, directory names, untracked setup changes, .git, or .ai-runner.json. Address prior blocking findings.",
+    "Inspect the repository and applicable instructions. Analyze the idea, existing solution and acceptance criteria. Ask only necessary owner questions in questions (then steps may be empty). Otherwise supply questions: [] and one to eight independently verifiable steps in dependency order. Prefer one step for a small change. Give each a unique simple ID, single-line commit title, dependsOn with earlier IDs, exact repo-relative files including tests and affected guides, approach and tests. No globs, directory names, untracked setup changes, .git, or .ai-runner.json. Partition files exactly once into scope groups. For each group list files and all applicable subjects based on the actual responsibilities, tests and interfaces, independent of language or extension. Address prior blocking findings.",
   detailing:
     "Plan the assigned step in detail. Inspect applicable code, tests, guidance and dependencies. Return a concrete approach and tests for the assigned scope. Other steps have their own planners.",
   review:
@@ -44,7 +44,7 @@ function roleSpec(t: ProjectTask) {
         schema: reviewSchema,
         instruction:
           instructions.review +
-          " Review the plan before implementation. Verify scope, dependencies, requirements, tests and feasibility. Planning can proceed without build configuration.",
+          " Review the plan before implementation. Block missing or inapplicable subject assignments for any path. Verify scope, dependencies, requirements, tests and feasibility. Planning can proceed without build configuration.",
       };
     case "code-review":
       return {
@@ -137,6 +137,7 @@ function prepareSubmission(
     omittedLinks: view.omitted,
     currentFiles: scopedSources(scope, files),
     request: t.request,
+    knownScope: t.project.scope,
     ownerInput: t.instructions,
     base: t.base,
     plan: t.plan,

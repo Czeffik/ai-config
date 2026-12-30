@@ -10,11 +10,11 @@ Use the preview to see which instructions a proposed step would receive before s
 bin/ai-runner --json task preview ai-runner/examples/orders.json
 ```
 
-This example keeps prior assertions and independently checks a stored number and a missing number. Its proposed correction addresses a failure in the missing case. The six projections cover root planning, plan review, implementation, correction, code review and runner-owned commit preparation. The proposed paths can be new. No Orders implementation is required. The preview needs no login, starts no session, runs no project command and creates no task, worktree or commit. Live task prompts are unchanged.
+This example keeps prior assertions and independently checks a stored number and a missing number. Its proposed correction addresses a failure in the missing case. The six projections cover root planning, plan review, implementation, correction, code review and runner-owned commit preparation. The proposed paths can be new. No Orders implementation is required. The preview needs no login, starts no session, runs no project command and creates no task, worktree or commit.
 
 Each phase lists its responsibility, selected sections, skipped sections and reasons. Look up a selected key in `sources` to see the exact text, Git revision, file SHA-256 and excerpt SHA-256. An `inline` excerpt belongs in the short instruction. A `reference` is available in that same catalog for the applicable detail. The phase digest covers its instruction and ordered source keys, delivery modes and excerpt digests. Keep the output private because it contains project guidance. Selection proves neither reading nor compliance. Observed use, settings and commit evidence stay unknown.
 
-To try another one-step proposal, supply a regular JSON file up to 64 KiB in the same format. Run the built launcher by absolute path at the target Git root. Use a [task plan](../ai-runner/src/domain/project-task.ts) with one step, explicit criteria and no open questions. The title is the proposed commit message. Supply hypothetical failure feedback in `correction`. In `subjects`, declare the affected boundaries instead of relying on file extensions.
+To try another one-step proposal, supply a regular JSON file up to 64 KiB in the same format. Run the built launcher by absolute path at the target Git root. Use the illustrated [one-step plan](../ai-runner/examples/orders.json) with explicit criteria and no open questions. Preview takes top-level `subjects` and omits the live plan’s `steps[].scope`. The title is the proposed commit message. Supply hypothetical failure feedback in `correction`. In `subjects`, declare the affected boundaries instead of relying on file extensions.
 
 - Use `code`, `domain`, `entry-point` or `adapter` for implementation. The last two select their respective integration checks. Select `complete-flow` and `deployed` separately when needed.
 - Use `design`, `system` or `cloud` for technical decisions, service guarantees or cloud choices. Use `documents`, `diagrams` or `decision-record` for maintained material.
@@ -64,6 +64,10 @@ Keep the built launcher on PATH. From the top level of a primary or linked Git c
 ```
 
 Each inner array is one executable and its literal arguments, with the worktree root as the working directory. Supply the executable on PATH or by path, for example `["./gradlew", "test"]`. No shell expansion occurs. Setup runs once before the first edit. Checks run in order after every applied batch, including corrections. A nonzero setup exit stops for inspection. A failing check supplies feedback. Keep generated files ignored, commands finite and output free of secrets. Checks receive a limited environment including PATH, HOME and a temporary directory. They do not inherit API keys or Git overrides.
+
+When you already know affected paths, you can supply an optional `scope` array in the recipe. For example, use `"scope": [{"files":["api/lookup"],"subjects":["entry-point"]},{"files":["guide/lookup"],"subjects":["documents"]}]`. These are planning hints. They grant no editing permission. Use up to 24 exact paths, each in one group, and one or more distinct [subjects](#preview-guidance-offline) per group.
+
+The planner partitions each step’s files into subject groups based on the behavior, boundaries and checks involved. Every file must appear exactly once in that step’s scope. The independent reviewer must block incomplete or inapplicable declarations, such as a missing `adapter` subject for an external client. Check the assignments with the displayed plan before approval. A revision changes the plan reference.
 
 A missing recipe or an empty `checks` array still permits planning. Add at least one check and revise the plan before approval. The [recipe](../ai-runner/src/domain/project-task.ts) must be a regular JSON file up to 64 KiB with at most eight setup commands and 16 checks.
 

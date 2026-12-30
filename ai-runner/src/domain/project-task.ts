@@ -5,6 +5,7 @@ import {
   type DeepReadonly,
 } from "./contract-values.js";
 import { relativePath } from "./contracts.js";
+import { subjects } from "./project-guidance-map.js";
 
 export type TaskChoice = Readonly<{
   model: string;
@@ -64,7 +65,41 @@ const argv = z
   .min(1)
   .max(64)
   .refine((args) => !!args[0]?.trim());
+const taskFiles = z.array(relativePath).min(1).max(24);
+const scopeSchema = z
+  .array(
+    z.strictObject({
+      files: taskFiles,
+      subjects: z.array(subjects).min(1).max(subjects.options.length),
+    }),
+  )
+  .min(1)
+  .max(24);
+export type TaskScope = DeepReadonly<z.infer<typeof scopeSchema>>;
+
+function validScope(scope: TaskScope, files?: readonly string[]) {
+  const declared = scope.flatMap((group) => group.files);
+  const unique = new Set(declared);
+  return (
+    declared.length <= 24 &&
+    declared.length === unique.size &&
+    declared.every(
+      (path) =>
+        path.toLowerCase() !== ".ai-runner.json" &&
+        !path.split("/").some((part) => part.toLowerCase() === ".git"),
+    ) &&
+    scope.every(
+      (group) => new Set(group.subjects).size === group.subjects.length,
+    ) &&
+    (!files ||
+      (files.length === unique.size &&
+        new Set(files).size === unique.size &&
+        files.every((path) => unique.has(path))))
+  );
+}
+
 const settings = z.strictObject({
+  scope: scopeSchema.optional(),
   setup: z.array(argv).max(8).default([]),
   checks: z.array(argv).max(16).default([]),
   models: roles.partial().default({}),
@@ -78,7 +113,9 @@ const settings = z.strictObject({
 export type Project = DeepReadonly<z.infer<typeof settings>>;
 export function validateProject(value: unknown): Project | null {
   const result = settings.safeParse(value);
-  return result.success && !containsCredential(result.data)
+  return result.success &&
+    !containsCredential(result.data) &&
+    (!result.data.scope || validScope(result.data.scope))
     ? freeze(result.data)
     : null;
 }
@@ -88,15 +125,18 @@ const stepSchema = z.strictObject({
   id: z.string().regex(/^[A-Za-z0-9_-]{1,32}$/),
   title: text.max(140).regex(/^[^\r\n]+$/),
   dependsOn: z.array(text).max(8),
-  files: z.array(relativePath).min(1).max(24),
+  files: taskFiles,
   approach: text,
   tests: text,
 });
-export const draftSchema = z.strictObject({
+export const examplePlanSchema = z.strictObject({
   summary: text,
   criteria: messages,
   questions: messages,
   steps: z.array(stepSchema).max(8),
+});
+export const draftSchema = examplePlanSchema.extend({
+  steps: z.array(stepSchema.extend({ scope: scopeSchema })).max(8),
 });
 export const detailSchema = z.strictObject({ approach: text, tests: text });
 export const reviewSchema = z.strictObject({
@@ -128,16 +168,9 @@ export function validateDraft(value: unknown): TaskPlan | null {
   const { criteria, questions, steps } = parsed.data;
   if (!questions.length && (!criteria.length || !steps.length)) return null;
   const seen = new Set<string>();
-  for (const { id, dependsOn, files } of steps) {
+  for (const { id, dependsOn, files, scope } of steps) {
     if (seen.has(id) || dependsOn.some((d) => !seen.has(d))) return null;
-    if (
-      files.some(
-        (p) =>
-          p.toLowerCase() === ".ai-runner.json" ||
-          p.split("/").some((part) => part.toLowerCase() === ".git"),
-      )
-    )
-      return null;
+    if (!validScope(scope, files)) return null;
     seen.add(id);
   }
   return freeze(parsed.data);

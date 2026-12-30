@@ -10,12 +10,17 @@ from uuid import uuid4
 REPO = Path(__file__).resolve().parents[4]
 CASE = REPO / "tests/evals/cases/projects/java"
 GUIDANCE = ("clean-code", "testing", "commits")
-REFERENCE = (
-    "src/main/java/desk/domain/Command.java", "src/main/java/desk/domain/Event.java",
-    "src/main/java/desk/domain/Payment.java", "src/main/java/desk/domain/Wallet.java",
-    "src/main/java/desk/domain/WalletService.java", "src/main/java/desk/infrastructure/FileWallet.java",
-    "src/main/java/desk/interfaces/Cli.java", "src/test/java/SubmissionTests.java",
-)
+SCOPE = [
+    {"subjects": ["code", "domain", "design"], "files": [
+        "src/main/java/desk/domain/Command.java", "src/main/java/desk/domain/Event.java",
+        "src/main/java/desk/domain/Payment.java", "src/main/java/desk/domain/Wallet.java",
+        "src/main/java/desk/domain/WalletService.java",
+    ]},
+    {"subjects": ["code", "adapter", "design"], "files": ["src/main/java/desk/infrastructure/FileWallet.java"]},
+    {"subjects": ["code", "entry-point", "design"], "files": ["src/main/java/desk/interfaces/Cli.java"]},
+    {"subjects": ["code", "complete-flow"], "files": ["src/test/java/SubmissionTests.java"]},
+]
+REFERENCE = [name for group in SCOPE for name in group["files"]]
 APPROACH = "Preserve payments and refunds across retries in one persisted wallet file."
 TESTS = "Run the public checks and submitted Wallet regression suite."
 USAGE = {"input_tokens": 31, "cached_input_tokens": 7, "output_tokens": 5, "reasoning_output_tokens": 2}
@@ -34,16 +39,17 @@ def role_answer(context):
             return {"approach": APPROACH, "tests": TESTS}
         return {"summary": APPROACH, "criteria": ["Pass the existing checks and preserve payment keys on replay."],
                 "questions": [], "steps": [{"id": "wallet", "title": "Preserve prepaid payment history across retries",
-                                            "dependsOn": [], "files": list(REFERENCE), "approach": APPROACH,
+                                            "dependsOn": [], "files": REFERENCE, "scope": SCOPE, "approach": APPROACH,
                                             "tests": TESTS}]}
     if role == "planReviewer":
-        require(context["plan"]["steps"][0]["files"] == list(REFERENCE), "Expected the trusted Wallet file list")
+        step = context["plan"]["steps"][0]
+        require(step["files"] == REFERENCE and step["scope"] == SCOPE, "Expected the trusted Wallet scope")
         return {"summary": "The synthetic plan covers the Wallet reference edits.", "blocking": [], "risks": []}
 
     replacement = {name: (CASE / "reference" / name).read_text(encoding="utf-8") for name in REFERENCE}
     current = context["currentFiles"]
     if role == "implementer":
-        require(assignment["files"] == list(REFERENCE), "Expected the exact Wallet edit assignment")
+        require(assignment["files"] == REFERENCE and assignment["scope"] == SCOPE, "Expected the Wallet assignment")
         edits = []
         for name, after in replacement.items():
             existing = CASE / "project" / name
@@ -81,6 +87,9 @@ def main(args):
     verify_request(context)
     answer = role_answer(context)
     require(set(schema["required"]) == set(answer), "Role response did not match the requested schema")
+    if "steps" in answer:
+        step_schema = schema["properties"]["steps"]["items"]
+        require(set(step_schema["required"]) == set(answer["steps"][0]), "Unexpected plan step schema")
 
     with (Path.home() / "wallet-roles.jsonl").open("a", encoding="utf-8") as marker:
         marker.write(json.dumps({"role": context["role"], "guidance": list(GUIDANCE)}) + "\n")

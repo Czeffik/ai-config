@@ -39,7 +39,11 @@ export function projectCli() {
     const path = "src/input.ts";
     const plan = {
       ...draft,
-      steps: draft.steps.map((step) => ({ ...step, files: [path] })),
+      steps: draft.steps.map((step) => ({
+        ...step,
+        files: [path],
+        scope: [{ files: [path], subjects: ["code"] }],
+      })),
     };
     const proposal = {
       ...edit,

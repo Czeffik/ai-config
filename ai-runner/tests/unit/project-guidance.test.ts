@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { previewInputs } from "../fixtures/project-guidance.js";
-import { draft } from "../fixtures/project-task.js";
+import { exampleDraft as draft } from "../fixtures/project-task.js";
 import { previewTask } from "../../src/domain/project-guidance.js";
 
 it.each([

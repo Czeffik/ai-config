@@ -6,6 +6,54 @@ import {
   decideTask,
 } from "../../src/domain/project-task.js";
 import { draft, plannedTask, step } from "../fixtures/project-task.js";
+import { planReference } from "../../src/domain/project-flow.js";
+
+it("binds subjects to exactly the planned paths, independently of filenames", () => {
+  // given: two identically named files with different obligations
+  const files = ["api/input", "manual/input"];
+  const scope = [
+    { files: ["api/input"], subjects: ["adapter", "entry-point"] },
+    { files: ["manual/input"], subjects: ["documents"] },
+  ];
+  const plan = { ...draft, steps: [{ ...step, files, scope }] };
+  // when: the draft and optional initial hints use the same groups
+  const validated = validateDraft(plan);
+  // then: a change to the declaration changes what the operator approves
+  expect(validated).toEqual(plan);
+  expect(validateProject({ scope })?.scope).toEqual(scope);
+  const changed = validateDraft({
+    ...draft,
+    steps: [{ ...step, files, scope: [{ files, subjects: ["code"] }] }],
+  });
+  expect(changed).not.toBeNull();
+  const reference = (plan: typeof validated) =>
+    planReference(plannedTask({ plan }), (value) => value);
+  expect(reference(changed)).not.toBe(reference(validated));
+});
+
+it.each(
+  [
+    undefined,
+    [],
+    [{ files: ["other"], subjects: ["code"] }],
+    [{ files: ["input.ts", "extra"], subjects: ["domain"] }],
+    [{ files: ["input.ts"], subjects: [] }],
+    [{ files: ["input.ts"], subjects: ["java"] }],
+    [{ files: ["input.ts"], subjects: ["code", "code"] }],
+    [
+      { files: ["input.ts"], subjects: ["domain"] },
+      { files: ["input.ts"], subjects: ["code"] },
+    ],
+  ].map((scope) => ({ scope })),
+)(
+  "rejects incomplete or ambiguous subject declarations $scope",
+  ({ scope }) => {
+    // when: a step cannot establish a unique subject group for every file
+    const result = validateDraft({ ...draft, steps: [{ ...step, scope }] });
+    // then: there is no plan to review
+    expect(result).toBeNull();
+  },
+);
 
 it("allows planning without check setup and prevents approval without mandatory checks", () => {
   // given: a reviewed draft in a repository without a recipe
@@ -85,7 +133,13 @@ it.each([
   // when: the planner requests an unsafe or protected file
   const result = validateDraft({
     ...draft,
-    steps: [{ ...step, files: [path] }],
+    steps: [
+      {
+        ...step,
+        files: [path],
+        scope: [{ files: [path], subjects: ["code"] }],
+      },
+    ],
   });
   // then: no executable plan is available
   expect(result).toBeNull();

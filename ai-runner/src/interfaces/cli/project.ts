@@ -192,6 +192,13 @@ export function taskText(t: ProjectTask, summary: ProjectSummary) {
         step.approach,
         "Tests: " + step.tests,
         "Files: " + step.files.join(", "),
+        ...(step.scope ?? []).map(
+          (group) =>
+            "Subjects for " +
+            group.files.join(", ") +
+            ": " +
+            group.subjects.join(", "),
+        ),
       );
   }
   if (t.review)

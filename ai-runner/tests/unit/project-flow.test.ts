@@ -30,7 +30,15 @@ it("details multiple steps separately and re-reviews a corrected plan", async ()
   // given: the initial independent reviewer finds an omission
   const plan = {
     ...draft,
-    steps: [step, { ...step, id: "B", files: ["second.ts"] }],
+    steps: [
+      step,
+      {
+        ...step,
+        id: "B",
+        files: ["second.ts"],
+        scope: [{ files: ["second.ts"], subjects: ["code"] }],
+      },
+    ],
   };
   const detail = {
     approach: "Check the inputs",
