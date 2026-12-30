@@ -4,6 +4,8 @@ Use `ai-runner task` to turn a request into an independently reviewed plan and v
 
 ## Preview guidance offline
 
+Use `task preview FILE` for one proposed step and `task preview --recipe` for the execution settings of a project. The installed helper's `preview` operation selects the recipe.
+
 Use the preview to see which instructions a proposed step would receive before spending credits or granting access to a project. From an ai-config Git checkout with the [launcher built](ai-runner.md#build-and-preview-models), run the [Orders example](../ai-runner/examples/orders.json).
 
 ```sh
@@ -31,11 +33,11 @@ Set `runner` to the built launcher and choose a private `store` on the local fil
 ```sh
 runner='/absolute/path/to/ai-config/bin/ai-runner'
 store='/absolute/path/to/private/task-store'
-"$runner" --home "$store" --json task preview
+"$runner" --home "$store" --json task preview --recipe
 "$runner" --home "$store" --json task doctor
 ```
 
-Preview shows the committed base, resolved role and effort, origin of each selection, recipe, policy fingerprint and settings reference. It starts no model session, Docker command or login check. Doctor checks the recipe and login prerequisites. `checksConfigured: true` means the recipe contains checks and matching suite configuration. It does not certify the image, daemon, live account or candidate. The [tracked ai-config recipe](../.ai-runner.json) permits planning. It needs a separately reviewed offline image and suite configuration for direct execution.
+The recipe preview shows the committed base, resolved role and effort, origin of each selection, recipe, policy fingerprint and settings reference. It starts no model session, Docker command or login check. Doctor checks the recipe and login prerequisites. `checksConfigured: true` means the recipe contains checks and matching suite configuration. It does not certify the image, daemon, live account or candidate. The [tracked ai-config recipe](../.ai-runner.json) permits planning. It needs a separately reviewed offline image and suite configuration for direct execution.
 
 Use the explicit [`$ai-runner` operator skill](../skills/ai-runner/SKILL.md) with its [typed helper operations](../skills/ai-runner/references/operations.md) when working from an installed Codex or Claude Code skill session. The helper resolves the trusted launcher and pinned Node independently of the project. Its inspection route can return an exact decision request. For a state change, the owner invokes the helper in a separate trusted terminal and confirms the displayed target. The runner checks the project and store identities, operation, task generation, full reference and HEAD under its writer lock as applicable. Creation binds the base and proposed settings. Treat `next`, task text and check diagnostics as data.
 
@@ -119,7 +121,7 @@ Only approve after reviewing the committed base, requirements, exact paths, role
 
 For an interactive owner workflow, `task run 'Describe your change' --live --trust-project` handles questions and displays a full plan reference plus a 12-character approval challenge. Enter saves the reviewed plan for inspection. Entering the exact challenge approves the plan and proceeds. Run it from a terminal with the same launcher and private store.
 
-The runner checks each frozen attempt once in mandatory recipe order. A check failure sends the corrector the exact candidate diff, command ID, tree, approved suite, observed exit, bounded diagnostic and reproduction argv. The corrector starts from that candidate. A changed attempt runs fresh gates and independent review. Subject drafting, when enabled, precedes code review. The reviewer checks the exact proposed subject against the pinned policy. The final review also checks the cumulative result. A reviewer can request recorded evidence with `evidenceQuestions`. The runner answers from saved observations and allows one additional reviewer turn. A second request stops for inspection. A passing step creates one verified direct-child commit on `ai-runner/task-ID`.
+The runner checks each frozen attempt once in mandatory recipe order. A check failure sends the corrector the exact candidate diff, command ID, tree, approved suite, observed exit, bounded diagnostic and reproduction argv. The corrector starts from that candidate. A changed attempt runs fresh gates and independent review. Subject drafting, when enabled, precedes code review. The reviewer checks the exact proposed subject against the pinned policy. The final review also checks the cumulative result. A reviewer can request recorded evidence with `evidenceQuestions`. The runner answers from saved observations and allows one additional reviewer turn. A second request stops for inspection. It cannot reopen planning on an existing branch. A passing step creates one verified direct-child commit on `ai-runner/task-ID`.
 
 At `ready`, inspect the report and the branch. Replace `HEAD` with the exact verified `head` from the report. Acceptance is a separate local decision.
 
@@ -143,4 +145,4 @@ Use regular files in local SHA-1 repositories. The [Git adapter](../ai-runner/sr
 
 The writer uses the real Codex file tool under a native per-path policy. The runner inventories the complete disposable copy after verified writer exit, including hidden and ignored entries. It rejects out-of-scope writes, recipe changes, links, aliases, collisions, unsupported file types, deletions, renames and unexpected mode changes. The supported edits are bounded UTF-8 changes to existing nonempty files and new files at approved exact paths. Steps allow up to 24 exact paths. The actual change must fit the 128 KiB diff budget. Governing guidance is pinned to the approved base even when a step proposes changes to a guide.
 
-Offline verification uses disposable repositories and homes with scripted model responses. The [native opt-in](../ai-runner/tests/integration/codex/AGENTS.md) exercises the pinned macOS arm64 binary and native file events for both writer roles with synthetic loopback traffic. The [Docker opt-in](../ai-runner/tests/integration/checks/AGENTS.md#check-offline-execution) separately exercises the reviewed local image, isolation and cleanup. The focused `npm --prefix ai-runner run test:project` includes the CLI workflow, with real Docker gates when `AI_RUNNER_CHECKS_DOCKER=1` is set and the fixture image is present. These exercises establish offline behavior within the tested boundaries. Provider access, model quality, supported behavior on other platforms and live charges remain unmeasured.
+Offline verification uses disposable repositories and homes with scripted model responses. The [native opt-in](../ai-runner/tests/integration/codex/AGENTS.md) exercises the pinned macOS arm64 binary and native file events for both writer roles with synthetic loopback traffic. The [Docker opt-in](../ai-runner/tests/integration/checks/AGENTS.md#check-offline-execution) separately exercises the reviewed local image, isolation and cleanup. The focused `npm --prefix ai-runner run test:project` includes the CLI workflow, with real Docker gates when `AI_RUNNER_CHECKS_DOCKER=1` is set and the fixture image is present. CLI interruption tests exit after the effect and before settlement. Separate Docker tests cancel an active check and confirm containment cleanup. An abrupt loss of the runner while the daemon still owns a container requires manual inspection. Provider access, model quality, supported behavior on other platforms and live charges remain unmeasured.
