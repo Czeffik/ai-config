@@ -9,7 +9,7 @@ The coordinator owns execution, integration, review and commits. Resolve links f
 
 ## Validate and prepare execution
 
-If supplied only a CLI task ID, follow the [recovery guide](../../documentation/runner-recovery.md). Preserve its checkpoint and worktrees. Never reinterpret an ID as a brief or start a second writer.
+For any runner-managed task, even with a brief, preserve the checkpoint and worktrees. Route current tasks to the [operator procedure](../ai-runner/SKILL.md) and older runs to [pinned recovery](../../documentation/runner-recovery.md). Never treat a task ID or its approval as standalone authorization or start a second writer.
 
 Start from the selected card and stage or an equivalent agreed brief. Reuse the scope, exclusions, contracts, scenarios, task order, ownership, approvals and completed reviews. A complete plan can go straight to execution after the checks below. In guided mode agree on any outstanding approach before coding.
 
