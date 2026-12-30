@@ -9,9 +9,12 @@ include_shared_model_settings() {
 }
 
 include_stale_codex_entry() {
-    local kind=$1 source_exists=$2 owned_link=$3 receipt_exists=$4
-    [ "$source_exists" = false ] &&
-        { [ "$owned_link" = true ] || { [ "$kind" = agents ] && [ "$receipt_exists" = true ]; }; }
+    local kind=$1 owned_link=$2 receipt_exists=$3
+    case "$kind" in
+        profiles) [ "$owned_link" = true ] ;;
+        agents) [ "$receipt_exists" = true ] ;;
+        *) return 1 ;;
+    esac
 }
 
 selected_source_is_known() {
@@ -68,20 +71,16 @@ decide_link_action() {
 
 decide_copy_action() {
     local operation=$1 available=$2 destination_exists=$3 receipt_exists=$4
-    local owned_link=$5 owned_copy=$6 source_matches=$7 outcome=none
+    local owned_copy=$5 source_matches=$6 outcome=none
     if removing_entry "$operation" "$available"; then
         if [ "$owned_copy" = true ]; then
             outcome=delete_copy
-        elif [ "$owned_link" = true ] && [ "$receipt_exists" = false ]; then
-            outcome=remove
         elif [ "$destination_exists" = true ] || [ "$receipt_exists" = true ]; then
             outcome=keep_copy
         fi
     elif [ "$available" = true ]; then
         if [ "$destination_exists" = false ] && [ "$receipt_exists" = false ]; then
             outcome=create_copy
-        elif [ "$owned_link" = true ] && [ "$receipt_exists" = false ]; then
-            outcome=migrate_copy
         elif [ "$owned_copy" = true ]; then
             if [ "$source_matches" = true ]; then
                 outcome=ok_copy
@@ -101,13 +100,6 @@ skill_member_is_publishable() {
     case "$1" in
         references/AGENTS.md|references/*/*) return 1 ;;
         SKILL.md|agents/openai.yaml|references/*.md) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
-skill_member_is_retired() {
-    case "$1:$2" in
-        deliver-task:run.sh|deliver-task:state.py|deliver-task:execution.py|deliver-task:loop.py) return 0 ;;
         *) return 1 ;;
     esac
 }

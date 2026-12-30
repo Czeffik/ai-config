@@ -62,10 +62,10 @@ discover_skill_sources() { print_paths "$1"/skills/*/SKILL.md; }
 discover_installed_skills() { print_paths "$1"/.agents/skills/* "$1"/.claude/skills/*; }
 discover_codex_files() { print_paths "$1"/*"$2"; }
 
-# Classify discovered paths as procedure files or retired delivery links.
+# Enumerate only files that can belong to the runtime package.
 discover_skill_members() {
     case "$2" in
-        '') print_paths "$1/SKILL.md" "$1/run.sh" "$1/state.py" "$1/execution.py" "$1/loop.py" ;;
+        '') print_paths "$1/SKILL.md" ;;
         agents) print_paths "$1/agents/openai.yaml" ;;
         references) print_paths "$1"/references/*.md ;;
     esac
@@ -176,9 +176,6 @@ apply_copy() {
     fi
     # Check ownership again before moving either original into the private directory.
     case "$action" in
-        migrate_copy)
-            owned_link "$source" "$destination" && ! exists "$destination.ai-config" || return 1
-            mv "$destination" "$old" && owned_link "$source" "$old" || return 1 ;;
         refresh_copy|delete_copy)
             owned_copy "$source" "$destination" || return 1
             mv "$destination" "$old" && mv "$destination.ai-config" "$old.ai-config" || return 1
@@ -209,12 +206,6 @@ restore_copy() {
         return
     fi
     ! exists "$destination" || return 1
-    if owned_link "$source" "$old"; then
-        # link(1) follows symlinks on macOS. Recreate the original link by basename.
-        [ "${source##*/}" = "${destination##*/}" ] &&
-            ln -sn -- "$source" "${destination%/*}/" && owned_link "$source" "$destination"
-        return
-    fi
     if exists "$old.ai-config"; then
         owned_copy "$source" "$old" && link "$old.ai-config" "$destination.ai-config" || return 1
     else

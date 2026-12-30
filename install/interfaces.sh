@@ -80,7 +80,7 @@ add_rule() {
 add_skill_members() {
     local source=$1 destination=$2 folder=$3 available=$4 client=$5
     local source_folder=$source${folder:+/$folder} target_folder=$destination${folder:+/$folder}
-    local name=${source##*/} path member kind desired=false target_kind
+    local path member kind desired=false target_kind
     target_kind=$(path_kind "$target_folder")
 
     if [ "$operation" != remove ] && [ "$available" = true ] &&
@@ -105,12 +105,6 @@ add_skill_members() {
     if [ "$operation" = install ] || [ "$target_kind" != directory ]; then return; fi
     while IFS= read -r -d '' path; do
         member=${path#"$destination/"}
-        if skill_member_is_retired "$name" "$member"; then
-            if owned_link "$source/$member" "$path"; then
-                add_entry "$source/$member" "$path" false skill_file
-            fi
-            continue
-        fi
         skill_member_is_publishable "$member" || continue
         if [ "$operation" = update ] && [ "$available" = true ] &&
            [ "$(path_kind "$source_folder")" = directory ] && regular_file "$source/$member"; then
@@ -178,7 +172,7 @@ add_codex_files() {
         link_owned=false; receipt_exists=false
         owned_link "$source" "$path" && link_owned=true
         exists "$path.ai-config" && receipt_exists=true
-        if include_stale_codex_entry "$kind" false "$link_owned" "$receipt_exists"; then
+        if include_stale_codex_entry "$kind" "$link_owned" "$receipt_exists"; then
             add_entry "$source" "$path" false "$kind"
         fi
     done < <(discover_codex_files "$target" "$suffix")
@@ -235,7 +229,6 @@ entry_outcome() {
     local source=$1 destination=$2 available=$3 kind=$4
     local destination_exists=false link_owned=false receipt_exists=false copy_owned=false source_matches=false
     exists "$destination" && destination_exists=true
-    owned_link "$source" "$destination" && link_owned=true
     if [ "$kind" = agents ] || [ "$kind" = skill_copy ]; then
         exists "$destination.ai-config" && receipt_exists=true
         if owned_copy "$source" "$destination"; then
@@ -245,8 +238,9 @@ entry_outcome() {
             fi
         fi
         decide_copy_action "$operation" "$available" "$destination_exists" "$receipt_exists" \
-            "$link_owned" "$copy_owned" "$source_matches"
+            "$copy_owned" "$source_matches"
     else
+        owned_link "$source" "$destination" && link_owned=true
         decide_link_action "$operation" "$available" "$destination_exists" "$link_owned"
     fi
 }
@@ -276,7 +270,6 @@ plan_entries() {
             ok_link) echo "OK: $destination -> $source" ;;
             conflict_link) conflicts=true; echo "CONFLICT: Existing path would be replaced: $destination" ;;
             create_copy) action=create_copy; echo "COPY: $source -> $destination and $receipt" ;;
-            migrate_copy) action=migrate_copy; echo "MIGRATE: $destination to a regular file with $receipt" ;;
             delete_copy) action=delete_copy; echo "REMOVE: $destination and $receipt" ;;
             refresh_copy) action=refresh_copy; echo "UPDATE: $destination and $receipt" ;;
             keep_copy) echo "KEEP: Modified or unmanaged $copy_label: $destination" ;;

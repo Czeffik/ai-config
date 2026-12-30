@@ -165,7 +165,7 @@ assert_action() {
 }
 
 assert_no_planned_changes() {
-    if grep -Eq '^(DIRECTORY|LINK|COPY|MIGRATE|UPDATE|REMOVE|CONFLICT):' "$output"; then
+    if grep -Eq '^(DIRECTORY|LINK|COPY|UPDATE|REMOVE|CONFLICT):' "$output"; then
         return 1
     fi
 }
@@ -218,11 +218,11 @@ cp "$fixture/install/domain.sh" "$domain_dir/"
     assert_status 1 codex_source_is_usable update false
     assert_status 0 codex_source_is_usable remove false
     # Stale Codex entry facts: source exists, owned link, receipt exists.
-    assert_status 0 include_stale_codex_entry profiles false true false
-    assert_status 0 include_stale_codex_entry agents false false true
-    assert_status 1 include_stale_codex_entry agents true true true
-    assert_status 1 include_stale_codex_entry agents false false false
-    assert_status 1 include_stale_codex_entry profiles false false true
+    assert_status 0 include_stale_codex_entry profiles true false
+    assert_status 0 include_stale_codex_entry agents false true
+    assert_status 1 include_stale_codex_entry agents true false
+    assert_status 1 include_stale_codex_entry agents false false
+    assert_status 1 include_stale_codex_entry profiles false true
 
     # When/Then: ownership requires the exact recorded source and installed digest.
     expected_source='/checkout directory/clients/codex/agents/reviewer.toml'
@@ -245,23 +245,22 @@ cp "$fixture/install/domain.sh" "$domain_dir/"
     assert_action none decide_link_action remove true false false
 
     # When/Then: copy actions follow the operation, source availability, destination
-    # and receipt existence, link and copy ownership, and whether source bytes match.
-    assert_action create_copy decide_copy_action install true false false false false false
-    assert_action migrate_copy decide_copy_action update true true false true false false
-    assert_action ok_copy decide_copy_action install true true true false true true
-    assert_action refresh_copy decide_copy_action update true true true false true false
-    assert_action keep_stale_copy decide_copy_action install true true true false true false
-    assert_action conflict_copy decide_copy_action install true true false false false false
-    assert_action conflict_copy decide_copy_action update true true true true false true
-    assert_action conflict_copy decide_copy_action update true false true false false false
-    assert_action none decide_copy_action install false true true false true true
-    assert_action delete_copy decide_copy_action update false true true false true false
-    assert_action remove decide_copy_action remove true true false true false false
-    assert_action keep_copy decide_copy_action remove true true true true false false
-    assert_action keep_copy decide_copy_action remove true false true false false false
-    assert_action none decide_copy_action remove true false false false false false
+    # and receipt existence, copy ownership, and whether source bytes match.
+    assert_action create_copy decide_copy_action install true false false false false
+    assert_action ok_copy decide_copy_action install true true true true true
+    assert_action refresh_copy decide_copy_action update true true true true false
+    assert_action keep_stale_copy decide_copy_action install true true true true false
+    assert_action conflict_copy decide_copy_action install true true false false false
+    assert_action conflict_copy decide_copy_action update true true true false true
+    assert_action conflict_copy decide_copy_action update true false true false false
+    assert_action none decide_copy_action install false true true true true
+    assert_action delete_copy decide_copy_action update false true true true false
+    assert_action keep_copy decide_copy_action remove true true false false false
+    assert_action keep_copy decide_copy_action remove true true true false false
+    assert_action keep_copy decide_copy_action remove true false true false false
+    assert_action none decide_copy_action remove true false false false false
 
-    # When/Then: the procedure inventory uses relative paths and retired links are specific to deliver-task.
+    # When/Then: only the current procedure inventory is managed.
     assert_status 0 skill_member_is_publishable SKILL.md
     assert_status 0 skill_member_is_publishable agents/openai.yaml
     assert_status 0 skill_member_is_publishable references/task-plan.md
@@ -269,9 +268,6 @@ cp "$fixture/install/domain.sh" "$domain_dir/"
     assert_status 1 skill_member_is_publishable state.py
     assert_status 1 skill_member_is_publishable execution.py
     assert_status 1 skill_member_is_publishable loop.py
-    assert_status 0 skill_member_is_retired deliver-task run.sh
-    assert_status 1 skill_member_is_retired define-task run.sh
-    assert_status 1 skill_member_is_retired deliver-task other.py
     assert_status 1 skill_member_is_publishable other.py
     assert_status 1 skill_member_is_publishable AGENTS.md
     assert_status 1 skill_member_is_publishable references/AGENTS.md
@@ -508,22 +504,22 @@ for role in reviewer implementer planner eval-runner cleanup; do assert_no_agent
 assert_absent "$codex_dir/inspection.config.toml"
 cmp "$temp_dir/hooks-disabled.toml" "$codex_dir/config.toml"
 
+start_case linked_codex_role
+# Given: a link at the destination of a regular role file points to this checkout.
+mkdir -p "$codex_dir/agents"
+source_role=$fixture/clients/codex/agents/eval-runner.toml
+agent=$codex_dir/agents/eval-runner.toml
+ln -s "$source_role" "$agent"
+# When: installing, updating or removing this package.
 for command in install update; do
-    start_case "codex_migration_$command"
-    # Given: the old installer linked this checkout's role.
-    mkdir -p "$codex_dir/agents"
-    source_role=$fixture/clients/codex/agents/eval-runner.toml
-    agent=$codex_dir/agents/eval-runner.toml
-    ln -s "$source_role" "$agent"
-    # When: previewing migration.
-    run_command "$command" codex
-    # Then: the old link and source are untouched until explicitly applied.
-    assert_link "$agent" "$source_role"
-    assert_absent "$agent.ai-config"
-    run_command "$command" codex --apply
-    assert_agent eval-runner
-    cmp "$source_role" "$repo/clients/codex/agents/eval-runner.toml"
+    expect_failure "$command" codex --apply
+    grep -Fq 'CONFLICT:' "$output"
 done
+run_command remove codex --apply
+# Then: a link alone is never an ownership receipt for a copy.
+assert_link "$agent" "$source_role"
+assert_absent "$agent.ai-config"
+cmp "$source_role" "$repo/clients/codex/agents/eval-runner.toml"
 
 start_case codex_unmanaged_copy
 # Given: a user's file happens to match the package exactly.
@@ -595,8 +591,8 @@ rm "$fixture/clients/codex/agents/reviewer.toml"
 ln -s "$fixture/clients/codex/agents/obsolete.toml" "$codex_dir/agents/obsolete.toml"
 # When: the package is updated.
 run_command update codex --apply
-# Then: only the old owned link disappears.
-assert_no_agent obsolete
+# Then: neither a dangling link nor a modified file qualifies for deletion.
+assert_link "$codex_dir/agents/obsolete.toml" "$fixture/clients/codex/agents/obsolete.toml"
 grep -qx '# Local version' "$agent"
 [ -s "$agent.ai-config" ]
 
@@ -650,29 +646,24 @@ assert_skill_runtime_removed define-task
 run_command remove skill define-task --apply
 # Then: the command succeeds even though its files are already absent.
 
+start_case linked_codex_manifest
+# Given: a regular directory with a linked manifest but no copy receipt.
+run_command install skill define-task --apply
+manifest=$user_dir/.agents/skills/define-task/SKILL.md
+source=$fixture/skills/define-task/SKILL.md
+rm "$manifest" "$manifest.ai-config"
+ln -s "$source" "$manifest"
+# When: the destination is occupied, installation and update cannot replace it.
 for command in install update; do
-    start_case "codex_manifest_migration_$command"
-    # Given: the previous installer linked the manifest inside a regular skill directory.
-    run_command install skill define-task --apply
-    manifest=$user_dir/.agents/skills/define-task/SKILL.md
-    source=$fixture/skills/define-task/SKILL.md
-    rm "$manifest" "$manifest.ai-config"
-    ln -s "$source" "$manifest"
-    # When: migration is previewed.
-    run_command "$command" skill define-task
-    # Then: migration is planned for the Codex manifest alone, without changing its link.
-    grep -F 'MIGRATE:' "$output" | grep -Fq "$manifest"
-    assert_link "$manifest" "$source"
-    assert_absent "$manifest.ai-config"
-    # When: the command is applied.
-    run_command "$command" skill define-task --apply
-    # Then: the Codex manifest becomes a wrapper and the source and other links are intact.
-    assert_skill_entry define-task
-    cmp <(skill_frontmatter "$source") <(skill_frontmatter "$manifest")
-    cmp "$repo/skills/define-task/SKILL.md" "$source"
+    expect_failure "$command" skill define-task --apply
+    grep -F 'CONFLICT:' "$output" | grep -Fq "$manifest"
     assert_link "${manifest%/*}/agents/openai.yaml" "${source%/*}/agents/openai.yaml"
-    assert_link "${manifest%/*}/references/task-plan.md" "${source%/*}/references/task-plan.md"
 done
+run_command remove skill define-task --apply
+# Then: the manifest and source remain intact.
+assert_link "$manifest" "$source"
+assert_absent "$manifest.ai-config"
+cmp "$repo/skills/define-task/SKILL.md" "$source"
 
 start_case linked_skill_directories
 # Given: one directory link points to the exact source and one to a personal directory.
@@ -1293,57 +1284,20 @@ exec /bin/rm "$@"
 MOCK
 chmod +x "$mock_bin/ln" "$mock_bin/mv" "$mock_bin/rm"
 
-start_case retired_delivery_runtime
-# Given: both clients hold exact checkout links to the old runtime, with user content nearby.
+start_case unmanaged_skill_files
+# Given: arbitrary user files and links next to the installed procedure.
 run_command install skill deliver-task --apply
-runtime_members=(run.sh state.py execution.py loop.py)
-foreign_dir=$temp_dir/foreign
-mkdir "$foreign_dir"
-printf 'Personal target\n' >"$foreign_dir/runtime"
-for client in .agents .claude; do
-    directory=$user_dir/$client/skills/deliver-task
-    for member in "${runtime_members[@]}"; do
-        ln -s "$fixture/skills/deliver-task/$member" "$directory/$member"
-    done
+directory=$user_dir/.agents/skills/deliver-task
+ln -s "$fixture/skills/deliver-task/run.sh" "$directory/run.sh"
+printf 'Personal file\n' >"$directory/notes.py"
+# When: reconciling and then removing current entries.
+for command in update remove; do
+    run_command "$command" skill deliver-task --apply
+    # Then: neither an exact target nor a filename expands the managed inventory.
+    assert_link "$directory/run.sh" "$fixture/skills/deliver-task/run.sh"
+    grep -Fxq 'Personal file' "$directory/notes.py"
 done
-codex_skill=$user_dir/.agents/skills/deliver-task
-claude_skill=$user_dir/.claude/skills/deliver-task
-rm "$codex_skill/execution.py" "$claude_skill/loop.py"
-ln -s "$foreign_dir/runtime" "$codex_skill/execution.py"
-printf 'Personal file\n' >"$claude_skill/loop.py"
-ln -s "$fixture/skills/deliver-task/user.py" "$codex_skill/user.py"
-assert_absent "$fixture/skills/deliver-task/state.py"
-
-# When: install is repeated and update is only previewed.
-run_command install skill deliver-task --apply
-assert_link "$codex_skill/run.sh" "$fixture/skills/deliver-task/run.sh"
-run_command update skill deliver-task
-# Then: preview describes removal and changes no links.
-grep -Fq "REMOVE: $codex_skill/run.sh -> $fixture/skills/deliver-task/run.sh" "$output"
-assert_link "$codex_skill/run.sh" "$fixture/skills/deliver-task/run.sh"
-
-# When: a failure removes one owned entry and then stops the lifecycle.
-PATH="$mock_bin:$PATH" FAIL_REMOVE="$codex_skill/state.py" expect_failure update skill deliver-task --apply
-# Then: the earlier dangling link is restored with its original target.
-grep -Fq "Rollback attempted" "$output"
-assert_link "$codex_skill/run.sh" "$fixture/skills/deliver-task/run.sh"
-assert_link "$codex_skill/state.py" "$fixture/skills/deliver-task/state.py"
-
-# When: update is applied without the injected failure, and a remaining stale entry is removed explicitly.
-run_command update skill deliver-task --apply
-ln -s "$fixture/skills/deliver-task/state.py" "$claude_skill/state.py"
-run_command remove skill deliver-task
-assert_link "$claude_skill/state.py" "$fixture/skills/deliver-task/state.py"
-run_command remove skill deliver-task --apply
-# Then: only exact retired links and the installed procedure entries are removed.
-for member in run.sh state.py loop.py; do assert_absent "$codex_skill/$member"; done
-for member in run.sh state.py execution.py; do assert_absent "$claude_skill/$member"; done
-assert_link "$codex_skill/execution.py" "$foreign_dir/runtime"
-assert_link "$codex_skill/user.py" "$fixture/skills/deliver-task/user.py"
-grep -Fxq 'Personal target' "$foreign_dir/runtime"
-grep -Fxq 'Personal file' "$claude_skill/loop.py"
-assert_absent "$codex_skill/SKILL.md"
-assert_absent "$claude_skill/SKILL.md"
+assert_absent "$directory/SKILL.md"
 
 for member in SKILL.md SKILL.md.ai-config; do
     start_case "occupied_during_publication_$member"
@@ -1464,20 +1418,16 @@ for destination in "$agent" "$agent.ai-config"; do
 done
 
 start_case rollback_codex_update
-# Given: a migrated link, a refreshed copy and a new role would precede a profile link.
+# Given: a refreshed copy and a new role would precede a profile link.
 run_command install codex --apply
-source_role=$fixture/clients/codex/agents/implementer.toml
-agent=$codex_dir/agents/implementer.toml
-rm "$agent" "$agent.ai-config" "$codex_dir/review.config.toml"
-ln -s "$source_role" "$agent"
+rm "$codex_dir/review.config.toml"
 cp "$codex_dir/agents/planner.toml.ai-config" "$temp_dir/old-planner-receipt"
 printf '\n# Refresh\n' >>"$fixture/clients/codex/agents/planner.toml"
 printf 'name = "new-role"\n' >"$fixture/clients/codex/agents/new-role.toml"
 # When: the later profile link fails.
 PATH="$mock_bin:$PATH" FAIL_LINK="$codex_dir/review.config.toml" expect_failure update codex --apply
-# Then: the original link and copy return and the new pair is gone.
-assert_link "$agent" "$source_role"
-assert_absent "$agent.ai-config"
+# Then: the original copies remain and the new pair is gone.
+assert_agent implementer
 cmp "$repo/clients/codex/agents/planner.toml" "$codex_dir/agents/planner.toml"
 cmp "$temp_dir/old-planner-receipt" "$codex_dir/agents/planner.toml.ai-config"
 assert_no_agent new-role

@@ -19,11 +19,11 @@ Add `--apply` to the chosen command after inspecting the paths. The destination 
 | [Role definitions](../clients/codex/agents/) | Regular file `agents/<name>.toml` and receipt `agents/<name>.toml.ai-config` |
 | [CLI profiles](../clients/codex/profiles/) | Symlink `<name>.config.toml` |
 
-Codex CLI 0.177.4 can list a role and then [reject its symlinked file when starting it](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/core/src/agent/role_tests.rs#L102-L122). To migrate from an earlier installation, review `bash update.sh codex` and then run `bash update.sh codex --apply`. Both install and update convert links pointing exactly to this checkout. Only update refreshes existing copies after source edits.
+Role files must be regular files. If a link occupies a role destination, check its target, move the link aside and preview `bash install.sh codex` again. Only update refreshes existing copies after source edits.
 
 The receipt records the absolute source TOML path on line one and the SHA-256 digest of the installed bytes on line two. Agents use that path to find related instructions even when installed separately. Update and removal check both files. They preserve edited copies, incomplete pairs, personal files and foreign links. An occupied destination without valid ownership blocks installation and update before any writes. Back up local edits and reconcile them with the source before moving a conflicting pair aside and reinstalling.
 
-Update removes unchanged copies and their receipts when the source disappears. Removal also cleans up owned legacy links. A failed operation attempts to restore the originals. If rollback cannot restore an agent, inspect the reported backup location before retrying. The scripts refuse a symlinked `agents` directory and leave `config.toml`, credentials and Claude settings alone.
+Update removes unchanged copies and their receipts when the source disappears. Removal leaves links at role destinations alone. A failed operation attempts to restore the originals. If rollback cannot restore an agent, inspect the reported backup location before retrying. The scripts refuse a symlinked `agents` directory and leave `config.toml`, credentials and Claude settings alone.
 
 ## Choose a profile
 
