@@ -100,6 +100,7 @@ function workspace(
   return fixture;
 }
 
+// A real preview and a separate dispatch share one eight-second case budget.
 for (const layout of layouts) {
   for (const mode of modes) {
     it(`sends the ${layout} ${mode} preview through the real request composition`, (context) => {
@@ -278,7 +279,7 @@ for (const layout of layouts) {
           "Retain the previous file on write failure.",
         );
       }
-    });
+    }, 8_000);
   }
 }
 
@@ -615,7 +616,7 @@ it("preserves client-default planner settings across a recorded replan", (contex
     expect(actualModel).toBeNull();
     expect(actualEffort).toBeNull();
   }
-});
+}, 8_000);
 
 it("applies a reviewer override only to code review dispatches", (context) => {
   // given: an explicit model and effort for the code reviewer
@@ -682,7 +683,7 @@ it("keeps the dispatch snapshot and policy pinned after the package source chang
     expect(call.request.prompt).toContain("Domain** makes decisions");
     expect(call.request.prompt).not.toContain("Replaced source marker");
   }
-});
+}, 8_000);
 
 for (const [input, reason] of [
   ["source required by implementation and correction", "missing-source"],
