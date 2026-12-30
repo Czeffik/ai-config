@@ -221,6 +221,118 @@ it.each([
   expect(result).not.toHaveProperty("projection");
 });
 
+it.for([
+  ["a missing guide", {}, "missing-source"],
+  [
+    "a cyclic guide",
+    {
+      "src/guide.md": "Read [policy](policy.md).",
+      "src/policy.md": "Read [guide](guide.md).",
+    },
+    "source-cycle",
+  ],
+  [
+    "a guide with a credential",
+    { "src/guide.md": "password=synthetic-fixture" },
+    "unsafe-source",
+  ],
+  [
+    "a guide with a control character",
+    { "src/guide.md": "End\u0000of guidance" },
+    "unsafe-source",
+  ],
+] as const)(
+  "rejects %s once planning discovers the affected scope",
+  ([, sources, reason]) => {
+    // given: an initial request with no known scope and a nested guide it may later require
+    const { command, reads } = inputs({
+      "AGENTS.md": "Keep the review independent.",
+      "src/AGENTS.md": "Read [guide](guide.md).",
+      ...sources,
+    });
+
+    // when: preparing the planner before scope discovery
+    const planning = resolveGuidance({
+      ...command,
+      phase: "planning",
+      scope: [],
+    });
+
+    // then: only the root guidance is needed
+    expect(planning.kind).toBe("resolved");
+    expect(reads).toEqual(["AGENTS.md"]);
+
+    // when: the draft makes the nested file part of the review scope
+    const reviewing = resolveGuidance({ ...command, phase: "plan-review" });
+
+    // then: review has no usable guidance and receives only the failing source identity
+    expect(reviewing).toEqual({
+      kind: "rejected",
+      reason,
+      source: "project:src/guide.md",
+    });
+  },
+);
+
+it("enforces the source byte limit for multi-byte guidance", () => {
+  // given: a required guide whose text occupies exactly 16 KiB
+  const path = "src/guide.md";
+  const guide = "é".repeat(8192);
+  const documents = {
+    "src/AGENTS.md": "Read [guide](guide.md).",
+    [path]: guide,
+  };
+  const exact = inputs(documents).command;
+  const oversized = inputs({ ...documents, [path]: guide + "x" }).command;
+
+  // when: resolving the exact bound and one additional byte
+  const accepted = resolveGuidance(exact);
+  const rejected = resolveGuidance(oversized);
+
+  // then: the full text fits only at the bound
+  expect(accepted).toMatchObject({
+    kind: "resolved",
+    sources: { ["project:" + path]: { text: guide } },
+  });
+  expect(rejected).toEqual({
+    kind: "rejected",
+    reason: "file-limit",
+    source: "project:" + path,
+  });
+});
+
+it("requires a directly referenced AGENTS file and ignores illustrative links", () => {
+  // given: a root guide with one directive, an ordinary reference and a fenced example
+  const guide = [
+    "Read [guidance](src/AGENTS.md). See [example](optional.md).",
+    "```",
+    "Follow [example](missing.md).",
+    "```",
+  ].join("\n");
+  const missing = inputs({ "AGENTS.md": guide }, []);
+  const available = inputs(
+    { "AGENTS.md": guide, "src/AGENTS.md": "Use the pinned example." },
+    [],
+  );
+
+  // when: resolving the initial planner with and without the required guide
+  const denied = resolveGuidance({ ...missing.command, phase: "planning" });
+  const accepted = resolveGuidance({ ...available.command, phase: "planning" });
+
+  // then: only the required link is read and controls eligibility
+  expect(denied).toEqual({
+    kind: "rejected",
+    reason: "missing-source",
+    source: "project:src/AGENTS.md",
+  });
+  expect(accepted).toMatchObject({
+    kind: "resolved",
+    sources: { "project:src/AGENTS.md": { text: "Use the pinned example." } },
+  });
+  expect(missing.reads).toEqual(["AGENTS.md", "src/AGENTS.md"]);
+  expect(available.reads).toEqual(missing.reads);
+});
+
 it("rejects unsafe scope before reading pinned facts", () => {
   // given: a path outside the target tree
   const { command, reads } = inputs({}, [

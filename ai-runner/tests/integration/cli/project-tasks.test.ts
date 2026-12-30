@@ -704,8 +704,9 @@ it("denies missing mandatory pinned guidance without invoking Codex", ({
   // when: planning is requested
   const outcome = f.cli("plan", "Update the reader", "--live");
   // then: the failing source remains visible in the report
-  expect(outcome.status).not.toBe(0);
-  expect(outcome.data.stop).toMatch(/guidance/);
+  expect(outcome.status).toBe(1);
+  expect(outcome.data.stop).toContain("missing-source");
+  expect(outcome.data.stop).toContain("rules/missing.md");
   expect(existsSync(join(f.home, "call-0"))).toBe(false);
 });
 
@@ -740,28 +741,6 @@ it(
     ).toBe("reviewed");
   },
 );
-
-it("checks a required sibling guide at the pinned revision before dispatch", ({
-  onTestFinished,
-}) => {
-  // given: a conditional guide beside the nested instructions
-  const f = projectCli();
-  onTestFinished(f.dispose);
-  writeFileSync(
-    join(f.repo, "src/AGENTS.md"),
-    "Follow the [project guide](guide.md).",
-  );
-  f.git("commit", "-qam", "Require project guide");
-  // when: review needs this scope but the guide is missing
-  const denied = f.cli("plan", "Change old to new", "--live");
-  // then: only the planner started
-  expect(denied.data.stop).toMatch(/guidance/);
-  expect(existsSync(join(f.home, "call-1"))).toBe(false);
-  // and: the planner received the approved base without needing a shell
-  const context = JSON.parse(f.prompt(0).split("\n").at(-1)!);
-  expect(context.inventory).toContain("src/input.ts");
-  expect(context.currentFiles["src/input.ts"]).toBe("old");
-});
 
 it("supplies bounded committed Markdown to a planner with no known scope", ({
   onTestFinished,
@@ -798,9 +777,10 @@ it("supplies bounded committed Markdown to a planner with no known scope", ({
   expect(f.ok("plan", "Update the reader", "--live").phase).toBe("reviewed");
   const { prompt, argv } = f.submission(0);
   expect(argv[argv.indexOf("shell_tool") - 1]).toBe("--disable");
-  const { currentFiles } = JSON.parse(prompt.split("\n").at(-1)!);
+  const { currentFiles, inventory } = JSON.parse(prompt.split("\n").at(-1)!);
 
   // then: only the bounded README and ordinary code arrive as evidence
+  expect(inventory).toContain("src/input.ts");
   expect(currentFiles).toEqual({ "README.md": readme, "src/input.ts": "old" });
   expect(prompt).not.toContain("Unapproved README text.");
   expect(prompt).not.toContain("synthetic-fixture");
@@ -842,24 +822,6 @@ it("supplies the pinned sibling guide and scoped source in the first review", ({
   });
 });
 
-it("rejects a cycle in mandatory sibling guides before review", ({
-  onTestFinished,
-}) => {
-  // given: two mandatory project guides refer back to each other
-  const f = projectCli();
-  onTestFinished(f.dispose);
-  writeFileSync(join(f.repo, "src/AGENTS.md"), "Read [guide](guide.md).");
-  writeFileSync(join(f.repo, "src/guide.md"), "Read [policy](policy.md).");
-  writeFileSync(join(f.repo, "src/policy.md"), "Read [guide](guide.md).");
-  f.git("add", "src");
-  f.git("commit", "-qm", "Pin cyclic guidance");
-  // when: planning discovers the nested scope
-  const denied = f.cli("plan", "Change old to new", "--live");
-  // then: review cannot start on ambiguous instructions
-  expect(denied.data.stop).toContain("source-cycle");
-  expect(existsSync(join(f.home, "call-1"))).toBe(false);
-});
-
 it("withholds a linked guide containing a credential from the reviewer", ({
   onTestFinished,
 }) => {
@@ -874,6 +836,7 @@ it("withholds a linked guide containing a credential from the reviewer", ({
   const denied = f.cli("plan", "Change old to new", "--live");
   // then: planning skips the sensitive text and the reviewer never starts
   expect(f.prompt(0)).not.toContain("synthetic-fixture");
+  expect(denied.status).toBe(1);
   expect(denied.data.stop).toContain("unsafe-source");
   expect(existsSync(join(f.home, "call-1"))).toBe(false);
 });
@@ -894,32 +857,6 @@ it("plans around unrelated tracked symlinks without exposing their targets", ({
   expect(f.prompt(1)).toContain("unrelated-link");
   expect(f.prompt(1)).not.toContain(f.home);
 });
-
-it("requires directly referenced AGENTS files and ignores illustrative links", ({
-  onTestFinished,
-}) => {
-  // given: an explicit directive, a separate reference and a fenced example
-  const f = projectCli();
-  onTestFinished(f.dispose);
-  writeFileSync(
-    join(f.repo, "AGENTS.md"),
-    "Read [guidance](missing/AGENTS.md). See [example](optional.md).\n```\nFollow [example](missing.md).\n```",
-  );
-  f.git("commit", "-qam", "Require another guide");
-  // when: the referenced AGENTS file does not exist
-  const denied = f.cli("plan", "Change old to new", "--live");
-  // then: no role starts
-  expect(denied.data.stop).toMatch(/guidance/);
-  expect(existsSync(join(f.home, "call-0"))).toBe(false);
-  // when: only the required link resolves
-  writeFileSync(
-    join(f.repo, "AGENTS.md"),
-    "Read [guidance](src/AGENTS.md). See [example](optional.md).\n```\nFollow [example](missing.md).\n```",
-  );
-  f.git("commit", "-qam", "Point to the available guide");
-  // then: examples do not block dispatch
-  expect(f.ok("plan", "Change old to new", "--live").phase).toBe("reviewed");
-}, 10_000);
 
 it(
   "refuses an archived v1 snapshot across the task CLI without opening a writer",
