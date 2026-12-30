@@ -1,6 +1,6 @@
 # Personal AI configuration
 
-Use the same [collaboration rules](rules/collaboration.md) and nine [skills](documentation/contributing.md#skills) in Codex and Claude Code. They help you turn a request into a plan, implement an agreed change and check the result. The optional `ai-runner` CLI can also manage work in a local Git repository.
+Use the same [collaboration rules](rules/collaboration.md) and ten [skills](documentation/contributing.md#skills) in Codex and Claude Code. They help you turn a request into a plan, implement an agreed change and check the result. The optional `ai-runner` CLI can also manage work in a local Git repository.
 
 ## Start in an agent session
 

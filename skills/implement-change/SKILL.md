@@ -9,9 +9,7 @@ The coordinator owns execution, integration, review and commits. Resolve links f
 
 ## Validate and prepare execution
 
-For `$implement-change ID` on an optional runner task, resolve the source procedure first. Use the absolute launcher path `../../bin/ai-runner` from that source directory and the run's recorded store. Read `--json resume ID`, `status ID` and the exact approved plan or card. Keep the current execution session model. Never reinterpret an ID as a brief or start a second writer. If work is uncertain, preserve it and follow the [recovery guide](../../documentation/runner-recovery.md). Existing pinned legacy runs use their original execution procedure.
-
-For a runner delivery, the CLI owns assignment, checks, review, correction, Git effects and durable receipts. The human chooses automatic foreground execution or the [manual command matrix](../../documentation/ai-runner.md#manual-command-matrix). Verify the approval, scope, current checkpoint and evidence before asking the human to initiate a live operation. Keep this session out of supervision and waiting. A model's review text, a manual commit or a reported test pass cannot supply runner evidence. Hand off the exact verified HEAD and current receipt so the human can decide whether to accept. Follow the remaining procedure for standalone implementation or when the runner assigns you an explicit bounded role.
+If supplied only a CLI task ID, follow the [recovery guide](../../documentation/runner-recovery.md). Preserve its checkpoint and worktrees. Never reinterpret an ID as a brief or start a second writer.
 
 Start from the selected card and stage or an equivalent agreed brief. Reuse the scope, exclusions, contracts, scenarios, task order, ownership, approvals and completed reviews. A complete plan can go straight to execution after the checks below. In guided mode agree on any outstanding approach before coding.
 
@@ -33,7 +31,7 @@ Implement business decisions and validation in runnable increments. Schedule pro
 
 Inspect every returned diff against the scenarios, boundaries, readability and maintainability. Integrate one coherent result at a time. Verify the integrated version with the affected tests, earlier regression cases and required project checks. After wiring, exercise real adapters and representative complete flows. Include checks that depend on several assignments at their join.
 
-Apply [review scope](../../rules/review-scope.md) to code and maintained documents. Obtain required independent review after checks and before committing. Resolve findings with the author, rerun affected checks and obtain targeted re-review of corrections. For a runner assignment, return the requested evidence to the trusted caller. Coordinator inspection cannot replace a required independent review.
+Apply [review scope](../../rules/review-scope.md) to code and maintained documents. Obtain required independent review after checks and before committing. Resolve findings with the author, rerun affected checks and obtain targeted re-review of corrections. Coordinator inspection cannot replace a required independent review.
 
 For each verified change, follow [atomic commits](../../rules/commits.md) unless commits are excluded. Inspect the exact staged diff and ensure the checks pass without unrelated edits. Preserve other work and its staging state. Commit only the reviewed change with its tests and related documentation. Explain what changed and why. Check the resulting commit and working tree. Leave a change uncommitted if isolation, authorization, a required check or review is missing.
 

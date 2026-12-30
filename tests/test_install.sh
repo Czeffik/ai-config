@@ -404,9 +404,22 @@ for skill in "$fixture"/skills/*/SKILL.md; do
         done <"$temp_dir/expected-runtime"
     done
 done
-# And: each installed delivery entry reaches the checkout's runner from another directory.
-IFS= read -r codex_source <"$user_dir/.agents/skills/deliver-task/SKILL.md.ai-config"
-claude_source=$(source_file "$user_dir/.claude/skills/deliver-task/SKILL.md")
+# And: both clients reach standalone planning and execution without a delivery runtime.
+for name in deliver-task implement-change; do
+    IFS= read -r codex_source <"$user_dir/.agents/skills/$name/SKILL.md.ai-config"
+    claude_source=$(source_file "$user_dir/.claude/skills/$name/SKILL.md")
+    for source in "$codex_source" "$claude_source"; do
+        cmp "$source" "$fixture/skills/$name/SKILL.md"
+        grep -Fq "skills.$name.roles" "$source"
+        if grep -Eq 'bin/ai-runner|manual-command-matrix|--json resume' "$source"; then
+            echo "Unexpected delivery command in $name." >&2
+            exit 1
+        fi
+    done
+done
+# And: each installed operator entry reaches the checkout's runner from another directory.
+IFS= read -r codex_source <"$user_dir/.agents/skills/ai-runner/SKILL.md.ai-config"
+claude_source=$(source_file "$user_dir/.claude/skills/ai-runner/SKILL.md")
 for source in "$codex_source" "$claude_source"; do
     runner_root=$(cd -- "$(dirname -- "$source")/../.." && pwd -P)
     [ "$runner_root" = "$fixture" ]

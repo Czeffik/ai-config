@@ -52,7 +52,7 @@ codex --profile development --model "$model" '$implement-change Implement the re
 
 Invoke `$implement-change` with the agreed task in an existing or fresh execution session. Changing the JSON alone cannot switch a running model. To keep the current coordinator, request it explicitly or set the role to `session` and omit the model lookup and `--model`. For other selection modes or object assignments with effort, follow the [selection guide](../config/agent-tiers.md).
 
-If you want the CLI to manage delivery, [project tasks](project-tasks.md) include plan review and run approved checks on the host. [Registered delivery](ai-runner.md#choose-a-delivery-mode) requires an external plan review receipt before approval and a separate runtime for execution.
+If you want the CLI to manage delivery, [project tasks](project-tasks.md) include plan review and run approved checks on the host.
 
 ## Delegate a role
 
