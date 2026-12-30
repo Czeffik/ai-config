@@ -316,6 +316,48 @@ const fileChange = z.object({
   status: z.enum(["in_progress", "completed", "failed"]),
 });
 
+function trackFileChanges(directory: string, writableFiles: readonly string[]) {
+  const active = new Map<string, string>();
+  const finished = new Set<string>();
+
+  function validateFileChange(item: unknown) {
+    const change = fileChange.safeParse(item);
+    if (!change.success) return null;
+    const authorized = change.data.changes.every(({ path }) =>
+      writableFiles.includes(isAbsolute(path) ? path : `${directory}/${path}`),
+    );
+    return authorized ? change.data : null;
+  }
+
+  function observe(
+    type: "item.started" | "item.updated" | "item.completed",
+    id: string,
+    item: unknown,
+  ) {
+    const change = validateFileChange(item);
+    if (!change) return false;
+    const { changes, status } = change;
+    const signature = JSON.stringify(changes);
+    if (type === "item.started") {
+      if (status !== "in_progress" || active.has(id) || finished.has(id))
+        return false;
+      active.set(id, signature);
+      return true;
+    }
+    if (
+      type !== "item.completed" ||
+      status === "in_progress" ||
+      active.get(id) !== signature
+    )
+      return false;
+    active.delete(id);
+    finished.add(id);
+    return status === "completed";
+  }
+
+  return { observe, settled: () => active.size === 0 };
+}
+
 function decodeTurn(
   { stdout, diagnostic, error }: StoppedExec,
   directory: string,
@@ -338,8 +380,7 @@ function decodeTurn(
   let completed = 0;
   let threadEvents = 0;
   let turnEvents = 0;
-  const activePatches = new Map<string, string>();
-  const finishedPatches = new Set<string>();
+  const fileChanges = trackFileChanges(directory, writableFiles);
   let providerError: string | undefined;
   let malformed = false;
   for (const line of stream.trim().split("\n")) {
@@ -377,39 +418,8 @@ function decodeTurn(
               else malformed = true;
             }
           } else if (event.item.type === "file_change") {
-            const change = fileChange.safeParse(raw.item);
-            if (
-              !change.success ||
-              change.data.changes.some(
-                ({ path }) =>
-                  !writableFiles.includes(
-                    isAbsolute(path) ? path : `${directory}/${path}`,
-                  ),
-              )
-            ) {
+            if (!fileChanges.observe(event.type, event.item.id, raw.item))
               malformed = true;
-              break;
-            }
-            const signature = JSON.stringify(change.data.changes);
-            const id = event.item.id;
-            if (
-              event.type === "item.started" &&
-              change.data.status === "in_progress" &&
-              !activePatches.has(id) &&
-              !finishedPatches.has(id)
-            ) {
-              activePatches.set(id, signature);
-            } else if (
-              event.type === "item.completed" &&
-              change.data.status !== "in_progress" &&
-              activePatches.get(id) === signature
-            ) {
-              activePatches.delete(id);
-              finishedPatches.add(id);
-              if (change.data.status === "failed") malformed = true;
-            } else {
-              malformed = true;
-            }
           } else if (!["reasoning", "todo_list"].includes(event.item.type)) {
             malformed = true;
           }
@@ -444,7 +454,7 @@ function decodeTurn(
     sessionId !== null &&
     turnEvents === 1 &&
     completed === 1 &&
-    activePatches.size === 0 &&
+    fileChanges.settled() &&
     message
   ) {
     try {

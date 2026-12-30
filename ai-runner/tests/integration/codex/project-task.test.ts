@@ -320,6 +320,56 @@ test("enables native file changes only for the exact writable paths", async (con
   ).toBeUndefined();
 });
 
+test.for([
+  "unsettled",
+  "different file change",
+  "duplicate completion",
+] as const)(
+  "rejects a stopped writer's %s while retaining counters",
+  async (problem, context) => {
+    // given: an approved file change without one matching completion
+    const item = {
+      id: "patch",
+      type: "file_change",
+      changes: [{ path: "src.js", kind: "update" }],
+    };
+    const events: unknown[] = taskEvents({ kind: "complete" });
+    events.splice(2, 0, {
+      type: "item.started",
+      item: { ...item, status: "in_progress" },
+    });
+    if (problem !== "unsettled") {
+      const completed = {
+        type: "item.completed",
+        item: {
+          ...item,
+          status: "completed",
+          changes:
+            problem === "different file change"
+              ? [{ path: "src.js", kind: "delete" }]
+              : item.changes,
+        },
+      };
+      events.splice(3, 0, completed);
+      if (problem === "duplicate completion") events.splice(4, 0, completed);
+    }
+    const fixture = fakeTaskCodex(context, { events });
+
+    // when: settling the writer's output stream
+    const result = await fixture.turn(fixture.cwd, choice, prompt, schema, 3, [
+      "src.js",
+    ]);
+
+    // then: completed usage stands on its own and the role answer is refused
+    expect(result).toEqual({
+      sessionId: "task-test-thread",
+      usage,
+      answer: undefined,
+      error: "Codex exec returned invalid output.",
+    });
+  },
+);
+
 test("does not start an unverified ChatGPT writer", async (context) => {
   // given: a lookalike login and executable under the ambient home
   const fixture = fakeTaskCodex(context, {
