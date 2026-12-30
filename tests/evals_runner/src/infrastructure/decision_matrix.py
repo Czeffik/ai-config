@@ -5,10 +5,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from domain.benchmark import nonempty
 from domain.decision_publication import EFFORTS, TIERS, validate_setting
 from domain.measurements import REVISION
-from domain.model_settings import require_distinct_efforts
 from domain.parsing import parse_answer
 from domain.price_card import price_card
 from domain.pricing import STANDARD_PRICES
@@ -22,40 +20,35 @@ import infrastructure.matrix_checkpoint as checkpoint
 from infrastructure.matrix_run import measure, trace_cost
 from infrastructure.model_settings import configured_grid
 
-MODES = {"quick": (TIERS[:2], ("low",)), "screening": (TIERS, ("low",)), "full": (TIERS, EFFORTS)}
+
+def new_selection(args):
+    tiers, efforts = matrix_rules.MODES[args.mode] if args.mode else (args.tier or TIERS, args.effort or EFFORTS)
+    models, mapped = configured_grid(tiers, efforts)
+    return {
+        "version": checkpoint.MATRIX_VERSION,
+        "provider": "openai",
+        "suite": args.suite,
+        "case": args.case,
+        "models": models,
+        "publication": args.publish,
+        "mode": args.mode or ("custom" if args.tier or args.effort else "full"),
+        "efforts": list(mapped),
+        "effort_map": mapped,
+        "prices": STANDARD_PRICES["openai"],
+    }
 
 
 def plan(args, root):
     if args.collect or args.resume:
-        saved = checkpoint.load_matrix(root)
-        if saved["provider"] != "openai":
-            raise ValueError("Unsupported decision matrix protocol")
-        if saved.get("mode") not in (*MODES, "custom"):
-            raise ValueError("Invalid recorded matrix mode")
-        models, efforts = saved["models"], saved["efforts"]
-        if (not isinstance(models, dict) or not models or not set(models) <= set(TIERS)
-                or not all(map(nonempty, models.values())) or not isinstance(efforts, list)
-                or not efforts or len(efforts) != len(set(efforts)) or not set(efforts) <= set(EFFORTS)):
-            raise ValueError("Invalid recorded tiers or efforts")
-        mapped = saved.get("effort_map")
-        if (not isinstance(mapped, dict) or set(mapped) != set(efforts)
-                or not all(map(nonempty, mapped.values()))):
-            raise ValueError("Invalid recorded client efforts")
-        require_distinct_efforts(mapped)
-        if (args.collect and (not args.publish or "batch_sha256" in saved)
-                and len(saved.get("batch_sha256", [])) != len(models) * len(efforts)):
-            raise ValueError("Incomplete decision matrix")
+        selection = checkpoint.load_matrix(root)
+        require_complete = args.collect is not None and (not args.publish or "batch_sha256" in selection)
+        matrix_rules.validate_selection(selection, require_complete=require_complete)
     else:
-        tiers, efforts = MODES[args.mode] if args.mode else (args.tier or TIERS, args.effort or EFFORTS)
-        models, mapped = configured_grid(tiers, efforts)
-        saved = {"version": checkpoint.MATRIX_VERSION, "provider": "openai", "suite": args.suite, "case": args.case, "models": models,
-                 "publication": args.publish,
-                 "mode": args.mode or ("custom" if args.tier or args.effort else "full"),
-                 "efforts": list(mapped), "effort_map": mapped, "prices": STANDARD_PRICES["openai"]}
-    prices = parse_answer(args.rates_file.read_text()) if args.rates_file else {"openai": saved["prices"]}
-    prior_basis = None if args.rates_file else saved["prices"].get("publication_basis")
-    saved["prices"] = price_card(prices, models.values(), prior_basis)
-    return saved
+        selection = new_selection(args)
+    prices = parse_answer(args.rates_file.read_text()) if args.rates_file else {"openai": selection["prices"]}
+    prior_basis = None if args.rates_file else selection["prices"].get("publication_basis")
+    card = price_card(prices, selection["models"].values(), prior_basis)
+    return {**selection, "prices": card}
 
 
 def compare(root, selection, cases):

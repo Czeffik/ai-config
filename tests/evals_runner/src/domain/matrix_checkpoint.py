@@ -3,6 +3,36 @@
 from itertools import product
 import re
 
+from domain.benchmark import nonempty
+from domain.decision_publication import EFFORTS, TIERS
+from domain.model_settings import require_distinct_efforts
+
+
+MODES = {
+    "quick": (TIERS[:2], ("low",)),
+    "screening": (TIERS, ("low",)),
+    "full": (TIERS, EFFORTS),
+}
+
+
+def validate_selection(saved, *, require_complete):
+    if saved["provider"] != "openai":
+        raise ValueError("Unsupported decision matrix protocol")
+    if saved.get("mode") not in (*MODES, "custom"):
+        raise ValueError("Invalid recorded matrix mode")
+    models, efforts = saved["models"], saved["efforts"]
+    if (not isinstance(models, dict) or not models or not set(models) <= set(TIERS)
+            or not all(map(nonempty, models.values())) or not isinstance(efforts, list)
+            or not efforts or len(efforts) != len(set(efforts)) or not set(efforts) <= set(EFFORTS)):
+        raise ValueError("Invalid recorded tiers or efforts")
+    mapped = saved.get("effort_map")
+    if (not isinstance(mapped, dict) or set(mapped) != set(efforts)
+            or not all(map(nonempty, mapped.values()))):
+        raise ValueError("Invalid recorded client efforts")
+    require_distinct_efforts(mapped)
+    if require_complete and len(saved.get("batch_sha256", [])) != len(models) * len(efforts):
+        raise ValueError("Incomplete decision matrix")
+
 
 def settings(selection):
     mapped = selection["effort_map"]

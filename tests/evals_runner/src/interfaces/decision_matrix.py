@@ -6,14 +6,13 @@ from pathlib import Path
 import sys
 
 from domain.decision_publication import EFFORTS, TIERS
+from domain.matrix_checkpoint import MODES
 from domain.matrix_results import candidates, has_repeated_settings
 from domain.pricing import TOKEN_TYPES
 from domain.trials import trials
 from infrastructure.decision_matrix import execute, PROCESS_ERROR
 from interfaces.trends import CONDITIONS, row
 from interfaces.report_pages import pages
-
-MODES = {"quick": (TIERS[:2], ("low",)), "screening": (TIERS, ("low",)), "full": (TIERS, EFFORTS)}
 
 
 def dollars(amount):
