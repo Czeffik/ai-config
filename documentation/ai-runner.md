@@ -32,26 +32,9 @@ Use the [task helper](../bin/ai-runner-task) with one [typed request](../skills/
 
 ## Rehearse a delivery offline
 
-Run [the demonstration](../bin/ai-runner-demo) from a trusted ai-config checkout to see how a failed check leads to a correction and when the runner withholds acceptance. The exercise builds the CLI and uses Git, SQLite, the locked Codex SDK and a local Docker checker. A script supplies the model responses. Plan review, role decisions and usage data are synthetic. This measures the delivery workflow on a small Node.js example. It cannot establish model quality, actual cost or JVM readiness.
+Use the [assembled project task cases](../ai-runner/tests/component/delivery/project-task.test.ts) to inspect correction, review and acceptance in disposable projects. They use scripted local answers. Follow [package verification](#verify-the-package) for the full suite.
 
-Use the pinned Node installation and locked dependencies above. Use the local Docker CLI at `/usr/local/bin/docker` with its Unix socket at `$HOME/.docker/run/docker.sock` or `/var/run/docker.sock`. Start Docker and make sure the [reviewed fixture](../ai-runner/tests/fixtures/roles/f6-observations.json) image is already installed. This checkout requires the Linux arm64 image with local ID `sha256:29c7aa180e2d0ab6a8ef00deb96ecd625ba76b061016b5bb52e314e60b72906a`. It is a private test image. If absent, obtain the approved image archive from the fixture maintainer and install it locally before proceeding. The launcher never pulls an image or asks for provider credentials.
-
-```sh
-bin/ai-runner-demo --doctor
-bin/ai-runner-demo
-bin/ai-runner-demo blocked
-```
-
-The diagnostic checks only local exercise prerequisites. Each delivery uses a separate private temporary repository. Neither command accepts a project or store path. A successful demonstration means the runner reached the expected state for that scenario.
-
-| Command | What to inspect |
-|---|---|
-| `bin/ai-runner-demo` or `bin/ai-runner-demo correction` | The first candidate returns 12,501 cents and passes its own test. The independent Docker probe rejects it. The correction returns 10,000 cents after deducting 2,500 from 12,500. One commit on the task branch reaches `ready`. |
-| `bin/ai-runner-demo blocked` | The card commit exists, but a stage finding pauses delivery. There is no ready receipt to accept. |
-
-Open `README.md` in the printed result directory. Compare `changes.diff`, the status and the private report with the current task branch. The seed checkout remains on `main`. Keep the original result directory, linked worktree and ai-config checkout in place while inspecting the run. Temporary files can disappear during system cleanup.
-
-Only the ready example offers an acceptance command. Review the exact commit, receipt and generated test runtime first. Running that command loads the original private synthetic runtime and records your decision for this local exercise. It does not merge or push. Never reuse this runtime, approval or store for real work. When finished and all processes have exited, remove only that exercise's private directory.
+Use the reviewed Linux arm64 checker image with local ID `sha256:29c7aa180e2d0ab6a8ef00deb96ecd625ba76b061016b5bb52e314e60b72906a`. If it is absent, obtain the approved image archive from the fixture maintainer and install it locally before proceeding. The direct gate uses the operating system account's local Docker socket.
 
 ## Try a disposable draft
 

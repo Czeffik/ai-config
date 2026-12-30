@@ -17,11 +17,3 @@ For example, `const input = validateOrderInput(raw)` makes the step visible. An 
 This syntax check cannot resolve arbitrary dynamic calls, shadowed names, indirect aliases, predicate purity, all hand-written guards or correct effect ordering. Review those against the [source instructions](../src/AGENTS.md) and test the absence of forbidden effects.
 
 [Checker image preflight](require-checker.mjs) validates the local immutable image before the complete end-to-end suite. Verify failure with a missing ID and success against the local test image. Use only a temporary Docker configuration and the selected local socket. Keep independent per-attempt containment and cleanup checks in the checker.
-
-## Offline exercise launcher
-
-[`bin/ai-runner-demo`](../../bin/ai-runner-demo) checks the Node patch and passes a fixed scenario to [offline-demo.mjs](offline-demo.mjs). The script checks the locked package install and the approved local Docker image and platform before starting the [component exercise](../tests/component/delivery/offline-demo.test.ts). Keep the Docker CLI path, Unix socket discovery, image ID and Vitest selection explicit. An ambient Docker context, Vitest option or runtime path must never select what runs.
-
-From the checkout root, use `bin/ai-runner-demo --doctor` to inspect prerequisites. Use `bin/ai-runner-demo` and `bin/ai-runner-demo blocked` for the two retained results. The launcher checks one passing Vitest case and one owned mode-0700 result directory. Its temporary home holds the Docker configuration and test report. The exercise owns the retained directory and places it outside that home.
-
-Run `node_modules/.bin/vitest run tests/integration/cli/offline-demo-launcher.test.ts` from `ai-runner/` to verify unsupported arguments, the pinned patch and startup isolation without Docker. Verify the doctor and real exercise separately against the approved local fixture image.

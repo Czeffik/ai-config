@@ -1,3 +1,4 @@
+import { lstatSync } from "node:fs";
 import { it, expect } from "vitest";
 import { retiredFixture } from "../../fixtures/cli/retired.js";
 
@@ -76,3 +77,14 @@ it.for(["absent", "switched"] as const)(
     expect(f.snapshot()).toEqual(before);
   },
 );
+
+it("ships no separate demonstration launcher", () => {
+  // given: the public launcher directory
+  const bin = new URL("../../../../bin/", import.meta.url);
+  // when: checking even for a dangling entry
+  const entry = lstatSync(new URL("ai-runner-demo", bin), {
+    throwIfNoEntry: false,
+  });
+  // then: only the supported workflow is available
+  expect(entry).toBeUndefined();
+});
