@@ -1,5 +1,7 @@
 """Atomic private checkpoints and verified offline collection. Never launch a participant here."""
 
+from contextlib import contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -41,6 +43,17 @@ def private_root(directory, create=False):
     if not root.is_dir() or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError("Use an owner-only private experiment directory")
     return root
+
+
+@contextmanager
+def writer(root):
+    fd = os.open(root / ".writer", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "r+") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("An experiment or offline regrade is already writing here") from exc
+        yield
 
 
 def checkpoint(root, batch):
@@ -165,9 +178,12 @@ def read_batch(root):
 
 def collect(directory, regrade=False):
     root = private_root(directory)
-    batch = read_batch(root)
     if regrade:
-        grade(root, batch)
+        with writer(root):
+            batch = read_batch(root)
+            grade(root, batch)
+    else:
+        batch = read_batch(root)
     human = batch["plan"]["shared"]["approval"]["human_release"]
     rows = []
     for row in batch["attempts"]:

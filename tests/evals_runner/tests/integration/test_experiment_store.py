@@ -7,7 +7,7 @@ import unittest
 
 from infrastructure.comparison_project import prepare
 from infrastructure.experiment_plan import preview
-from infrastructure.experiment_store import begin, checkpoint, collect, freeze, private_root, start
+from infrastructure.experiment_store import begin, checkpoint, collect, freeze, private_root, start, writer
 from infrastructure.artifacts import SUITE
 from infrastructure.wallet_comparison import apply_script
 
@@ -53,6 +53,14 @@ class EvidenceTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "changed"):
                 collect(self.root)
             path.write_bytes(original)
+
+    def test_regrade_cannot_overwrite_a_running_experiment(self):
+        # Given the experiment still owns the writer lock.
+        with writer(self.root):
+            # When collecting, then read-only replay is safe and a stale writer is rejected.
+            self.assertEqual(1, len(collect(self.root)["attempts"]))
+            with self.assertRaisesRegex(ValueError, "already writing"):
+                collect(self.root, regrade=True)
 
     def test_private_directory_and_checkpoint_integrity(self):
         # Given a checkpoint with edited session or plan data.
