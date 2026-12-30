@@ -35,6 +35,8 @@ it("builds from the lockfile and runs the local package without Python or a lega
     for (const dir of [
       join(checkout, "bin"),
       join(checkout, "config"),
+      join(checkout, "rules"),
+      join(runner, "scripts"),
       runner,
       outside,
       project,
@@ -53,12 +55,17 @@ it("builds from the lockfile and runs the local package without Python or a lega
     cpSync(join(source, "ai-runner/src"), join(runner, "src"), {
       recursive: true,
     });
-    copyFileSync(
-      join(source, "config/models.json"),
-      join(checkout, "config/models.json"),
-    );
+    for (const name of [
+      "config/models.json",
+      "config/agent-tiers.md",
+      "rules/commits.md",
+      "ai-runner/scripts/task-helper-build.mjs",
+    ])
+      copyFileSync(join(source, name), join(checkout, name));
     const launcher = join(checkout, "bin/ai-runner");
     cpSync(join(source, "bin/ai-runner"), launcher);
+    const helper = join(checkout, "bin/ai-runner-task");
+    cpSync(join(source, "bin/ai-runner-task"), helper);
     const linkedLauncher = join(commands, "ai-runner");
     symlinkSync("../checkout with spaces/bin/ai-runner", linkedLauncher);
     symlinkSync(process.execPath, join(commands, "node"));
@@ -138,6 +145,21 @@ it("builds from the lockfile and runs the local package without Python or a lega
         timeout: 10_000,
       });
     expect(cli(["--help"])).toContain("models");
+    const helperHelp = execFileSync(helper, [], {
+      cwd: outside,
+      env,
+      input: JSON.stringify({ version: 1, operation: "help" }),
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+    expect(JSON.parse(helperHelp)).toMatchObject({
+      kind: "result",
+      operation: "help",
+      launch: {
+        launcher: realpathSync(launcher),
+        node: realpathSync(process.execPath),
+      },
+    });
     for (const [provider, client] of [
       ["openai", "codex"],
       ["anthropic", "claude"],

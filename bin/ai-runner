@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/bash -p
 set -euo pipefail
 unset CDPATH
 
@@ -6,7 +6,7 @@ fail() { printf 'ai-runner: %s\n' "$@" >&2; exit 2; }
 
 case "$0" in */*) launcher=$0 ;; *) launcher=./$0 ;; esac
 while [ -L "$launcher" ]; do
-    target=$(readlink "$launcher")
+    target=$(/usr/bin/readlink "$launcher")
     case "$target" in
         /*) launcher=$target ;;
         *) launcher=${launcher%/*}/$target ;;
@@ -15,6 +15,63 @@ done
 checkout=$(cd -- "${launcher%/*}/.." && pwd -P)
 application=$checkout/ai-runner
 entry=$application/dist/infrastructure/config/main.js
+
+inspect_handoff_mode() {
+    local platform=$1
+    shift
+    case "$platform" in
+        Darwin) /usr/bin/stat -f '%u %Op' "$@" ;;
+        Linux) /usr/bin/stat -c '%u %a' "$@" ;;
+        *) return 1 ;;
+    esac
+}
+
+verify_handoff_ancestry() {
+    local path owner permissions index=0 platform list=$'\n'
+    local -a paths=()
+    platform=$(/usr/bin/uname -s)
+    for path in "$@"; do
+        while :; do
+            [[ $path != *$'\n'* ]] && [ ! -L "$path" ] || return 1
+            case "$list" in *$'\n'"$path"$'\n'*) break ;; esac
+            list+="$path"$'\n'
+            paths+=("$path")
+            [ "$path" != / ] || break
+            path=${path%/*}
+            [ -n "$path" ] || path=/
+        done
+    done
+    while read -r owner permissions; do
+        [[ $owner = 0 || $owner = "$EUID" ]] || return 1
+        [[ $permissions =~ ^[0-7]+$ ]] || return 1
+        if (( (8#$permissions & 022) != 0 )); then
+            [ -d "${paths[index]}" ] && [ "$owner" = 0 ] && (( (8#$permissions & 01000) != 0 )) || return 1
+        fi
+        index=$((index + 1))
+    done < <(inspect_handoff_mode "$platform" "${paths[@]}")
+    [ "$index" -eq "${#paths[@]}" ]
+}
+
+if [ "${1-}" = --task-helper-v1 ]; then
+    [ "$#" -eq 2 ] || fail 'Invalid fixed helper invocation.'
+    case "$2" in inspect|owner) ;; *) fail 'Invalid fixed helper mode.' ;; esac
+    receipt=$application/dist/task-helper.bind
+    helper=$checkout/bin/ai-runner-task
+    [ -f "$receipt" ] && [ ! -L "$receipt" ] &&
+        [ -x "$helper" ] && [ -f "$helper" ] && [ ! -L "$helper" ] ||
+        fail 'The helper build is unavailable.'
+    verify_handoff_ancestry "$receipt" "$helper" ||
+        fail 'The helper and receipt require trusted ownership and permissions.'
+    {
+        IFS= read -r format && IFS= read -r ignored && IFS= read -r ignored &&
+        IFS= read -r ignored && IFS= read -r helper_hash || fail 'Invalid helper build receipt.'
+    } <"$receipt"
+    [ "$format" = ai-runner-task-1 ] || fail 'Invalid helper build format.'
+    signature=$(/usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/openssl dgst -sha256 <"$helper") || fail 'Cannot fingerprint helper.'
+    [ "${signature##* }" = "$helper_hash" ] || fail 'The helper does not match the launcher build.'
+    . "$helper" "$2"
+    fail 'The verified helper did not dispatch.'
+fi
 
 if [ ! -f "$entry" ] || [ ! -d "$application/node_modules" ]; then
     fail "Build the optional local application in $checkout:" \

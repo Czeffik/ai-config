@@ -1,0 +1,103 @@
+#!/bin/bash -p
+set -euo pipefail
+unset CDPATH
+PATH=/usr/bin:/bin
+export PATH
+
+wrong_build() {
+    printf '%s\n' '{"version":1,"kind":"error","code":"build-unavailable","message":"Use the executable helper from a trusted checkout. Rebuild the sibling launcher with the pinned Node version.","next":["help"]}'
+    exit 2
+}
+
+sourced=false
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then sourced=true; fi
+mode=inspect
+if "$sourced"; then
+    [ "$#" -eq 1 ] || wrong_build
+    case "$1" in inspect|owner) mode=$1 ;; *) wrong_build ;; esac
+else
+case $# in
+    0) ;;
+    1) if [ "$1" = --owner ]; then mode=owner; else mode=invalid; fi ;;
+    *) mode=invalid ;;
+esac
+fi
+if [ "$mode" = invalid ]; then
+    printf '%s\n' '{"version":1,"kind":"error","code":"usage","message":"Send one typed JSON request on stdin. The trusted owner may use --owner.","next":["help"]}'
+    exit 2
+fi
+
+source_path=${BASH_SOURCE[0]}
+case "$source_path" in */*) helper=$source_path ;; *) helper=./$source_path ;; esac
+[ "${helper##*/}" = ai-runner-task ] && [ ! -L "$helper" ] && [ -x "$helper" ] || wrong_build
+bin=$(cd -- "${helper%/*}" && pwd -P) || wrong_build
+checkout=${bin%/*}
+launcher=$bin/ai-runner
+app=$checkout/ai-runner
+receipt=$app/dist/task-helper.bind
+bootstrap=$app/scripts/task-helper-build.mjs
+
+case "$(/usr/bin/uname -s)" in
+    Darwin) inspect_mode() { /usr/bin/stat -f '%u %Op' "$@"; } ;;
+    Linux) inspect_mode() { /usr/bin/stat -c '%u %a' "$@"; } ;;
+    *) wrong_build ;;
+esac
+
+trusted_paths=()
+trusted_list=$'\n'
+add_ancestry() {
+    local path=$1
+    while :; do
+        [[ $path != *$'\n'* ]] && [ ! -L "$path" ] || wrong_build
+        case "$trusted_list" in *$'\n'"$path"$'\n'*) return ;; esac
+        trusted_paths+=("$path")
+        trusted_list+="$path"$'\n'
+        [ "$path" != / ] || break
+        path=${path%/*}
+        [ -n "$path" ] || path=/
+    done
+}
+
+for path in "$launcher" "$receipt" "$bootstrap" "$app/.nvmrc" "$bin/ai-runner-task"; do
+    [ -f "$path" ] && [ ! -L "$path" ] || wrong_build
+    add_ancestry "$path"
+done
+[ -x "$launcher" ] || wrong_build
+
+{
+    IFS= read -r format && IFS= read -r node && IFS= read -r node_hash &&
+    IFS= read -r launcher_hash && IFS= read -r helper_hash &&
+    IFS= read -r bootstrap_hash && IFS= read -r manifest_hash || wrong_build
+} <"$receipt"
+[ "$format" = ai-runner-task-1 ] || wrong_build
+case "$node" in /*/node) ;; *) wrong_build ;; esac
+[ -f "$node" ] && [ ! -L "$node" ] && [ -x "$node" ] || wrong_build
+add_ancestry "$node"
+
+index=0
+while read -r owner permissions; do
+    [[ $owner = 0 || $owner = "$EUID" ]] || wrong_build
+    [[ $permissions =~ ^[0-7]+$ ]] || wrong_build
+    if (( (8#$permissions & 022) != 0 )); then
+        [ -d "${trusted_paths[index]}" ] && [ "$owner" = 0 ] && (( (8#$permissions & 01000) != 0 )) || wrong_build
+    fi
+    index=$((index + 1))
+done < <(inspect_mode "${trusted_paths[@]}" 2>/dev/null)
+[ "$index" -eq "${#trusted_paths[@]}" ] || wrong_build
+
+fingerprint() {
+    local value
+    value=$(/usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/openssl dgst -sha256 <"$1") || wrong_build
+    printf '%s' "${value##* }"
+}
+[ "$(fingerprint "$launcher")" = "$launcher_hash" ] &&
+[ "$(fingerprint "$bin/ai-runner-task")" = "$helper_hash" ] &&
+[ "$(fingerprint "$bootstrap")" = "$bootstrap_hash" ] || wrong_build
+
+if "$sourced"; then
+    [ "$(fingerprint "$node")" = "$node_hash" ] || wrong_build
+    exec /usr/bin/env -i PATH=/usr/bin:/bin HOME="${HOME-}" LC_ALL=C \
+        "$node" --no-global-search-paths "$bootstrap" "$manifest_hash" "$mode"
+fi
+exec /usr/bin/env -i PATH=/usr/bin:/bin HOME="${HOME-}" LC_ALL=C \
+    "$launcher" --task-helper-v1 "$mode"
