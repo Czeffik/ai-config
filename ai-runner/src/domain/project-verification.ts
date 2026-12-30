@@ -27,13 +27,18 @@ function reservation(t: ProjectTask, index: number) {
     : null;
 }
 
+function reviewerRole(t: ProjectTask) {
+  return t.cursor + 1 === t.plan!.steps.length
+    ? "finalReviewer"
+    : "codeReviewer";
+}
+
 // A saved digest does not replace the independently settled reviewer response.
 function validateClearedReview(t: ProjectTask) {
   const index = t.history.length - 1;
   const row = t.history[index];
   const call = t.calls.at(-1);
-  const role =
-    t.cursor + 1 === t.plan!.steps.length ? "finalReviewer" : "codeReviewer";
+  const role = reviewerRole(t);
   if (
     row?.event !== role ||
     !reservation(t, index) ||
@@ -55,8 +60,60 @@ function validateClearedReview(t: ProjectTask) {
   );
 }
 
+function gateReceiptIssue(
+  t: ProjectTask,
+  rowIndex: number,
+  checkIndex: number,
+) {
+  const label = "check " + (checkIndex + 1);
+  const saved = t.checks[checkIndex] as GateResult | undefined;
+  if (!saved || checkIndex >= t.project.checks.length) return label;
+
+  const gate = gateRequest(t, t.project.environment!, t.attempt, checkIndex);
+  const expected = JSON.stringify(gate);
+  if (
+    JSON.stringify(reservation(t, rowIndex)?.gate) !== expected ||
+    JSON.stringify(saved.request) !== expected ||
+    JSON.stringify(saved.argv) !== JSON.stringify(gate.argv) ||
+    JSON.stringify(t.history[rowIndex]!.evidence) !== JSON.stringify(saved)
+  )
+    return label + " receipt";
+
+  const passed =
+    saved.exit === 0 && observedSuite(gate.suite, saved.observation);
+  if (saved.passed !== passed) return label + " command and probe observations";
+
+  const failedPrefix =
+    t.phase === "correcting" && checkIndex + 1 === t.checks.length;
+  if (!saved.passed && !failedPrefix) return label + " passing result";
+
+  return null;
+}
+
 // Count only the ordered batch after the last stage, even when two attempts
 // have identical file contents. Failed prefixes are useful to a corrector.
+function gateBatchIssue(t: ProjectTask, stageIndex: number) {
+  let checkIndex = 0;
+  for (let rowIndex = stageIndex + 1; rowIndex < t.history.length; rowIndex++) {
+    const row = t.history[rowIndex]!;
+    if (row.event === "reserved") {
+      const intent = row.evidence as Reservation;
+      if (!intent?.pending || t.history[rowIndex + 1]?.event !== intent.pending)
+        return intent?.pending === "checking"
+          ? "check " + (checkIndex + 1) + " settlement"
+          : "an unsettled reservation";
+    }
+    if (row.event === "checking") {
+      const issue = gateReceiptIssue(t, rowIndex, checkIndex);
+      if (issue) return issue;
+      checkIndex++;
+    }
+  }
+  return checkIndex === t.checks.length
+    ? null
+    : "check " + (checkIndex + 1) + " settlement";
+}
+
 export function verificationStop(t: ProjectTask) {
   function missing(what: string) {
     return (
@@ -74,53 +131,18 @@ export function verificationStop(t: ProjectTask) {
     { tree: string; attempt: number } | undefined;
   if (!t.tree || staged?.tree !== t.tree || staged.attempt !== t.attempt)
     return missing("the staged candidate");
-  let index = 0;
-  for (let i = stage + 1; i < t.history.length; i++) {
-    const row = t.history[i]!;
-    const label = "check " + (index + 1);
-    if (row.event === "reserved") {
-      const intent = row.evidence as Reservation;
-      if (!intent?.pending || t.history[i + 1]?.event !== intent.pending)
-        return missing(
-          intent?.pending === "checking"
-            ? label + " settlement"
-            : "an unsettled reservation",
-        );
-    }
-    if (row.event !== "checking") continue;
-    const saved = t.checks[index] as GateResult | undefined;
-    if (!saved || index >= t.project.checks.length) return missing(label);
-    const gate = gateRequest(t, t.project.environment!, t.attempt, index);
-    const expected = JSON.stringify(gate);
-    if (
-      JSON.stringify(reservation(t, i)?.gate) !== expected ||
-      JSON.stringify(saved.request) !== expected ||
-      JSON.stringify(saved.argv) !== JSON.stringify(gate.argv) ||
-      JSON.stringify(row.evidence) !== JSON.stringify(saved)
-    )
-      return missing(label + " receipt");
-    if (
-      saved.passed !==
-      (saved.exit === 0 && observedSuite(gate.suite, saved.observation))
-    )
-      return missing(label + " command and probe observations");
-    if (
-      !saved.passed &&
-      (t.phase !== "correcting" || index + 1 !== t.checks.length)
-    )
-      return missing(label + " passing result");
-    index++;
-  }
-  if (index !== t.checks.length)
-    return missing("check " + (index + 1) + " settlement");
+
+  const gateIssue = gateBatchIssue(t, stage);
+  if (gateIssue) return missing(gateIssue);
+  const completed = t.checks.length;
   if (t.phase === "checking")
-    return index < t.project.checks.length
+    return completed < t.project.checks.length
       ? null
       : missing("the next approved check");
   if (t.phase === "correcting" && t.checks.at(-1)?.passed === false)
     return null;
   if (!passedGates(t, t.project.environment!, t.attempt))
-    return missing("check " + (index + 1) + " in the approved batch");
+    return missing("check " + (completed + 1) + " in the approved batch");
   if (
     t.phase === "committing" &&
     (t.answeredEvidence ||
@@ -138,8 +160,7 @@ export function disputedFinding(t: ProjectTask) {
     !passedGates(t, t.project.environment!, t.attempt)
   )
     return false;
-  const role =
-    t.cursor + 1 === t.plan!.steps.length ? "finalReviewer" : "codeReviewer";
+  const role = reviewerRole(t);
   const index = t.history.map((row) => row.event).lastIndexOf(role);
   const evidence = t.history[index]?.evidence;
   if (

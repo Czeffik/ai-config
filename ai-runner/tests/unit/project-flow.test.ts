@@ -907,6 +907,8 @@ it("retains the passing prefix and failed gate for the corrector on the same tre
 it.each([
   "reordered",
   "old attempt",
+  "altered receipt",
+  "false passing result",
   "missing verdict",
   "open question",
   "reused session",
@@ -921,6 +923,7 @@ it.each([
   const history = [...saved.history];
   const gate = history.findIndex((row) => row.event === "checking");
   const verdict = history.at(-1)!;
+  let checks = saved.checks;
   if (problem === "reordered")
     history.splice(gate, 0, { at: 1, event: "stopped", evidence: null });
   if (problem === "old attempt")
@@ -928,6 +931,17 @@ it.each([
       ...history[gate - 1]!,
       evidence: { ...(history[gate - 1]!.evidence as object), attempt: 0 },
     };
+  if (problem === "altered receipt") {
+    history[gate] = {
+      ...history[gate]!,
+      evidence: { ...(history[gate]!.evidence as object), output: "replaced" },
+    };
+  }
+  if (problem === "false passing result") {
+    const forged = { ...checks[0]!, observation: null };
+    checks = [forged];
+    history[gate] = { ...history[gate]!, evidence: forged };
+  }
   if (problem === "missing verdict") history.pop();
   if (problem === "open question")
     history[history.length - 1] = {
@@ -941,11 +955,19 @@ it.each([
   );
   h.effects.length = 0;
   // when: the journal no longer settles the same checks and final verdict
-  const out = await driveTask({ ...saved, history, calls }, h.ports);
+  const out = await driveTask({ ...saved, history, checks, calls }, h.ports);
   // then: a saved digest alone cannot authorize Git
   expect(out).toMatchObject({
     kind: "changed",
-    task: { stop: expect.stringMatching(/evidence/i) },
+    task: {
+      stop: expect.stringContaining(
+        problem === "altered receipt"
+          ? "check 1 receipt"
+          : problem === "false passing result"
+            ? "check 1 command and probe observations"
+            : "independent evidence",
+      ),
+    },
   });
   expect(h.effects).toEqual([]);
 });
