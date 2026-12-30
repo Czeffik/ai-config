@@ -31,7 +31,17 @@ export function correction(
 function answers(t: ProjectTask, questions: readonly EvidenceQuestion[]) {
   const feedback: string[] = [];
   const missing: string[] = [];
-  for (const { check, fact, suite } of questions) {
+  for (const question of questions) {
+    if (typeof question === "string") {
+      feedback.push(
+        question,
+        "Reassess the recorded results for tree " +
+          t.tree +
+          ". Only the listed approved observations are verified. Request any missing fact explicitly.",
+      );
+      continue;
+    }
+    const { check, fact, suite } = question;
     const row = t.checks[check - 1];
     const label =
       "Check " + check + " on tree " + t.tree + " attempt " + t.attempt;
@@ -98,10 +108,7 @@ function blocked(reason: string, feedback: readonly string[]): Patch {
 export function reviewedCode(t: ProjectTask, review: CodeReview): Patch {
   const questions = review.evidenceQuestions ?? [];
   const required = [...(t.evidenceRequests ?? []), ...questions];
-  if (
-    t.reconsideration === "rebuttal" &&
-    (questions.length || review.blocking.length)
-  )
+  if (t.rebutted && review.blocking.length)
     return blocked(
       "Unresolved rebuttal on tree " +
         t.tree +
@@ -120,7 +127,7 @@ export function reviewedCode(t: ProjectTask, review: CodeReview): Patch {
         " The check adapter owner must supply the missing observation in a newly approved recipe.",
       proof.feedback,
     );
-  if (t.reconsideration && questions.length)
+  if (t.answeredEvidence && questions.length)
     return blocked(
       "Unresolved evidence questions on tree " +
         t.tree +
@@ -131,9 +138,7 @@ export function reviewedCode(t: ProjectTask, review: CodeReview): Patch {
     phase: "code-review",
     feedback: proof.feedback,
     evidenceRequests: [],
-    reconsideration: questions.length
-      ? "evidence"
-      : (t.reconsideration ?? null),
+    answeredEvidence: !!questions.length || !!t.answeredEvidence,
   };
   if (review.subjectIssue) {
     const title = t.plan!.steps[t.cursor]!.title;
@@ -154,7 +159,8 @@ export function reviewedCode(t: ProjectTask, review: CodeReview): Patch {
         phase: "committing",
         feedback: [],
         evidenceRequests: [],
-        reconsideration: null,
+        answeredEvidence: false,
+        rebutted: false,
       };
 }
 
@@ -171,7 +177,7 @@ export function reconsiderFinding(
         /^[+-]/u.test(line) &&
         !/^(?:\+\+\+|---) /u.test(line) &&
         line.trim() === support &&
-        /[\p{L}\p{N}]/u.test(line),
+        support.length > 1,
     );
   if (!quoted || !disputedFinding(t))
     return blocked(
@@ -187,7 +193,7 @@ export function reconsiderFinding(
     );
   return {
     phase: "code-review",
-    reconsideration: "rebuttal",
+    rebutted: true,
     feedback: [...t.feedback, summary, support, ...proof.feedback],
   };
 }

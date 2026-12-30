@@ -192,10 +192,19 @@ const evidenceQuestion = z
       .nullable(),
   })
   .refine(({ fact, suite }) => (fact === "suite") === (suite !== null));
-export type EvidenceQuestion = DeepReadonly<z.infer<typeof evidenceQuestion>>;
+export type EvidenceQuestion =
+  string | DeepReadonly<z.infer<typeof evidenceQuestion>>;
 export const codeReviewSchema = reviewSchema.extend({
   evidenceQuestions: z.array(evidenceQuestion).max(20).default([]),
   subjectIssue: text.nullable().default(null),
+});
+// New submissions request typed facts. Older direct turns can still ask for
+// the recorded batch, but their prose cannot attest a named observation.
+export const recordedReviewSchema = codeReviewSchema.extend({
+  evidenceQuestions: z
+    .array(z.union([evidenceQuestion, text]))
+    .max(20)
+    .default([]),
 });
 export const testDraftSchema = z.strictObject({
   draft: z.string().trim().min(1).max(16000),
@@ -329,7 +338,8 @@ export type ProjectTask = DeepReadonly<
     checks: readonly TaskCheck[];
     feedback: string[];
     evidenceRequests?: readonly EvidenceQuestion[];
-    reconsideration?: "evidence" | "rebuttal" | null;
+    answeredEvidence?: boolean;
+    rebutted?: boolean;
     pending: string | null;
     stop: string | null;
     calls: readonly TaskCall[];

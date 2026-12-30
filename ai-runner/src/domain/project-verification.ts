@@ -4,7 +4,7 @@ import {
   type GateRequest,
   type GateResult,
 } from "./project-gates.js";
-import { codeReviewSchema, type ProjectTask } from "./project-task.js";
+import { recordedReviewSchema, type ProjectTask } from "./project-task.js";
 
 type Reservation = Pick<ProjectTask, "ref" | "head" | "tree" | "attempt"> & {
   step: number;
@@ -45,7 +45,7 @@ function validateClearedReview(t: ProjectTask) {
     row.evidence.length !== 1
   )
     return false;
-  const verdict = codeReviewSchema.safeParse(row.evidence[0]);
+  const verdict = recordedReviewSchema.safeParse(row.evidence[0]);
   return (
     verdict.success &&
     !verdict.data.blocking.length &&
@@ -88,7 +88,8 @@ export function verifiedCheckpoint(t: ProjectTask) {
   return (
     passedGates(t, t.project.environment!, t.attempt) &&
     (t.phase !== "committing" ||
-      (!t.reconsideration &&
+      (!t.answeredEvidence &&
+        !t.rebutted &&
         !t.evidenceRequests?.length &&
         validateClearedReview(t)))
   );
@@ -114,7 +115,7 @@ export function disputedFinding(t: ProjectTask) {
 }
 
 function validateFinding(value: unknown, feedback: readonly string[]) {
-  const verdict = codeReviewSchema.safeParse(value);
+  const verdict = recordedReviewSchema.safeParse(value);
   return (
     verdict.success &&
     !!verdict.data.blocking.length &&

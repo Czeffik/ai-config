@@ -696,10 +696,7 @@ it("answers a reviewer's evidence question from the receipts without another wri
   const task = plannedTask({ phase: "approved", approval: "operator" });
   const h = taskHarness([
     edit,
-    {
-      ...review,
-      evidenceQuestions: [{ check: 1, fact: "suite", suite: "test" }],
-    },
+    { ...review, evidenceQuestions: ["Which suite passed?"] },
     review,
   ]);
   // when: the independent reviewer receives the bound observation
@@ -741,10 +738,7 @@ it.each(["draft", "draft-or-title"] as const)(
 
 it("keeps a second unanswered evidence request on the corrected attempt inspection-only", async () => {
   // given: the initial test failed and a fresh correction passed
-  const question = {
-    ...review,
-    evidenceQuestions: [{ check: 1, fact: "input", suite: null }],
-  };
+  const question = { ...review, evidenceQuestions: ["Which input ran?"] };
   const task = plannedTask({ phase: "approved", approval: "operator" });
   const h = taskHarness([edit, edit, question, question], [false, true]);
   // when: the fresh reviewer cannot resolve the question from the records
@@ -1232,6 +1226,7 @@ it.each([
   "failed check",
   "new check",
   "guidance conflict",
+  "contradictory rebuttal",
   "changed files",
   "unknown files",
   "partial effect",
@@ -1240,10 +1235,13 @@ it.each([
   const task = plannedTask({ phase: "approved", approval: "operator" });
   const response = {
     ...rebuttal,
+    ...(problem === "contradictory rebuttal"
+      ? { guidanceIssue: "Conflicting rules" }
+      : {}),
     ...(problem === "missing quote" ? { support: "keepNewValue()" } : {}),
     ...(problem === "new check" ? { checks: ["test"] } : {}),
     ...(problem === "guidance conflict"
-      ? { guidanceIssue: "Conflicting rules" }
+      ? { guidanceIssue: "Conflicting rules", support: null }
       : {}),
   };
   const failed = problem === "failed check";
@@ -1273,6 +1271,8 @@ it.each([
   expect(h.roles.filter((r) => r === "corrector")).toHaveLength(1);
   expect(h.effects).toEqual(["branch", "edit", "check"]);
   if (problem === "repeated dispute") expect(out.task.phase).toBe("blocked");
+  if (problem === "contradictory rebuttal")
+    expect(out.task.stop).toMatch(/invalid role output/i);
   if (problem === "guidance conflict")
     expect(out.task.stop).toMatch(/guidance/i);
   if (["changed files", "unknown files", "partial effect"].includes(problem))
@@ -1305,3 +1305,69 @@ it("keeps the dispute bound when a fallback subject needs another verdict", asyn
   ]);
   expect(h.effects).toEqual(["branch", "edit", "check"]);
 });
+
+it("returns a general question with exact observations without certifying a named suite from text", async () => {
+  const question = "Can the combined output establish PublicChecks?";
+  const h = walletRun(
+    { ...review, evidenceQuestions: [question] },
+    askForProof,
+  );
+  const out = await driveTask(h.task, h.ports);
+  const fresh = h.states.filter((t) => t.pending === "finalReviewer").at(-1)!;
+  expect(fresh.feedback).toContain(question);
+  expect(fresh.feedback.join(" ")).not.toContain(
+    "approved probe PublicChecks passed",
+  );
+  expect(fresh.checks).toMatchObject([
+    { request: { tree: "basexx", suite: { id: "test" } } },
+  ]);
+  expect(out).toMatchObject({
+    kind: "changed",
+    task: { phase: "blocked", stop: expect.stringContaining("adapter owner") },
+  });
+  expect(h.effects).not.toContain("commit");
+});
+it.each(["cleared", "repeated question", "repeated finding"])(
+  "bounds an evidence follow-up after a resolved rebuttal (%s)",
+  async (outcome) => {
+    const question = {
+      ...review,
+      evidenceQuestions: [{ check: 1, fact: "input", suite: null }],
+    };
+    const h = disputedRun([
+      edit,
+      disputed,
+      rebuttal,
+      question,
+      outcome === "cleared"
+        ? review
+        : outcome === "repeated question"
+          ? question
+          : disputed,
+    ]);
+    const out = await driveTask(
+      plannedTask({ phase: "approved", approval: "operator" }),
+      h.ports,
+    );
+    expect(h.roles).toEqual([
+      "implementer",
+      "finalReviewer",
+      "corrector",
+      "finalReviewer",
+      "finalReviewer",
+    ]);
+    expect(
+      h.states.filter((t) => t.pending === "finalReviewer").at(-1)?.feedback,
+    ).toEqual([expect.stringContaining("approved probe input")]);
+    expect(out).toMatchObject({
+      kind: "changed",
+      task: { phase: outcome === "cleared" ? "ready" : "blocked" },
+    });
+    expect(h.effects).toEqual([
+      "branch",
+      "edit",
+      "check",
+      ...(outcome === "cleared" ? ["commit"] : []),
+    ]);
+  },
+);

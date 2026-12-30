@@ -63,7 +63,9 @@ export function validateWriter(
   if (!parsed.success || containsCredential(parsed.data)) return null;
   const { checks } = parsed.data;
   if ("support" in parsed.data && parsed.data.support)
-    return checks.length ? null : freeze(parsed.data);
+    return checks.length || parsed.data.guidanceIssue
+      ? null
+      : freeze(parsed.data);
   // A turn requests an ordered prefix. The runner always finishes the sequence.
   if (
     (!parsed.data.guidanceIssue &&

@@ -22,7 +22,7 @@ import {
   rejectTask,
   detailSchema,
   reviewSchema,
-  codeReviewSchema,
+  recordedReviewSchema,
   testDraftSchema,
   subjectDraftSchema,
   validateDraft,
@@ -181,7 +181,7 @@ function decodeAnswer(t: ProjectTask, answer: unknown) {
     case "plan-review":
       return validateAnswer(reviewSchema.safeParse(answer));
     case "code-review":
-      return validateAnswer(codeReviewSchema.safeParse(answer));
+      return validateAnswer(recordedReviewSchema.safeParse(answer));
     case "test-draft":
       return validateAnswer(testDraftSchema.safeParse(answer));
     case "subject-draft": {
@@ -439,7 +439,8 @@ async function workspaceEffect(
           phase: "checking",
           tree: result.tree,
           subject: null,
-          reconsideration: null,
+          answeredEvidence: false,
+          rebutted: false,
           feedback: [],
           checks: [],
           frozen: null,
