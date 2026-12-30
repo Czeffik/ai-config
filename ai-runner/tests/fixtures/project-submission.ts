@@ -143,11 +143,23 @@ export function expectCommitPreparation(
     const { revision, digest, excerptDigest } = preview.sources[entry.source]!;
     return { ...entry, revision, digest, excerptDigest };
   });
+  const sections = (delivery: "inline" | "reference") =>
+    projection.selected
+      .filter((entry) => entry.delivery === delivery)
+      .map(
+        ({ source }) =>
+          "## " +
+          source.replace(/^project:/, "") +
+          "\n\n" +
+          preview.sources[source]!.text,
+      );
+  const references = sections("reference");
   const content = [
     projection.instruction,
-    ...projection.selected.map(
-      ({ source }) => "## " + source + "\n\n" + preview.sources[source]!.text,
-    ),
+    ...sections("inline"),
+    ...(references.length
+      ? ["# Required references from the pinned revisions", ...references]
+      : []),
   ].join("\n\n");
   for (const { source, delivery, fragment } of expected.sources) {
     expect(selected).toContainEqual(

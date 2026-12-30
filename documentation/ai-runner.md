@@ -29,7 +29,7 @@ Use the [task helper](../bin/ai-runner-task) with one [typed request](../skills/
 
 ## Rehearse a delivery offline
 
-Use the [assembled project task cases](../ai-runner/tests/component/delivery/project-task.test.ts) to inspect correction, review and acceptance in disposable projects. They use scripted local answers. Follow [package verification](#verify-the-package) for the full suite.
+Use the [assembled project task cases](../ai-runner/tests/component/delivery/AGENTS.md) to inspect correction, review and acceptance in disposable projects. They use scripted local answers. Follow [package verification](#verify-the-package) for the full suite.
 
 Use the reviewed Linux arm64 checker image with local ID `sha256:29c7aa180e2d0ab6a8ef00deb96ecd625ba76b061016b5bb52e314e60b72906a`. If it is absent, obtain the approved image archive from the fixture maintainer and install it locally before proceeding. The direct gate uses the operating system account's local Docker socket.
 
