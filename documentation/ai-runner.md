@@ -369,7 +369,9 @@ npm --prefix ai-runner run check
 npm --prefix ai-runner run test:fast
 ```
 
-`check` runs type checking, lint, formatting, architecture checks, unit tests and contracts. `test:fast` runs unit, contract and integration tests with two workers. For focused coverage of [project tasks](project-tasks.md), use `npm --prefix ai-runner run test:project` to include the assembled workflow. These tests use disposable fixtures and start no live model sessions.
+`check` runs type checking, lint, formatting, architecture checks, unit tests and contracts. `test:fast` runs unit, contract and integration tests with two workers. The [JVM transfer](../ai-runner/tests/integration/checks/AGENTS.md) and [pricing](../ai-runner/tests/integration/cli/api-pricing.test.ts) tests need permission to listen on temporary ports on `127.0.0.1`. Each fast test has at most ten seconds including setup and cleanup. Some operations have shorter deadlines.
+
+For focused coverage of [project tasks](project-tasks.md), use `npm --prefix ai-runner run test:project` to include the assembled workflow. These tests use disposable fixtures and start no live model sessions.
 
 For complete verification, follow the [local image and test instructions](../ai-runner/src/interfaces/application/README.md#verify-a-local-checkout). Run `test:docker` with `AI_RUNNER_CHECKS_DOCKER=1` and the reviewed checker image. Run `test:e2e` separately for timed component coverage. It checks the image before starting. The [native Codex](../ai-runner/tests/integration/codex/AGENTS.md) and [Java image](../ai-runner/tests/integration/cli/local-java.md) tests have their own opt-ins. Report skipped cases separately. See [test levels and timing](../ai-runner/tests/AGENTS.md#feedback-time) and [offline distribution setup](../ai-runner/tests/component/distribution/AGENTS.md).
 
