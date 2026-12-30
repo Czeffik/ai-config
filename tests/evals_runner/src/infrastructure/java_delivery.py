@@ -77,13 +77,32 @@ def checker_files(root, suite):
     return target
 
 
-def run_checks(snapshot, image, directory, suites=TOTALS):
+def check_command(suite):
+    return ["/bin/sh", "/checks/grade.sh", suite]
+
+
+def run_checks(snapshot, image, directory, suites=TOTALS, *, record_commands=False, expected_tools=None):
+    exits = {}
+    changed_tools = set()
     with tempfile.TemporaryDirectory() as temp:
         def run(docker, project, pinned, suite):
             tools = checker_files(Path(temp).resolve(), suite)
-            return container(docker, project, pinned, "/bin/sh", ["/checks/grade.sh", suite], tools=tools)
+            if expected_tools is not None:
+                changed_tools.update(path.name for path in tools.iterdir()
+                                     if file_digest(path) != expected_tools.get(path.name))
+                if changed_tools:
+                    raise ValueError("Grader tools changed before execution")
+            entrypoint, *args = check_command(suite)
+            code, output = container(docker, project, pinned, entrypoint, args, tools=tools)
+            exits[suite] = code
+            return code, output
 
         results = grade_suites(snapshot, image, directory, suites, run, verdict)
+    if changed_tools:
+        raise ValueError("Wallet grader tools drifted during staging")
+    if record_commands:
+        for name, result in results.items():
+            result.update(command=check_command(name), exit_code=exits.get(name))
     architecture = results.get("architecture")
     if architecture and architecture["status"] in ("pass", "fail"):
         architecture["rules"] = rules_from((directory / architecture["log"]).read_text())

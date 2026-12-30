@@ -71,3 +71,18 @@ class JavaChecks(unittest.TestCase):
         self.assertEqual(seen["public"] | {"HiddenChecks.java"}, seen["hidden"])
         self.assertEqual({"grade.sh"}, seen["submitted"])
         self.assertEqual(["pass", "pass", "reported"], [c["status"] for c in results.values()])
+
+    def test_changed_staged_checker_never_reaches_docker(self):
+        # Given the public suite with a stale fingerprint for its shell entry point.
+        expected = {"grade.sh": "0" * 64,
+                    "PublicChecks.java": java.file_digest(java.STARTER / "src/test/java/PublicChecks.java")}
+        docker = self.root / "docker"
+        started = self.root / "started"
+        docker.write_text('#!/bin/sh\nif test "$1" = context; then echo unix:///fixture.sock; else echo run > "$STARTED"; fi\n')
+        docker.chmod(0o700)
+        # When grading, then fail before mounting mismatched tools or accepting any result.
+        with patch.dict(os.environ, PATH=str(self.root), STARTED=str(started)):
+            with self.assertRaisesRegex(ValueError, "drifted"):
+                java.run_checks(java.STARTER, "sha256:" + "a" * 64, self.root / "logs",
+                                {"public": 2}, expected_tools=expected)
+        self.assertFalse(started.exists())
