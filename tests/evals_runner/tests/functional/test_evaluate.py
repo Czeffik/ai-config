@@ -9,8 +9,6 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from infrastructure.artifacts import CASES_DIR, REPO, RUNNER
-from integration.test_trends import Evaluation
-from interfaces.trends import render
 
 
 CASES = tuple((CASES_DIR / "decisions").glob("*/*.json"))
@@ -23,8 +21,8 @@ class Fixture:
         self.repo = base / "checkout"
         self.bin = base / "bin"
         self.home = base / "personal"
-        self.latest = self.repo / "tests/evals/latest.md"
-        self.published = self.latest.with_suffix(".json")
+        self.latest = self.repo / "tests/evals/skills.md"
+        self.published = self.latest.with_name("latest.json")
         self.repo.mkdir()
         (self.bin / "calls").mkdir(parents=True)
         (self.home / ".codex").mkdir(parents=True)
@@ -42,7 +40,7 @@ class Fixture:
         executable.chmod(0o700)
         for name in ("config", "skills", "rules", "tests/evals", "tests/evals_runner"):
             shutil.copytree(REPO / name, self.repo / name,
-                            ignore=shutil.ignore_patterns("__pycache__", "results", "latest.md", "latest.json", "skills.md"))
+                            ignore=shutil.ignore_patterns("__pycache__", "results", "latest.json", "skills.md"))
         for name in ("AGENTS.md", ".gitignore", "bin/ai-runner", "documentation/delivery.md",
                      "documentation/ai-runner.md"):
             path = self.repo / name
@@ -89,6 +87,13 @@ class EvaluationCLI(unittest.TestCase):
         self.assertIn(str(ATTEMPTS), preview.stdout)
         self.assertNotEqual(0, guarded.returncode)
         self.assertFalse((self.fixture.bin / "version-check").exists())
+        self.assertEqual([], self.fixture.calls())
+
+    def test_offline_default_ignores_retired_markdown_history(self):
+        self.fixture.latest.with_name("latest.md").write_text("Obsolete history")
+        display = self.fixture.invoke()
+        self.assertEqual(0, display.returncode, display.stderr)
+        self.assertIn("No published results yet", display.stdout)
         self.assertEqual([], self.fixture.calls())
 
     def test_plan_uses_standard_effort_only_for_the_configured_model(self):
@@ -281,17 +286,14 @@ class EvaluationCLI(unittest.TestCase):
                 self.assertEqual(report, self.fixture.published.read_bytes())
                 path.write_text(original)
 
-    def test_subset_and_failed_runs_preserve_the_last_complete_report(self):
-        # Given an earlier complete report.
-        original = render(Evaluation.batch())
-        self.fixture.latest.write_text(original)
-        # When only the rules suite runs.
+    def test_failed_runs_preserve_verified_rows_from_a_subset(self):
+        # Given a completed rules-only measurement.
         subset = self.fixture.invoke("--live", "--suite", "rules")
         # Then only the selected attempts appear in the new report.
         self.assertEqual(0, subset.returncode, subset.stderr)
         self.assertEqual(2 * sum(p.parent.name == "rules" for p in CASES), len(self.fixture.calls()))
-        self.assertEqual(original, self.fixture.latest.read_text())
         results = json.loads(self.fixture.invoke("results", "--show").stdout)
+        self.assertTrue(self.fixture.latest.is_file())
         self.assertTrue(results)
         self.assertTrue(all(scope.startswith("decision/rules/") for scope in results))
         # When a complete request has either a client error or an incomplete trace.
@@ -303,7 +305,6 @@ class EvaluationCLI(unittest.TestCase):
                 # Then partial evidence leaves the earlier verified measurements in place.
                 self.assertEqual(before + 1, len(self.fixture.calls()))
                 self.assertNotEqual(0, failed.returncode)
-                self.assertEqual(original, self.fixture.latest.read_text())
                 display = self.fixture.invoke("results", "--show")
                 self.assertEqual(0, display.returncode, display.stderr)
                 updated = json.loads(display.stdout)
@@ -518,7 +519,7 @@ class EvaluationCLI(unittest.TestCase):
                                              "text": "Failed answers leave the best setting unverified."}}))
         result = self.fixture.invoke("results", "--advice", advice)
         self.assertEqual(0, result.returncode, result.stderr)
-        page = self.fixture.latest.parent / "skills.md"
+        page = self.fixture.latest
         contents = page.read_bytes()
         self.assertIn(b"best setting unverified", contents)
         snapshot = self.fixture.published.read_bytes()

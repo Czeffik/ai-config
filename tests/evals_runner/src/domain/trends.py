@@ -1,13 +1,10 @@
-"""Validate complete comparisons and maintain their matching history."""
+"""Score only complete matched comparisons."""
 
 from collections import defaultdict
-from datetime import datetime
-import json
 from statistics import mean
 
 
 CONDITIONS = {"plain": "Plain", "rules": "Rules", "skill": "Rules + skill"}
-HISTORY = "<!-- evaluation-history "
 
 
 def suite_means(attempts):
@@ -32,23 +29,3 @@ def suite_means(attempts):
             return None
         averages[suite] = {arm: mean(observations[case, arm] for case in cases) for arm in conditions}
     return averages or None
-
-
-def history_points(previous, batch, averages):
-    retained = []
-    if previous:
-        metadata = previous.splitlines()[-1]
-        if not metadata.startswith(HISTORY) or not metadata.endswith(" -->"):
-            raise ValueError("Missing trend data in the previous evaluation")
-        retained = json.loads(metadata[len(HISTORY):-4])
-        if not retained:
-            raise ValueError("Empty evaluation history")
-    point = {name: batch[name] for name in ("id", "utc", "revision", "protocol")}
-    point["scores"] = {suite: scores.get("skill", scores["rules"]) for suite, scores in averages.items()}
-    if retained and point == retained[-1]:
-        return retained
-    if any(old["id"] == point["id"] for old in retained):
-        raise ValueError("This batch ID is already in the trend")
-    if retained and datetime.fromisoformat(point["utc"]) < datetime.fromisoformat(retained[-1]["utc"]):
-        raise ValueError("Cannot replace the latest evaluation with an older run")
-    return retained[-5:] + [point]
