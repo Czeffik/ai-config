@@ -289,3 +289,34 @@ it("requires directly referenced AGENTS files and ignores illustrative links", (
   // then: examples do not block dispatch
   expect(f.ok("plan", "Change old to new", "--live").phase).toBe("reviewed");
 });
+
+it("reports the exact checkpoint generation and preserves a legacy replacement queue", ({
+  onTestFinished,
+}) => {
+  // given: an archived v1 task with a queued change
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  const plan = f.ok("plan", "Change input", "--live");
+  const dir = join(f.home, ".ai-runner-projects", "project-tasks", plan.id);
+  const queue = [
+    {
+      guidanceIssue: null,
+      summary: "Legacy",
+      edits: [{ path: "src/input.ts", before: "old", after: "new" }],
+    },
+  ];
+  const saved = loadTask(dir);
+  {
+    using writer = taskWriter(dir, false);
+    writer.save({ ...saved, version: 1, queue, phase: "applying" });
+  }
+  // when: the operator inspects this task
+  const report = f.ok("report", plan.id);
+  // then: the original instructions remain accessible without reinterpretation
+  expect(report).toMatchObject({
+    version: 1,
+    generation: saved.history.length,
+    legacyQueue: queue,
+  });
+  expect(loadTask(dir).queue).toEqual(queue);
+});

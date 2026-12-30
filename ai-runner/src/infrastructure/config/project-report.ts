@@ -52,6 +52,9 @@ export function projectReport(
       }
     : totals;
   const data = {
+    version: t.version,
+    generation: t.history.length,
+    ...(t.version === 1 && full ? { legacyQueue: t.queue } : {}),
     id: t.id,
     phase: t.phase,
     pending: t.pending,
@@ -77,6 +80,18 @@ export function projectReport(
     created: new Date(t.created).toISOString(),
     elapsedMs: (t.history.at(-1)?.at ?? t.created) - t.created,
     callCount: calls.length,
+    reservedCalls: t.history.reduce((total, row) => {
+      if (row.event !== "reserved") return total;
+      const roles = (row.evidence as { roles?: unknown })?.roles;
+      return total + (Array.isArray(roles) ? roles.length : 0);
+    }, 0),
+    modelMs: calls.reduce((sum, c) => sum + c.durationMs, 0),
+    commandMs: t.history
+      .filter((h) => h.event === "checking" || h.event === "setup")
+      .reduce(
+        (sum, h) => sum + (h.evidence as { durationMs: number }).durationMs,
+        0,
+      ),
     totals: complete,
     chargedUsd: null,
     changes: t.history
