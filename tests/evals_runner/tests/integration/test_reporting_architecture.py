@@ -12,7 +12,6 @@ DOMAIN_DEPENDENCIES = {
     "domain.measurements": {"domain.metric_fields"},
     "domain.report_data": {"domain.measurements", "domain.metric_fields"},
     "interfaces.report_pages": {"domain.measurements", "domain.metric_fields"},
-    "domain.workflow_score": set(),
 }
 ADAPTER_IMPORTS = {
     "infrastructure.artifacts": {"hashlib", "json", "pathlib", "shutil"},
@@ -31,9 +30,9 @@ ADAPTER_IMPORTS = {
     "evaluate": {"interfaces.cli", "subprocess", "sys", "pathlib"},
     "interfaces.cli": {"interfaces.experiment", "interfaces.comparison", "domain.decision_publication",  "domain.trials",
         "argparse", "infrastructure.artifacts", "infrastructure.decision_collection", "infrastructure.decision_inputs", "interfaces.decision_matrix", "interfaces.report_pages", "infrastructure.cli_io",
-        "infrastructure.decision_publication", "interfaces.delivery", "domain.parsing", "json", "domain.measurements", "domain.parsing",
+        "infrastructure.decision_publication", "interfaces.delivery", "domain.parsing", "json",
         "infrastructure.decision_evaluation", "infrastructure.model_settings", "os", "pathlib", "infrastructure.report_store",
-        "subprocess", "sys", "interfaces.trends", "infrastructure.workflow_import", "infrastructure.workflow_prepare",
+        "subprocess", "sys", "interfaces.trends",
     },
     "infrastructure.decision_evaluation": {"domain.matrix_checkpoint", "domain.decision_publication",  "domain.trials",
         "infrastructure.artifacts", "infrastructure.decision_collection", "infrastructure.decision_inputs", "infrastructure.decision_publication", "infrastructure.matrix_checkpoint",
@@ -50,14 +49,6 @@ ADAPTER_IMPORTS = {
     "infrastructure.report_store": {
         "infrastructure.artifacts", "contextlib", "fcntl", "domain.measurements", "os", "pathlib",
         "domain.report_data", "interfaces.report_pages", "subprocess", "tempfile",
-    },
-    "infrastructure.workflow_import": {"domain.trials", "infrastructure.artifacts",
-        "datetime", "decimal", "infrastructure.delivery_checks", "hashlib", "json", "domain.measurements", "domain.metric_fields",
-        "os", "pathlib", "re", "runpy", "sqlite3", "subprocess", "tempfile", "infrastructure.workflow_prepare", "domain.workflow_score",
-    },
-    "infrastructure.workflow_prepare": {
-        "infrastructure.artifacts", "domain.trials", "domain.workflow_prepare", "json", "infrastructure.legacy_runtime", "infrastructure.model_settings", "os", "pathlib", "re", "infrastructure.runtime_inputs",
-        "shutil", "subprocess", "tempfile",
     },
 }
 PURE_STDLIB = {

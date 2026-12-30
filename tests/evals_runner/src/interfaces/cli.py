@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import sys
 
-from infrastructure.cli_io import batch_suite, published_report, run_workflow
+from infrastructure.cli_io import batch_suite, published_report
 from infrastructure.decision_collection import collect
 from infrastructure.decision_inputs import catalog
 from domain.trials import trials
@@ -33,51 +33,6 @@ def results_cli(argv):
     return 0
 
 
-def workflow_cli(argv):
-    if not argv or argv[0].startswith("-"):
-        parser = argparse.ArgumentParser(
-            prog="evaluate.py workflow", allow_abbrev=False,
-            description="Exercise the delivery workflow with scripted actors and real Git.",
-            epilog="Use workflow plan, workflow prepare or workflow import for the measured Shuttle case.",
-        )
-        parser.add_argument("--docker", action="store_true", help="Use disposable containers and a test volume")
-        options = parser.parse_args(argv)
-        return run_workflow(options.docker)
-    from infrastructure.workflow_prepare import prepare_workflow, preview_workflow
-
-    parser = argparse.ArgumentParser(prog="evaluate.py workflow", allow_abbrev=False)
-    commands = parser.add_subparsers(dest="action", required=True)
-    preview = commands.add_parser("plan", help="Show the Shuttle task and declared teams")
-    preview.add_argument("--variant")
-    prepare = commands.add_parser("prepare", help="Create an isolated Shuttle project and runtime")
-    prepare.add_argument("--variant", required=True)
-    prepare.add_argument("--run-id", required=True)
-    prepare.add_argument("destination", type=Path)
-    import_run = commands.add_parser("import", help="Validate a prepared run and private operator evidence")
-    import_run.add_argument("manifest", type=Path)
-    import_run.add_argument("status", type=Path)
-    import_run.add_argument("evidence", type=Path)
-    import_run.add_argument("--publish", action="store_true", help="Refresh published metrics from validated evidence")
-    args = parser.parse_args(argv)
-    if args.action == "plan":
-        print(json.dumps(preview_workflow(args.variant), indent=2))
-    elif args.action == "prepare":
-        prepare_workflow(args.destination, args.variant, args.run_id)
-        print(f"Prepared workflow: {args.destination.resolve()}")
-    else:
-        from domain.measurements import Rejected
-        from infrastructure.report_store import publish
-        from infrastructure.workflow_import import import_workflow
-
-        observation = import_workflow(args.manifest, args.status, args.evidence)
-        if isinstance(observation, Rejected):
-            raise ValueError(observation.message)
-        if args.publish:
-            publish([observation], pages=pages)
-        print(f"{observation.task} · {observation.variant} · {observation.status}")
-    return 0
-
-
 def model_tier(config, model, standard_model):
     from domain.decision_publication import TIERS
 
@@ -92,8 +47,6 @@ def model_tier(config, model, standard_model):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    if argv[:1] == ["workflow"]:
-        return workflow_cli(argv[1:])
     if argv[:1] == ["results"]:
         return results_cli(argv[1:])
     if argv[:1] == ["matrix"]:
@@ -109,7 +62,7 @@ def main(argv=None):
         from interfaces.delivery import main as compare_projects
         return compare_projects(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
-                                     epilog="Use compare --plan for offline Wallet comparisons, workflow plan for Shuttle teams, matrix --plan for settings or results --help for reporting.")
+                                     epilog="Use compare --plan for offline Wallet comparisons, delivery --plan for Shuttle teams, matrix --plan for settings or results --help for reporting.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--plan", action="store_true", help="Validate the catalog and show the trial count offline")
     mode.add_argument("--live", action="store_true", help="Spend model usage on the selected comparisons")

@@ -1,17 +1,7 @@
 """External operations used by the evaluation CLI."""
 
-import os
-import subprocess
-import sys
-
 from domain.parsing import parse_answer
-from infrastructure.artifacts import RUNNER, SUITE
-
-
-def run_workflow(docker):
-    environment = dict(os.environ, AI_DELIVERY_E2E_DOCKER="1" if docker else "0")
-    return subprocess.call([sys.executable, "-B", str(RUNNER / "tests/functional/test_pipeline_e2e.py"), "-v"],
-                           env=environment)
+from infrastructure.artifacts import SUITE
 
 
 def published_report():

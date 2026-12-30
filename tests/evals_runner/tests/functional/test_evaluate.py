@@ -1,7 +1,6 @@
 """Exercise the shared evaluation CLI against an isolated participant executable."""
 
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,7 +9,6 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from infrastructure.artifacts import CASES_DIR, REPO, RUNNER
-from functional.test_pipeline_e2e import DOCKER_STUB
 from integration.test_trends import Evaluation
 from interfaces.trends import render
 
@@ -541,65 +539,9 @@ class EvaluationCLI(unittest.TestCase):
         self.assertNotEqual(0, rejected.returncode)
         self.assertEqual(snapshot, self.fixture.published.read_bytes())
 
-    def test_workflow_preparation_and_import_use_offline_git_and_runner_status(self):
-        plan = self.fixture.invoke("workflow", "plan", "--variant", "control")
-        self.assertEqual(0, plan.returncode, plan.stderr)
-        self.assertEqual(["control"], [team["variant"] for team in json.loads(plan.stdout)["teams"]])
-        run = self.fixture.base / "workflow"
-        prepared = self.fixture.invoke("workflow", "prepare", "--variant", "control", "--run-id", "shuttle-cli", run)
-        self.assertEqual(0, prepared.returncode, prepared.stderr)
-        manifest_path = run / "manifest.json"
-        manifest = json.loads(manifest_path.read_text())
-        docker = self.fixture.bin / "docker"
-        docker.write_text(f"#!{sys.executable}\n" + DOCKER_STUB)
-        docker.chmod(0o700)
-        env = self.fixture.env | {
-            "PATH": self.fixture.env["PATH"] + os.pathsep + os.path.dirname(sys.executable) + os.pathsep + os.defpath,
-            "AI_RUNNER_WORKTREES": str(self.fixture.base / "worktrees"),
-            "AI_DELIVERY_VOLUME": "test-runner", "AI_DELIVERY_E2E_STATE": str(self.fixture.base / "runner.sqlite3"),
-        }
-        def command(*args):
-            result = subprocess.run([run / "runtime/bin/ai-runner", "--json", *args], cwd=run / "project",
-                                    env=env, text=True, capture_output=True, timeout=30)
-            self.assertEqual(0, result.returncode, result.stderr)
-            return result.stdout
+    def test_retired_workflow_command_cannot_invoke_a_participant(self):
+        rejected = self.fixture.invoke("workflow", "plan")
 
-        command("start", manifest["run"], (run / "brief.md").read_text().strip())
-        status = run / "status.json"
-        status.write_text(command("status", manifest["run"]))
-        evidence = run / "evidence.json"
-        binding = {key: manifest[key] for key in ("run", "task", "base", "configuration", "rubric")}
-        binding.update(head=manifest["base"], client="codex-cli-0.177.4")
-        evidence.write_text(json.dumps({"binding": binding, "state": "interrupted", "segments": [
-            {"id": "segment-one", "attempt": "first", "state": "interrupted"},
-        ]}))
-        args = ("workflow", "import", manifest_path, status, evidence)
-        checked = self.fixture.invoke(*args)
-        self.assertEqual(0, checked.returncode, checked.stderr)
-        self.assertFalse(self.fixture.published.exists())
-        published = self.fixture.invoke(*args, "--publish")
-        self.assertEqual(0, published.returncode, published.stderr)
-        self.assertIn("interrupted", published.stdout)
-        snapshot = self.fixture.published.read_bytes()
-        self.fixture.commit()
-        self.assertNotEqual(manifest["revision"], self.fixture.git("rev-parse", "HEAD"))
-        replayed = self.fixture.invoke(*args, "--publish")
-        self.assertEqual(0, replayed.returncode, replayed.stderr)
-        self.assertEqual(snapshot, self.fixture.published.read_bytes())
-
-        runtime_guide = self.fixture.repo / "documentation/delivery.md"
-        original_guide = runtime_guide.read_text()
-        runtime_guide.write_text(original_guide + "\n")
-        self.fixture.commit()
-        rejected = self.fixture.invoke(*args, "--publish")
-        self.assertIn("Measured workflow inputs changed", rejected.stderr)
         self.assertNotEqual(0, rejected.returncode)
-        self.assertEqual(snapshot, self.fixture.published.read_bytes())
-        runtime_guide.write_text(original_guide)
-        self.fixture.commit()
-        binding["run"] = "wrong-run"
-        evidence.write_text(json.dumps({"binding": binding}))
-        self.assertNotEqual(0, self.fixture.invoke(*args, "--publish").returncode)
-        self.assertEqual(snapshot, self.fixture.published.read_bytes())
+        self.assertIn("unrecognized arguments", rejected.stderr)
         self.assertEqual([], self.fixture.calls())
-        self.assertFalse((self.fixture.bin / "version-check").exists())

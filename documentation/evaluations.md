@@ -18,7 +18,7 @@ uv run python -m unittest discover -s tests/evals_runner
 
 The first command displays the current skill report when available, with the historical Markdown report as a fallback. The second validates the catalog and lists its 30 cases and 84 attempts. The third runs the evaluation regression tests. Use `--plan --suite rules` for the paired rule probes or `--plan --suite deliver-task` for six delivery decision attempts.
 
-The runner entry point is `tests/evals_runner/evaluate.py`. Its CLI adapter is in `src/interfaces/`, pure benchmark, measurement and workflow scoring decisions are in `src/domain/`, and client, input-copying and decision-batch adapters are in `src/infrastructure/`. The remaining runner modules contain the existing evaluation and reporting workflows.
+The runner entry point is `tests/evals_runner/evaluate.py`. Its CLI adapter is in `src/interfaces/`, benchmark and measurement decisions are in `src/domain/`, and client, input-copying and decision-batch adapters are in `src/infrastructure/`.
 
 The regression suite groups isolated calculations in `tests/unit/`, boundary checks in `tests/integration/`, and complete CLI flows in `tests/functional/`. Run one level from the checkout root with:
 
@@ -28,7 +28,7 @@ uv run python -m unittest discover -s tests/evals_runner/tests/integration -t te
 uv run python -m unittest discover -s tests/evals_runner/tests/functional -t tests/evals_runner
 ```
 
-Preview the [model and effort matrix](#compare-decision-settings), [Shuttle booking project](#shuttle-booking-project) or [Java wallet](java-evaluations.md#preview-and-qualify-the-grader) for team and setting comparisons. Use the [scripted delivery workflow](#evaluate-the-delivery-workflow) for transition and recovery checks and [research diagnostics](research-topic-evals.md) for experiments on delegation and cost.
+Preview the [model and effort matrix](#compare-decision-settings), [Shuttle booking project](#shuttle-booking-project) or [Java wallet](java-evaluations.md#preview-and-qualify-the-grader) for team and setting comparisons. Use [research diagnostics](research-topic-evals.md) to study delegation and cost.
 
 To compare execution workflows, role settings or task parallelism on the same Wallet starter, [preview a matched experiment](java-evaluations.md#configure-a-matched-experiment). Its private reports can be regenerated offline without touching the published series.
 
@@ -92,7 +92,7 @@ Use **Individual attempts** to see which decisions changed. Compare **Plain** wi
 
 All three conditions scored 100 on the first four implementation cases at `49ef13c` (published in `b38e3ca`). Workshop credits combines two passing branches whose merged code can produce a different journal with the same write count. Inspect the missed checks separately. The timing of the independent search integration measures adherence to the skill's stage order. That check alone cannot fail the case. A gain confined to that check gives no evidence of better defect detection or repair.
 
-Run the [workflow checks](#evaluate-the-delivery-workflow) separately for execution and persistence. These structured tasks measure decisions and evidence. They do not measure writing quality, implementation, the unprompted discovery rate or multi-agent behavior. The optional [diagnostics](research-topic-evals.md) examine delegation separately.
+Run the [runner tests](ai-runner.md#verify-the-package) separately for execution and persistence. These structured tasks measure decisions and evidence. They do not measure writing quality, implementation, the unprompted discovery rate or multi-agent behavior. The optional [diagnostics](research-topic-evals.md) examine delegation separately.
 
 ## Run and inspect the comparison
 
@@ -151,7 +151,7 @@ Review the output before committing. Keep raw batches, status exports, independe
 
 The report carries forward the 13 December 2026 measurements from the expanded decision catalog and the Java Wallet release trial. The decision matrix measured 1,008 individual decisions at input revision `3ec034a48e9e7d4160bb1b858e1f05a1c10244b4`, with one attempt per case, condition, model and effort. The 990 priced attempts totaled an estimated USD 34.31015066. Eighteen Sol attempts exceeded the pricing limit. The setting-level token splits, date-specific price rates and matrix wall time are stored as historical groups. See the [complete decision matrix](https://github.com/Czeffik/ai-config/blob/c67428f2065ee7e0b68213e3adec24e1abafbb84/tests/evals/decision-matrix-2026-12-13-180922Z-950e51a9.md) and the [paired decision analysis](https://github.com/Czeffik/ai-config/blob/c67428f2065ee7e0b68213e3adec24e1abafbb84/tests/evals/evaluation-2026-12-13-180922Z-950e51a9.md).
 
-Java Wallet measured one implementation submission per variant. All four submissions passed the automated gates and zero met the full release acceptance procedure. The decision probes cover individual decisions, and the Java trial covers implementation team experiments. The published Deliver-task workflow remains unmeasured pending the [validated workflow evidence](#validate-and-publish-a-measured-workflow). See the [original Java trial](https://github.com/Czeffik/ai-config/blob/c67428f2065ee7e0b68213e3adec24e1abafbb84/tests/evals/java-wallet-2026-12-13-182245Z-76583cf4.md).
+Java Wallet measured one implementation submission per variant. All four submissions passed the automated gates and zero met the full release acceptance procedure. The decision probes cover individual decisions, and the Java trial covers implementation team experiments. See the [original Java trial](https://github.com/Czeffik/ai-config/blob/c67428f2065ee7e0b68213e3adec24e1abafbb84/tests/evals/java-wallet-2026-12-13-182245Z-76583cf4.md).
 
 The earlier decision matrix provides 336 same-setting score comparisons for the 28 unchanged Plain cases. The 335 pairs with prices on both sides compare estimates for completed attempts. The earlier archive excludes one attempt with unknown usage, so those differences cannot establish total spend or isolate the effect of any change. Rules and skill conditions changed between runs and lack a comparable baseline. The JSON's earlier Plain source IDs encode the first four bytes of input revision `bf774c82d9a074c63866ed3b525249d96d791c13` followed by the two-byte, zero-based position in the earlier report's individual decisions table, using URL-safe Base64.
 
@@ -288,76 +288,6 @@ The public and hidden tests use trusted originals. Submitted counts exclude the 
 Each delivery attempt is registered in `delivery.json` before project preparation and updated with its current stage. If a timeout or `KeyboardInterrupt` ends delivery before grading completes, the receipt identifies the candidate and available files under `runs/<candidate>/`. Use `--collect` on the saved batch to inspect the first incomplete attempt offline. It is reported as incomplete with unknown results; usage cost is explicitly unknown when reconciliation did not finish. For a handled interruption during execution, inspect `partial-usage.json` for available linked identities and counters. They may be incomplete. An abrupt parent process kill can leave only the last checkpoint. Confirm the previous processes have stopped before inspecting temporary files. Do not retry an uncertain attempt as part of the same comparison because it may duplicate paid work.
 
 The [accounting code](../tests/evals_runner/src/infrastructure/account_usage.py) reconciles linked threads before deleting the isolated home. Worker corrections in those threads count toward time, tokens and API-equivalent USD. Use `--rates-file FILE` for a different price card. Missing prices or unreconciled responses cannot establish savings. External assessment, Docker time, unlinked client overhead and separate attempts fall outside a candidate's reported cost. Retain all attempts, including failed ones, when calculating cost per accepted result across repeated runs. Before selecting defaults, agree on acceptable quality and savings, repeat on representative tasks and review the evidence independently.
-
-## Evaluate the delivery workflow
-
-These commands exercise the frozen Python workflow. For the current TypeScript runner, use the [package checks](ai-runner.md#verify-the-package) and [offline rehearsal](ai-runner.md#rehearse-a-delivery-offline).
-
-Run from the checkout root with the [evaluation prerequisites](#run-evaluations). The container check requires a reachable local Docker engine and the existing `python:3.12-slim` image. Verify it locally with `docker image inspect python:3.12-slim`. The legacy checker never pulls it automatically.
-
-```bash
-uv run tests/evals_runner/evaluate.py workflow
-uv run tests/evals_runner/evaluate.py workflow --docker
-```
-
-The first command exercises Git and SQLite locally with a stand-in for the Docker command. The second uses the local image and a disposable test volume across successive containers. Both use scripted actors in temporary repositories. Expect successful checks and a zero exit status. These checks cover state transitions and recovery. They cannot establish that a real agent asked useful questions, that a human actually approved a plan or that a reviewer found the right defect.
-
-Both commands run the historical Python launcher from the [versioned compatibility inventory](../tests/evals_runner/legacy_runtime/inventory.json). The evaluator verifies the recorded SHA-256 fingerprints and executable modes before loading or copying those inputs. The inventory records the revision that supplied each file. Prepared workflow runtimes copy only the designated subset, retaining the relative paths required by legacy commands and `runpy` replay. Offline role resolution also loads the frozen Python resolver. Current decision and model matrix previews still read the checkout's shared `config/models.json`.
-
-Use the original committed evaluation source to import or reproduce a measurement created there. See [task recovery](runner-recovery.md) before upgrading an installation.
-
-### Prepare a measured Shuttle workflow
-
-The repeatable workflow uses the [fixed Shuttle case](../tests/evals/cases/workflows/shuttle/case.json), with a control, a coordinator-only change and a worker-only change. Prepare each comparison from a committed evaluation checkout. The preparation command creates a deterministic project base and commits an isolated legacy runtime with the selected team drawn from the frozen model reference. It also creates a private brief, manifest and Codex skill discovery directory alongside the project. Preparation and preview both stay offline.
-
-```bash
-evaluator=tests/evals_runner/evaluate.py
-uv run "$evaluator" workflow plan
-uv run "$evaluator" workflow plan --variant worker
-private_directory="$(mktemp -d)"
-run="$private_directory/shuttle-control"
-run_id=shuttle-control
-uv run "$evaluator" workflow prepare "$run" --variant control --run-id "$run_id"
-```
-
-A live measurement needs explicit authorization, the model and agent capabilities in the preview, and the prepared legacy runtime on a controlled host. Use the same Docker prerequisites as the container check above. Use a unique run ID for each comparison. Set `workflow_auth_file` to the absolute path of a dedicated Codex login file. From the selected team's preview, copy the coordinator's exact model ID and Codex effort to `coordinator_model` and `coordinator_effort`. Provide a local Git author identity and a trusted Docker connection available from the isolated home. For a nondefault Docker socket, set `DOCKER_HOST` explicitly.
-
-```bash
-mkdir -m 700 "$run/home"
-ln -s "$workflow_auth_file" "$run/codex-home/auth.json"
-
-workflow_env() {
-  env HOME="$run/home" CODEX_HOME="$run/codex-home" \
-    AI_DELIVERY_VOLUME="eval-$run_id" AI_RUNNER_WORKTREES="$run/worktrees" "$@"
-}
-
-(cd "$run/project" &&
-  workflow_env "$run/runtime/bin/ai-runner" start "$run_id" "$(cat "$run/brief.md")")
-
-workflow_env codex --model "$coordinator_model" -c "model_reasoning_effort=\"$coordinator_effort\"" \
-  -C "$run/worktrees/delivery-$run_id/project" "\$deliver-task Resume $run_id"
-```
-
-Give the planning coordinator the run ID and the path to the prepared `$run/runtime/bin/ai-runner` for all runner commands. Use the frozen procedures installed by preparation for these sessions. After plan approval, end that session and launch a fresh execution session in the same integration worktree and environment with `$implement-change ID` (substitute the run ID). Give it the same runner path. Record each question with `ai-runner ask` using the exact text in the prepared brief and case definition, including punctuation. Record the human answer with `ai-runner decide`. Collect independent plan and final reviews, explicit approval and final acceptance. For comparable teams, use the same fixed base and rubric and record equivalent decisions with the same answer wording. The importer matches exact question strings and digests of the answers after normalizing whitespace. Preserve evidence of actual team assignments from the isolated sessions.
-
-### Validate and publish a measured workflow
-
-Export the status from the prepared project under the same runtime and Docker settings that the run used. Save the private evidence bundle beside its independently supplied artifacts.
-
-```bash
-(cd "$run/project" && workflow_env "$run/runtime/bin/ai-runner" --json status "$run_id") > "$run/status.json"
-uv run "$evaluator" workflow import "$run/manifest.json" "$run/status.json" "$run/evidence.json"
-uv run "$evaluator" workflow import "$run/manifest.json" "$run/status.json" "$run/evidence.json" --publish
-```
-
-The first import validates the saved evidence. The second also updates the report. Both retain the original measured source revision and verify that the measured inputs and prepared runtime still match. A commit containing only generated reports can be present at import time. The import replays recorded transitions against the delivered Git history. Runner events are attestations. Independent review, human decisions and final acceptance require artifacts from the people who made those judgments.
-
-- Give `evidence.json` a `binding` with the manifest's `run`, `task`, `base`, `configuration` and `rubric`, and the saved status `head` and observed client ID such as `codex-cli-0.177.4`. Set `state` to `complete` when the runner is ready for human review or accepted, or `interrupted` for an interrupted run. List `segments` with a stable `id`, `attempt` and `state`.
-- Supply `receipts` for the actual human decisions, plan approval, independent plan and final reviews, and human acceptance where available. Each entry references a separate JSON file by its basename in `file` and its byte digest in `sha256`. Each artifact repeats the binding and carries the event reference `id`, `kind`, exact `target`, `source` and boolean `confirmed`. Use `independent` for plan and final reviews and `human` for decisions, approval and acceptance. A decision receipt also carries its case `point`. Bind plan review and plan approval to the saved plan reference, final review to the reviewed Git tree, and acceptance to the delivered HEAD. The [importer](../tests/evals_runner/src/infrastructure/workflow_import.py) defines how to derive event references and decision digests from the saved status.
-- Supply `assessment` as a separate file reference with the same binding, its own `id`, `independent: true`, the manifest's `grader_hash`, the exact local grader image ID in `image`, and a boolean result for every fixed criterion in `checks`. The importer reruns the trusted Shuttle checks against the delivered commit using that local Docker image. Qualify the image using the [Shuttle image check](#compare-implementation-teams).
-- Include a `usage` object when scoped provider or client evidence is available. Repeat the binding, supply a usage `id`, and keep overall elapsed seconds separate from individual participant seconds. Use one record in `usage.segments` for each observed segment and bind it by its `segment` ID. Record `complete`, a private `actor` ID, an `observed` object with actual role, model and effort, and available `phase`, `skill`, `participant_seconds` and `tokens`. When available, record `usd` and its `basis` with `id`, ISO `date` and `kind` of `estimated` or `reported`. Retain the same segment IDs when resuming and record new attempts or corrections once.
-
-Import can publish an interrupted or unverified workflow, then incorporate later independent evidence for the same run. Missing grading stays unverified and missing usage stays unknown. The workflow score is the percentage of fixed criteria passed when fully evidenced. Workflow recommendations require independent verification and human acceptance for the delivered HEAD with all critical checks passing. Keep the prepared project, runtime and original private artifacts together for recovery.
 
 ## Add a case
 
