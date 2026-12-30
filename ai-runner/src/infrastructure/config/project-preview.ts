@@ -6,7 +6,7 @@ import { guidanceSources } from "./project-sources.js";
 
 function decodeExample(path: string) {
   try {
-    return parseUniqueKeyJson(readExactTextFile(path, 65536).content);
+    return parseUniqueKeyJson(readExactTextFile(path, 65536));
   } catch {
     throw new CliError(
       "preflight",

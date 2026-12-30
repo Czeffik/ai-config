@@ -47,10 +47,9 @@ function taskArgs(
   writableFiles: readonly string[],
   loopbackResponses?: string,
 ) {
-  // The legacy sandbox flag would override the named read-only profile.
-  const { features, ...policy } = permissionConfig(cwd, "read", writableFiles);
+  const { features, ...policy } = permissionConfig(cwd, writableFiles);
   return [
-    ...chatGptExecArgs(choice, []),
+    ...chatGptExecArgs(choice),
     "-c",
     `model_catalog_json=${JSON.stringify(catalogPath)}`,
     "-c",

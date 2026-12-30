@@ -19,15 +19,9 @@ const sameFile = (a: Stats, b: Stats) =>
   a.mtimeMs === b.mtimeMs &&
   a.nlink === b.nlink;
 
-export class ExactTextFileLimit extends Error {}
-
 // The caller chooses a physical boundary. Verify both the opened file and its
 // name so the result cannot silently follow a substituted file or symlink.
-export function readExactTextFile(
-  path: string,
-  limit: number,
-  privateFile = false,
-) {
+export function readExactTextFile(path: string, limit: number) {
   const target = resolve(path);
   const current = () => {
     const entry = lstatSync(target);
@@ -35,11 +29,9 @@ export function readExactTextFile(
       !entry.isFile() ||
       entry.nlink !== 1 ||
       realpathSync(target) !== target ||
-      (privateFile &&
-        (entry.uid !== process.getuid?.() || (entry.mode & 0o077) !== 0))
+      entry.size > limit
     )
       throw Error();
-    if (entry.size > limit) throw new ExactTextFileLimit();
     return entry;
   };
   const entry = current();
@@ -70,7 +62,7 @@ export function readExactTextFile(
     const content = text(buffer.subarray(0, count));
     if (content.includes("\0")) throw Error();
     verify();
-    return { content, verify };
+    return content;
   } finally {
     closeSync(fd);
   }
@@ -78,15 +70,8 @@ export function readExactTextFile(
 
 // JSON.parse validates grammar. Walk its lexical tokens to reject repeated
 // object keys, including equivalent escaped spellings, before any use of data.
-export function parseUniqueKeyJson(
-  content: string,
-  reviver?: (
-    key: string,
-    value: unknown,
-    context?: { source?: string },
-  ) => unknown,
-): unknown {
-  const parsed: unknown = JSON.parse(content, reviver);
+export function parseUniqueKeyJson(content: string): unknown {
+  const parsed: unknown = JSON.parse(content);
   const containers: (Set<string> | null)[] = [];
   for (const token of content.matchAll(
     /"(?:[^"\\]|\\[\s\S])*"\s*:?|[{}[\]]/gu,

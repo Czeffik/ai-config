@@ -91,15 +91,6 @@ export function validateScope(scope: readonly string[]) {
   );
 }
 
-export function inScope(path: string, scope: readonly string[]) {
-  return (
-    safePath(path) &&
-    scope.some((grant) =>
-      grant.endsWith("/") ? path.startsWith(grant) : path === grant,
-    )
-  );
-}
-
 export function safeInventory(
   paths: Iterable<string>,
   withDirectories = false,
