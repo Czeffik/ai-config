@@ -14,6 +14,7 @@ import {
   observeGate,
   type GateRequest,
   type GateObservation,
+  type GateResult,
 } from "./project-gates.js";
 import { containsCredential, freeze } from "./contract-values.js";
 import {
@@ -399,6 +400,46 @@ async function observeRoles(
   return { patch: { ...patch, calls }, evidence };
 }
 
+function afterSetup(t: ProjectTask, check: GateResult): Patch {
+  const setupDone = t.setupDone + Number(check.passed);
+  return {
+    setupDone,
+    phase: setupDone === t.project.setup.length ? nextWriter(t) : "setup",
+    stop: check.passed
+      ? null
+      : "Setup failed. Inspect the report before resuming.",
+  };
+}
+
+function checkFailure(t: ProjectTask, check: GateResult) {
+  const { argv, image, suite } = check.request;
+  return JSON.stringify({
+    command: suite!.id,
+    tree: t.tree,
+    suite: suite!.probe,
+    exit: check.exit,
+    observed: check.observation,
+    expected: suite!.expectedDigest,
+    expectedCommand: suite!.commandDigest,
+    reproduce: { argv, probe: suite!.probe, input: suite!.input, image },
+    diagnostics: checkSummary(check).output.slice(-6000),
+  });
+}
+
+function afterCheck(t: ProjectTask, check: GateResult): Patch {
+  const checks = [...t.checks, check];
+  if (!check.passed)
+    return { checks, ...correction(t, [checkFailure(t, check)]) };
+  if (checks.length !== t.project.checks.length)
+    return { checks, phase: "checking" };
+  return {
+    checks,
+    ...carriedAnswers({ ...t, checks }),
+    phase:
+      t.project.commitSubject === "title" ? "code-review" : "subject-draft",
+  };
+}
+
 async function workspaceEffect(
   commit: Extract<
     ReturnType<typeof prepareTaskCommit>,
@@ -459,55 +500,8 @@ async function workspaceEffect(
       const gate = gateRequest(t, t.project.environment!, t.attempt);
       const check = observeGate(gate, await ports.check(t, gate, resource));
       inspectCandidate(t, ports);
-      if (t.phase === "setup") {
-        const setupDone = t.setupDone + Number(check.passed);
-        return {
-          patch: {
-            setupDone,
-            phase:
-              setupDone === t.project.setup.length ? nextWriter(t) : "setup",
-            stop: check.passed
-              ? null
-              : "Setup failed. Inspect the report before resuming.",
-          },
-          evidence: check,
-        };
-      }
-      const checks = [...t.checks, check];
-      const patch: Patch = check.passed
-        ? {
-            checks,
-            ...(checks.length === t.project.checks.length
-              ? carriedAnswers({ ...t, checks })
-              : {}),
-            phase:
-              checks.length === t.project.checks.length
-                ? t.project.commitSubject === "title"
-                  ? "code-review"
-                  : "subject-draft"
-                : "checking",
-          }
-        : {
-            checks,
-            ...correction(t, [
-              JSON.stringify({
-                command: gate.suite!.id,
-                tree: t.tree,
-                suite: gate.suite!.probe,
-                exit: check.exit,
-                observed: check.observation,
-                expected: gate.suite!.expectedDigest,
-                expectedCommand: gate.suite!.commandDigest,
-                reproduce: {
-                  argv: gate.argv,
-                  probe: gate.suite!.probe,
-                  input: gate.suite!.input,
-                  image: gate.image,
-                },
-                diagnostics: checkSummary(check).output.slice(-6000),
-              }),
-            ]),
-          };
+      const patch =
+        t.phase === "setup" ? afterSetup(t, check) : afterCheck(t, check);
       return { patch, evidence: check };
     }
     case "committing": {
