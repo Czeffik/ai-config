@@ -129,6 +129,14 @@ def measure_team(result, events, threads, provider, rate_card):
     result["cost_usd"] = format(sum(Decimal(row["usd"]) for row in result["roles"]), "f")
 
 
+def reconciled_tokens(roles):
+    """Unknown prices may leave valid counters. Missing role counters never count as zero."""
+    counts = [row.get(key) for row in roles for key in TOKEN_TYPES]
+    if counts and all(type(n) is int and n >= 0 for n in counts):
+        return sum(counts)
+    return None
+
+
 def run_metadata(directory):
     return json.loads((directory / "run.json").read_text())
 

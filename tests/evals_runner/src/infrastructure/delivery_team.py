@@ -6,7 +6,7 @@ from pathlib import Path
 import sqlite3
 
 from domain.delivery_team import _name, _routing
-from infrastructure.account_usage import TOKEN_TYPES, count_responses, read_team, summarize
+from infrastructure.account_usage import count_responses, read_team, reconciled_tokens, summarize
 from infrastructure.review_evidence import summarize_thread
 
 
@@ -107,12 +107,9 @@ def observe(directory: Path, home: Path, team: dict, effort: str, rates_file: Pa
                               or Path(t.rollout).resolve().name == "auth.json") for t in threads):
             raise ValueError("Unexpected rollout outside the isolated home")
         result.update(summarize(directory, database, rates_file))
-        counts = [row.get(key) for row in result["roles"] for key in TOKEN_TYPES]
+        result["tokens"] = reconciled_tokens(result["roles"])
         missing = []
-        # Unknown rates still leave reconciled counters on every role.
-        if counts and all(type(n) is int and n >= 0 for n in counts):
-            result["tokens"] = sum(counts)
-        else:
+        if result["tokens"] is None:
             missing.append("Whole-team usage could not be reconciled")
         observations, launches, loaded, failures = _records(directory, threads, root, effort)
         result.update(observations=observations, skill_loaded=loaded)

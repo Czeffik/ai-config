@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from infrastructure.account_usage import summarize
+from infrastructure.account_usage import reconciled_tokens, summarize
 
 
 class TeamAccounting(unittest.TestCase):
@@ -41,6 +41,15 @@ class TeamAccounting(unittest.TestCase):
 
     def write_trace(self):
         (self.directory / "trace.jsonl").write_text("".join(json.dumps(e) + "\n" for e in self.trace))
+
+    def test_partial_or_absent_team_counters_do_not_become_a_saving(self):
+        # Given two verified sessions.
+        roles = summarize(self.directory, self.db)["roles"]
+        # When summing a whole team, then cached input is counted exactly once.
+        self.assertEqual(70, reconciled_tokens(roles))
+        # When any session is incomplete or there is no session, then totals are unavailable.
+        self.assertIsNone(reconciled_tokens([*roles, {"output": 0}]))
+        self.assertIsNone(reconciled_tokens([]))
 
     def test_other_provider_needs_its_own_rates_even_for_a_known_model_id(self):
         # Given a different provider using a familiar OpenAI model identifier.
