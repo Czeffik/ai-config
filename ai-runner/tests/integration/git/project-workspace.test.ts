@@ -1,8 +1,9 @@
 import { linkSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test, vi } from "vitest";
+import { expect, test, vi, onTestFinished } from "vitest";
 import {
   applyTaskEdits,
+  stageProjection,
   commitTask,
   createTaskBranch,
   inspectTaskBranch,
@@ -319,3 +320,62 @@ test("leaves an unresolved result when a check exits while its subprocess is run
     runTaskCheck(target, tree, [process.execPath, "-e", command], 2),
   ).toThrow(/could not be observed to stop/u);
 });
+
+function measuredPair() {
+  // given: a measured pair of implementation and test files
+  const fixture = projectWorkspace();
+  onTestFinished(fixture.dispose);
+  const { target, gitAt } = fixture;
+  createTaskBranch(target);
+  const { tree } = inspectTaskBranch(target);
+  const texts = [
+    { path: "src/file.txt", content: "corrected\n" },
+    { path: "src/new/test.txt", content: "works\n" },
+  ];
+  const scope = texts.map((file) => file.path);
+  return { target, gitAt, tree, texts, scope };
+}
+
+test("refuses new ignore rules before touching the index", () => {
+  // given: two measured files for the step
+  const { target, gitAt, tree, texts, scope } = measuredPair();
+  // when: a worker attempts to hide a newly written file or stage against a different tree
+  // then: no partial changes reach the worktree
+  expect(() =>
+    stageProjection(
+      target,
+      tree,
+      [...scope, ".gitignore"],
+      [...texts, { path: ".gitignore", content: "src/new\n" }],
+    ),
+  ).toThrow();
+  expect(() =>
+    stageProjection(target, tree, scope, [
+      ...texts,
+      { path: "unplanned", content: "x" },
+    ]),
+  ).toThrow();
+  expect(() => stageProjection(target, "1".repeat(40), scope, texts)).toThrow();
+  expect(gitAt(target.cwd, "status", "--short", "--ignored")).toBe("");
+});
+test(
+  "stages the exact measured texts before a correction",
+  { timeout: 10000 },
+  () => {
+    // given: two measured files for the step
+    const { target, gitAt, tree, texts, scope } = measuredPair();
+    // when: the runner freezes the measured snapshot and then a correction
+    const candidate = stageProjection(target, tree, scope, texts);
+    const corrected = stageProjection(target, candidate.tree, scope, [
+      { path: "src/file.txt", content: "final\n" },
+    ]);
+    // then: the correction starts from the frozen files on the same parent
+    expect(
+      gitAt(target.cwd, "show", corrected.tree + ":src/new/test.txt"),
+    ).toBe("works\n");
+    expect(gitAt(target.cwd, "show", corrected.tree + ":src/file.txt")).toBe(
+      "final\n",
+    );
+    expect(gitAt(target.cwd, "rev-parse", "HEAD").trim()).toBe(target.head);
+  },
+);

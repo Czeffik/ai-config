@@ -312,6 +312,15 @@ export function writeProjectCommit(
       subject,
     ),
   );
+  // Creating the object may take time. Recheck the index, branch and object
+  // immediately before the compare-and-swap, as well as after it.
+  requireGit(
+    readProjectCandidate(target).tree === tree &&
+      value(cwd, "rev-list", "--parents", "-1", next) ===
+        `${next} ${target.head}` &&
+      value(cwd, "rev-parse", `${next}^{tree}`) === tree,
+    "The candidate or parent changed before advancing the task branch.",
+  );
   projectGit(cwd, [
     "update-ref",
     `refs/heads/${target.branch}`,

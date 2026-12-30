@@ -26,10 +26,12 @@ import {
   parents,
   readRegular,
   requireGit,
+  requireFiles,
   safeInventory,
   safePath,
   stat,
 } from "../git/files.js";
+import { projectFiles } from "./project-projection.js";
 import { records, text } from "../git/repository.js";
 import {
   addProjectWorktree,
@@ -281,6 +283,65 @@ export function applyTaskEdits(
   if (becomesIgnored(cwd, changes))
     return { refused: "A proposed ignore rule would ignore an edited path." };
 
+  return stageChanges(target, expectedTree, changes);
+}
+
+export function stageProjection(
+  target: TaskTarget,
+  expectedTree: string,
+  scope: readonly string[],
+  files: readonly { path: string; content: string }[],
+): TaskCandidate {
+  const { cwd } = target;
+  requireGit(
+    readProjectCandidate(target).tree === expectedTree,
+    "Stale projection.",
+  );
+  requireFiles(cwd, projectFiles(cwd, expectedTree), true);
+  safeInventory(scope);
+  const changes = new Map<string, Change>();
+  for (const { path, content } of files) {
+    requireGit(
+      scope.includes(path) &&
+        path.toLowerCase() !== ".ai-runner.json" &&
+        !changes.has(path) &&
+        isText(content) &&
+        !projectIgnored(cwd, path),
+      "Invalid measured path or text.",
+    );
+    const before = editPath(cwd, path);
+    requireGit(
+      !before ||
+        (!("refused" in before) &&
+          before.content !== "" &&
+          before.content !== content),
+      "Unsupported projected change.",
+    );
+    changes.set(path, { before, after: content });
+  }
+  requireGit(
+    changes.size && !becomesIgnored(cwd, changes),
+    "Empty or ignored change.",
+  );
+  const candidate = stageChanges(target, expectedTree, changes);
+  const staged = projectFiles(cwd, candidate.tree);
+  requireFiles(cwd, staged, true);
+  for (const [path, change] of changes) {
+    requireGit(
+      staged.get(path)?.mode ===
+        ((change.before?.mode ?? 0o644) & 0o100 ? "100755" : "100644"),
+      "Staged file mode differs from the measured change.",
+    );
+  }
+  return candidate;
+}
+
+function stageChanges(
+  target: TaskTarget,
+  expectedTree: string,
+  changes: ReadonlyMap<string, Change>,
+) {
+  const { cwd } = target;
   // After the first write, any uncertainty propagates to the durable reservation.
   for (const [path, change] of changes) installEdit(cwd, path, change);
   projectGit(cwd, ["add", "--", ...changes.keys()]);
