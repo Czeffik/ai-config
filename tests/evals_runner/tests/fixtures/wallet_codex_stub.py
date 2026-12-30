@@ -1,0 +1,129 @@
+"""Supply standalone Wallet Codex CLI evidence locally, without a provider session."""
+
+import json
+import os
+from pathlib import Path
+import signal
+import sqlite3
+import sys
+import time
+from uuid import uuid4
+
+
+SCENARIOS = {
+    "reference", "dirty", "timeout", "no-output", "starter", "known-bad", "weak-tests",
+    "tampered", "incomplete", "mismatch", "denied",
+}
+USAGE = {
+    "input_tokens": 100, "cached_input_tokens": 20, "output_tokens": 10,
+    "reasoning_output_tokens": 2, "cache_write_input_tokens": 0,
+}
+PLAN = (
+    "Reviewed Wallet plan\n\n"
+    "Preserve prepaid payment and refund history across retries. Add a regression test for replay, "
+    "preserve the original public checks, and run the public and submitted Wallet suites. "
+    "The synthetic plan review found no blocking issues.\n"
+)
+HANDOFF = "Wallet implementation submitted for the public and submitted checks and independent review.\n"
+
+
+def append_rollout(path, records):
+    with path.open("x", encoding="utf-8") as stream:
+        for record in records:
+            stream.write(json.dumps(record) + "\n")
+
+
+def rollout(thread, root, model, effort, service_tier, child_role, complete):
+    yield {"type": "turn_context", "payload": {
+        "turn_id": thread, "model": model, "effort": effort, "service_tier": service_tier,
+    }}
+    if thread == root and child_role:
+        yield {"type": "response_item", "payload": {
+            "type": "function_call", "name": "spawn_agent", "call_id": f"{root}-spawn",
+        }}
+        yield {"type": "response_item", "payload": {
+            "type": "function_call_output", "call_id": f"{root}-spawn",
+            "output": json.dumps({"task_name": child_role}),
+        }}
+    if complete:
+        yield {"type": "token_usage_record", "payload": {
+            "thread_id": thread, "session_id": root, "turn_id": thread, "response_id": f"{thread}-response",
+            "usage": USAGE, "thread_token_usage": USAGE,
+        }}
+
+
+def record_sessions(home, model, effort, service_tier, *, child_role, complete):
+    sessions = home / "sessions"
+    sessions.mkdir(exist_ok=True)
+    root = uuid4().hex
+    child = uuid4().hex if child_role else None
+    participants = [(root, None)]
+    if child:
+        participants.append((child, child_role))
+    started = time.time_ns() // 1_000_000
+    with sqlite3.connect(home / "state_5.sqlite") as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS threads (
+            id TEXT PRIMARY KEY, agent_path TEXT, model TEXT, reasoning_effort TEXT,
+            rollout_path TEXT, model_provider TEXT, created_at_ms INTEGER
+        )""")
+        db.execute("CREATE TABLE IF NOT EXISTS thread_spawn_edges (parent_thread_id TEXT, child_thread_id TEXT)")
+        for index, (thread, role) in enumerate(participants):
+            path = sessions / f"rollout-{thread}.jsonl"
+            append_rollout(path, rollout(thread, root, model, effort, service_tier, child_role, complete))
+            db.execute("INSERT INTO threads VALUES (?, ?, ?, ?, ?, 'openai', ?)",
+                       (thread, role, model, effort, str(path), started + index))
+        if child:
+            db.execute("INSERT INTO thread_spawn_edges VALUES (?, ?)", (root, child))
+    return root, child
+
+
+def apply_wallet_fixture(project, scenario):
+    # The fixture runs with Python isolated mode, so import the trusted script by its checkout location.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+    from infrastructure.wallet_comparison import apply_script
+
+    apply_script(project, scenario, committed=scenario not in {"dirty", "timeout", "tampered"})
+
+
+def main(arguments):
+    scenario, phase, command, *args = arguments
+    if scenario not in SCENARIOS or phase not in {"planning", "implementation"} or command != "exec" or args[-1] != "-":
+        raise ValueError("Expected a known Wallet fixture and standalone Codex exec with a prompt on stdin")
+    if phase == "implementation" and scenario == "denied":
+        raise ValueError("Implementation was dispatched despite a denied fixture approval")
+
+    prompt = sys.stdin.read()
+    project = Path(args[args.index("--cd") + 1]).resolve(strict=True)
+    answer_path = Path(args[args.index("-o") + 1])
+    model = args[args.index("--model") + 1] if scenario != "mismatch" else "unexpected-fixture-model"
+    settings = dict(args[index + 1].split("=", 1) for index, arg in enumerate(args) if arg == "-c")
+    effort = json.loads(settings["model_reasoning_effort"])
+    service_tier = json.loads(settings["service_tier"])
+    child_role = next((role for prefix, role in (
+        ("$deliver-task", "/root/planner"), ("$implement-change", "/root/implementer"),
+    ) if prompt.startswith(prefix)), None)
+    root, child = record_sessions(Path(os.environ["CODEX_HOME"]).resolve(strict=True), model, effort, service_tier,
+                                  child_role=child_role, complete=scenario != "incomplete")
+    print(json.dumps({"type": "thread.started", "thread_id": root}), flush=True)
+    print(json.dumps({"type": "turn.started"}))
+    if child:
+        print(json.dumps({"type": "item.completed", "item": {
+            "id": "spawn", "type": "collab_agent_tool_call", "receiver_thread_ids": [child],
+        }}))
+
+    answer = PLAN
+    if phase == "implementation":
+        apply_wallet_fixture(project, scenario)
+        answer = None if scenario in {"no-output", "timeout"} else HANDOFF
+    if answer is not None:
+        answer_path.write_text(answer, encoding="utf-8")
+        print(json.dumps({"type": "item.completed", "item": {"id": "answer", "type": "agent_message", "text": answer}}))
+
+    trace_usage = {key: value for key, value in USAGE.items() if key != "cache_write_input_tokens"}
+    print(json.dumps({"type": "turn.completed", "usage": trace_usage}), flush=True)
+    if phase == "implementation" and scenario == "timeout":
+        signal.pause()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

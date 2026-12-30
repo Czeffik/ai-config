@@ -1,0 +1,51 @@
+"""Exercise standalone sessions, exact plan approval and per-child accounting."""
+
+import json
+from pathlib import Path
+import tempfile
+import time
+import unittest
+
+from domain.trials import digest
+from infrastructure.comparison_project import capture, prepare
+from infrastructure.experiment_codex import run_codex
+from infrastructure.experiment_plan import preview, variant_inputs
+from infrastructure.artifacts import SUITE
+
+
+class StandaloneTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.binding = prepare(self.root, linked=False)
+        config = json.loads((SUITE / "experiments/java-wallet.json").read_text())
+        plan = preview(dict(config, variants=config["variants"][2:3], rounds=1))
+        self.variant = plan["variants"]["skills"]
+        variant_inputs(self.root / "guidance", self.variant, plan["shared"])
+
+    def invoke(self, approved):
+        return run_codex(self.root, self.binding, self.variant, None, time.monotonic() + 40, 20,
+                         lambda plan, deadline: approved, fixture="reference" if approved else "denied")
+
+    def test_exact_approved_plan_reaches_a_fresh_implementation_session(self):
+        # Given separate planning and implementation clients with one child each.
+        # When the operator approves this exact planning handoff.
+        result = self.invoke(True)
+        plan = (self.root / "planning/answer.txt").read_text().strip()
+        decision = json.loads((self.root / "approval.json").read_text())
+        # Then all four threads count exactly once and only implementation changes the starter.
+        self.assertEqual(digest(plan), decision["handoff_sha256"])
+        self.assertIn(plan, (self.root / "implementation/prompt.txt").read_text())
+        self.assertEqual(4, len({r["session"] for r in result["sessions"]}))
+        self.assertEqual(400, sum(r["input"] for r in result["sessions"]))
+        self.assertTrue(result["usage_complete"])
+        self.assertTrue(all(r["observed"] == self.variant["requested"] for r in result["sessions"]))
+        self.assertEqual("delivered", capture(result["binding"], self.root / "snapshot")["state"])
+
+    def test_no_implementation_without_a_plan_decision(self):
+        # Given the same standalone skill and a withheld decision.
+        # When the participant returns a plan.
+        result = self.invoke(False)
+        # Then the second client is never launched.
+        self.assertEqual("approval-withheld", result["workflow"]["stop"])
+        self.assertFalse((self.root / "implementation").exists())
+        self.assertEqual("unchanged", capture(result["binding"], self.root / "snapshot")["state"])

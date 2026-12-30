@@ -39,11 +39,11 @@ def checkpoint(root, batch):
     os.replace(temporary, root / "delivery.json")
 
 
-def run_client(command, project, env, request, out, err):
+def run_client(command, project, env, request, out, err, *, timeout=TIMEOUT, verify_stop=False):
     with subprocess.Popen(command, cwd=project, env=env, stdin=subprocess.PIPE, start_new_session=True,
                           text=True, stdout=out, stderr=err) as process:
         try:
-            process.communicate(request, timeout=TIMEOUT)
+            process.communicate(request, timeout=timeout)
         except BaseException:
             # Stop the owned session before the checkout or temporary login can be reused.
             try:
@@ -52,6 +52,14 @@ def run_client(command, project, env, request, out, err):
                 pass
             process.wait(timeout=10)
             raise
+        finally:
+            if verify_stop:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                else:
+                    raise subprocess.SubprocessError("Client left a process group running")
         return process.returncode
 
 
