@@ -1,6 +1,5 @@
 """Verify the runtime inventory in each participant workspace."""
 
-import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -20,8 +19,6 @@ DELIVERY = {
     "skills/deliver-task/agents/openai.yaml",
     "skills/deliver-task/references/use.md",
     "skills/deliver-task/references/empty.md",
-    "skills/deliver-task/run.sh",
-    "skills/deliver-task/state.py",
 }
 IMPLEMENTATION = {
     "skills/implement-change/SKILL.md",
@@ -29,7 +26,9 @@ IMPLEMENTATION = {
     "skills/implement-change/references/worker.md",
 }
 RESEARCH = {"skills/research-topic/SKILL.md"}
-MAINTAINER_FILES = (
+EXCLUDED_FILES = (
+    "skills/deliver-task/run.sh", "skills/deliver-task/state.py",
+    "skills/deliver-task/execution.py", "skills/deliver-task/loop.py",
     "rules/AGENTS.md", "rules/README.md",
     "config/AGENTS.md", "config/README.md", "config/models.schema.json",
     "skills/AGENTS.md", "skills/deliver-task/AGENTS.md", "skills/implement-change/AGENTS.md",
@@ -53,7 +52,6 @@ class RuntimeInputs(unittest.TestCase):
         self.write_source("skills/deliver-task/SKILL.md", "[rule](../../rules/collaboration.md)\n")
         self.write_source("skills/implement-change/references/worker.md", "[rule](../../../rules/collaboration.md)\n")
         self.write_source("skills/deliver-task/references/empty.md", "")
-        (self.checkout / "skills/deliver-task/run.sh").chmod(0o755)
         for module in (delivery_project, fixtures, participant):
             source = patch.object(module, "REPO", self.checkout)
             source.start()
@@ -81,7 +79,7 @@ class RuntimeInputs(unittest.TestCase):
             digest = evidence["fixture_sha256"]
         return run / "project", digest
 
-    def test_participant_projects_keep_runtime_paths_and_ignore_maintainer_guidance(self):
+    def test_participants_exclude_maintainer_files_and_retired_scripts(self):
         all_skills = ("deliver-task", "implement-change", "research-topic")
         profiles = (
             ("decision", ".agents", ("deliver-task",), DELIVERY, "SKILL.md"),
@@ -89,10 +87,10 @@ class RuntimeInputs(unittest.TestCase):
             ("codex", ".agents", all_skills, DELIVERY | IMPLEMENTATION | RESEARCH, "SKILL.md"),
             ("claude", ".claude", all_skills, DELIVERY | IMPLEMENTATION | RESEARCH, "SKILL.md"),
         )
-        # Given equivalent participant fixtures before adding future maintainer files.
+        # Given equivalent participant fixtures without unrelated files.
         originals = {fixture: self.prepare(fixture, fixture + " baseline")[1]
                      for fixture, *_ in profiles}
-        for name in MAINTAINER_FILES:
+        for name in EXCLUDED_FILES:
             self.write_source(name, "maintainer guidance\n")
         self.write_source("skills/retired/SKILL.md", " \n")
         self.write_source("skills/ai-runner/SKILL.md", "Operator access only.")
@@ -101,7 +99,7 @@ class RuntimeInputs(unittest.TestCase):
 
         for fixture, catalog, skills, skill_files, reference in profiles:
             with self.subTest(fixture=fixture):
-                # When the same inputs are prepared from a checkout with that guidance.
+                # When the same inputs are prepared from a checkout containing retired scripts.
                 project, digest = self.prepare(fixture, fixture + " with guidance")
 
                 # Then only runtime files are visible and the measured input is identical.
@@ -121,8 +119,6 @@ class RuntimeInputs(unittest.TestCase):
                 link = "../../../rules/collaboration.md" if fixture == "delivery" else "../../rules/collaboration.md"
                 self.assertIn(f"]({link})", document.read_text())
                 self.assertEqual(project / "rules/collaboration.md", (document.parent / link).resolve())
-                if "deliver-task" in skills:
-                    self.assertTrue(os.access(project / "skills/deliver-task/run.sh", os.X_OK))
                 if fixture != "delivery":
                     moved = project.parent.rename(self.root / (fixture + " moved"))
                     self.assertEqual(digest, fixture_sha256(moved))

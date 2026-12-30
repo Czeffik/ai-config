@@ -42,8 +42,6 @@ def copy_skill_inputs(repo, project, name):
     if not references.is_symlink():
         files.extend(path for path in sorted(references.glob("*.md"))
                      if not path.name.startswith(".") and path.name != "AGENTS.md")
-    if name == "deliver-task":
-        files.extend((skill / "run.sh", skill / "state.py"))
     for source in files:
         if source.is_file() and not source.is_symlink():
             _copy_input(repo, project, source)
