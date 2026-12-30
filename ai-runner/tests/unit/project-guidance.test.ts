@@ -117,3 +117,63 @@ it.each([
     expect(result).not.toHaveProperty("phases");
   },
 );
+
+it("reuses role slices when project guidance points back to the standalone coordinator", () => {
+  // given: an ai-config project that explicitly links its own planning skill
+  const { command, documents } = previewInputs();
+  const skill = "skills/deliver-task/SKILL.md";
+  const guide = { text: "Follow [planning](" + skill + ").", sections: [] };
+  const project = {
+    revision: command.project.revision,
+    paths: ["AGENTS.md", skill],
+    read: (path: string) =>
+      path === "AGENTS.md" ? guide : documents.get(path),
+  };
+  // when: the same procedure is reachable as both project and distribution guidance
+  const result = previewTask({ ...command, project });
+  // then: reviewers and authors cannot inherit the planning coordinator's instructions
+  if (result.kind !== "preview") throw Error(result.reason);
+  expect(result.sources["project:" + skill]).toBeUndefined();
+  expect(
+    result.sources["distribution:" + skill + "#plan-or-resume"]!.text,
+  ).toContain("Present requirements");
+  expect(
+    Object.values(result.sources)
+      .map((s) => s.text)
+      .join(" "),
+  ).not.toContain("Act as planning coordinator");
+  for (const phase of result.phases) {
+    expect(phase.skipped).toContainEqual({
+      source: "project:" + skill,
+      reason: "same pinned procedure, scoped by role",
+    });
+    expect(
+      phase.selected.some((s) => s.source.startsWith("distribution:" + skill)),
+    ).toBe(phase.role === "planner");
+  }
+});
+
+it("blocks a different coordinator procedure at the project revision", () => {
+  // given: a mandatory local copy differs from the launcher's mapped procedure
+  const { command } = previewInputs();
+  const skill = "skills/deliver-task/SKILL.md";
+  const project = {
+    revision: command.project.revision,
+    paths: ["AGENTS.md", skill],
+    read: (path: string) => ({
+      text:
+        path === "AGENTS.md"
+          ? "Read [procedure](" + skill + ")."
+          : "Start another coordinator.",
+      sections: [],
+    }),
+  };
+  // when: previewing that project
+  const result = previewTask({ ...command, project });
+  // then: conflicting procedures require scope resolution before any handoff
+  expect(result).toEqual({
+    kind: "rejected",
+    reason: "unresolved-procedure",
+    source: "project:" + skill,
+  });
+});

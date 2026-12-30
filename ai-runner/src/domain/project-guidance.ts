@@ -297,21 +297,30 @@ function resolvePhase(
   ) {
     if (visited.has(source)) return;
     visited.add(source);
-    // In ai-config itself the root points back to the same collaboration
-    // map. Its role-specific expansion above already covers that exact blob.
-    if (
-      source === "rules/collaboration.md" &&
-      command.project.read(source)?.text ===
-        command.distribution.read(source)?.text
-    ) {
-      skipped.push({
-        source: "project:" + source,
-        reason: "same pinned collaboration map as distribution",
-      });
-      return;
+    const path = source.split("#")[0]!;
+    // A project link can lead back to a standalone coordinator. Resolve
+    // matching copies through the same phase map, never as a second role.
+    const procedure = path.endsWith("/SKILL.md");
+    if (source === "rules/collaboration.md" || procedure) {
+      const original = command.project.read(path);
+      if (!original)
+        throw new GuidanceError("missing-source", "project:" + source);
+      const canonical = command.distribution.read(path);
+      const mapped =
+        source === path || sections.some((rule) => rule.source === source);
+      if (canonical?.text === original.text && mapped) {
+        skipped.push({
+          source: "project:" + source,
+          reason: procedure
+            ? "same pinned procedure, scoped by role"
+            : "same pinned collaboration map as distribution",
+        });
+        return;
+      }
+      if (procedure)
+        throw new GuidanceError("unresolved-procedure", "project:" + source);
     }
     const value = include("project", source, reason, delivery);
-    const path = source.split("#")[0]!;
     for (const link of projectDirectives(path, value.text)) {
       if (link.condition && !projectCondition(link.condition, phase, scope)) {
         skipped.push({
