@@ -12,7 +12,9 @@ Use the preview to see which instructions a proposed step would receive before s
 bin/ai-runner --json task preview ai-runner/examples/orders.json
 ```
 
-Orders preserves prior assertions and independently checks a stored number and a missing number. Preview needs no implementation, login or session. It runs no project command and creates no task, worktree or commit.
+Orders preserves prior assertions and checks a stored number and a missing number. Preview needs no implementation, login or session. It runs no project command and creates no task, worktree or commit.
+
+In the offline Orders fixture, the test command runs the examples. A separate probe compares both files against the hashes of the reviewed fixture implementation and tests. Printing the two expected results while omitting the assertions fails that check. These hashes apply only to this fixed example.
 
 The six phases, root planner before scope discovery (`initialPlanning`) and step planner (`detail`) show the selected and skipped sections and reasons. Each projection includes the exact role template and total instruction bytes. The `activity` field identifies the requested model assignment. The example uses `finalReviewer` for its only step and shows `detailPlanner` separately. See [how guidance is resolved](project-guidance.md) for a conflict example, scope by role, evidence and differences from native Codex discovery. Preview runs offline. Keep the output private.
 

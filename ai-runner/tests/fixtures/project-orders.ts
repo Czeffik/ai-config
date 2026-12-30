@@ -23,7 +23,7 @@ export function ordersProject(cleanup: (dispose: () => void) => void) {
   writeFileSync(join(f.repo, paths[1]), original);
   f.git("add", ".");
   f.git("commit", "-qm", "Keep existing orders assertions");
-  const suite = ordersObservation(original);
+  const suite = ordersObservation(base, original);
   f.configure({
     scope: ordersScope,
     checks: [["/usr/local/bin/node", paths[1]]],
@@ -40,9 +40,10 @@ export function ordersProject(cleanup: (dispose: () => void) => void) {
 const digest = (output: string) =>
   "sha256:" + createHash("sha256").update(output).digest("hex");
 
-// The fixed probe is carried in the approved recipe, outside the editable
-// test file. It independently checks lookup behavior and assertion retention.
-function ordersObservation(original: string) {
+// Pin the two reviewed fixture files before any writer is launched. The primary
+// command runs the examples. The independent probe reads both files as data.
+function ordersObservation(base: string, original: string) {
+  const { source, tests } = reviewedOrders(base, original);
   return {
     id: "orders",
     probe: [
@@ -51,12 +52,10 @@ function ordersObservation(original: string) {
       [
         'const assert = require("node:assert/strict");',
         'const fs = require("node:fs");',
-        'const {list, lookup} = require("./src/orders.ts");',
-        "assert.deepEqual(list([]), []);",
-        "assert.deepEqual(list([17]), [17]);",
-        "assert.equal(lookup([17, 23], 23), 23);",
-        "assert.equal(lookup([17], 23), null);",
-        `assert(fs.readFileSync("test/orders.test.ts", "utf8").startsWith(${JSON.stringify(original)}));`,
+        'const {createHash} = require("node:crypto");',
+        'const digest = file => "sha256:" + createHash("sha256").update(fs.readFileSync(file)).digest("hex");',
+        `assert.equal(digest("src/orders.ts"), "${digest(source)}");`,
+        `assert.equal(digest("test/orders.test.ts"), "${digest(tests)}");`,
         'process.stdout.write("verified orders\\n");',
       ].join("\n"),
     ],
@@ -66,7 +65,7 @@ function ordersObservation(original: string) {
   };
 }
 
-export function ordersChanges(f: ReturnType<typeof ordersProject>) {
+function reviewedOrders(base: string, original: string) {
   const cases = Object.entries(ordersAcceptance.scenarios).map(
     ([name, { stored, lookup, expected }], index) => {
       const assertion = `assert.equal(lookup(${JSON.stringify(stored)}, ${lookup}), ${expected});`;
@@ -77,14 +76,19 @@ export function ordersChanges(f: ReturnType<typeof ordersProject>) {
     },
   );
   const tests = [
-    f.original,
+    original,
     'import {lookup} from "../src/orders.ts";',
     ...cases,
     "",
   ].join("\n");
   const source =
-    f.base +
+    base +
     "export const lookup = (orders:number[],id:number) => orders.find(n=>n===id) ?? null;\n";
+  return { source, tests };
+}
+
+export function ordersChanges(f: ReturnType<typeof ordersProject>) {
+  const { source, tests } = reviewedOrders(f.base, f.original);
   const wrong = source.replace("?? null", "?? orders[0] ?? null");
   const proposal = {
     summary: "Add order lookup and examples",

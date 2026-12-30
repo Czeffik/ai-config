@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -9,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
+import { ordersChanges, ordersProject } from "../../fixtures/project-orders.js";
 import { waitForEvidence } from "../../fixtures/readiness.js";
 import { describe, expect, it, vi } from "vitest";
 import { runProjectGate } from "../../../src/infrastructure/checks/project.js";
@@ -122,6 +124,37 @@ it("rejects a candidate-owned probe even when an approved interpreter launches i
 describe.runIf(enabled)(
   "direct project check against the approved local Docker image",
   () => {
+    it(
+      "rejects an Orders observation when the candidate omits both new assertions",
+      { timeout: 10000 },
+      async ({ onTestFinished }) => {
+        // given: valid lookup behavior but a test that merely prints the expected report
+        using f = fixture();
+        const orders = ordersProject(onTestFinished);
+        const { suite, original } = orders;
+        mkdirSync(join(f.source, "test"));
+        mkdirSync(join(f.source, "src"));
+        writeFileSync(
+          join(f.source, "src/orders.ts"),
+          ordersChanges(orders).source,
+        );
+        writeFileSync(
+          join(f.source, "test/orders.test.ts"),
+          original + 'console.log("ok 1 - found\\nok 2 - absent");\n',
+        );
+        // when: the independent observation examines the same frozen files
+        const result = await runProjectGate({
+          ...f.options,
+          argv: [node, "test/orders.test.ts"],
+          suite,
+        });
+        // then: matching command output cannot stand in for the missing assertions
+        expect(result.observation?.commandDigest).toBe(suite.commandDigest);
+        expect(result.observation?.exit).toBe(1);
+        expect(result.observation?.digest).not.toBe(suite.expectedDigest);
+      },
+    );
+
     it(
       "confines a check and independently observes the approved suite with a private HOME",
       { timeout: 45_000 },
