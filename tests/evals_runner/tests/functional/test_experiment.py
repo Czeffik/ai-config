@@ -136,7 +136,11 @@ else:
             evidence = self.run_dir / task["id"] / "task"
             self.assertEqual(4, len((evidence / "dispatch.jsonl").read_text().splitlines()))
             self.assertEqual(4, len((evidence / "wallet-roles.jsonl").read_text().splitlines()))
-            self.assertTrue(Path(json.loads((evidence / "report.stdout.json").read_text())["worktree"]).is_dir())
+            report = json.loads((evidence / "report.stdout.json").read_text())
+            self.assertTrue(Path(report["worktree"]).is_dir())
+            self.assertEqual(["planning", "plan-review", "implementing", "code-review"],
+                             [call["guidance"]["phase"] for call in report["calls"]])
+            self.assertEqual(["runner"], [change["guidance"]["role"] for change in report["changes"]])
         # And a synthetic independent decision includes spending on both original and retry.
         path = self.run_dir / retry["id"] / "assessment.json"
         form = json.loads(path.read_text())
