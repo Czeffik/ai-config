@@ -30,7 +30,7 @@ ADAPTER_IMPORTS = {
     "evaluate": {"interfaces.cli", "subprocess", "sys", "pathlib"},
     "interfaces.cli": {
         "argparse", "json", "pathlib", "sys",
-        "domain.decision_publication", "domain.model_selection", "domain.trials",
+        "domain.model_settings", "domain.model_selection", "domain.trials",
         "infrastructure.cli_io", "infrastructure.decision_collection", "infrastructure.decision_inputs",
         "infrastructure.decision_evaluation", "infrastructure.model_settings", "infrastructure.report_store",
         "interfaces.comparison", "interfaces.decision_matrix", "interfaces.delivery", "interfaces.experiment",

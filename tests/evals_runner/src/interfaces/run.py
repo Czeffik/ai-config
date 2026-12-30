@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 from infrastructure.fixtures import CASES
-from infrastructure.model_settings import selection
+import domain.model_selection as selection
 from infrastructure.run import create_run_directory, run_case
 
 

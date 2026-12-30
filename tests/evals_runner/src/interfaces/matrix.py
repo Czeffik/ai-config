@@ -7,7 +7,7 @@ import sys
 
 from infrastructure.artifacts import SUITE
 from infrastructure.fixtures import CASES, DEFAULT_CONFIG
-from infrastructure.model_settings import selection
+import domain.model_selection as selection
 from infrastructure.research_matrix import execute, presets
 from interfaces.research_report import markdown_report
 from interfaces.report_pages import pages

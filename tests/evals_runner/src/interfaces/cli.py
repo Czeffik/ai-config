@@ -5,14 +5,14 @@ import json
 from pathlib import Path
 import sys
 
-from domain.decision_publication import TIERS
 from domain.model_selection import EFFORTS
+from domain.model_settings import model_tier, standard_settings
 from domain.trials import trials
 from infrastructure.cli_io import batch_suite, published_report
 from infrastructure.decision_collection import collect
 from infrastructure.decision_inputs import catalog
 from infrastructure.decision_evaluation import measure, publish_decisions
-from infrastructure.model_settings import load_config, tier_settings
+from infrastructure.model_settings import load_config
 from interfaces.trends import render
 from interfaces.report_pages import pages
 
@@ -33,16 +33,6 @@ def results_cli(argv):
     else:
         print(json.dumps(report_store.show(args.show or None), indent=2))
     return 0
-
-
-def model_tier(config, model, standard_model):
-    if model == standard_model:
-        return "standard"
-    matches = [
-        tier for tier in TIERS if tier in config["providers"]["openai"]
-        and tier_settings(config, tier, "default").model == model
-    ]
-    return matches[0] if len(matches) == 1 else "custom"
 
 
 def decision_arguments(argv):
@@ -75,14 +65,6 @@ def selected_cases(parser, suite):
     return selected
 
 
-def standard_settings(config, args):
-    effort = args.effort or ("low" if args.model else None)
-    standard = tier_settings(config, "standard", effort)
-    if standard.portable_effort is None:
-        return tier_settings(config, "standard", "low")
-    return standard
-
-
 def show_outcome(batch):
     print(render(batch))
     return 2 if any(attempt["score"] is None for attempt in batch["attempts"]) else 0
@@ -103,7 +85,7 @@ def decisions(argv):
 
     cases = selected_cases(parser, args.suite)
     config = load_config()
-    standard = standard_settings(config, args)
+    standard = standard_settings(config, model=args.model, effort=args.effort)
     model, effort = args.model or standard.model, standard.effort
     label = f"{effort} effort" if effort is not None else "client default effort"
     print(f"{sum(1 for _ in trials(cases))} attempts · {model} · {label}", flush=True)

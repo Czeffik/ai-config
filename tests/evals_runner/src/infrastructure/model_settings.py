@@ -1,20 +1,12 @@
 """Load evaluation settings and resolve the requested tier grid."""
 
-from domain import model_selection as selection
-from domain.model_settings import require_distinct_efforts
+from domain.model_settings import require_distinct_efforts, tier_settings
 from domain.parsing import parse_answer
 from infrastructure.artifacts import REPO
 
 
 def load_config():
     return parse_answer((REPO / "config/models.json").read_text())
-
-
-def tier_settings(config, tier, effort=None):
-    result = selection.resolve_tier(selection.TierSelection(config, "openai", tier, client="codex", effort=effort))
-    if isinstance(result, selection.SelectionRejected):
-        raise ValueError(result.message)
-    return result
 
 
 def configured_grid(tiers, efforts):

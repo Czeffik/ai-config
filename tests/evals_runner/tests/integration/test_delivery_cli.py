@@ -16,6 +16,7 @@ import infrastructure.delivery_project as delivery_project
 from infrastructure import decision_inputs
 import infrastructure.java_delivery as java
 import infrastructure.model_settings as model_settings
+import domain.model_selection as resolver
 from infrastructure.delivery_project import FIXTURE, git, write_json
 from interfaces.delivery_report import collect
 from domain.delivery_review import PROCESS_CRITERIA, RUBRIC
@@ -246,7 +247,6 @@ class ShuttleComparison(unittest.TestCase):
             self.assertIn('model_reasoning_effort="fixture-medium"', command)
             self.assertIn("all at fixture-medium effort", request)
             settings = json.loads((project / "config/models.json").read_text())
-            resolver = model_settings.selection
             result = resolver.resolve_team(resolver.TeamSelection(settings, "openai", skill="implement-change"))
             self.assertEqual(delivery_project.TEAM_TIERS["D"], {member.role: member.tier for member in result.selected})
             self.assertEqual({"fixture-medium"}, {member.effort for member in result.selected})

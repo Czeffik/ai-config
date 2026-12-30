@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from infrastructure.delivery_project import STARTER, freeze, git, prepare, tree_hash
-from infrastructure.model_settings import selection
+import domain.model_selection as selection
 
 
 class DeliveryProject(unittest.TestCase):
