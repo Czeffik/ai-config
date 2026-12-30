@@ -55,6 +55,7 @@ export function projectCli() {
       executable,
       `#!${process.execPath}
 const fs=require("node:fs"),root=process.env.HOME;
+if(fs.existsSync(root+"/terminal.cjs"))require(root+"/terminal.cjs");
 if(process.argv.includes("login")){console.error("Logged in using ChatGPT");process.exit(0);}
 const prompt=fs.readFileSync(0,"utf8");
 let id=0;

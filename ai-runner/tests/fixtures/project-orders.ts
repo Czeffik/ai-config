@@ -10,7 +10,10 @@ export const ordersScope = [{ files: paths, subjects }];
 export const ordersStep = { ...plan.steps[0], scope: ordersScope };
 export const ordersPlan = { ...plan, steps: [ordersStep] };
 
-export function ordersProject(cleanup: (dispose: () => void) => void) {
+export function ordersProject(
+  cleanup: (dispose: () => void) => void,
+  terminal = false,
+) {
   const f = projectCli();
   cleanup(f.dispose);
   f.git("rm", "-q", "AGENTS.md", "src/AGENTS.md");
@@ -24,7 +27,14 @@ export function ordersProject(cleanup: (dispose: () => void) => void) {
   f.git("commit", "-qm", "Keep existing orders assertions");
   f.configure({
     scope: ordersScope,
-    checks: [[process.execPath, "--test-reporter=tap", paths[1]]],
+    checks: [
+      [
+        process.execPath,
+        ...(terminal ? ["--require", join(f.home, "terminal.cjs")] : []),
+        "--test-reporter=tap",
+        paths[1],
+      ],
+    ],
   });
   f.script([ordersPlan, review]);
   return { ...f, base, original };
