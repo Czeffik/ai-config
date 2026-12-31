@@ -161,6 +161,8 @@ The offline protocol uses the runner's test transport and synthetic Codex respon
 
 Before delegated approval the evaluator checks the last planner and the final independent review. For a multi-step plan it matches the [accepted detail sessions](project-tasks.md) to their step IDs, scopes and pinned guidance. This permits unchanged steps to retain their earlier details across automatic revisions. All launches still count toward usage.
 
+If the runner blocks planning before review, the evaluator verifies the stop against the private task journal. The attempt records `blocked` without a reviewer session. This covers insufficient execution budget, failed detail repairs and missing inputs to required checks.
+
 ```sh
 config=tests/evals/experiments/java-wallet.json
 private=$(mktemp -d "$HOME/.wallet.XXXXXXXX")

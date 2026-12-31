@@ -131,13 +131,20 @@ def _planning_phase(data, binding):
         return None
     phase = data.get("phase")
     plan, review = data.get("plan"), data.get("review")
-    if not isinstance(plan, dict) or (review is not None and not isinstance(review, dict)):
+    if review is not None and not isinstance(review, dict):
         return None
     # Older task snapshots have only blocking findings and risks.
     blocking = review.get("blocking") if review is not None else []
     evidence = (review or {}).get("missingEvidence", [])
     questions = (review or {}).get("questions", [])
     if any(items != [] and not valid_questions(items) for items in (blocking, evidence, questions)):
+        return None
+    # A budget stop can precede even the first planner or the next automatic redraft.
+    if phase == "blocked" and _observed_text(data.get("stop")) and (
+        review is None or (data.get("guidanceDigest") is None and not questions and (blocking or evidence))
+    ):
+        return "runner-blocked"
+    if not isinstance(plan, dict):
         return None
     if (phase == "questions" and data.get("stop", True) is None and data.get("guidanceDigest") is None
             and _observed_text(plan.get("summary"))
@@ -225,7 +232,19 @@ def _revision_budget(report):
     return None
 
 
-def _planning_receipts(report, previous):
+def _confirmed_stop(report, previous, generation):
+    history = report.get("history")
+    earlier = [] if previous is None else previous.get("history")
+    if (not isinstance(history, list) or not isinstance(earlier, list)
+            or len(history) <= len(earlier) or history[:len(earlier)] != earlier
+            or _counter(generation) != len(history) or _counter(report.get("generation")) != len(history)):
+        return False
+    last = history[-1]
+    return (isinstance(last, dict) and last.get("event") in ("stopped", "infeasible")
+            and last.get("evidence") == report["stop"])
+
+
+def _planning_receipts(report, previous, *, runner_stop=None):
     calls = report.get("calls")
     if (not isinstance(calls, list) or not _extends_calls(report, previous)
             or _counter(report.get("reservedCalls")) != len(calls)
@@ -237,6 +256,8 @@ def _planning_receipts(report, previous):
         if session is None or session in seen or call.get("role") not in ("planner", "detailPlanner", "planReviewer"):
             return False
         seen.add(session)
+    if runner_stop is not None:
+        return _confirmed_stop(report, previous, runner_stop.get("generation"))
     # Only automatic revisions within one owner instruction can reuse details.
     if previous is not None:
         calls = calls[len(previous["calls"]):]
@@ -484,18 +505,19 @@ def _dispatch(invoke, store, recipe_path, binding, variant, gaps, deadline, dial
             dispatch = replace(dispatch, pinned_plan={key: plan[key] for key in PLANNING_BINDING})
             label = phase if dispatch.stage == "plan" else f"{phase}-{plan['revision']}"
             receipt = invoke("report", dispatch.task_id, label=label)
+            runner_stop = plan if phase == "runner-blocked" else None
             if (receipt.code != 0 or not _matches(receipt.data, variant, binding, dispatch)
                     or not all(key in receipt.data and receipt.data[key] == plan[key] for key in PLANNING_FIELDS)
-                    or not _planning_receipts(receipt.data, dispatch.planning_report)):
+                    or not _planning_receipts(receipt.data, dispatch.planning_report, runner_stop=runner_stop)):
                 gaps.append("The planning report did not verify the exact checkpoint and cumulative role receipts")
                 return dispatch
             dispatch = replace(dispatch, planning_report=receipt.data)
             if phase == "reviewed":
                 break
-            if phase == "blocked":
+            if phase in ("blocked", "runner-blocked"):
+                reviewer = {} if runner_stop else {"reviewer": receipt.data["calls"][-1]["sessionId"]}
                 if dialogue:
-                    dialogue.record("blocked", plan["ref"], reviewer=receipt.data["calls"][-1]["sessionId"],
-                                    starts=plan["callCount"])
+                    dialogue.record("blocked", plan["ref"], starts=plan["callCount"], **reviewer)
                 return replace(dispatch, current=replace(dispatch.current, stop="blocked"))
 
             ref = plan["ref"]

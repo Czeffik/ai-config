@@ -84,6 +84,10 @@ def main():
             report["launcher"]["revision"] = "0" * 40
         if mode == "missing-guidance":
             report["guidanceDigest"] = None
+        if mode == "budget-block":
+            stop = "Insufficient call budget."
+            report.update(phase="blocked", stop=stop, plan=None, guidanceDigest=None, review=None, calls=[],
+                          generation=1, history=[{"event": "stopped", "evidence": stop}])
         if mode == "no-output":
             stop = "Codex exec returned invalid output."
             report.update(phase="planning", stop=stop, plan=None, review=None, guidanceDigest=None)
@@ -152,6 +156,15 @@ def main():
             if mode == "revision-blocked":
                 report.update(phase="blocked", stop="Revise the plan to address the blocking findings.")
                 report["review"]["blocking"] = ["Missing Wallet policy"]
+            if mode.startswith("revision-preflight"):
+                report.update(phase="blocked", stop="Missing required file.", review=None, guidanceDigest=None)
+                report["calls"].pop()
+                report["history"].append({"event": "infeasible", "evidence": report["stop"]})
+                report["generation"] = len(report["history"])
+                if mode == "revision-preflight-stale":
+                    report["history"][0]["event"] = "changed"
+                if mode == "revision-preflight-other":
+                    report["history"][-1]["evidence"] = "Other reason."
             if mode == "revision-no-output":
                 stop = "Codex exec returned invalid output."
                 report.update(phase="planning", stop=stop, plan=None, review=None, guidanceDigest=None)
@@ -235,10 +248,12 @@ def main():
         else:
             raise AssertionError(f"Unexpected invocation: {action}")
 
-    if action in ("plan", "revise") and report["phase"] in ("reviewed", "questions", "blocked"):
+    if action in ("plan", "revise") and (report["phase"] in ("reviewed", "questions")
+                                         or (report["phase"] == "blocked" and report["guidanceDigest"] is not None)):
         role = report["calls"][-1]["role"]
         answer = report["plan"] if role == "planner" else report["review"]
         report.setdefault("history", []).append({"event": role, "evidence": [answer]})
+        report["generation"] = len(report["history"])
     for role_call in report["calls"]:
         role_call["requested"] = report["project"]["models"][role_call["role"]]
     report["reservedCalls"] = report["callCount"] = len(report["calls"])

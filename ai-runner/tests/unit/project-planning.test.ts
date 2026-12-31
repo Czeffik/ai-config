@@ -327,6 +327,10 @@ it.each([
       detailSessions: { B: "3", C: "4" },
     });
     expect(h.roles).toHaveLength(3 + tries);
+    expect(out.task.history.at(-1)).toMatchObject({
+      event: "stopped",
+      evidence: out.task.stop,
+    });
     expect(h.roles).not.toContain("planReviewer");
     expect((await driveTask(out.task, h.ports)).kind).toBe("rejected");
   },

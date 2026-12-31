@@ -274,6 +274,7 @@ class ExperimentTask(unittest.TestCase):
             ("revision-instructions", "error", True), ("revision-number", "error", True),
             ("revision-stale-ref", "error", True), ("revision-reused-reviewer", "error", False),
             ("revision-changed-receipt", "error", True), ("revision-no-output", "no-output", False),
+            ("revision-preflight-stale", "error", False), ("revision-preflight-other", "error", False),
             ("revision-interrupted", "interrupted", True),
         ):
             with self.subTest(mode=mode):
@@ -295,6 +296,23 @@ class ExperimentTask(unittest.TestCase):
                 self.assertIsNone(result["binding"])
                 if uncertain:
                     self.assertEqual([10], [call["input"] for call in result["sessions"]])
+
+    def test_runner_block_needs_no_reviewer_before_the_first_call_or_after_clarification(self):
+        # Given a budget stop before dispatch and an infeasible draft after a clarification.
+        for mode, ref, count in (("budget-block", STARTING_REF, 0), ("revision-preflight", REVISED_REF, 2)):
+            with self.subTest(mode=mode):
+                dialogue = RecordingDialogue(CLARIFICATION)
+
+                # When the private journal confirms the exact stop.
+                root, _, result = self.invoke(mode, dialogue=dialogue, budget={"maxCalls": 1} if not count else None)
+
+                # Then neither attempt requests approval or attributes the block to a reviewer.
+                self.assertEqual(["plan", "report"] + (["revise", "report"] if count else []),
+                                 [row[0] for row in self.commands(root)])
+                self.assertEqual(("blocked", ref, {"starts": count}), dialogue.events[-1])
+                self.assertEqual("blocked", result["workflow"]["stop"])
+                self.assertEqual(count, len(result["sessions"]))
+                self.assertIsNone(result["binding"])
 
     def test_revision_blocking_review_records_the_new_reference_without_approval(self):
         # Given a settled revision with a new reference and a blocking review.

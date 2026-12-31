@@ -720,12 +720,15 @@ async function advance(t: ProjectTask, ports: TaskPorts): Promise<ProjectTask> {
     ? await observeRoles(t, requests, ports, resource)
     : await workspaceEffect(commit, t, ports, resource);
   if (requests.length) inspectCandidate(t, ports);
-  return recordTask(
+  const settled = recordTask(
     { ...reservation, pending: null, ...patch },
     ports.now(),
     event ?? pending,
     evidence,
   );
+  return pending === "detailPlanner" && settled.phase === "blocked"
+    ? blockVerification(settled, ports, settled.stop!)
+    : settled;
 }
 
 /** One foreground owner. A thrown port leaves its durable intent unsettled. */
