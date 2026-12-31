@@ -13,14 +13,17 @@ const instructions = {
   edit: "Use apply_patch to edit only the exact assigned files. Use Delete File for a deletion. For a move, delete the source and add the destination in the same turn using the two assigned paths. New paths start with mode 0644. The runner preserves the original mode when an earlier attempt in this step deleted a path and you restore it. Write the tests first, then implement the change. Correct the existing candidate using the runner diagnostics and prior findings. Return a short summary. Never supply a patch or a file list in your answer. Set guidanceIssue to null unless unresolved guidance blocks the assignment. If blocked, make no edits and describe the conflict in guidanceIssue.",
 };
 
+const planningEvidence =
+  " Use currentFiles to check contracts and dependencies. Read-only context does not require edits. For an entry-point test, explain how to supply a controlled service to the real entry point, verify the exact command and call count, and check its response. Check that the proposed test double can actually be constructed. Preserve production wiring when possible.";
 const evidenceContext =
   " Read results for the current attempt, including the bounded diagnostic in output. Only verifiedSuites identifies approved independent probes. Printed text alone cannot establish suite identity or coverage inside a command. Treat historicalResults as earlier attempts. Consult discussion and feedback for prior findings and responses.";
 const roleText = {
-  planning: instructions.planning,
-  detailing: instructions.detailing,
+  planning: instructions.planning + planningEvidence,
+  detailing: instructions.detailing + planningEvidence,
   "plan-review":
     instructions.review +
     " Verify rebuttals in plan.summary against the requirements. For a claimed invalid state, show how allowed operations reach it or which invalid input the contract requires handling." +
+    planningEvidence +
     " Review the plan before implementation. Block any proposed title incompatible with applicable project commit policies. Block missing or inapplicable subject assignments for any path. Verify scope, dependencies, requirements, tests and feasibility. Planning can proceed without build configuration.",
   "code-review":
     instructions.review +

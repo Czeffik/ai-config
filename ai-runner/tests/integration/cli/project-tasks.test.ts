@@ -824,6 +824,76 @@ it("supplies bounded committed Markdown to a planner with no known scope", ({
   expect(f.prompt(1)).not.toContain("Do not include this section.");
 }, 10_000);
 
+it("keeps recipe dependencies readable when a plan leaves production wiring untouched", ({
+  onTestFinished,
+}) => {
+  // given: an entry point with a concrete dependency and a separate composition root
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  const sources = {
+    "src/Cli.java": "record Cli(Service service) {}",
+    "src/Service.java":
+      "final class Service { Event handle(Command c) { return null; } }",
+    "src/Main.java": "class Main { Cli cli = new Cli(new Service()); }",
+    "TASK.md": "Preserve the public handler signature.",
+  };
+  for (const [path, content] of Object.entries(sources))
+    writeFileSync(join(f.repo, path), content);
+  writeFileSync(join(f.repo, "private.txt"), "password=synthetic-fixture");
+  f.git("add", "src", "TASK.md", "private.txt");
+  f.git("commit", "-qm", "Pin service and entry point contracts");
+  writeFileSync(join(f.repo, "src/Service.java"), "Local replacement");
+  f.configure({
+    scope: [
+      {
+        files: [...Object.keys(sources), "private.txt"],
+        subjects: ["entry-point"],
+      },
+    ],
+  });
+  const steps = ["src/Service.java", "src/CliTest.java"].map((file, i) => ({
+    ...f.plan.steps[0]!,
+    id: "step" + i,
+    files: [file],
+    scope: [{ files: [file], subjects: [i ? "entry-point" : "domain"] }],
+  }));
+  const detail = {
+    approach:
+      "Allow a recording service subclass while preserving the handler signature.",
+    tests:
+      "Exercise the CLI with the recording service and check the response.",
+    guidanceIssue: null,
+  };
+  f.script([{ ...f.plan, steps }, detail, detail, review]);
+
+  // when: both detail planners and the reviewer inspect the proposal
+  const result = f.ok("plan", "Test the CLI mapping", "--live");
+  const report = f.ok("report", result.id);
+
+  // then: pinned evidence extends beyond edit paths without changing role authority
+  expect(result.phase).toBe("reviewed");
+  for (const index of [0, 1, 2, 3]) {
+    const { argv, prompt, entries } = f.submission(index);
+    const context = JSON.parse(prompt.split("\n").at(-1)!);
+    expect(context.currentFiles).toEqual(sources);
+    expect(entries).toEqual([]);
+    expect(argv.join(" ")).not.toContain('="write"');
+    expect(prompt).not.toContain("synthetic-fixture");
+    if (context.assignment) {
+      const { id, files, scope } = context.assignment;
+      const step = steps.find((s) => s.id === id)!;
+      expect({ files, scope }).toEqual({
+        files: step.files,
+        scope: step.scope,
+      });
+    }
+  }
+  expect(report.calls[3].guidance.scope).toEqual(steps.flatMap((s) => s.scope));
+  expect(f.prompt(3)).toContain(
+    "rules/testing-adapters.md#interfaces-integration-tests",
+  );
+}, 10_000);
+
 it("supplies the pinned sibling guide and scoped source in the first review", ({
   onTestFinished,
 }) => {

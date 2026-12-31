@@ -180,12 +180,18 @@ function prepareSubmission(
     final && t.cursor > 0
       ? readProjectDiff(join(directory, "worktree"), t.base, t.tree!)
       : undefined;
+  // Give assigned sources first claim on the shared byte budget. Recipe
+  // dependencies supply evidence without adding guidance or editable paths.
+  const dependencies =
+    phase === "detailing" || phase === "plan-review"
+      ? (t.project.scope?.flatMap((group) => group.files) ?? [])
+      : [];
   const context = {
     role: a.role,
     omittedLinks: view.omitted,
     currentFiles: scopedSources(
       scope.length
-        ? scope
+        ? [...scope, ...dependencies]
         : unscopedFiles(files, view.omitted, prepared.evidence),
       files,
     ),

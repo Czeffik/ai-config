@@ -80,7 +80,9 @@ Each suite probe is `/usr/local/bin/node -e` with one approved JavaScript litera
 
 The approved literal is the required independent suite. It proves only the assertions it actually performs. Primary stdout can come from candidate code, so even an exact match cannot prove that a particular dynamic test ran inside an arbitrary project command. Use this workflow only where assertions over independently readable data suffice.
 
-When you already know affected paths, you can supply an optional `scope` array in the recipe. For example, use `"scope": [{"files":["api/lookup"],"subjects":["entry-point"]},{"files":["guide/lookup"],"subjects":["documents"]}]`. These are planning hints. They grant no editing permission. List each exact path in one group, with one or more distinct [subjects](#preview-guidance-offline) per group.
+When you already know affected paths or dependencies, you can supply an optional `scope` array in the recipe. For example, use `"scope": [{"files":["api/lookup"],"subjects":["entry-point"]},{"files":["domain/service"],"subjects":["domain"]}]`. List each exact path in one group, with one or more distinct [subjects](#preview-guidance-offline) per group.
+
+The root planner receives these hints. Step planners and the plan reviewer also receive the committed dependency sources in `currentFiles`, with assigned files first in the shared 128 KiB text budget. This lets them check how a test can supply a controlled service to an entry point even when the production wiring stays unchanged. These additional sources grant no edit permission. The proposed paths still determine the step and review guidance.
 
 The planner partitions each step’s files into subject groups based on the behavior, boundaries and checks involved. Every file must appear exactly once in that step’s scope. The independent reviewer must block incomplete or inapplicable declarations, such as a missing `adapter` subject for an external client. Check the assignments with the displayed plan before approval. A revision changes the plan reference.
 
