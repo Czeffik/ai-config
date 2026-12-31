@@ -539,7 +539,8 @@ function usesCanonicalProcedure(
   skip: (source: string, reason: string) => void,
 ) {
   const path = source.split("#")[0]!;
-  const procedure = standaloneProcedure(path);
+  const procedure =
+    standaloneProcedure(path) && guideDirectory(path) === undefined;
   if (!procedure && source !== "rules/collaboration.md") return false;
   const original = catalog.checkedFile("project", path!).file;
   if (

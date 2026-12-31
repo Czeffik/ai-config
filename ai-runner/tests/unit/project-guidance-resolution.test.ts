@@ -109,6 +109,39 @@ it("binds a shared rule and its conditional descendants to their requiring paths
   expect(Object.isFrozen(projection.bindings[0]!.files)).toBe(true);
 });
 
+it("binds skills directory guides and nested overrides to the proposed path", () => {
+  // given: maintainer guidance for a skill's reference file
+  const files = ["skills/example/references/procedure.md"];
+  const { command, reads } = inputs(
+    {
+      "skills/AGENTS.md": "Keep procedure links relative.",
+      "skills/example/references/AGENTS.md": "Keep examples in this directory.",
+      "skills/example/references/AGENTS.override.md":
+        "Keep examples next to the procedure they describe.",
+    },
+    [{ files, subjects: ["documents"] }],
+  );
+  // when: resolving guidance for the proposed change
+  const result = resolveGuidance(command);
+  // then: the maintainer guide and nested override apply to the reference file
+  if (result.kind !== "resolved") throw Error(JSON.stringify(result));
+  expect(result.projection.bindings).toEqual([
+    {
+      source: "project:skills/AGENTS.md",
+      directory: "skills",
+      files,
+      subjects: ["documents"],
+    },
+    {
+      source: "project:skills/example/references/AGENTS.override.md",
+      directory: "skills/example/references",
+      files,
+      subjects: ["documents"],
+    },
+  ]);
+  expect(reads).not.toContain("skills/example/references/AGENTS.md");
+});
+
 it("falls back to the ordinary guide and leaves full-checkout references inactive", () => {
   // given: a blank override and an unavailable document for an ungranted environment
   const { command, reads } = inputs({

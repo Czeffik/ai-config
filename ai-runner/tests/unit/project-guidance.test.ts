@@ -178,30 +178,37 @@ it("reuses role slices when project guidance points back to the standalone coord
   }
 });
 
-it("blocks a different coordinator procedure at the project revision", () => {
-  // given: a mandatory local copy differs from the launcher's mapped procedure
-  const { command } = previewInputs();
-  const skill = "skills/deliver-task/SKILL.md";
-  const project = {
-    revision: command.project.revision,
-    paths: ["AGENTS.md", skill],
-    read: (path: string) => ({
-      text:
-        path === "AGENTS.md"
-          ? "Read [procedure](" + skill + ")."
-          : "Start another coordinator.",
-      sections: [],
-    }),
-  };
-  // when: previewing that project
-  const result = previewTask({ ...command, project });
-  // then: conflicting procedures require scope resolution before any handoff
-  expect(result).toEqual({
-    kind: "rejected",
-    reason: "unresolved-procedure",
-    source: "project:" + skill,
-  });
-});
+it.each([
+  "skills/deliver-task/SKILL.md",
+  "skills/implement-change/references/implement-one-assignment.md",
+  "skills/example/references/maintainer.md",
+  "tools/example/SKILL.md",
+])(
+  "blocks unresolved standalone procedure %s at the project revision",
+  (procedure) => {
+    // given: a required procedure has no matching content at the pinned launcher revision
+    const { command } = previewInputs();
+    const project = {
+      revision: command.project.revision,
+      paths: ["AGENTS.md", procedure],
+      read: (path: string) => ({
+        text:
+          path === "AGENTS.md"
+            ? "Read [procedure](" + procedure + ")."
+            : "Start another coordinator.",
+        sections: [],
+      }),
+    };
+    // when: previewing that project
+    const result = previewTask({ ...command, project });
+    // then: unresolved procedures require scope resolution before any handoff
+    expect(result).toEqual({
+      kind: "rejected",
+      reason: "unresolved-procedure",
+      source: "project:" + procedure,
+    });
+  },
+);
 
 it("previews the complete planning template before and after scope discovery", () => {
   // given: no project instructions and a one-step example
