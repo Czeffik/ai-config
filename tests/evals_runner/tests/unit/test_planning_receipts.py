@@ -164,6 +164,9 @@ class PlanningReceiptTest(unittest.TestCase):
 
         # When reviewing ambiguous, out-of-order, or unsuccessful evidence, then approval is blocked.
         for calls in (
+            [wallet, planner, balance, reviewer],
+            [dict(planner, guidance=reviewer["guidance"]), wallet, balance, reviewer],
+            [planner, wallet, balance, dict(reviewer, guidance=planner["guidance"])],
             [planner, wallet, balance, self.receipt("detailPlanner", 5, self.steps[0]), reviewer],
             [planner, wallet, balance, dict(reviewer, sessionId=planner["sessionId"])],
             [planner, wallet, balance, self.receipt("planner", 5, error="Incomplete output"), reviewer],

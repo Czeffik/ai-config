@@ -243,11 +243,15 @@ def _planning_receipts(report, previous):
     if not calls:
         return False
 
+    mapped = "detailSessions" in report
+
     def successful(call, role, step=None):
         return (isinstance(call, dict) and call.get("role") == role and call.get("step") == step
                 and call.get("error", True) is None and _observed_text(call.get("sessionId"))
                 and call.get("requested") == report["team"][role]
-                and _guidance(call, report["launcher"], report["base"]))
+                and _guidance(call, report["launcher"], report["base"])
+                and (not mapped or (call["guidance"].get("phase") == PHASES[role]
+                                    and call["guidance"].get("role") == ("planner" if step else role))))
 
     # A session receipt identifies the role. Its settled answer must match the checkpoint.
     history = report.get("history")
@@ -263,7 +267,7 @@ def _planning_receipts(report, previous):
         )
     steps = report["plan"]["steps"]
     detailed_steps = steps if len(steps) > 1 else []
-    if "detailSessions" not in report:
+    if not mapped:
         expected = [("planner", None), *(("detailPlanner", step["id"]) for step in detailed_steps),
                     ("planReviewer", None)]
         last = calls[-len(expected):]
@@ -276,7 +280,8 @@ def _planning_receipts(report, previous):
 
     # Only detail attempts can separate the latest planner from the final review.
     planner = next((call for call in reversed(calls[:-1]) if call.get("role") != "detailPlanner"), None)
-    if not successful(planner, "planner") or not successful(calls[-1], "planReviewer"):
+    if (not successful(calls[0], "planner") or not successful(planner, "planner")
+            or not successful(calls[-1], "planReviewer")):
         return False
 
     # The latest attempt for each step must be the one accepted by the runner.
@@ -284,11 +289,8 @@ def _planning_receipts(report, previous):
     for step in detailed_steps:
         receipt = receipts.get(step["id"])
         if (not successful(receipt, "detailPlanner", step["id"])
-                or receipt["sessionId"] != detail_sessions[step["id"]]):
-            return False
-        guidance = receipt["guidance"]
-        if (guidance.get("role") != "planner" or guidance.get("phase") != "detailing"
-                or guidance.get("scope") != step["scope"]):
+                or receipt["sessionId"] != detail_sessions[step["id"]]
+                or receipt["guidance"].get("scope") != step["scope"]):
             return False
     return True
 
