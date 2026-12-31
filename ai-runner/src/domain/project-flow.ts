@@ -21,6 +21,7 @@ import {
 import { containsCredential, freeze } from "./contract-values.js";
 import {
   tokenStop,
+  executionCalls,
   changedTask,
   rejectTask,
   detailSchema,
@@ -564,10 +565,26 @@ function inspectCandidate(task: ProjectTask, ports: TaskPorts) {
   return candidate;
 }
 
+function planningBudgetStop(t: ProjectTask) {
+  // An owner revision can replace the whole plan. Automatic revisions must
+  // preserve capacity for the current steps until the revised draft arrives.
+  const planner = t.phase === "planning";
+  const steps = planner && !t.planRound ? 1 : t.plan!.steps.length;
+  const reserve = t.project.environment ? executionCalls(t.project, steps) : 0;
+  const details = t.phase === "detailing" ? steps - t.detailed : 0;
+  const required = t.calls.length + Number(planner) + details + 1 + reserve;
+  return required > t.project.maxCalls
+    ? `Insufficient call budget. Need at least ${required} starts including ${reserve} for execution. The limit is ${t.project.maxCalls}. Revise the scope or budget.`
+    : null;
+}
+
 function stopReason(t: ProjectTask, requests: Assignment[]) {
   if (!isPlanning(t) && requests.length) {
     const requiredSubject = Number(t.project.commitSubject === "draft");
-    const later = (t.plan!.steps.length - t.cursor - 1) * (2 + requiredSubject);
+    const later = executionCalls(
+      t.project,
+      t.plan!.steps.length - t.cursor - 1,
+    );
     const testDraft = t.phase === "test-draft";
     const subject = t.phase === "subject-draft";
     const optionalSubject = subject && !requiredSubject;
@@ -644,6 +661,10 @@ async function advance(t: ProjectTask, ports: TaskPorts): Promise<ProjectTask> {
       );
   }
   const requests = assignments(t, candidate);
+  if (isPlanning(t)) {
+    const reason = planningBudgetStop(t);
+    if (reason) return blockVerification(t, ports, reason);
+  }
   const stop = stopReason(t, requests);
   if (stop) {
     if (

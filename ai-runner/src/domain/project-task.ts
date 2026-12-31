@@ -401,6 +401,10 @@ export const rejectTask = (reason: string): TaskOutcome =>
 export const changedTask = (task: ProjectTask): TaskOutcome =>
   Object.freeze({ kind: "changed", task: freeze(task) });
 
+export function executionCalls(project: Project, steps: number) {
+  return steps * (project.commitSubject === "draft" ? 3 : 2);
+}
+
 export function decideTask(task: ProjectTask, decision: Decision): TaskOutcome {
   if (task.pending)
     return rejectTask(
@@ -438,9 +442,7 @@ export function decideTask(task: ProjectTask, decision: Decision): TaskOutcome {
     const stop = tokenStop(task);
     if (stop) return rejectTask(stop);
     if (
-      task.calls.length +
-        (task.project.commitSubject === "draft" ? 3 : 2) *
-          task.plan.steps.length >
+      task.calls.length + executionCalls(task.project, task.plan.steps.length) >
       task.project.maxCalls
     )
       return rejectTask(
