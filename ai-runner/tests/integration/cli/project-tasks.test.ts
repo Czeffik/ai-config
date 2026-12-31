@@ -422,6 +422,7 @@ it("keeps the approved verdict and required evidence ahead of optional context",
     reviewPassed: true,
   });
   expect(input.currentFiles).toEqual({ "src/input.ts": "old" });
+  expect(input).not.toHaveProperty("dependencyFiles");
   expect(input.candidateDiff).toBe(diff);
 }, 10_000);
 

@@ -404,7 +404,10 @@ it(
     writeFileSync(join(f.repo, ".gitattributes"), "src/input.ts -diff\n");
     f.git("add", ".gitattributes");
     f.git("commit", "-qm", "Suppress the input diff by default");
-    f.configure();
+    f.configure({
+      ...f.recipe,
+      scope: [{ files: [".gitattributes"], subjects: ["code"] }],
+    });
     const largeLine = "// " + "x".repeat(132 * 1024) + " end of large line";
     const first = f.plan.steps[0]!;
     const second = {
@@ -493,7 +496,8 @@ it(
       },
     ]);
     expect(next.results).toEqual([]);
-    expect(next.currentFiles["src/input.ts"]).toBe("new");
+    expect(next.currentFiles).toEqual({});
+    expect(next.dependencyFiles["src/input.ts"]).toBe("new");
     expect(next.assignment.files).toEqual(["notes.txt"]);
     const permissions = f
       .submission(7)
@@ -511,6 +515,12 @@ it(
     expect(firstReview).toMatchObject({
       role: "codeReviewer",
       candidateDiff: patch(plan.base, firstCommit),
+      dependencyFiles: { ".gitattributes": "src/input.ts -diff\n" },
+    });
+    expect(firstReview.currentFiles).toEqual({ "src/input.ts": "new" });
+    expect(finalReview.currentFiles).toEqual({
+      "src/input.ts": "new",
+      "notes.txt": "written",
     });
     expect(finalReview).toMatchObject({
       role: "finalReviewer",

@@ -69,7 +69,7 @@ export function roleTemplate(
     roleBoundary,
     ...(writer || phase === "code-review"
       ? [
-          "Use planApproval for the independent review and approval of this plan. Each verifiedSteps entry records passing checks and review for that commit's tree only. Assess coverage from the tests. currentFiles shows the current candidate, which can differ from earlier commits.",
+          "Use planApproval for the independent review and approval of this plan. Each verifiedSteps entry records passing checks and review for that commit's tree only. Assess coverage from the tests. currentFiles shows the assigned scope and dependencyFiles provides read-only context. Both reflect the current candidate, which can differ from earlier commits.",
         ]
       : []),
     assignment,

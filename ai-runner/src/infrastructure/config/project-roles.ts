@@ -86,10 +86,13 @@ function objectReader(repo: string): ObjectReader {
 function scopedSources(
   scope: readonly string[],
   files: ReturnType<typeof readBlobs>,
+  dependencies: readonly string[] = [],
 ) {
   let remaining = 128 * 1024;
+  const assigned = new Set(scope);
   const selected = new Map<string, string>();
-  for (const path of new Set(scope)) {
+  const extra = new Map<string, string>();
+  for (const path of new Set([...scope, ...dependencies])) {
     const bytes = files.get(path)?.bytes;
     if (!bytes || bytes.length > remaining || bytes.includes(0)) continue;
     let source;
@@ -99,10 +102,14 @@ function scopedSources(
       continue;
     }
     if (containsCredential(source)) continue;
-    selected.set(path, source);
+    if (assigned.has(path)) selected.set(path, source);
+    else extra.set(path, source);
     remaining -= bytes.length;
   }
-  return Object.fromEntries(selected);
+  return {
+    currentFiles: Object.fromEntries(selected),
+    dependencyFiles: extra.size ? Object.fromEntries(extra) : undefined,
+  };
 }
 
 function unscopedFiles(
@@ -190,28 +197,22 @@ function prepareSubmission(
   // Give assigned sources first claim on the shared byte budget. Recipe
   // dependencies supply evidence without adding guidance or editable paths.
   const execution = !draft && !isPlanning(t);
-  const dependencies = [
-    ...(execution
-      ? t.plan!.steps.slice(0, t.cursor).flatMap((s) => s.files)
-      : []),
-    ...(!draft && t.project.scope
-      ? t.project.scope.flatMap((group) => group.files)
-      : []),
-  ];
-  const currentFiles = scopedSources(
-    scope.length
-      ? [...scope, ...dependencies]
-      : unscopedFiles(files, view.omitted, prepared.evidence),
+  const recipe = t.project.scope?.flatMap((group) => group.files) ?? [];
+  const { currentFiles, dependencyFiles } = scopedSources(
+    phase === "detailing" || phase === "plan-review"
+      ? [...scope, ...recipe]
+      : scope.length
+        ? scope
+        : unscopedFiles(files, view.omitted, prepared.evidence),
     files,
+    execution
+      ? [...t.plan!.steps.slice(0, t.cursor).flatMap((s) => s.files), ...recipe]
+      : [],
   );
   const context = {
     role: a.role,
     omittedLinks: view.omitted,
-    currentFiles: execution
-      ? Object.fromEntries(
-          Object.entries(currentFiles).filter(([path]) => scope.includes(path)),
-        )
-      : currentFiles,
+    currentFiles,
     inventory: t.phase === "planning" ? [...files.keys()] : undefined,
     ...(t.phase === "planning"
       ? {
@@ -270,17 +271,13 @@ function prepareSubmission(
             1,
         )
       : { feedback: draft ? [] : t.feedback, results: [] };
-  const input = { ...context, ...evidence };
+  const input = { ...context, ...evidence, dependencyFiles };
+  let prompt = introduction + JSON.stringify(input);
   // Extra sources must never displace the complete diff or check evidence.
-  if (
-    execution &&
-    dependencies.length &&
-    Buffer.byteLength(
-      introduction + JSON.stringify({ ...input, currentFiles }),
-    ) <= maxPromptBytes
-  )
-    input.currentFiles = currentFiles;
-  const prompt = introduction + JSON.stringify(input);
+  if (dependencyFiles && Buffer.byteLength(prompt) > maxPromptBytes) {
+    input.dependencyFiles = undefined;
+    prompt = introduction + JSON.stringify(input);
+  }
   const tooLarge = Buffer.byteLength(prompt) > maxPromptBytes;
   if (
     tooLarge &&
