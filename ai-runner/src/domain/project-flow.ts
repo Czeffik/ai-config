@@ -100,9 +100,13 @@ export function recordTask(
   event: string,
   evidence: unknown,
 ): ProjectTask {
+  const receipt =
+    event === "planner" || event === "planReviewer"
+      ? { sessionId: task.calls.at(-1)?.sessionId ?? null }
+      : {};
   return freeze({
     ...task,
-    history: [...task.history, { at, event, evidence }],
+    history: [...task.history, { at, event, evidence, ...receipt }],
   });
 }
 export function planReference(t: ProjectTask, digest: TaskPorts["digest"]) {

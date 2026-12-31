@@ -413,7 +413,12 @@ export type ProjectTask = DeepReadonly<
     pending: string | null;
     stop: string | null;
     calls: readonly TaskCall[];
-    history: readonly { at: number; event: string; evidence: unknown }[];
+    history: readonly {
+      at: number;
+      event: string;
+      evidence: unknown;
+      sessionId?: string | null;
+    }[];
   }
 >;
 

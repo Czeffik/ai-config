@@ -52,6 +52,12 @@ it("fits an end-to-end single-planner plan and preserves review and owner approv
   });
   expect(out.task.detailSessions).toStrictEqual({});
   expect(h.roles).toEqual(["planner", "planReviewer"]);
+  expect(
+    out.task.history.filter((row) => row.event !== "reserved"),
+  ).toMatchObject([
+    { event: "planner", sessionId: "1" },
+    { event: "planReviewer", sessionId: "2" },
+  ]);
   expect(h.effects).toEqual([]);
   expect(await driveTask(out.task, h.ports)).toMatchObject({
     kind: "rejected",
