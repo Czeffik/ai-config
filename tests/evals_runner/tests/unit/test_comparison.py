@@ -3,13 +3,13 @@
 import unittest
 
 from domain.comparison import RELEASE_CRITERIA, product_grade, release_grade, totals
-from domain.java_checks import RULES
+from domain.java_checks import RULES, SCENARIOS
 
 
 class ComparisonDecisions(unittest.TestCase):
     def test_missing_rule_or_regression_evidence_cannot_pass_even_with_green_suites(self):
         # Given successful commands but an incomplete ArchUnit receipt.
-        checks = {"public": {"status": "pass"}, "hidden": {"status": "pass"},
+        checks = {"public": {"status": "pass"}, "hidden": {"status": "pass", "scenarios": dict.fromkeys(SCENARIOS, "pass")},
                   "architecture": {"status": "pass"}, "submitted": {"status": "reported"}}
         # When the grader checks product evidence, then missing details remain unverified.
         self.assertEqual("unverified", product_grade(checks, {"status": "pass"})["status"])
@@ -17,10 +17,14 @@ class ComparisonDecisions(unittest.TestCase):
         self.assertEqual("unverified", product_grade(checks, {"status": "unverified"})["status"])
         self.assertEqual("fail", product_grade(checks, {"status": "fail"})["status"])
         self.assertEqual("pass", product_grade(checks, {"status": "pass"})["status"])
+        del checks["hidden"]["scenarios"]["impossible_refund"]
+        partial = product_grade(checks, {"status": "pass"})
+        self.assertEqual("unverified", partial["behavior"])
+        self.assertTrue(partial["incomplete"])
 
     def test_reference_mutation_success_cannot_override_a_broken_candidate_suite(self):
         # Given successful product probes and submitted tests that catch the reference regression.
-        checks = {"public": {"status": "pass"}, "hidden": {"status": "pass"},
+        checks = {"public": {"status": "pass"}, "hidden": {"status": "pass", "scenarios": dict.fromkeys(SCENARIOS, "pass")},
                   "architecture": {"status": "pass", "rules": dict.fromkeys(RULES, "pass")}}
         # When the candidate suite fails or cannot be run, then its independent coverage stays visible.
         for receipt, expected in (("fail", "fail"), ("error", "unverified"), ("unverified", "unverified")):

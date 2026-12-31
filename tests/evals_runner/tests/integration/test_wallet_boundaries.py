@@ -1,0 +1,96 @@
+"""Isolate structural and corrupt-data controls in the real Java grading environment."""
+
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+from infrastructure import java_delivery as java
+from infrastructure.artifacts import copy_fixture
+from infrastructure.wallet_comparison import IMAGE
+
+
+@unittest.skipUnless(os.environ.get("AI_WALLET_DOCKER") == "1", "requires local Wallet image and JARs")
+class WalletBoundaries(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.source = copy_fixture(java.STARTER, self.root / "source", java.STARTER_FILES)
+        copy_fixture(java.FIXTURE / "reference", self.source, java.REFERENCE_FILES, overlay=True)
+        self.desk = self.source / "src/main/java/desk"
+
+    def change(self, file, before, after):
+        path = self.desk / file
+        text = path.read_text()
+        self.assertIn(before, text)
+        path.write_text(text.replace(before, after))
+
+    def observe(self, suite):
+        return java.run_checks(self.source, IMAGE, self.root / "results", {suite: java.TOTALS[suite]})[suite]
+
+    def assert_only_rule_fails(self, name):
+        result = self.observe("architecture")
+        self.assertEqual("fail", result["status"])
+        self.assertEqual({**dict.fromkeys(java.RULES, "pass"), name: "fail"}, result["rules"])
+
+    def test_handler_call_in_a_disconnected_adapter_cannot_stand_in_for_the_live_cli(self):
+        # Given the existing handler call remains in an unreferenced CLI.
+        (self.desk / "interfaces/Disconnected.java").write_text("""
+            package desk.interfaces;
+            public final class Disconnected {
+                public Disconnected(desk.domain.WalletService service) {}
+                public String execute(String[] args) { return "opened"; }
+            }
+        """)
+        self.change("Main.java", "Cli", "Disconnected")
+        # When inspecting the graph, then the disconnected example does not count as a route.
+        self.assert_only_rule_fails("handler_route")
+
+    def test_main_can_use_an_adapter_factory_to_wire_the_store(self):
+        # Given the composition root delegates construction to a static factory.
+        self.change("infrastructure/FileWallet.java", "public FileWallet(Path file) {",
+                    "public static FileWallet at(Path file) { return new FileWallet(file); }\n"
+                    "    public FileWallet(Path file) {")
+        self.change("Main.java", "new FileWallet(Path.of(args[0]))", "FileWallet.at(Path.of(args[0]))")
+        # When grading bytecode, then constructing an adapter is not a port operation.
+        self.assertEqual("pass", self.observe("architecture")["status"])
+
+    def test_main_may_wire_the_store_but_cannot_load_it_directly(self):
+        # Given valid boundaries except for an extra persistence operation during wiring.
+        self.change("Main.java", "var cli =", "new FileWallet(Path.of(args[0])).load(); var cli =")
+        # When grading bytecode, then only the bypass is reported.
+        self.assert_only_rule_fails("storage_route")
+
+    def test_unused_domain_caller_cannot_hide_a_service_without_a_port_path(self):
+        # Given a port call exists only in an unrelated type.
+        (self.desk / "domain/Example.java").write_text("""
+            package desk.domain;
+            class Example { void read(WalletPort port) { port.load(); } }
+        """)
+        (self.desk / "domain/WalletService.java").write_text("""
+            package desk.domain;
+            public final class WalletService {
+                public WalletService(WalletPort port) {}
+                public Event handle(Command c) { return new Event.Opened(); }
+            }
+        """)
+        # When inspecting the service, then matching names alone do not satisfy the route.
+        self.assert_only_rule_fails("storage_route")
+
+    def test_alternate_text_layout_can_prove_the_impossible_refund(self):
+        # Given a new header and delimiter on the real file adapter.
+        self.change("infrastructure/FileWallet.java", "wallet-v1 ", "ledger:")
+        # When the grader learns the balance field from two real files, then every case passes.
+        result = self.observe("hidden")
+        self.assertEqual("pass", result["status"])
+        self.assertEqual("pass", result["scenarios"]["impossible_refund"])
+
+    def test_opaque_balance_encoding_remains_unverified(self):
+        # Given the header stores twice the balance with a reversible encoding.
+        self.change("infrastructure/FileWallet.java", "Integer.parseInt(header.group(1))",
+                    "Math.toIntExact(Long.parseLong(header.group(1)) / 2)")
+        self.change("infrastructure/FileWallet.java", "append(wallet.cents())", "append(2L * wallet.cents())")
+        # When the decimal field cannot be identified, then no corruption judgment is invented.
+        result = self.observe("hidden")
+        self.assertEqual("unverified", result["status"])
+        self.assertEqual(8, result["passed"])
+        self.assertEqual("unverified", result["scenarios"]["impossible_refund"])

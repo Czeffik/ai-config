@@ -7,6 +7,13 @@ import unittest
 from unittest.mock import patch
 
 import infrastructure.java_delivery as java
+from domain.java_checks import SCENARIOS
+
+
+def hidden_output(**outcomes):
+    results = {name: outcomes.get(name, "PASS") for name in SCENARIOS}
+    checks = "".join(f"SCENARIO {name} {result}\n" for name, result in results.items())
+    return checks + f"CHECKS {list(results.values()).count('PASS')} {len(results)}\n"
 
 
 def architecture_output(failures=()):
@@ -40,7 +47,7 @@ class JavaChecks(unittest.TestCase):
                              (0, "CHECKS 5 6"), (0, "CHECKS 7 6"), (1, "CHECKS 6 6")]:
             self.assertEqual("error", java.verdict("hidden", code, output)[0])
         # When classifying the run, then a broken product fails and no self-report proves a pass.
-        self.assertEqual(("fail", 0, 6), java.verdict("hidden", 10, "PRODUCT_COMPILE_FAILED\n"))
+        self.assertEqual(("fail", 0, len(SCENARIOS)), java.verdict("hidden", 10, "PRODUCT_COMPILE_FAILED\n"))
         self.assertEqual(("reported", 1, 1), java.verdict("submitted", 0, "CHECKS 123 123"))
         self.assertEqual(("fail", 0, 1), java.verdict("submitted", 11, ""))
 
@@ -55,14 +62,14 @@ class JavaChecks(unittest.TestCase):
 
     def test_selected_probes_are_separate_and_only_receive_their_own_tools(self):
         # Given only public, hidden and submitted checks without ArchUnit or jars.
-        suites = {"public": 2, "hidden": 6, "submitted": 1}
+        suites = {"public": 2, "hidden": len(SCENARIOS), "submitted": 1}
         seen = {}
 
         def capture(docker, snapshot, image, entrypoint, args, *, tools):
             self.assertEqual("/bin/sh", entrypoint)
             name = args[-1]
             seen[name] = {file.name for file in tools.iterdir()}
-            return 0, f"CHECKS {suites[name]} {suites[name]}\n"
+            return 0, hidden_output() if name == "hidden" else f"CHECKS {suites[name]} {suites[name]}\n"
 
         # When running the subset, then neither oracle code nor jars leak to the submission suite.
         with patch("infrastructure.delivery_checks._local_docker", return_value=[]), patch.object(java, "container", capture):
@@ -71,6 +78,23 @@ class JavaChecks(unittest.TestCase):
         self.assertEqual(seen["public"] | {"HiddenChecks.java"}, seen["hidden"])
         self.assertEqual({"grade.sh"}, seen["submitted"])
         self.assertEqual(["pass", "pass", "reported"], [c["status"] for c in results.values()])
+        self.assertEqual(dict.fromkeys(SCENARIOS, "pass"), results["hidden"]["scenarios"])
+
+    def test_incomplete_or_contradictory_business_evidence_cannot_pass(self):
+        # Given a good control, a bad history, an unsupported encoding and a mixed failure.
+        good = hidden_output()
+        bad = hidden_output(impossible_refund="FAIL")
+        unknown = hidden_output(impossible_refund="UNVERIFIED")
+        mixed = hidden_output(impossible_refund="UNVERIFIED", corrupt_separator="FAIL")
+        # When interpreting the independent rows, then missing and failed checks remain distinct.
+        self.assertEqual(("pass", 9, 9), java.verdict("hidden", 0, good))
+        self.assertEqual(("fail", 8, 9), java.verdict("hidden", 1, bad))
+        self.assertEqual(("unverified", 8, 9), java.verdict("hidden", 2, unknown))
+        self.assertEqual(("fail", 7, 9), java.verdict("hidden", 1, mixed))
+        for code, output in [(0, unknown), (1, unknown), (2, bad), (0, bad.replace("8 9", "9 9")),
+                             (0, good.replace("impossible_refund", "corrupt_separator")),
+                             (0, "SCENARIO impossible_refund PASS\n" + good), (0, "CHECKS 9 9\n")]:
+            self.assertEqual("error", java.verdict("hidden", code, output)[0])
 
     def test_changed_staged_checker_never_reaches_docker(self):
         # Given the public suite with a stale fingerprint for its shell entry point.

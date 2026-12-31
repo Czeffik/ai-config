@@ -8,6 +8,22 @@ from tests.unit.test_experiment_report import attempt, plan, session
 
 
 class ExperimentMarkdownTests(unittest.TestCase):
+    def test_organization_is_visible_when_business_rules_fail_and_build_failures_have_no_structural_evidence(self):
+        # Given a good dependency graph and a bad refund alongside a noncompiling patch.
+        original = attempt(product={"status": "fail", "behavior": "fail", "architecture": "pass",
+                                    "checks": {"hidden": {"scenarios": {"impossible_refund": "fail"}},
+                                               "architecture": {"rules": {"storage_route": "pass"}}},
+                                    "regression": {"status": "pass"}})
+        broken = attempt("rules", product={"status": "fail", "behavior": "fail", "architecture": "fail",
+                                           "checks": {"hidden": {"exit_code": 10}, "architecture": {"rules": {}}}})
+        # When rendering the matched results, then the rule and scenario remain separately inspectable.
+        data = report(plan(), [original, broken])
+        markdown = render(data)
+        self.assertIn("| plain | 0 / 1 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |", markdown)
+        self.assertIn("| rules | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 |", markdown)
+        self.assertIn(r"| impossible\_refund | fail |", markdown)
+        self.assertIn(r"| storage\_route | pass |", markdown)
+
     def test_summary_precedes_realized_attempts_and_displays_rubric_receipts_and_session_evidence(self):
         # Given matched original attempts and a retry with a product and release judgment.
         original = attempt()

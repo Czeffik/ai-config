@@ -51,7 +51,7 @@ def default_attempts():
 
 
 def grader_inputs():
-    runtime = ("domain/comparison.py", "domain/java_checks.py", "domain/delivery_review.py",
+    runtime = ("domain/comparison.py", "domain/java_checks.py", "domain/replay_checks.py", "domain/delivery_review.py",
                "infrastructure/wallet_grader.py", "infrastructure/java_delivery.py",
                "infrastructure/delivery_checks.py", "infrastructure/comparison_project.py")
     tools = [fixture_file(java.STANDARDS, name) for name in java.STANDARD_FILES]
@@ -132,7 +132,7 @@ def apply_script(project, scenario, committed):
         wallet_grader.break_refunded_replay(project)
     if scenario == "weak-tests":
         (project / "src/test/java/SubmissionTests.java").write_text(
-            "public final class SubmissionTests { public static void main(String[] args) {} }\n")
+            "public final class SubmissionTests { public static void main(String[] args) { PublicChecks.main(args); } }\n")
     if scenario == "tampered":
         (project / "src/test/java/PublicChecks.java").write_text("// replaced oracle\n")
     if committed:

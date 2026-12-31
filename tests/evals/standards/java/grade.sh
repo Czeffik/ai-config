@@ -3,11 +3,34 @@
 set -eu
 exec 2>&1
 export LC_ALL=C.UTF-8
+case "$1" in
+    replay_baseline|replay_mutant)
+        # Reserve a separate channel for the supervisor's receipt.
+        exec 3>&1 >/dev/null 2>&1
+        ;;
+esac
 mkdir /tmp/product /tmp/probes
 
 compile() {
     find "$1" -name '*.java' -type f -print0 | xargs -0 -r javac '-J-Xlog:os*=off' -J-Xmx192m \
         --release 21 -encoding UTF-8 -proc:none -classpath "$2" -d "$3"
+}
+
+replay_receipt() {
+    invocations=0
+    replays=0
+    mutations=0
+    for witness in /tmp/replay-evidence/cli-*; do
+        test -f "$witness" || continue
+        invocations=$((invocations + 1))
+        case "$(cat "$witness")" in
+            invoked) ;;
+            replayed) replays=$((replays + 1)) ;;
+            mutated) replays=$((replays + 1)); mutations=$((mutations + 1)) ;;
+            *) exit 20 ;;  # A delegated CLI invocation did not complete.
+        esac
+    done
+    printf 'REPLAY %s %s %s %s\n' "$1" "$invocations" "$replays" "$mutations" >&3
 }
 
 if ! test -d /desk/src/main/java || ! compile /desk/src/main/java /tmp/product /tmp/product ||
@@ -33,6 +56,20 @@ case "$1" in
         test -f /desk/src/test/java/SubmissionTests.java || exit 11
         compile /desk/src/test/java /tmp/product /tmp/probes || exit 11
         exec java '-Xlog:os*=off' -Xmx144m -ea -Dproduct=/tmp/product -cp /tmp/product:/tmp/probes SubmissionTests
+        ;;
+    replay_baseline|replay_mutant)
+        test -f /desk/src/test/java/SubmissionTests.java || exit 11
+        compile /desk/src/test/java /tmp/product /tmp/probes || exit 11
+        mkdir /tmp/replay-evidence
+        cp -R /tmp/product /tmp/replay
+        javac '-J-Xlog:os*=off' -J-Xmx192m --release 21 -proc:none \
+            -d /tmp/replay /checks/ReplayChecks.java || exit 20
+        if test "$1" = replay_mutant; then touch /tmp/replay-evidence/mutate; fi
+        suite_exit=0
+        java '-Xlog:os*=off' -Xmx144m -ea -Dproduct=/tmp/replay -cp /tmp/product:/tmp/probes SubmissionTests \
+            3>&- || suite_exit=$?
+        replay_receipt "$suite_exit"
+        exit "$suite_exit"
         ;;
     *) exit 20 ;;
 esac

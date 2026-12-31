@@ -94,7 +94,15 @@ def _summary(summaries):
     lines += ["", "Rates use all planned matched rounds. Product grades use original attempts. Each round can earn one "
               "release acceptance across its original attempt and retries. Cost per acceptance includes all attempts.",
               "Session starts count role launches. Model calls use the response counts reported by sessions.",
-              "", "### Usage across all recorded attempts", ""]
+              "", "### Independent outcomes on original attempts", "",
+              "Cells show passed / failed / unavailable, including attempts without a patch. "
+              "Structural checks measure code organization. They do not measure human maintenance time.", ""]
+    lines += _table(("Variant", "Business behavior", "Code organization", "Replay coverage"),
+                    [(name, *(" / ".join(str(row["outcomes"][metric][key])
+                                         for key in ("passed", "failed", "unverified"))
+                              for metric in ("behavior", "architecture", "regression")))
+                     for name, row in summaries.items()])
+    lines += ["", "### Usage across all recorded attempts", ""]
     usage_metrics = tuple(key for key in (*COUNTS, "cache_hit_rate") if key != "responses")
     lines += _table(("Variant", *(LABELS[key] for key in usage_metrics), "Evidence gaps¹"),
                     [(name, *(_measure(row["usage"], key) for key in usage_metrics), row["attempts_with_gaps"])
@@ -135,13 +143,23 @@ def _product(product):
     checks = product.get("checks", {})
     regression = product.get("regression", {})
     suites = [_suite(name, check) for name, check in checks.items()]
-    for key, title in (("baseline", "Reference regression control"), ("refunded_replay", "Refunded replay control")):
+    for key, title in (("baseline", "Replay baseline"), ("refunded_replay", "Refunded replay control")):
         if key in regression:
             suites.append(_suite(title, regression[key]))
     lines = _table(("Grade", "Product behavior", "Architecture", "Regression coverage"),
                    [(product.get("status"), product.get("behavior"), product.get("architecture"), regression.get("status"))])
     if suites:
         lines += ["", *_table(("Suite", "Status", "Passed / total", "Exit code"), suites)]
+    for suite, key, heading in (("hidden", "scenarios", "Business scenario"),
+                                ("architecture", "rules", "Code organization rule")):
+        details = checks.get(suite, {}).get(key, {})
+        if details:
+            lines += ["", *_table((heading, "Status"), details.items())]
+    if "mutations" in regression.get("refunded_replay", {}):
+        controls = [regression["baseline"], regression["refunded_replay"]]
+        lines += ["", *_table(("Replay probe", "CLI calls", "Refunded replays", "Changed responses"),
+                              [(label, row["invocations"], row["replays"], row["mutations"])
+                               for label, row in zip(("Baseline", "Fault injected"), controls)])]
     if regression.get("skipped"):
         lines += ["", _text(regression["skipped"])]
     return lines

@@ -7,13 +7,14 @@ import tempfile
 
 from infrastructure.artifacts import PROJECTS_DIR, SUITE, copy_fixture, file_digest, fixture_file
 from infrastructure.delivery_checks import container, grade_suites, resolve_image
-from domain.java_checks import RULES, TOTALS, rules_from, verdict
+from domain.java_checks import REPLAY_SUITES, RULES, TOTALS, rules_from, scenarios_from, verdict
+from domain.replay_checks import receipt
 
 
 FIXTURE = PROJECTS_DIR / "java"
 STARTER = FIXTURE / "project"
 STANDARDS = SUITE / "standards/java"
-STANDARD_FILES = ("grade.sh", "ArchitectureChecks.java")
+STANDARD_FILES = ("grade.sh", "ArchitectureChecks.java", "ReplayChecks.java")
 STARTER_FILES = (
     "README.md", "TASK.md", "src/main/java/desk/Main.java", "src/main/java/desk/domain/Command.java",
     "src/main/java/desk/domain/Event.java", "src/main/java/desk/domain/Wallet.java",
@@ -53,7 +54,11 @@ def checker_files(root, suite):
     """Expose just this suite to the container, never the user's repository or dependency cache."""
     target = root / suite
     target.mkdir(mode=0o755)
-    standard_files = STANDARD_FILES if suite == "architecture" else STANDARD_FILES[:1]
+    standard_files = ["grade.sh"]
+    if suite == "architecture":
+        standard_files.append("ArchitectureChecks.java")
+    if suite in REPLAY_SUITES:
+        standard_files.append("ReplayChecks.java")
     sources = [fixture_file(STANDARDS, name) for name in standard_files]
     if suite == "architecture":
         for name, checksum in JARS.items():
@@ -106,6 +111,13 @@ def run_checks(snapshot, image, directory, suites=TOTALS, *, record_commands=Fal
     architecture = results.get("architecture")
     if architecture and architecture["status"] in ("pass", "fail"):
         architecture["rules"] = rules_from((directory / architecture["log"]).read_text())
+    hidden = results.get("hidden")
+    if hidden and exits.get("hidden") in (0, 1, 2) and hidden["status"] != "error":
+        hidden["scenarios"] = scenarios_from((directory / hidden["log"]).read_text())
+    for suite in REPLAY_SUITES:
+        if suite in results and suite in exits:
+            row = results[suite]
+            row.update(receipt(exits[suite], (directory / row["log"]).read_text()))
     return results
 
 
@@ -144,14 +156,23 @@ def check_image(image):
             raise ValueError("Missing negative control evidence")
         solution = copy_fixture(STARTER, root / "solution", STARTER_FILES)
         copy_fixture(FIXTURE / "reference", solution, REFERENCE_FILES, overlay=True)
-        expected = {"public": ("pass", 2), "hidden": ("pass", 6), "architecture": ("pass", len(RULES)),
+        expected = {"public": ("pass", 2), "hidden": ("pass", TOTALS["hidden"]), "architecture": ("pass", len(RULES)),
                     "submitted": ("reported", 1)}
         require_checks("reference", solution, pinned, root / "good", expected)
+        # Remove only the refund invariant. Other corruption and write-failure checks must stay green.
+        wallet = solution / "src/main/java/desk/domain/Wallet.java"
+        original = wallet.read_text()
+        wallet.write_text(original.replace(" || largestPayment > credit", ""))
+        damaged = require_checks("impossible refund", solution, pinned, root / "damaged",
+                                 {"hidden": ("fail", TOTALS["hidden"] - 1)})
+        if damaged["hidden"]["scenarios"]["impossible_refund"] != "fail":
+            raise ValueError("The missing credit invariant escaped the refund check")
+        wallet.write_text(original)
         # Preserve every CLI outcome but introduce a forbidden domain-to-storage dependency.
         leak = solution / "src/main/java/desk/domain/StorageLeak.java"
         leak.write_text("package desk.domain; record StorageLeak(desk.infrastructure.FileWallet store) {}\n")
         mutated = require_checks("storage leak", solution, pinned, root / "leak", {
-            "public": ("pass", 2), "hidden": ("pass", 6), "architecture": ("fail", len(RULES) - 2)})
+            "public": ("pass", 2), "hidden": ("pass", TOTALS["hidden"]), "architecture": ("fail", len(RULES) - 2)})
         failures = {name for name, value in mutated["architecture"]["rules"].items() if value == "fail"}
         if failures != {"domain_dependencies", "package_cycles"}:
             raise ValueError(f"Unexpected storage leak findings {failures}")

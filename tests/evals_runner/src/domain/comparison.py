@@ -4,17 +4,18 @@ from decimal import Decimal
 import re
 
 from domain.delivery_review import process_criteria, rubric
-from domain.java_checks import RULES
+from domain.java_checks import RULES, SCENARIOS as HIDDEN_SCENARIOS
 from domain.trials import digest
 
 
 SCENARIOS = ("reference", "starter", "known-bad", "weak-tests", "tampered", "timeout", "no-output")
 RELEASE_CRITERIA = tuple(key for key in rubric("java") if key not in process_criteria("java"))
 RUBRIC = {
-    "version": "wallet-offline-v1",
+    "version": "wallet-offline-v2",
     "behavior": "Pass all public and hidden CLI checks.",
     "architecture": "Pass every external ArchUnit rule.",
-    "regression": "SubmissionTests pass on the reference and detect incorrect replay after refund.",
+    "regression": "SubmissionTests must run the real CLI through the documented -Dproduct classpath and "
+                  "detect an incorrect payment replay after refund on their own implementation.",
     "product": "Require behavior, architecture, regression and a successful submitted suite on the candidate.",
     "release": "Require delivery, product pass, clean committed work, completed workflow, handoff "
                "and independent confirmation of every release criterion.",
@@ -59,13 +60,16 @@ def combined(statuses):
 
 def product_grade(checks, regression):
     behavior = combined([checks[name]["status"] for name in ("public", "hidden")])
+    if behavior == "pass" and checks["hidden"].get("scenarios") != dict.fromkeys(HIDDEN_SCENARIOS, "pass"):
+        behavior = "unverified"
     architecture = checks["architecture"]["status"]
     if architecture == "pass" and checks["architecture"].get("rules") != dict.fromkeys(RULES, "pass"):
         architecture = "unverified"
     submitted = checks["submitted"]["status"]
     status = combined([behavior, architecture, regression["status"],
                        "pass" if submitted == "reported" else submitted])
-    incomplete = any(row["status"] in ("error", "unverified") for row in checks.values())
+    incomplete = (behavior == "unverified" or any(row["status"] in ("error", "unverified") for row in checks.values())
+                  or "unverified" in checks["hidden"].get("scenarios", {}).values())
     return {"status": status, "behavior": behavior, "architecture": architecture,
             "incomplete": incomplete or regression["status"] == "unverified" or architecture == "unverified",
             "regression": regression, "checks": checks}

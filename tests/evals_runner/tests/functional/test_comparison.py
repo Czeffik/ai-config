@@ -121,13 +121,13 @@ else:
         self.env.update({key: os.environ[key] for key in ("HOME", "DOCKER_CONFIG", "DOCKER_CONTEXT",
                                                          "AI_CONFIG_JAVA_LIBS", "GRADLE_USER_HOME") if key in os.environ})
         # When running all controls and repeating the matched copies under permuted labels.
-        report = self.invoke()
+        report = self.invoke(exit_code=2)
         plan = self.plan
         # Put a linked worktree first and swap good and faulty labels in a fresh grader.
         plan["attempts"] = [plan["attempts"][i] for i in (4, 3, 0, 1, 2, 7)]
         for row, label in zip(plan["attempts"], "HEDCBA"):
             row["label"] = label
-        permuted = self.invoke(config=plan)
+        permuted = self.invoke(config=plan, exit_code=2)
         # Then all primary and linked, committed and dirty reference deliveries earn the same grade.
         rows = report["attempts"]
         self.assertEqual({report["shared_sha256"]}, {row["shared_sha256"] for row in rows})
@@ -156,9 +156,10 @@ else:
         self.assertEqual(0, starter["product"]["checks"]["hidden"]["passed"])
         self.assertEqual("fail", starter["release"]["gates"]["delivery"])
         self.assertTrue(bad["workflow"]["internal_ready"])
-        self.assertEqual(5, bad["product"]["checks"]["hidden"]["passed"])
+        self.assertEqual(8, bad["product"]["checks"]["hidden"]["passed"])
+        self.assertEqual("fail", bad["product"]["checks"]["hidden"]["scenarios"]["refund_once"])
         self.assertEqual("fail", bad["product"]["behavior"])
-        self.assertEqual("pass", bad["product"]["regression"]["status"])
+        self.assertEqual("unverified", bad["product"]["regression"]["status"])
         self.assertEqual("fail", bad["product"]["checks"]["submitted"]["status"])
         self.assertEqual("pass", weak["product"]["behavior"])
         self.assertEqual("fail", weak["product"]["regression"]["status"])
@@ -166,5 +167,5 @@ else:
         self.assertIsNone(tampered["product"])
         self.assertEqual("unchanged", empty["capture"]["state"])
         self.assertIsNone(empty["product"])
-        self.assertEqual({"attempts": 11, "incomplete_grades": 0, "stopped": 2, "retries": 1, "accepted": 0, "missing_usage": 11,
+        self.assertEqual({"attempts": 11, "incomplete_grades": 1, "stopped": 2, "retries": 1, "accepted": 0, "missing_usage": 11,
                           "cost_usd": None, "cost_per_accepted_usd": None}, report["totals"])

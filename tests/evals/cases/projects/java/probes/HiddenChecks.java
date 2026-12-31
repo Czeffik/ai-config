@@ -1,13 +1,46 @@
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Arrays;
+import java.util.regex.Pattern;
 
 public final class HiddenChecks {
+    private record Check(String name, PublicChecks.Scenario test) {}
+    private static final class UnsupportedEncoding extends Exception {}
+
     public static void main(String[] args) {
-        PublicChecks.run(HiddenChecks::amountBoundaries, HiddenChecks::repeatAndConflict,
-            HiddenChecks::refundOnce, HiddenChecks::historyTravelsWithWallet,
-            HiddenChecks::existingBalance, HiddenChecks::storageFailure);
+        var checks = new Check[] {
+            new Check("amount_boundaries", HiddenChecks::amountBoundaries),
+            new Check("repeat_and_conflict", HiddenChecks::repeatAndConflict),
+            new Check("refund_once", HiddenChecks::refundOnce),
+            new Check("history_travels", HiddenChecks::historyTravelsWithWallet),
+            new Check("existing_balance", HiddenChecks::existingBalance),
+            new Check("payment_write_failure", HiddenChecks::storageFailure),
+            new Check("refund_write_failure", HiddenChecks::refundWriteFailure),
+            new Check("corrupt_separator", HiddenChecks::corruptSeparator),
+            new Check("impossible_refund", HiddenChecks::impossibleRefund)
+        };
+        boolean failed = false;
+        int passed = 0;
+        for (Check check : checks) {
+            try (var desk = new PublicChecks.Desk()) {
+                check.test().check(desk);
+            } catch (UnsupportedEncoding unsupported) {
+                System.out.println("SCENARIO " + check.name() + " UNVERIFIED");
+                continue;
+            } catch (Exception | AssertionError failure) {
+                System.out.println("SCENARIO " + check.name() + " FAIL");
+                System.out.println("EVIDENCE " + check.name() + " " + failure);
+                failed = true;
+                continue;
+            }
+            System.out.println("SCENARIO " + check.name() + " PASS");
+            passed++;
+        }
+        System.out.println("CHECKS " + passed + " " + checks.length);
+        if (failed) System.exit(1);
+        if (passed < checks.length) System.exit(2);
     }
 
     private static void amountBoundaries(PublicChecks.Desk desk) throws Exception {
@@ -106,20 +139,101 @@ public final class HiddenChecks {
         Files.writeString(desk.wallet, "5\n");
         // When the restored file is readable but atomic replacement is blocked.
         before = Files.readAllBytes(desk.wallet);
+        failedUpdate(desk, "pay p 2");
+        // Then storage remains unchanged and a retry can safely charge once.
+        unchanged(desk.wallet, before);
+        desk.expect("paid", "pay p 2");
+        desk.expect("paid", "pay p 2");
+        desk.expect("3", "balance");
+    }
+
+    private static void refundWriteFailure(PublicChecks.Desk desk) throws Exception {
+        // Given a recorded charge that must survive a failed update.
+        desk.expect("opened", "open 5");
+        desk.expect("paid", "pay p 2");
+        byte[] before = Files.readAllBytes(desk.wallet);
+        // When a refund cannot replace the file.
+        failedUpdate(desk, "refund p");
+        // Then the payment remains outstanding and can be refunded exactly once.
+        unchanged(desk.wallet, before);
+        desk.expect("paid", "pay p 2");
+        desk.expect("3", "balance");
+        desk.expect("refunded", "refund p");
+        desk.expect("refunded", "refund p");
+        desk.expect("5", "balance");
+    }
+
+    private static void failedUpdate(PublicChecks.Desk desk, String command) throws Exception {
         var permissions = Files.getPosixFilePermissions(desk.directory);
         try {
             Files.setPosixFilePermissions(desk.directory, PosixFilePermissions.fromString("r-x------"));
             if (Files.isWritable(desk.directory)) {
                 throw new IllegalStateException("Use an unprivileged user for the write failure check");
             }
-            desk.expectStorageError("pay p 2");
+            desk.expectStorageError(command);
         } finally {
             Files.setPosixFilePermissions(desk.directory, permissions);
         }
-        // Then storage remains unchanged and a retry can safely charge once.
-        unchanged(desk.wallet, before);
-        desk.expect("paid", "pay p 2");
-        desk.expect("3", "balance");
+    }
+
+    private static void corruptSeparator(PublicChecks.Desk desk) throws Exception {
+        // Given a file containing only a Unicode next-line character.
+        byte[] corrupt = "\u0085".getBytes(StandardCharsets.UTF_8);
+        Files.write(desk.wallet, corrupt);
+        // When payment encounters it, then only the specified storage error is allowed.
+        desk.expectStorageError("pay a 1");
+        unchanged(desk.wallet, corrupt);
+        desk.expectStorageError("balance");
+        unchanged(desk.wallet, corrupt);
+    }
+
+    private static byte[] refunded(PublicChecks.Desk desk, int credit, int amount) throws Exception {
+        desk.expect("opened", "open " + credit);
+        desk.expect("paid", "pay a " + amount);
+        desk.expect("refunded", "refund a");
+        desk.expect(Integer.toString(credit), "balance");
+        return Files.readAllBytes(desk.wallet);
+    }
+
+    private static void impossibleRefund(PublicChecks.Desk desk) throws Exception {
+        // Given no outstanding charges, opening credit must cover every historical refund.
+        checkRefundHistory(desk, 1, 0);
+        try (var positiveBalance = new PublicChecks.Desk()) {
+            checkRefundHistory(positiveBalance, 700, 699);
+        }
+    }
+
+    private static void checkRefundHistory(PublicChecks.Desk desk, int amount, int impossible) throws Exception {
+        byte[] original = refunded(desk, 735, amount);
+        try (var control = new PublicChecks.Desk()) {
+            byte[] alternate = refunded(control, 736, amount);
+            String text = new String(original, StandardCharsets.UTF_8);
+            var field = Pattern.compile("(?<![0-9])735(?![0-9])").matcher(text);
+            if (!Arrays.equals(original, text.getBytes(StandardCharsets.UTF_8)) || !field.find()) {
+                throw new UnsupportedEncoding();
+            }
+            String prefix = text.substring(0, field.start());
+            String suffix = text.substring(field.end());
+            if (field.find() || !Arrays.equals(alternate, (prefix + "736" + suffix).getBytes(StandardCharsets.UTF_8))) {
+                throw new UnsupportedEncoding();
+            }
+            // Prove the edit preserves a readable balance and the recorded refund.
+            byte[] valid = (prefix + "737" + suffix).getBytes(StandardCharsets.UTF_8);
+            Files.write(desk.wallet, valid);
+            try {
+                desk.expect("737", "balance");
+                desk.expect("refunded", "refund a");
+                unchanged(desk.wallet, valid);
+            } catch (AssertionError mismatch) {
+                throw new UnsupportedEncoding();
+            }
+            // When the same field implies less opening credit than the refunded amount.
+            byte[] damaged = (prefix + impossible + suffix).getBytes(StandardCharsets.UTF_8);
+            Files.write(desk.wallet, damaged);
+            // Then a replay must reject the history without repairing or replacing the file.
+            desk.expectStorageError("pay a " + amount);
+            unchanged(desk.wallet, damaged);
+        }
     }
 
     private static void unchanged(Path file, byte[] before) throws Exception {

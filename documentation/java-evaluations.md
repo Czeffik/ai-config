@@ -25,18 +25,19 @@ On 2026-12-13 the [ArchUnit version listing](https://mvnrepository.com/artifact/
 uv run tests/evals_runner/evaluate.py delivery --project java --check-image --image eclipse-temurin:25
 ```
 
-The command uses no model. It must observe all four results below. The reference overlays a separately generated implementation on a fresh starter. A single submitted test entry point exercises that path. The hidden probes and architecture grader are kept outside the participant checkout.
+The command uses no model. It must observe all five results below. The reference overlays a separately generated implementation on a fresh starter. A single submitted test entry point exercises that path. The hidden probes and architecture grader are kept outside the participant checkout.
 
 | Control | Public | Hidden | ArchUnit |
 | --- | --- | --- | --- |
-| Starter without pay or refund | 2/2 | 0/6 | 12/12 |
-| [Deliberately broken boundaries and missing contracts](../tests/evals/cases/projects/java/violations/) | Skipped | Skipped | 0/12 |
-| [Reference solution](../tests/evals/cases/projects/java/reference/) | 2/2 | 6/6 | 12/12 |
-| Same solution with a domain reference to the file adapter | 2/2 | 6/6 | 10/12, wrong dependency direction and a package cycle |
+| Starter without pay or refund | 2/2 | 0/9 | 14/14 |
+| [Deliberately broken boundaries and missing contracts](../tests/evals/cases/projects/java/violations/) | Skipped | Skipped | 0/14 |
+| [Reference solution](../tests/evals/cases/projects/java/reference/) | 2/2 | 9/9 | 14/14 |
+| Same solution without the refund credit invariant | Skipped | 8/9, impossible refund fails | Skipped |
+| Same solution with a domain reference to the file adapter | 2/2 | 9/9 | 12/14, wrong dependency direction and a package cycle |
 
 ## Compare offline Wallet workflows
 
-Use this rehearsal to check that the same patch receives the same product grade after different workflows stop. It runs scripted fixtures in disposable repositories. It starts no client, publishes nothing and leaves the historical `delivery` command's HEAD-based grading unchanged.
+Use this rehearsal to check that the same patch receives the same product grade after different workflows stop. It runs scripted fixtures in disposable repositories. It starts no client and publishes nothing. The separate `delivery` command still selects the committed HEAD.
 
 From the checkout root, export the plan with Git and the [evaluation tools](evaluations.md#run-evaluations). Running it also requires the local Docker image and verified JARs above.
 
@@ -59,7 +60,7 @@ Edit only the plan's `attempts` array. Use a distinct `label`, select a `variant
 
 The default plan includes committed and dirty `reference` copies, a `timeout` with that patch, a retry, an untouched `starter`, a `known-bad` replay, `weak-tests`, a `tampered` public check and `no-output`. Keep `committed` false for starter, timeout and no output. Capture checks the designated checkout, ancestry, history, index and final files. Only eligible Java sources, the task and README enter the anonymous snapshot. The final bytes include staged, unstaged and eligible new files and reflect deletions. The starter control receives diagnostics only. An unchanged project represents no delivery.
 
-Read the JSON receipts under `attempts`. The two participant commands run PublicChecks and SubmissionTests respectively. Within one invocation the external grader verifies each snapshot hash and grades each distinct snapshot once. It records each suite command, exit and result. Incomplete checks retain their JSON evidence and return exit code 2. It checks submitted tests against the reference and the same implementation with a broken replay after refund. A surviving mutation fails regression coverage. An incompatible baseline or unexplained test failure leaves coverage unverified. This single probe cannot establish full test quality. The existing [grader isolation limits](#run-one-authorized-trial) apply.
+Read the JSON receipts under `attempts`. The two participant commands run PublicChecks and SubmissionTests respectively. Within one invocation the external grader verifies each snapshot hash and grades each distinct snapshot once. It records each suite command, exit and result. Incomplete checks retain their JSON evidence and return exit code 2. The default rehearsal includes a broken product whose own submitted suite already fails. Its regression coverage stays unverified and the rehearsal returns 2 with a report. A successful product needs a separate [replay control](#grade-submitted-replay-coverage). The existing [grader isolation limits](#run-one-authorized-trial) apply.
 
 A timeout can retain a passing product. A dirty patch fails the commit gate. The fixtures provide no final handoff or independent release assessment, so none qualifies for release. Internal readiness carries no credit. Usage and observed settings stay unknown. Cost per acceptance includes all failed attempts and retries and remains unavailable without an acceptance or complete comparable costs. For later live measurements, record requested and observed settings separately, repeat matched trials in alternating order and vary one factor at a time for causal claims.
 
@@ -68,6 +69,14 @@ With the default image and both JARs, verify controls and permuted labels throug
 ```sh
 AI_WALLET_DOCKER=1 uv run python -m unittest discover -s tests/evals_runner/tests/functional -t tests/evals_runner -p test_comparison.py
 ```
+
+## Grade submitted replay coverage
+
+The matched experiment and comparison use rubric `wallet-offline-v2`. Keep historical grades with their original rubric and checkout. Use the original revision for their collection. A new measurement needs fresh previews and independent decisions.
+
+The submitted tests must launch the real CLI using the classpath passed via `-Dproduct`. The [grader](../tests/evals_runner/src/infrastructure/wallet_grader.py) first requires a successful regular run on the submitted code. Two isolated controls then compile that same submission. The [CLI wrapper](../tests/evals/standards/java/ReplayChecks.java) delegates to the original entry point. The baseline relays the result. The mutant changes only an exit-0 payment response of `refunded` to `paid` with empty stderr. The submitted suite retains its own Java types and assertion wording.
+
+The baseline must pass. The grader needs evidence that the submitted test exercised a refunded payment replay and failed after the response changed. A witnessed CLI run without the required replay or a surviving mutation fails coverage. If no CLI invocation is visible through `-Dproduct`, the grader records unverified coverage. A failed initial suite, unavailable wrapper evidence or an invalid control receipt leaves coverage unverified. The shell reports invocation and mutation counts separately from submitted output. This proves sensitivity to one changed CLI response under cooperative execution. Tests and witnesses still share a container user. No test can establish full coverage from a single mutation.
 
 ## Configure a matched experiment
 
@@ -86,7 +95,7 @@ Copy the configuration outside the checkout to edit it. Use `factor: "parallelis
 
 ### Run and replay an offline experiment
 
-The [December Wallet](../tests/evals/wallet-workflows-2026-12-29.md) and [Orders](../tests/evals/orders-workflows-2026-12-29.md) comparisons used different evidence and grading scales. This experiment uses Wallet's existing categorical rubric. It starts a separate private series and never publishes, updates historical grades or changes the HEAD-based `delivery` command.
+The [December Wallet](../tests/evals/wallet-workflows-2026-12-29.md) and [Orders](../tests/evals/orders-workflows-2026-12-29.md) comparisons used different evidence and grading scales. This experiment uses `wallet-offline-v2` in a separate private series. Historical grades stay frozen. Current Java `delivery` runs select the committed HEAD and use the updated business probes and architecture rules. The paired replay control applies to Wallet comparison and matched experiment runs.
 
 Use the [independently qualified JDK image and verified JARs](#preview-and-qualify-the-grader) for standalone checks and external grading. For task variants, build the launcher in the evaluator checkout with the Node version from [ai-runner/.nvmrc](../ai-runner/.nvmrc) on PATH. With the npm packages already cached, run:
 
@@ -145,7 +154,7 @@ Run `collect` again to incorporate the decisions. The following **synthetic exam
 | plain | 0/1 | 1/1 | 1 | 2 | 2 | 0.000262 | 0.000262 |
 | rules | 1/1 | 0/1 | 0 | 1 | 1 | 0.000131 | unavailable |
 
-Rates use planned rounds. Paired differences and median [minimum, maximum] use observed original samples with a count for each metric. The report lists each attempt including retries, then individual suites, release gates, roles and sessions. Timing uses elapsed wall time less known approval wait for active time. Session times can overlap. External grading is separate and identical snapshots reuse one grade per invocation. Cached tokens are part of input, reasoning is part of output. Estimates use the dated standard USD rates per million tokens. The report labels estimates based on requested settings when observations are missing, including an unobserved tier under the unforced default. Priority service has no standard estimate. Incomplete costs and zero acceptances leave unit cost unavailable. All comparable attempts, including stops and retries, contribute to the numerator. Actual charges and external grading costs remain unknown.
+Rates use planned rounds. Paired differences and median [minimum, maximum] use observed original samples with a count for each metric. The summary separates original business behavior, code organization and replay coverage. Each column counts passes, failures and unavailable observations separately. The report lists each attempt including retries, then individual scenarios, architecture rules, replay witnesses, release gates, roles and sessions. Timing uses elapsed wall time less known approval wait for active time. Session times can overlap. External grading is separate and identical snapshots reuse one grade per invocation. Cached tokens are part of input, reasoning is part of output. Estimates use the dated standard USD rates per million tokens. The report labels estimates based on requested settings when observations are missing, including an unobserved tier under the unforced default. Priority service has no standard estimate. Incomplete costs and zero acceptances leave unit cost unavailable. All comparable attempts, including stops and retries, contribute to the numerator. Actual charges and external grading costs remain unknown.
 
 To run the public CLI tests with real checks, use the built launcher and both qualified images above. With a Docker context outside the disposable home, set `DOCKER_HOST` to its local Unix socket endpoint before running the tests.
 
@@ -182,12 +191,20 @@ The trusted [ArchUnit rules](../tests/evals/standards/java/ArchitectureChecks.ja
 | `package_cycles` | [Architecture tests](../rules/testing.md#architecture-tests) reject dependency cycles between packages |
 | `port_contract`, `port_adapters` | [Domain ports](../rules/architecture.md#domain) require a public persistence interface with abstract operations, a domain caller and concrete implementations in infrastructure |
 | `command_event` | [Command to event](../rules/architecture.md#command-to-event) checks public contract types, the handler signature and a CLI call to it |
+| `handler_route` | The composition root reaches a handler call through CLI types. Neither the root nor a storage adapter may call the handler directly. |
+| `storage_route` | A path through domain types connects the service to a port operation. The root and CLI cannot call storage operations on the port or a concrete implementation. |
 | `domain_fields` | [State](../rules/clean-code.md#state-and-side-effects) requires final fields. Review the objects and collections those fields reference |
 | `domain_io` | [External operations](../rules/architecture.md#infrastructure) exclude direct domain dependencies on Java I/O, file, channel, SQL and network packages |
 | `domain_telemetry` | [Logging](../rules/engineering.md#logging-and-observability) excludes direct console and standard Java logging use in domain code |
 | `domain_time` | [Time](../rules/engineering.md#time-resilience-and-load) checks selected implicit system clocks and permits explicit clock inputs |
 
-All twelve checks must pass. They cannot establish that every branch uses the handler, each command returns the correct event, objects are deeply immutable or every indirect effect is safe. [Hidden CLI probes](../tests/evals/cases/projects/java/probes/HiddenChecks.java) exercise amount and key boundaries, replay, independent wallets, old data, failed writes and retry. The [independent assessment](../tests/evals_runner/src/infrastructure/delivery_review.py) covers behavior, design, tests including participant-authored architecture checks, atomic commits, decomposition and handoff. The internal review, defect detection and team workflow are separate diagnostics. Missing evidence of test order, approvals or re-review stays unverified. Service messaging, cloud deployment and other unrelated obligations are outside this local project.
+All fourteen checks must pass. Routes follow compiled class dependencies, including helpers and subpackages. They reject disconnected examples. Static paths cannot establish that every branch uses the handler, each command returns the correct event, objects are deeply immutable or every indirect effect is safe. [Hidden CLI probes](../tests/evals/cases/projects/java/probes/HiddenChecks.java) exercise amount and key boundaries, replay, independent wallets, old data, failed writes and retry. The [independent assessment](../tests/evals_runner/src/infrastructure/delivery_review.py) covers behavior, design, tests including participant-authored architecture checks, atomic commits, decomposition and handoff. The internal review, defect detection and team workflow are separate diagnostics. Missing evidence of test order, approvals or re-review stays unverified. Service messaging, cloud deployment and other unrelated obligations are outside this local project.
+
+## What the business results mean
+
+The nine named [hidden scenarios](../tests/evals/cases/projects/java/probes/HiddenChecks.java) include separate payment and refund update failures, safe retry, a file containing only U+0085, and an impossible history. A refund leaves its key reserved. Original credit equals current balance plus the amounts still paid. No recorded refund can exceed this credit. With no outstanding charges the grader tests one refunded cent against zero balance and a 700-cent refund against 699.
+
+The corruption test writes valid histories through the CLI with opening credits 735 and 736. It requires a unique decimal field and identical surrounding bytes. A third valid edit to 737 must change the displayed balance and preserve the refunded key and bytes. Only then does it lower the credit and require exit 2, empty stdout, exactly `storage-error` on stderr and unchanged bytes. Ambiguous, opaque or protected encodings can leave this check unverified. A deleted payment row is a separate damage experiment outside the current acceptance criteria.
 
 ## Run one authorized trial
 

@@ -8,7 +8,10 @@ import com.tngtech.archunit.lang.ArchRule;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.HashSet;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import static com.tngtech.archunit.base.DescribedPredicate.describe;
 import static com.tngtech.archunit.base.DescribedPredicate.greaterThan;
@@ -23,6 +26,7 @@ public final class ArchitectureChecks {
     private static final String DOMAIN = "desk.domain..";
     private static final String CLI = "desk.interfaces..";
     private static final String STORAGE = "desk.infrastructure..";
+    private static final String MAIN = "desk.Main";
     private static final String PORT = "desk.domain.WalletPort";
     private static final String SERVICE = "desk.domain.WalletService";
     private static final String COMMAND = "desk.domain.Command";
@@ -48,6 +52,7 @@ public final class ArchitectureChecks {
             var checks = new ArchitectureChecks(product);
             checks.layers();
             checks.contracts();
+            checks.routing();
             checks.domain();
             if (checks.failed) System.exit(1);
         } catch (Exception error) {
@@ -81,7 +86,7 @@ public final class ArchitectureChecks {
             methods().that().areDeclaredIn(PORT).and().haveModifier(ABSTRACT).should().bePublic(),
             classes().that().resideInAPackage(DOMAIN).and(describe("invoke WalletPort",
                 type -> type.getCodeUnitAccessesFromSelf().stream()
-                    .anyMatch(a -> a.getTargetOwner().getName().equals(PORT))))
+                    .anyMatch(this::invokesPort)))
                 .should().containNumberOfElements(greaterThan(0)));
         check("port_adapters", classes().that().areAssignableTo(PORT).and().doNotHaveModifier(ABSTRACT)
             .should().resideInAPackage(STORAGE));
@@ -102,6 +107,51 @@ public final class ArchitectureChecks {
             && target.getRawParameterTypes().size() == 1
             && target.getRawParameterTypes().getFirst().getName().equals(COMMAND)
             && target.getRawReturnType().getName().equals(EVENT);
+    }
+
+    private boolean invokesPort(JavaCodeUnitAccess<?> access) {
+        // Wiring can construct an adapter directly or use a static factory.
+        var target = access.getTarget();
+        return target.getOwner().isAssignableTo(PORT) && product.contain(PORT)
+            && product.get(PORT).getAllMethods().stream().anyMatch(method ->
+                method.getModifiers().contains(ABSTRACT) && method.getName().equals(target.getName())
+                    && method.getRawParameterTypes().equals(target.getRawParameterTypes()));
+    }
+
+    private void routing() {
+        // A disconnected example adapter or unused domain client must not satisfy a route.
+        check("handler_route",
+            classes().that().haveFullyQualifiedName(MAIN).and(describe("reach the handler through the CLI",
+                root -> reaches(root, "desk.interfaces", ArchitectureChecks::invokesHandler)))
+                .should().containNumberOfElements(greaterThan(0)),
+            noClasses().that().haveFullyQualifiedName(MAIN).or().resideInAPackage(STORAGE)
+                .should().accessTargetWhere(describe("bypass the CLI and invoke the handler",
+                    access -> access instanceof JavaCodeUnitAccess<?> call && invokesHandler(call))));
+        check("storage_route",
+            classes().that().haveFullyQualifiedName(SERVICE).and(describe("reach the wallet port from the service",
+                service -> reaches(service, "desk.domain", this::invokesPort)))
+                .should().containNumberOfElements(greaterThan(0)),
+            noClasses().that().resideInAPackage(CLI).or().haveFullyQualifiedName(MAIN)
+                .should().accessTargetWhere(describe("perform storage operations through a wallet port",
+                    access -> access instanceof JavaCodeUnitAccess<?> call && invokesPort(call))));
+    }
+
+    // Follow types, including subpackages and helpers. Static reachability does not prove execution.
+    private static boolean reaches(JavaClass start, String layer, Predicate<JavaCodeUnitAccess<?>> matches) {
+        var pending = new ArrayDeque<JavaClass>();
+        var visited = new HashSet<JavaClass>();
+        pending.add(start);
+        while (!pending.isEmpty()) {
+            var type = pending.remove();
+            if (!visited.add(type)) continue;
+            if (type.getName().startsWith(layer + ".")
+                    && type.getCodeUnitAccessesFromSelf().stream().anyMatch(matches)) return true;
+            for (var dependency : type.getDirectDependenciesFromSelf()) {
+                var target = dependency.getTargetClass();
+                if (target.getName().startsWith(layer + ".")) pending.add(target);
+            }
+        }
+        return false;
     }
 
     private void domain() {

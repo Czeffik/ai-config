@@ -135,6 +135,27 @@ def _statistics(rows, names):
     return statistics
 
 
+def _product_outcomes(primary):
+    results = {}
+    for metric in ("behavior", "architecture", "regression"):
+        statuses = []
+        for row in primary:
+            product = row.get("product") or {}
+            value = product.get(metric)
+            if metric == "regression":
+                value = (value or {}).get("status")
+            # A failed build blocks observation even though it fails the product gate.
+            checks = product.get("checks", {})
+            if metric == "behavior" and any(checks.get(name, {}).get("exit_code") == 10 for name in ("public", "hidden")):
+                value = None
+            if metric == "architecture" and not checks.get("architecture", {}).get("rules"):
+                value = None
+            statuses.append(value)
+        results[metric] = {"passed": statuses.count("pass"), "failed": statuses.count("fail"),
+                           "unverified": len(statuses) - statuses.count("pass") - statuses.count("fail")}
+    return results
+
+
 def _summarize(rows, planned):
     primary = [row for row in rows if "retry_of" not in row]
     usage = _usage([session for row in rows for session in row["sessions"]],
@@ -153,6 +174,7 @@ def _summarize(rows, planned):
             "retries": len(rows) - len(primary), "stopped": sum(row["workflow"]["stop"] != "completed" for row in rows),
             "stops": dict(Counter(row["workflow"]["stop"] for row in rows)), "accepted": len(accepted),
             "accepted_attempts": list(accepted.values()), "product_passes": passes,
+            "outcomes": _product_outcomes(primary),
             "product_graded": sum(outcome is not None for outcome in product_outcomes),
             "product_pass_rate": passes / planned if planned else None,
             "release_acceptance_rate": len(accepted) / planned if planned else None,
