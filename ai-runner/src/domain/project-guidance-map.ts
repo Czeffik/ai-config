@@ -47,8 +47,23 @@ export const phases = {
   ],
 } as const;
 export type GuidancePhase = keyof typeof phases;
-type Audience =
-  "all" | "work" | "author" | "review" | "plan" | "planner" | GuidancePhase;
+const work: readonly GuidancePhase[] = [
+  "planning",
+  "detailing",
+  "plan-review",
+  "implementing",
+  "correcting",
+  "code-review",
+];
+const audiences = {
+  all: [...work, "committing"],
+  work,
+  author: ["implementing", "correcting"],
+  review: ["plan-review", "code-review"],
+  plan: ["planning", "detailing", "plan-review"],
+  planner: ["planning", "detailing"],
+} satisfies Record<string, readonly GuidancePhase[]>;
+type Audience = keyof typeof audiences | GuidancePhase;
 type Condition = Subject | "integration" | "setup" | "boundaries" | "flow";
 
 export function guidanceScope(subjects: readonly Subject[]) {
@@ -68,22 +83,10 @@ export function guidanceScope(subjects: readonly Subject[]) {
 }
 
 function applies(audience: Audience, phase: GuidancePhase): boolean {
-  switch (audience) {
-    case "all":
-      return true;
-    case "work":
-      return phase !== "committing";
-    case "author":
-      return phase === "implementing" || phase === "correcting";
-    case "review":
-      return phase === "plan-review" || phase === "code-review";
-    case "plan":
-      return applies("planner", phase) || phase === "plan-review";
-    case "planner":
-      return phase === "planning" || phase === "detailing";
-    default:
-      return audience === phase;
-  }
+  if (Object.hasOwn(phases, audience)) return audience === phase;
+  const members: readonly GuidancePhase[] =
+    audiences[audience as keyof typeof audiences];
+  return members.includes(phase);
 }
 
 // A bounded slice has two unique anchors in the named section. The selection

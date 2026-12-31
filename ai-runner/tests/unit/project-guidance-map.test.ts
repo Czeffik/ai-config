@@ -1,10 +1,45 @@
 import { expect, it } from "vitest";
 import {
   guidanceScope,
+  phases,
   projectCondition,
   projectDirectives,
   selectSections,
 } from "../../src/domain/project-guidance-map.js";
+
+it("keeps each group of instructions in its assigned phases", () => {
+  // given: one representative source per group, without subject restrictions
+  const groups = {
+    all: "rules/collaboration.md#rules-for-the-task",
+    work: "rules/review-scope.md#review-scope-and-timing",
+    plan: "skills/define-task/references/task-plan.md#task-card",
+    planner: "skills/deliver-task/SKILL.md#plan-or-resume",
+    author: "skills/implement-change/SKILL.md#validate-and-prepare-execution",
+    review: "rules/review.md#independence-and-evidence",
+  };
+  // when: mapping the complete lifecycle before subjects are known
+  const audiences = Object.fromEntries(
+    (Object.keys(phases) as (keyof typeof phases)[]).map((phase) => {
+      const selected = selectSections(phase, guidanceScope([]));
+      const active = Object.entries(groups)
+        .filter(([, source]) =>
+          selected.some((s) => s.source === source && s.delivery),
+        )
+        .map(([group]) => group);
+      return [phase, active];
+    }),
+  );
+  // then: review and authorship remain separate and only common rules reach Git
+  expect(audiences).toEqual({
+    planning: ["all", "work", "plan", "planner"],
+    detailing: ["all", "work", "plan", "planner"],
+    "plan-review": ["all", "work", "plan", "review"],
+    implementing: ["all", "work", "author"],
+    correcting: ["all", "work", "author"],
+    "code-review": ["all", "work", "review"],
+    committing: ["all"],
+  });
+});
 
 it("keeps plan authors, independent reviews and the Git owner distinct", () => {
   // given: a domain-only change with no adapter or maintained document
