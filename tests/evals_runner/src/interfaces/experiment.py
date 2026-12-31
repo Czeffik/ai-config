@@ -12,6 +12,7 @@ from domain.trials import digest
 from infrastructure.experiment_plan import preview
 from infrastructure.experiment_run import run
 from infrastructure.experiment_store import atomic, collect, encode
+from infrastructure.wallet_recipe import prepare_wallet
 from interfaces.experiment_markdown import render
 
 
@@ -33,6 +34,9 @@ def approve(plan, deadline):
 def main(argv):
     parser = argparse.ArgumentParser(prog="evaluate.py experiment", description=__doc__, allow_abbrev=False)
     actions = parser.add_subparsers(dest="action", required=True)
+    prepare = actions.add_parser("prepare", allow_abbrev=False, help="Prepare both Wallet comparison blocks")
+    prepare.add_argument("directory", type=Path, help="New private directory outside Git checkouts")
+    prepare.add_argument("--rounds", type=int, default=1, help="Original attempts per arm in both blocks (default 1)")
     plan = actions.add_parser("preview", allow_abbrev=False)
     plan.add_argument("config", type=Path)
     execute = actions.add_parser("run", allow_abbrev=False)
@@ -47,6 +51,9 @@ def main(argv):
     replay.add_argument("directory", type=Path)
     replay.add_argument("--regrade", action="store_true", help="Repeat the frozen local Java checks")
     args = parser.parse_args(argv)
+    if args.action == "prepare":
+        print(encode(prepare_wallet(args.directory, args.rounds)), end="")
+        return 0
     if args.action == "preview":
         print(encode(preview(parse_answer(args.config.read_text()))), end="")
         return 0

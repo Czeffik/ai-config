@@ -14,7 +14,7 @@ from infrastructure.artifacts import CASES_DIR, REPO
 class DecisionCatalog(unittest.TestCase):
     def test_operational_skills_preserve_the_measured_decision_inventory(self):
         # Given the installed procedures and measured case files in this checkout.
-        for name in ("resolve-conflict", "ai-runner"):
+        for name in ("resolve-conflict", "ai-runner", "wallet-experiment"):
             self.assertTrue((REPO / "skills" / name / "SKILL.md").is_file())
 
         # When loading the decision catalog and expanding its trials.
@@ -27,7 +27,7 @@ class DecisionCatalog(unittest.TestCase):
         self.assertEqual(expected, identities)
         self.assertEqual(30, len(cases))
         self.assertEqual(84, len(list(trials(cases))))
-        self.assertTrue({"resolve-conflict", "ai-runner"}.isdisjoint(case.suite for case in cases))
+        self.assertTrue({"resolve-conflict", "ai-runner", "wallet-experiment"}.isdisjoint(case.suite for case in cases))
 
     def test_unknown_suite_cannot_enter_the_catalog(self):
         # Given a valid rules case copied under a suite with no matching skill.

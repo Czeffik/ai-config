@@ -1,0 +1,110 @@
+"""Exercise the Wallet skill's preparation command without a launcher or model client."""
+
+import json
+from pathlib import Path
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from infrastructure.artifacts import RUNNER
+
+
+class WalletExperimentRecipe(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        (self.home / "git").symlink_to(shutil.which("git"))
+        client = self.home / ".local/bin/codex"
+        client.parent.mkdir(parents=True)
+        marker = shlex.quote(str(self.home / "model-started"))
+        client.write_text(f"#!/bin/sh\nprintf 'started\\n' > {marker}\n")
+        client.chmod(0o700)
+        self.series = self.home / "wallet series"
+
+    def command(self, *args):
+        return subprocess.run(
+            [sys.executable, "-B", RUNNER / "evaluate.py", "experiment", "prepare", self.series, *args],
+            cwd=self.home, env={"PATH": str(self.home), "HOME": str(self.home)},
+            capture_output=True, text=True, timeout=30,
+        )
+
+    def prepare(self, *args):
+        result = self.command(*args)
+        self.assertEqual(0, result.returncode, result.stderr)
+        summary = json.loads(result.stdout)
+        plans = []
+        for block in ("workflows", "models"):
+            config = json.loads((self.series / f"{block}.json").read_text())
+            path = self.series / f"{block}.preview.json"
+            self.assertEqual(0, stat.S_IMODE(path.stat().st_mode) & 0o077)
+            plan = json.loads(path.read_text())
+            self.assertEqual(config, plan["config"])
+            self.assertEqual(plan["plan_sha256"], summary[block]["plan_sha256"])
+            self.assertEqual(plan["planned_attempts"], summary[block]["planned_attempts"])
+            self.assertEqual(plan["planned_attempts"], plan["max_attempts"])
+            self.assertIsNone(plan["task_runtime"]["launcher"])
+            plans.append(plan)
+        self.assertEqual(0, stat.S_IMODE(self.series.stat().st_mode) & 0o077)
+        self.assertFalse((self.home / "model-started").exists())
+        return plans
+
+    def test_default_previews_match_across_the_seven_original_arms(self):
+        # When preparing the default comparison through the CLI.
+        workflows, models = self.prepare()
+
+        # Then all workflow arms use Terra, with Sol and Astra in a separate two-planner block.
+        self.assertEqual(["plain", "rules", "skills", "serial", "parallel", "sol", "astra"],
+                         [*workflows["variants"], *models["variants"]])
+        variants = [*workflows["variants"].values(), *models["variants"].values()]
+        self.assertEqual([None, None, None, 1, 2, 2, 2], [variant["parallelism"] for variant in variants])
+        self.assertEqual(["gpt-6.1-terra"] * 5 + ["gpt-6.2-sol", "gpt-6.3-astra"],
+                         [variant["requested"]["model"] for variant in variants])
+        self.assertEqual({("low", "default")}, {(v["requested"]["effort"], v["requested"]["service_tier"])
+                                                for v in variants})
+        self.assertEqual([5, 2], [plan["planned_attempts"] for plan in (workflows, models)])
+        for field in ("shared_sha256", "grader_sha256", "price_sha256", "runtime_sha256"):
+            self.assertEqual(workflows[field], models[field])
+        self.assertEqual({"attempt_seconds": 1800, "call_seconds": 1200, "task_calls": 14,
+                          "task_token_threshold": None}, workflows["config"]["budgets"])
+        self.assertEqual({"task_plan": "delegated", "skills_plan": "human", "human_release": False},
+                         workflows["config"]["approval"])
+        self.assertEqual({"date": "2026-12-28", "rates": {
+            "gpt-6.1-terra": {"uncached_input": "1", "cached_input": "0.05", "output": "5"},
+            "gpt-6.2-sol": {"uncached_input": "2", "cached_input": "0.10", "output": "10"},
+            "gpt-6.3-astra": {"uncached_input": "8", "cached_input": "0.40", "output": "40"},
+        }}, workflows["config"]["price"])
+        for operator_input in ("wallet-experiment", "wallet-workflows.json", "wallet-models.json",
+                               "grader_sha256", "planned_attempts"):
+            self.assertNotIn(operator_input, workflows["variants"]["skills"]["prompt"])
+
+    def test_round_count_rotates_both_blocks_and_refuses_to_replace_saved_plans(self):
+        # When preparing two rounds, then each block rotates its second round independently.
+        workflows, models = self.prepare("--rounds", "2")
+        self.assertEqual(["rules", "skills", "serial", "parallel", "plain"],
+                         [entry["variant"] for entry in workflows["matrix"] if entry["round"] == 2])
+        self.assertEqual(["astra", "sol"], [entry["variant"] for entry in models["matrix"] if entry["round"] == 2])
+        self.assertEqual([10, 4], [plan["planned_attempts"] for plan in (workflows, models)])
+
+        # When reusing that destination, then the original plans remain intact.
+        result = self.command()
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual(workflows, json.loads((self.series / "workflows.preview.json").read_text()))
+        self.assertEqual(models, json.loads((self.series / "models.preview.json").read_text()))
+
+    def test_invalid_rounds_and_git_destinations_produce_no_artifacts(self):
+        # When the count is outside the runner's bounds, then no series is created.
+        for rounds in ("0", "1001"):
+            result = self.command("--rounds", rounds)
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("1..1000", result.stderr)
+            self.assertFalse(self.series.exists())
+
+        # When the destination is inside a checkout, then the same refusal applies.
+        (self.home / ".git").mkdir()
+        result = self.command()
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("outside Git checkouts", result.stderr)
+        self.assertFalse(self.series.exists())

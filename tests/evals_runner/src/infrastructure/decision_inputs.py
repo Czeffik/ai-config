@@ -21,8 +21,8 @@ def catalog():
             raise ValueError(f"{path}: {error}") from error
     suites = {case.suite for case in cases}
     expected = skills | {"rules"}
-    # Real runner integration tests exercise operator authority and conflict resolution.
-    missing = expected - suites - {"resolve-conflict", "ai-runner"}
+    # Dedicated integration and recipe tests cover operator workflows and conflict resolution.
+    missing = expected - suites - {"resolve-conflict", "ai-runner", "wallet-experiment"}
     unknown = suites - expected
     if missing or unknown:
         raise ValueError(f"Unmatched skill or suite: {sorted(missing | unknown)}")

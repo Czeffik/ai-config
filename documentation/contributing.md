@@ -35,6 +35,7 @@ The shared installer provides the skills below. The optional [agent-temp plugin]
 | [resolve-conflict](../skills/resolve-conflict/SKILL.md) | Scoped proposed edits with a rationale or a blocking question for a true content conflict. | Explicit |
 | [review-change](../skills/review-change/SKILL.md) | Independent findings, evidence and gaps for a change or correction. | Explicit |
 | [verify-change](../skills/verify-change/SKILL.md) | Evidence, failures and gaps for each requested outcome of an existing change. | Explicit |
+| [wallet-experiment](../skills/wallet-experiment/SKILL.md) | Matched Java Wallet workflow and model previews, with separate authorization for a repeat measurement. | Explicit |
 
 Keep each skill's trigger and outcome in the `SKILL.md` frontmatter, and its task-specific decisions in the body. Enclose the frontmatter between two lines containing only `---`, starting at line one. [Update the installed Codex entry](installation.md#shared-destinations) when those fields change. Put conditional details in linked references. Set both clients' invocation policies consistently and use shared model settings for delegated roles. Close with observable `Finish when` criteria and the information to report when blocked. Resolve relative references from the real source directory.
 

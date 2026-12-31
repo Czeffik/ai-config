@@ -40,7 +40,7 @@ The lifecycle scripts preserve credentials, plugins and the clients' main config
 
 ## Verify discovery
 
-Start a fresh session in your target project. In Claude Code, inspect `/memory` or `/context` and the skill menu. In Codex, open the skill picker, for example `/skills` in the CLI. After installing `all`, expect ten [shared skills](contributing.md#skills), including explicit-only ones such as `$ai-runner` and `$deliver-task`. Check [agent roles](codex.md#delegate-a-role) separately. For a real task, check the instructions actually read, expected artifacts and applicable review and test evidence.
+Start a fresh session in your target project. In Claude Code, inspect `/memory` or `/context` and the skill menu. In Codex, open the skill picker, for example `/skills` in the CLI. After installing `all`, expect eleven [shared skills](contributing.md#skills), including explicit-only ones such as `$ai-runner` and `$deliver-task`. Check [agent roles](codex.md#delegate-a-role) separately. For a real task, check the instructions actually read, expected artifacts and applicable review and test evidence.
 
 A remote or cloud session needs its own supported way to load the package. For another Mac, copy or clone the full checkout and preview there.
 

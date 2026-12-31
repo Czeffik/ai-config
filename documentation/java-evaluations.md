@@ -78,6 +78,17 @@ The submitted tests must launch the real CLI using the classpath passed via `-Dp
 
 The baseline must pass. The grader needs evidence that the submitted test exercised a refunded payment replay and failed after the response changed. A witnessed CLI run without the required replay or a surviving mutation fails coverage. If no CLI invocation is visible through `-Dproduct`, the grader records unverified coverage. A failed initial suite, unavailable wrapper evidence or an invalid control receipt leaves coverage unverified. The shell reports invocation and mutation counts separately from submitted output. This proves sensitivity to one changed CLI response under cooperative execution. Tests and witnesses still share a container user. No test can establish full coverage from a single mutation.
 
+## Repeat the seven Wallet configurations
+
+Use the [wallet-experiment skill](../skills/wallet-experiment/SKILL.md) or run its [preparation command](../tests/evals_runner/src/infrastructure/wallet_recipe.py) from a built checkout.
+
+```sh
+wallet_series=$(mktemp -d)/wallet
+uv run tests/evals_runner/evaluate.py experiment prepare "$wallet_series"
+```
+
+This creates private configuration and preview files for [five Terra workflows](../tests/evals/experiments/wallet-workflows.json) and [two more model settings](../tests/evals/experiments/wallet-models.json) with Sol and Astra. It starts no sessions. The default is one original attempt per variant with no retries. Add `--rounds 2` with a fresh directory for two rounds. Check both fingerprints and use separate destinations for each block. The shared starter, task, grader, runtime and price card must agree. Changes to the instructions or grader start a new measurement series.
+
 ## Configure a matched experiment
 
 Use the [current five-variant example](../tests/evals/experiments/java-wallet.json) to check a comparison before authorizing any usage. Run from the checkout root with Git, uv and Python 3.12. Preview needs no client, login, JARs or running Docker daemon.
