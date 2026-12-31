@@ -1,15 +1,14 @@
 import { containsCredential, freeze } from "./contract-values.js";
-import { guidanceBlock } from "./guidance-blocks.js";
+import { guidanceReader } from "./guidance-blocks.js";
 import { relativePath } from "./contracts.js";
 import { guidanceLimits, utf8Bytes } from "./guidance-limits.js";
 import {
   GuidanceError,
   guidanceScope,
-  isBlock,
+  blockImports,
   mappedSource,
   phases,
   projectCondition,
-  projectDirectives,
   selectSections,
   subjects,
   type GuidancePhase,
@@ -18,7 +17,7 @@ import {
 
 export type Document = Readonly<{
   text: string;
-  sections: readonly { id: string; text: string }[];
+  sections: readonly { id: string; text: string; start?: number }[];
 }>;
 export type Snapshot = Readonly<{
   revision: string;
@@ -95,23 +94,30 @@ function excerpt(
   source: string,
   anchor: string | undefined,
 ) {
-  if (!anchor) return document.text;
+  if (!anchor) return { text: document.text, start: 0 };
   const sections = document.sections.filter((s) => s.id === anchor);
   const body = sections[0]?.text;
+  const start = sections[0]?.start ?? (body ? document.text.indexOf(body) : -1);
   if (
     sections.length !== 1 ||
     !body?.includes("\n") ||
-    !document.text.includes(body)
+    start < 0 ||
+    !document.text.startsWith(body, start)
   )
     throw new GuidanceError("missing-section", source);
-  return body;
+  return { text: body, start };
 }
 
 function sourceCatalog(command: PinnedSources) {
   const sources: Record<string, GuidanceSource> = {};
   const files = new Map<
     string,
-    { file: Document; digest: string; revision: string }
+    {
+      file: Document;
+      digest: string;
+      revision: string;
+      reader: ReturnType<typeof guidanceReader>;
+    }
   >();
   function checkedFile(root: Root, path: string) {
     const key = root + ":" + path;
@@ -131,6 +137,7 @@ function sourceCatalog(command: PinnedSources) {
       throw new GuidanceError("unsafe-source", key);
     const record = {
       file,
+      reader: guidanceReader(path, file.text, root === "distribution"),
       revision: snapshot.revision,
       digest: "sha256:" + command.digest(file.text),
     };
@@ -139,14 +146,14 @@ function sourceCatalog(command: PinnedSources) {
   }
   function resolve(root: Root, source: string) {
     const key = root + ":" + source;
-    if (sources[key]) return sources[key];
     const [path, anchor] = source.split("#");
-    const { file, digest, revision } = checkedFile(root, path!);
+    const { file, digest, revision, reader } = checkedFile(root, path!);
     if (!file.text.trim()) throw new GuidanceError("missing-source", key);
-    const text =
-      root === "distribution" && isBlock(source)
-        ? guidanceBlock(file.text, anchor!, key)
+    const value =
+      root === "distribution" && blockImports(source)
+        ? reader.block(anchor!)
         : excerpt(file, key, anchor?.replace(/^heading:/, ""));
+    const { text } = value;
     const record = {
       revision,
       digest,
@@ -154,7 +161,13 @@ function sourceCatalog(command: PinnedSources) {
       excerptDigest: "sha256:" + command.digest(text),
     };
     sources[key] = record;
-    return record;
+    return {
+      text,
+      imports: (active: (condition: string) => boolean) =>
+        "imports" in value
+          ? value.imports
+          : reader.imports(text, value.start, active),
+    };
   }
   return { sources, resolve, checkedFile };
 }
@@ -242,7 +255,7 @@ function recordProjection(
   const skipped = new Map<string, Skipped>();
   const bindings: Binding[] = [];
   const bindingLines: string[] = [];
-  const included = new Set<string>();
+  const included = new Map<string, ReturnType<typeof catalog.resolve>>();
   let bytes = utf8Bytes(baseInstruction);
   function addBytes(text: string, key: string) {
     bytes += utf8Bytes(text);
@@ -256,11 +269,12 @@ function recordProjection(
     delivery: Selection["delivery"],
   ) {
     const key = root + ":" + source;
-    if (included.has(key)) return catalog.sources[key]!;
+    const known = included.get(key);
+    if (known) return known;
     const value = catalog.resolve(root, source);
     addBytes("\n\n## " + key + "\n\n" + value.text, key);
     selected.push({ source: key, reason, delivery });
-    included.add(key);
+    included.set(key, value);
     return value;
   }
   function bind(binding: Binding) {
@@ -301,7 +315,7 @@ type Catalog = ReturnType<typeof sourceCatalog>;
 
 function* activeLinks(
   path: string,
-  text: string,
+  value: ReturnType<Catalog["resolve"]>,
   phase: GuidancePhase,
   group: ScopeGroup,
   skip: (source: string, reason: string) => void,
@@ -310,7 +324,7 @@ function* activeLinks(
   try {
     const active = (condition: string) =>
       projectCondition(condition, phase, scope, group.files);
-    for (const link of projectDirectives(path, text, active)) {
+    for (const link of value.imports(active)) {
       if (link.condition && !active(link.condition))
         skip(link.source, "inactive condition: " + link.condition);
       else yield link;
@@ -361,7 +375,7 @@ function distributionRules(
     const path = source.split("#")[0]!;
     for (const { source: link, condition } of activeLinks(
       path,
-      value.text,
+      value,
       phase,
       group,
       skip,
@@ -371,7 +385,9 @@ function distributionRules(
       // Standalone procedures can only supply their active role mapping.
       const procedure = standaloneProcedure(link.split("#")[0]!);
       const target =
-        !procedure && isBlock(link) ? link.replace("#", "#heading:") : link;
+        !procedure && blockImports(link)
+          ? link.replace("#", "#heading:")
+          : link;
       if (
         mappedSource(target) &&
         rules.some(
@@ -485,7 +501,7 @@ function projectRules(
       const path = source.split("#")[0]!;
       for (const { source: target, condition } of activeLinks(
         path,
-        value.text,
+        value,
         phase,
         affected,
         skip,

@@ -1,4 +1,10 @@
-import { GuidanceError } from "./project-guidance-map.js";
+import {
+  GuidanceError,
+  blockImports,
+  type GuidanceImport,
+  projectDirectives,
+  relativeLink,
+} from "./project-guidance-map.js";
 
 // Keep the original offsets. The legacy heading reader only recognizes
 // top-level fences. Marker examples can also occur in quotes and lists.
@@ -58,7 +64,10 @@ function escaped(text: string, offset: number) {
   return (offset - index) % 2 === 1;
 }
 
-function* markers(text: string) {
+type Marker = { id: string; kind: string; offset: number; after: number };
+
+function* markers(text: string): Generator<Marker> {
+  if (!text.includes("<!-- runner:")) return;
   for (const paragraph of paragraphs(text)) {
     if (!paragraph.text.includes("<!-- runner:")) continue;
     // A code span ends at a run of exactly the same length. Unmatched
@@ -68,7 +77,7 @@ function* markers(text: string) {
       last.set(run[0].length, run.index);
     let ticks = 0;
     for (const token of paragraph.text.matchAll(
-      /`+|<!-- runner:(start|end) ([a-z0-9][a-z0-9_-]{0,127}) -->/g,
+      /`+|<!-- runner:(start|end) ([a-z0-9][a-z0-9_-]{0,127}) -->|<!-- runner:require\b[^\r\n>]*(?:>|$)/gm,
     )) {
       if (!ticks && escaped(paragraph.text, token.index)) continue;
       if (token[0].startsWith("`")) {
@@ -78,8 +87,8 @@ function* markers(text: string) {
       } else if (!ticks) {
         const offset = paragraph.start + token.index;
         yield {
-          id: token[2]!,
-          kind: token[1]!,
+          id: token[2] ?? "",
+          kind: token[1] ?? "require",
           offset,
           after: offset + token[0].length,
         };
@@ -88,35 +97,88 @@ function* markers(text: string) {
   }
 }
 
-export function guidanceBlock(text: string, id: string, source: string) {
-  const boundaries = [...markers(text)];
-  const matching = boundaries.filter((marker) => marker.id === id);
-  if (!matching.length) throw new GuidanceError("missing-block", source);
-  if (matching.length > 2) throw new GuidanceError("duplicate-block", source);
-  const [start, end] = matching;
-  const index = boundaries.indexOf(start!);
+type Region = {
+  first: Marker;
+  last: Marker;
+  count: number;
+  requirements: Marker[];
+  overlaps: boolean;
+  detached?: boolean;
+};
+
+// Index the complete pinned file. A heading may start or end inside a block
+// whose import declarations follow a different heading.
+function indexRegions(text: string) {
+  const regions = new Map<string, Region>();
+  const orphans: Marker[] = [];
+  let previous: Marker | undefined;
+  let closed: Region | undefined;
+  for (const marker of markers(text)) {
+    if (marker.kind === "require") {
+      if (
+        closed &&
+        previous &&
+        /^[ \t]*\r?\n$/.test(text.slice(previous.after, marker.offset))
+      )
+        closed.requirements.push(marker);
+      else {
+        if (closed) closed.detached = true;
+        orphans.push(marker);
+      }
+    } else {
+      let region = regions.get(marker.id);
+      if (!region) {
+        region = {
+          first: marker,
+          last: marker,
+          count: 0,
+          requirements: [],
+          overlaps: false,
+        };
+        regions.set(marker.id, region);
+      }
+      region.count++;
+      region.last = marker;
+      if (region.count === 2 && previous !== region.first)
+        region.overlaps = true;
+      closed = marker.kind === "end" ? region : undefined;
+    }
+    previous = marker;
+  }
+  let through = 0;
+  for (const region of regions.values()) {
+    if (region.first.offset < through) region.overlaps = true;
+    through = Math.max(through, region.last.offset);
+  }
+  return { regions, orphans };
+}
+
+function requiredLink(path: string, comment: string): GuidanceImport {
+  const match = /^<!-- runner:require (\S+)(?: if ([a-z0-9 -]+))? -->$/.exec(
+    comment,
+  );
+  if (!match) throw new GuidanceError("invalid-link", path);
+  const source = relativeLink(path, match[1]!);
+  const condition = match[2];
+  return condition ? { source, condition } : { source };
+}
+
+function readBlock(
+  path: string,
+  text: string,
+  region: Region,
+  policy: "none" | "declared",
+  source: string,
+) {
+  const { first: start, last: end, requirements } = region;
+  if (region.count > 2) throw new GuidanceError("duplicate-block", source);
   if (
-    start?.kind !== "start" ||
-    end?.kind !== "end" ||
-    boundaries[index + 1] !== end
+    start.kind !== "start" ||
+    end.kind !== "end" ||
+    region.overlaps ||
+    region.detached
   )
     throw new GuidanceError("unpaired-block", source);
-
-  // Reject enclosing pairs as well as boundaries inside this block. An
-  // unrelated orphan in an inactive excerpt cannot supply either boundary.
-  const open = new Set<string>();
-  for (const boundary of boundaries) {
-    if (boundary.offset < start.offset) {
-      if (boundary.kind === "start") open.add(boundary.id);
-      else open.delete(boundary.id);
-    } else if (
-      boundary.offset > end.offset &&
-      boundary.kind === "end" &&
-      open.has(boundary.id)
-    ) {
-      throw new GuidanceError("unpaired-block", source);
-    }
-  }
 
   // Exclude the delimiter lines and the continuation indent of a list marker.
   // Inline boundaries leave the adjoining bytes untouched.
@@ -128,5 +190,71 @@ export function guidanceBlock(text: string, id: string, source: string) {
     .replace(list ? /^[ \t]*\r?\n  / : /^[ \t]*\r?\n/, "")
     .replace(/\r?\n[ \t]*$/, "");
   if (!body.trim()) throw new GuidanceError("empty-block", source);
-  return body;
+  if (policy === "declared" && !requirements.length)
+    throw new GuidanceError("missing-imports", source);
+  if (policy === "none" && requirements.length)
+    throw new GuidanceError("unexpected-imports", source);
+  const imports = requirements.map(({ offset, after }) =>
+    requiredLink(path, text.slice(offset, after)),
+  );
+  return { text: body, imports };
+}
+
+export function guidanceReader(path: string, file: string, launcher = false) {
+  const { regions, orphans } = indexRegions(file);
+  const policy = (id: string) =>
+    launcher ? blockImports(path + "#" + id) : undefined;
+
+  function block(id: string) {
+    const source = "distribution:" + path + "#" + id;
+    const region = regions.get(id);
+    if (!region) throw new GuidanceError("missing-block", source);
+    return readBlock(path, file, region, policy(id)!, source);
+  }
+
+  // Keep the legacy reader's line and section context outside declared
+  // regions, inserting each block's explicit links at its original position.
+  function* lines(start: number, end: number) {
+    for (const orphan of orphans)
+      if (orphan.offset >= start && orphan.offset < end)
+        throw new GuidanceError("unpaired-block", path);
+    let cursor = start;
+    for (const region of regions.values()) {
+      // The next heading's opening comment can end the preceding section.
+      if (
+        region.first.offset >= end ||
+        (region.first.kind === "start" && region.first.after === end)
+      )
+        break;
+      if (region.last.after <= start) continue;
+      const id = region.first.id;
+      const imports =
+        policy(id) ?? (region.requirements.length ? "declared" : undefined);
+      if (!imports) continue;
+      const source = (launcher ? "distribution:" : "") + path + "#" + id;
+      const selected = readBlock(path, file, region, imports, source);
+      if (region.first.offset > cursor)
+        yield* file.slice(cursor, region.first.offset).split(/\r?\n/);
+      yield* selected.imports;
+      // A section can continue beyond the marked prose. Keep its heading
+      // for subsequent legacy links without parsing any commands in it.
+      // Include the delimiters so inline text cannot become a heading.
+      const marked = file.slice(region.first.offset, region.last.after);
+      for (const { line } of markdownLines(marked))
+        if (line?.startsWith("## ")) yield { heading: line };
+      cursor = region.requirements.at(-1)?.after ?? region.last.after;
+    }
+    if (cursor < end) yield* file.slice(cursor, end).split(/\r?\n/);
+  }
+
+  function imports(
+    text: string,
+    start: number,
+    active: (condition: string) => boolean,
+  ) {
+    const input =
+      regions.size || orphans.length ? lines(start, start + text.length) : text;
+    return projectDirectives(path, input, active);
+  }
+  return { block, imports };
 }

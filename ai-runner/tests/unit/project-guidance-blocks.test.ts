@@ -110,3 +110,29 @@ it.each([
     );
   },
 );
+
+it("does not turn a stylistic change inside the assignment into an import", () => {
+  // given: a block with no declared imports contains a Markdown imperative
+  const body = "Read [this example](optional.md) as an illustration.";
+  const command = assignment(start + body + end);
+  // when: preparing the author
+  const result = resolveGuidance(command);
+  // then: the prose cannot introduce a new mandatory source
+  if (result.kind !== "resolved") throw Error(result.reason);
+  expect(result.sources[source]!.text).toBe(body);
+});
+
+it("rejects new import declarations until the launcher row opts in", () => {
+  // given: the assignment map explicitly permits no imports
+  const command = assignment(
+    start + "Do the work." + end + "\n<!-- runner:require more.md -->",
+  );
+  // when: the assignment acquires a declaration in Markdown alone
+  const result = resolveGuidance(command);
+  // then: a partial migration cannot change the approved import set
+  expect(result).toEqual({
+    kind: "rejected",
+    reason: "unexpected-imports",
+    source,
+  });
+});

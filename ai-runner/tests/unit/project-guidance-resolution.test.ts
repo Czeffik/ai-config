@@ -923,3 +923,238 @@ it("keeps a mapped standalone heading link within the authorized role excerpt", 
     source: "distribution:" + source,
   });
 });
+
+it.each(["", "#policy"])(
+  "uses a project's declared imports in order alongside legacy prose (%s)",
+  (fragment) => {
+    // given: an unrelated project uses the same path as a launcher rule
+    const sources = {
+      "AGENTS.md": "Read [policy](rules/review.md" + fragment + ").",
+      "rules/review.md": [
+        "# Policy",
+        "Read [first](one.md).",
+        "<!-- runner:start local -->",
+        "Read [optional](not-required.md).",
+        "<!-- runner:end local -->",
+        "<!-- runner:require two.md#instructions if domain -->",
+        "<!-- runner:require inactive.md if adapter -->",
+        "Read [third](three.md).",
+      ].join("\n"),
+      "rules/one.md": "First.",
+      "rules/two.md": "# Instructions\nSecond.",
+      "rules/three.md": "Third.",
+    };
+    const { command, reads } = inputs(sources);
+
+    // when: the assigned domain author follows the mixed guide
+    const result = resolveGuidance(command);
+
+    // then: only the declared dependencies apply inside the block
+    if (result.kind !== "resolved") throw Error(result.reason);
+    expect(reads).toEqual([
+      "AGENTS.md",
+      "rules/review.md",
+      "rules/one.md",
+      "rules/two.md",
+      "rules/three.md",
+    ]);
+    expect(result.projection.skipped).toContainEqual({
+      source: "project:rules/inactive.md",
+      reason: "inactive condition: adapter",
+    });
+  },
+);
+
+it.each([
+  ["../../outside.md", "invalid-link"],
+  ["missing.md if mystery", "unknown-condition"],
+  ["missing.md", "missing-source"],
+])(
+  "validates the explicit requirement %s before delivery",
+  (requirement, reason) => {
+    // given: a project with an unusable required link
+    const { command } = inputs({
+      "AGENTS.md":
+        "<!-- runner:start example -->\nCheck it.\n<!-- runner:end example -->\n<!-- runner:require " +
+        requirement +
+        " -->",
+    });
+    // when: preparing the author
+    const result = resolveGuidance(command);
+    // then: the same constraints apply as for legacy links
+    expect(result).toMatchObject({ kind: "rejected", reason });
+  },
+);
+
+it("does not suppress earlier project instructions when a declaration has no matching block", () => {
+  // given: an orphan closing marker follows a required instruction
+  const { command } = inputs({
+    "AGENTS.md":
+      "Read [earlier](missing.md).\n<!-- runner:end example -->\n<!-- runner:require extra.md -->",
+    "extra.md": "Extra.",
+  });
+  // when: preparing the author
+  const result = resolveGuidance(command);
+  // then: the misplaced declaration cannot stand in for the missing boundary
+  expect(result).toEqual({
+    kind: "rejected",
+    reason: "unpaired-block",
+    source: "AGENTS.md#example",
+  });
+});
+
+it("resolves declarations around an imported heading without treating its prose as imports", () => {
+  // given: a role needs just the marked heading from a longer project guide
+  const { command, reads } = inputs({
+    "AGENTS.md": "Read [policy](guide.md#policy).",
+    "guide.md": [
+      "# Other",
+      "Read [outside](unrelated.md).",
+      "<!-- runner:start local -->",
+      "# Policy",
+      "Read [example](ignored.md).",
+      "<!-- runner:end local -->",
+      "<!-- runner:require required.md -->",
+    ].join("\n"),
+    "required.md": "Keep all assertions.",
+  });
+  // when: resolving the imported heading
+  const result = resolveGuidance(command);
+  // then: the preceding section stays out of scope
+  expect(result.kind).toBe("resolved");
+  expect(reads).toEqual(["AGENTS.md", "guide.md", "required.md"]);
+});
+
+it("keeps the next heading's requirements out of the preceding section", () => {
+  // given: the next block opens just before its own heading
+  const { command, reads } = inputs({
+    "AGENTS.md": "Read [section](guide.md#first).",
+    "guide.md": [
+      "# First",
+      "Keep this instruction.",
+      "<!-- runner:start second -->",
+      "# Second",
+      "Other work.",
+      "<!-- runner:end second -->",
+      "<!-- runner:require unrelated.md -->",
+    ].join("\n"),
+  });
+  // when: only the first heading is selected
+  const result = resolveGuidance(command);
+  // then: the opener alone does not require the next section's imports
+  expect(result.kind).toBe("resolved");
+  expect(reads).toEqual(["AGENTS.md", "guide.md"]);
+});
+
+it("keeps a marked heading's condition for legacy links after its block", () => {
+  // given: only the first part of the Java section uses declarations
+  const { command } = inputs({
+    "AGENTS.md": "Read [guide](ai-runner/AGENTS.md).",
+    "ai-runner/AGENTS.md": [
+      "<!-- runner:start local -->",
+      "## Local Java experiment",
+      "Consult the shared policy.",
+      "<!-- runner:end local -->",
+      "<!-- runner:require shared.md -->",
+      "Read [existing checks](checks.md).",
+    ].join("\n"),
+    "ai-runner/shared.md": "Keep all assertions.",
+  });
+  // when: the assignment does not touch the Java experiment
+  const result = resolveGuidance(command);
+  // then: the remaining legacy link still inherits the section condition
+  if (result.kind !== "resolved") throw Error(result.reason);
+  expect(result.projection.skipped).toContainEqual({
+    source: "project:ai-runner/checks.md",
+    reason: "inactive condition: local java experiment",
+  });
+});
+
+it("keeps an inline example from changing the condition for later instructions", () => {
+  // given: heading-like text after an inline opener does not start a section
+  const { command } = inputs({
+    "AGENTS.md": "Read [guide](ai-runner/AGENTS.md).",
+    "ai-runner/AGENTS.md": [
+      "Example: <!-- runner:start local -->## Local Java experiment",
+      "<!-- runner:end local -->",
+      "<!-- runner:require shared.md -->",
+      "Read [existing checks](checks.md).",
+    ].join("\n"),
+    "ai-runner/shared.md": "Keep all assertions.",
+  });
+  // when: the mandatory checks are absent
+  const result = resolveGuidance(command);
+  // then: slicing the example must not make those checks optional
+  expect(result).toEqual({
+    kind: "rejected",
+    reason: "missing-source",
+    source: "project:ai-runner/checks.md",
+  });
+});
+
+it.each(["policy", "detail"])(
+  "uses the declarations of a block spanning an imported #%s heading",
+  (id) => {
+    // given: both headings belong to the same project block
+    const first = "# Policy\nRead [example](ignored.md).";
+    const { command, reads } = inputs({
+      "AGENTS.md": "Read [section](guide.md#" + id + ").",
+      "guide.md": [
+        "<!-- runner:start local -->",
+        first,
+        "## Detail",
+        "Second part.",
+        "<!-- runner:end local -->",
+        "<!-- runner:require required.md -->",
+        "# Outside",
+        "Read [outside](missing.md).",
+      ].join("\n"),
+      "required.md": "Keep all assertions.",
+    });
+    // when: a link selects only part of the block
+    const result = resolveGuidance(command);
+    // then: the declared import still applies and the legacy example stays optional
+    expect(result.kind).toBe("resolved");
+    expect(reads).toEqual(["AGENTS.md", "guide.md", "required.md"]);
+  },
+);
+
+it("respects the launcher's empty import list when a link selects the enclosing heading", () => {
+  // given: the legacy heading includes the narrower marked testing rule
+  const { command } = inputs({});
+  const path = "rules/testing.md";
+  const file = command.distribution.read().get(path)!;
+  const text = file.text.replace(
+    "For new or changed code",
+    "Read [an optional illustration](missing.md). For new or changed code",
+  );
+  const distribution = distributionWithGuides(
+    { [path]: text },
+    "testing.md#testing",
+  );
+  // when: both the role block and the full heading are selected
+  const result = resolveGuidance({ ...command, distribution });
+  // then: changing the wording cannot introduce a new mandatory import
+  if (result.kind !== "resolved") throw Error(result.reason);
+  expect(
+    result.sources["distribution:rules/testing.md#heading:testing"]!.text,
+  ).toContain("optional illustration");
+});
+
+it.each(["", "<!-- runner:start local -->\nText.\n"])(
+  "rejects a project requirement with no closing marker (%s)",
+  (prefix) => {
+    // given: an explicit dependency lacks its block
+    const { command } = inputs({
+      "AGENTS.md": prefix + "<!-- runner:require missing.md -->",
+    });
+    // when: preparing the author
+    const result = resolveGuidance(command);
+    // then: the reader cannot silently drop a requirement
+    expect(result).toEqual({
+      kind: "rejected",
+      reason: "unpaired-block",
+      source: "AGENTS.md",
+    });
+  },
+);

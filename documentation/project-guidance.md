@@ -39,6 +39,21 @@ Other rows still select headings. Imports of standalone procedures remain restri
 
 Adding comments changes the pinned file digest. A project that imports a local copy of a standalone procedure must update the copy and launcher together or continue with the matching earlier launcher. Compare the [offline preview](project-tasks.md#preview-guidance-offline) with the actual role submissions using `npm --prefix ai-runner run test:project` from the repository root.
 
+### Declare required imports
+
+The original thirteen launcher excerpts have no imports. A `block` row defaults to `"none"`. To declare dependencies, set the fifth argument to `"declared"` and place one requirement per line immediately after the closing marker. Keep these lines together.
+
+```markdown
+<!-- runner:start local-checks -->
+Consult the data policy when reviewing the change.
+<!-- runner:end local-checks -->
+<!-- runner:require data.md#checks if review -->
+```
+
+Paths and heading fragments follow the same relative link rules as other required imports. Omit `if review` for an unconditional dependency. The resolver uses the declarations in order, so editing a verb inside the block cannot add or drop a requirement. A launcher block configured for declarations must have at least one. Adding an undeclared dependency to a `"none"` block also stops delivery.
+
+Project guides can opt in with the same marked block and requirement lines. The compatibility reader still recognizes Markdown instructions outside declared blocks and in guides without declarations. The initial planner excludes linked guides from ordinary file evidence even when a requirement is inactive or reached through a nested guide.
+
 ## Guidance and authority by phase
 
 | Phase                         | Path scope                                                                                             | Standalone guidance reused                                                                                                                                                                               |

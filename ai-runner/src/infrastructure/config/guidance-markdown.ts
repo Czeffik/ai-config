@@ -38,6 +38,7 @@ export function guidanceMarkdown(
     text,
     sections: headings.map(({ id, start }, index) => ({
       id,
+      start,
       text: text.slice(start, headings[index + 1]?.start).trimEnd(),
     })),
   };

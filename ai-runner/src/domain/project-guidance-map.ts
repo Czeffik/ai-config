@@ -94,7 +94,7 @@ type Selection = readonly [
   audience: Audience,
   delivery: "inline" | "reference",
   condition?: Condition | undefined,
-  selector?: "block",
+  imports?: "none" | "declared",
 ];
 
 function block(
@@ -102,8 +102,9 @@ function block(
   audience: Audience,
   delivery: Selection[2],
   condition?: Condition,
+  imports: "none" | "declared" = "none",
 ): Selection {
-  return [source, audience, delivery, condition, "block"];
+  return [source, audience, delivery, condition, imports];
 }
 
 function details(
@@ -270,12 +271,14 @@ export function selectSections(
   });
 }
 
-const blocks = new Set(
-  sections.filter((row) => row[4] === "block").map(([source]) => source),
+const blocks = new Map(
+  sections.flatMap(([source, , , , imports]) =>
+    imports ? [[source, imports] as const] : [],
+  ),
 );
 
-export function isBlock(source: string) {
-  return blocks.has(source);
+export function blockImports(source: string) {
+  return blocks.get(source);
 }
 
 export function mappedSource(source: string) {
@@ -353,7 +356,7 @@ export function projectCondition(
   }
 }
 
-function relativeLink(from: string, target: string) {
+export function relativeLink(from: string, target: string) {
   const [path, section] = target.split("#");
   const parts = from.split("/");
   if (path) {
@@ -378,15 +381,30 @@ function relativeLink(from: string, target: string) {
   return section ? source + "#" + section : source;
 }
 
+export type GuidanceImport = Readonly<{ source: string; condition?: string }>;
+
 export function projectDirectives(
   from: string,
-  text: string,
+  text: string | Iterable<string | GuidanceImport | { heading: string }>,
   active: (condition: string) => boolean = () => true,
 ) {
-  const links: { source: string; condition?: string }[] = [];
+  const links: GuidanceImport[] = [];
   let fence: string | undefined;
   let sectionCondition: string | undefined;
-  for (const line of text.split(/\r?\n/)) {
+  function enterSection(heading: string) {
+    if (from === "ai-runner/AGENTS.md" && heading.startsWith("## "))
+      sectionCondition =
+        heading === "## Local Java experiment"
+          ? "local java experiment"
+          : undefined;
+  }
+  const lines = typeof text === "string" ? text.split(/\r?\n/) : text;
+  for (const line of lines) {
+    if (typeof line !== "string") {
+      if ("heading" in line) enterSection(line.heading);
+      else links.push(line);
+      continue;
+    }
     const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (
       marker &&
@@ -396,11 +414,7 @@ export function projectDirectives(
       continue;
     }
     if (fence || /^(?: {4}| {0,3}\t)/.test(line)) continue;
-    if (from === "ai-runner/AGENTS.md" && line.startsWith("## "))
-      sectionCondition =
-        line === "## Local Java experiment"
-          ? "local java experiment"
-          : undefined;
+    enterSection(line);
     const bullet = /^\s*(?:[-*+]|\d+[.)])\s+(.+)$/.exec(line)?.[1];
     const map = bullet && /^(.+?)\s+→\s*(.*)$/.exec(bullet);
     if (map && !/\]\([^)]*\)/.test(map[2]!))

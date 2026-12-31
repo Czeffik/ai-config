@@ -42,10 +42,10 @@ import {
   taskInstructions,
   type TaskInstructions,
 } from "../../domain/project-instructions.js";
+import { guidanceReader } from "../../domain/guidance-blocks.js";
 import { guidanceSources } from "./project-sources.js";
 import {
   phases,
-  projectDirectives,
   type GuidancePhase,
 } from "../../domain/project-guidance-map.js";
 import { projectGit, readProjectDiff } from "./project-git.js";
@@ -122,11 +122,9 @@ function unscopedFiles(
       if (unavailable.has(guide) || bytes?.includes(0))
         throw Error("Cannot classify unresolved project guidance.");
       if (!bytes) continue;
-      for (const { source } of projectDirectives(
-        guide,
-        text(bytes),
-        () => false,
-      ))
+      const file = text(bytes);
+      const reader = guidanceReader(guide, file);
+      for (const { source } of reader.imports(file, 0, () => false))
         guides.add(source.split("#")[0]!);
     }
   } catch {

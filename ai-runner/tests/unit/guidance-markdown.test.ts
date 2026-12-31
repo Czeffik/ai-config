@@ -18,9 +18,9 @@ it("retains verbatim section ranges and repeated or empty heading IDs", () => {
     path,
     text,
     sections: [
-      { id: "foo_bar", text: first.trimEnd() },
-      { id: "foo_bar", text: second.trimEnd() },
-      { id: "", text: third.trimEnd() },
+      { id: "foo_bar", start: "Preface\r\n\r\n".length, text: first.trimEnd() },
+      { id: "foo_bar", start: text.indexOf(second), text: second.trimEnd() },
+      { id: "", start: text.indexOf(third), text: third.trimEnd() },
     ],
   });
 });
@@ -36,6 +36,8 @@ it.each(["Body\n---\n", "Body\rRequires: shell\r"])(
     const preview = guidanceMarkdown(path, text);
 
     // then: the original section is retained
-    expect(preview.sections).toEqual([{ id: "active", text: text.trimEnd() }]);
+    expect(preview.sections).toEqual([
+      { id: "active", start: 0, text: text.trimEnd() },
+    ]);
   },
 );
