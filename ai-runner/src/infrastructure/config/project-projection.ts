@@ -60,11 +60,7 @@ export function collectProjection(
         file.mode === (before?.mode ?? "100644"),
       "Unapproved path, deletion or mode change.",
     );
-    if (before)
-      requireGit(
-        editable(before) !== "",
-        "Editing empty files is unsupported.",
-      );
+    if (before) editable(before);
     return { path, content: editable(file) };
   });
 }

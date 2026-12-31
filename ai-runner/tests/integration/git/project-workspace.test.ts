@@ -104,8 +104,7 @@ test("pins a dirty linked source and commits exactly one checked child without h
   );
 });
 
-function measuredPair() {
-  const fixture = projectWorkspace();
+function measuredPair(fixture = projectWorkspace()) {
   onTestFinished(fixture.dispose);
   const { target, gitAt } = fixture;
   createTaskBranch(target);
@@ -270,4 +269,71 @@ test("stages the exact measured texts before a correction", () => {
     "final\n",
   );
   expect(gitAt(target.cwd, "rev-parse", "HEAD").trim()).toBe(target.head);
+});
+
+test("stages text in empty files and preserves executable mode through an empty correction baseline", () => {
+  // given: an owned worktree with a committed empty executable
+  const path = "src/empty.sh";
+  const { target, gitAt, tree } = measuredPair(
+    projectWorkspace({ [path]: { content: "", mode: 0o755 } }),
+  );
+  const scope = [path, "src/file.txt"];
+
+  // when: measured edits fill the executable and empty another tracked file
+  const candidate = stageProjection(target, tree, scope, [
+    { path, content: "#!/bin/sh\nexit 0\n" },
+    { path: "src/file.txt", content: "" },
+  ]);
+
+  // then: Git has the exact bytes, requested paths and the original executable mode
+  expect(candidate.paths).toEqual(scope);
+  expect(gitAt(target.cwd, "show", `${candidate.tree}:${path}`)).toBe(
+    "#!/bin/sh\nexit 0\n",
+  );
+  expect(gitAt(target.cwd, "show", `${candidate.tree}:src/file.txt`)).toBe("");
+  expect(gitAt(target.cwd, "ls-tree", candidate.tree, "--", path)).toMatch(
+    /^100755 blob /u,
+  );
+
+  // when: a correction fills the previously emptied file and empties the executable
+  const corrected = stageProjection(target, candidate.tree, scope, [
+    { path: "src/file.txt", content: "corrected\n" },
+    { path, content: "" },
+  ]);
+
+  // then: the correction uses the staged baseline and keeps the executable tracked
+  expect(gitAt(target.cwd, "show", `${corrected.tree}:src/file.txt`)).toBe(
+    "corrected\n",
+  );
+  expect(gitAt(target.cwd, "show", `${corrected.tree}:${path}`)).toBe("");
+  expect(gitAt(target.cwd, "ls-tree", corrected.tree, "--", path)).toMatch(
+    /^100755 blob /u,
+  );
+  expect(gitAt(target.cwd, "rev-parse", "HEAD").trim()).toBe(target.head);
+});
+
+test("rejects an unchanged empty file or binary source before any edit is written", () => {
+  // given: a valid measured edit along with a committed empty file and binary file
+  const empty = "src/empty.txt";
+  const binary = "src/binary.dat";
+  const { target, gitAt, tree, texts } = measuredPair(
+    projectWorkspace({
+      [empty]: { content: "" },
+      [binary]: { content: "a\0b" },
+    }),
+  );
+  const valid = texts[0]!;
+
+  // when: a batch includes the unchanged file or attempts to replace the binary
+  // then: the entire batch leaves the worktree and index as they were
+  for (const denied of [
+    { path: empty, content: "" },
+    { path: binary, content: "text\n" },
+  ]) {
+    expect(() =>
+      stageProjection(target, tree, [valid.path, denied.path], [valid, denied]),
+    ).toThrow("Unsupported projected change.");
+  }
+  expect(gitAt(target.cwd, "status", "--short")).toBe("");
+  expect(inspectTaskBranch(target).tree).toBe(tree);
 });

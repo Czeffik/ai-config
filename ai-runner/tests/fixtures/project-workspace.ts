@@ -5,7 +5,11 @@ import type { TaskTarget } from "../../src/domain/project-task.js";
 import { systemGit } from "../../src/infrastructure/config/system-git.js";
 import { createWorkspace } from "./workspace.js";
 
-export function projectWorkspace() {
+export function projectWorkspace(
+  extraFiles: Readonly<
+    Record<string, { content: string | Buffer; mode?: number }>
+  > = {},
+) {
   return createWorkspace("runner-project-workspace-", (root) => {
     const home = join(root, "home");
     const original = join(root, "repository");
@@ -32,6 +36,8 @@ export function projectWorkspace() {
     writeFileSync(join(original, "src/file.txt"), "one two\n");
     writeFileSync(join(original, "src/repeated.txt"), "one one\n");
     writeFileSync(join(original, ".gitignore"), "node_modules/\n*.ignored\n");
+    for (const [path, { content, mode }] of Object.entries(extraFiles))
+      writeFileSync(join(original, path), content, { mode, flag: "wx" });
     git("add", ".");
     git(
       "-c",

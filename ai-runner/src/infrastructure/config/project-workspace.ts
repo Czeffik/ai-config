@@ -211,10 +211,7 @@ export function stageProjection(
     );
     const before = editPath(cwd, path);
     requireGit(
-      !before ||
-        (!("refused" in before) &&
-          before.content !== "" &&
-          before.content !== content),
+      !before || (!("refused" in before) && before.content !== content),
       "Unsupported projected change.",
     );
     changes.set(path, { before, after: content });

@@ -17,8 +17,7 @@ import { applyFiles } from "../../../src/infrastructure/git/files.js";
 
 const scope = ["src/file.txt", "src/test.txt"];
 
-function projection() {
-  const f = projectWorkspace();
+function projection(f = projectWorkspace()) {
   try {
     const dir = join(f.root, "view");
     mkdirSync(dir);
@@ -52,6 +51,38 @@ test("derives changed and new text from every path after the writer stops", ({
     { path: scope[1], content: "test\n" },
   ]);
   expect(() => p.collect([scope[0]!])).toThrow();
+});
+
+test("measures edits to an existing empty file while omitting unchanged files", () => {
+  // given: an approved empty executable from the committed tree
+  const path = "src/empty.sh";
+  const p = projection(
+    projectWorkspace({ [path]: { content: "", mode: 0o755 } }),
+  );
+  onTestFinished(p.dispose);
+  const allowed = [...scope, path];
+  expect(p.collect(allowed).map((change) => change.path)).toEqual(scope);
+  writeFileSync(join(p.dir, path), "#!/bin/sh\nexit 0\n");
+
+  // when: the stopped writer's copy is compared with the committed tree
+  const changes = p.collect(allowed);
+
+  // then: the bytes of the previously empty file are measured along with the other edits
+  expect(changes).toContainEqual({ path, content: "#!/bin/sh\nexit 0\n" });
+});
+
+test("refuses an edit whose committed source is binary", () => {
+  // given: the writer replaced an approved binary file with valid text
+  const path = "src/binary.dat";
+  const p = projection(projectWorkspace({ [path]: { content: "a\0b" } }));
+  onTestFinished(p.dispose);
+  writeFileSync(join(p.dir, path), "text\n");
+
+  // when: the copy is measured
+  // then: the original bytes still make the edit ineligible
+  expect(() => p.collect([...scope, path])).toThrow(
+    "Expected bounded project text.",
+  );
 });
 
 test.each([
