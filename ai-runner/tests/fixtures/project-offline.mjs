@@ -61,6 +61,8 @@ registerHooks({
               if(lstatSync(join(source,path),{throwIfNoEntry:false})) throw Error("Project gate copy contains an omitted path.");
           }
           if(failure==="lost-create") throw Error("Project check create is uncertain (timeout).");
+          if(failure==="before-second" && suite?.id==="second")
+            return {kind:"notStarted",reason:"Project check could not verify local Linux daemon resource bounds."};
           if(suite?.id==="orders"){
             const failed=readFileSync(source+"/src/orders.ts","utf8").includes("?? orders[0]");
             return {exit:failed?1:0,output:failed?"ok 1 - found\\nnot ok 2 - absent\\n17":"ok 1 - found\\nok 2 - absent",durationMs:1,

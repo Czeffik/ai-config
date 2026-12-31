@@ -121,6 +121,84 @@ it(
 );
 
 it(
+  "resumes at the second check on the same candidate after a confirmed launch refusal",
+  { timeout: 90000 },
+  ({ onTestFinished }) => {
+    // given: readiness succeeds and only the second approved check cannot start
+    const f = projectCli();
+    onTestFinished(f.dispose);
+    const failure = join(f.home, "docker-failure");
+    writeFileSync(failure, "before-second");
+    const suite = f.recipe.environment.suites[0]!;
+    f.configure({
+      checks: [
+        ...f.recipe.checks,
+        ["/usr/local/bin/node", "-e", "process.stdout.write('ok')"],
+      ],
+      environment: {
+        ...f.recipe.environment,
+        suites: [suite, { ...suite, id: "second" }],
+      },
+    });
+    f.script([
+      f.plan,
+      review,
+      {
+        summary: "Change input",
+        guidanceIssue: null,
+        writes: {
+          "src/input.ts": "new",
+          "src/input.test.cjs": "process.stdout.write('ok')",
+        },
+      },
+      review,
+    ]);
+    const plan = f.ok("plan", "Change input", "--live");
+    f.ok("approve", plan.id, "--ref", plan.ref);
+
+    // when: the first check passes but the daemon refuses the next launch before create
+    const failed = f.cli("execute", plan.id, "--live", "--trust-project");
+    // then: only the completed check counts and the reservation has a matching refusal
+    expect(failed.status).toBe(1);
+    const stopped = f.ok("report", plan.id);
+    expect(stopped).toMatchObject({
+      phase: "checking",
+      pending: null,
+      stop: expect.stringMatching(/daemon/),
+      verification: [{ attempt: 1, passed: true, verifiedSuites: ["test"] }],
+      callCount: 3,
+      commandMs: 1,
+    });
+    const { tree } = stopped.verification[0];
+    const { gate, resource } = stopped.history.at(-2).evidence;
+    expect(gate).toMatchObject({ tree, attempt: 1, index: 1 });
+    expect(stopped.history.at(-1)).toMatchObject({
+      event: "notStarted",
+      evidence: { pending: "checking", resource, gate, reason: stopped.stop },
+    });
+    expect(existsSync(join(stopped.worktree, "..", "source-" + resource))).toBe(
+      false,
+    );
+
+    // when: a new process resumes after local repair
+    unlinkSync(failure);
+    const ready = f.ok("resume", plan.id, "--live", "--trust-project");
+    // then: only the second check and final review remain before committing that tree
+    expect(ready).toMatchObject({
+      phase: "ready",
+      ref: plan.ref,
+      callCount: 4,
+      reservedCalls: 4,
+      verification: [
+        stopped.verification[0],
+        { tree, attempt: 1, passed: true, verifiedSuites: ["second"] },
+      ],
+    });
+    expect(f.git("rev-parse", ready.head + "^{tree}")).toBe(tree);
+  },
+);
+
+it(
   "keeps the check pending after a lost container create reply",
   { timeout: 90000 },
   ({ onTestFinished }) => {

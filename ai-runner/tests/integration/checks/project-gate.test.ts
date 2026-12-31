@@ -13,7 +13,7 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { ordersChanges, ordersProject } from "../../fixtures/project-orders.js";
 import { waitForEvidence } from "../../fixtures/readiness.js";
-import { describe, expect, it, vi } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 import {
   checkProjectReadiness,
   runProjectGate,
@@ -63,6 +63,17 @@ function fixture() {
       docker("container", "ls", "--all", "--quiet", "--filter", `name=${name}`),
     ).toBe("");
   }
+  function reserve(containerName: string) {
+    return docker(
+      "container",
+      "create",
+      "--pull=never",
+      "--network=none",
+      "--name",
+      containerName,
+      image,
+    ).trim();
+  }
   return {
     root,
     source,
@@ -70,6 +81,7 @@ function fixture() {
     options,
     docker,
     assertClean,
+    reserve,
     [Symbol.dispose]: () => rmSync(root, { recursive: true, force: true }),
   };
 }
@@ -191,6 +203,27 @@ describe.runIf(enabled)("direct project Docker readiness", () => {
 describe.runIf(enabled)(
   "direct project check against the approved local Docker image",
   () => {
+    it("returns a launch refusal for a missing pinned image and cleans up", async () => {
+      // given: a private projection and an immutable image ID absent from the daemon
+      using f = fixture();
+      const missing = "sha256:" + randomBytes(32).toString("hex");
+      const before = readdirSync(f.root).sort();
+      vi.stubEnv("TMPDIR", f.root);
+      try {
+        // when: the gate rechecks Docker before creating its first container
+        const result = await runProjectGate({ ...f.options, image: missing });
+        // then: it returns a fixed refusal only after removing its client directory
+        expect(result).toEqual({
+          kind: "notStarted",
+          reason: "Project check could not verify the approved local image.",
+        });
+        expect(readdirSync(f.root).sort()).toEqual(before);
+        f.assertClean();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it(
       "rejects an Orders observation when the candidate omits both new assertions",
       { timeout: 10000 },
@@ -216,6 +249,7 @@ describe.runIf(enabled)(
           suite,
         });
         // then: matching command output cannot stand in for the missing assertions
+        assert(result.kind === undefined);
         expect(result.observation?.commandDigest).toBe(suite.commandDigest);
         expect(result.observation?.exit).toBe(1);
         expect(result.observation?.digest).not.toBe(suite.expectedDigest);
@@ -318,6 +352,7 @@ describe.runIf(enabled)(
           },
         });
         // then: the independent observation cannot clear the approved suite
+        assert(observed.kind === undefined);
         expect(observed).toMatchObject({
           exit: 0,
           observation: { exit: 0, digest: digest("") },
@@ -353,6 +388,7 @@ describe.runIf(enabled)(
           suite,
         });
         // then: the independent observation cannot hide the missing primary bytes
+        assert(result.kind === undefined);
         expect(result).toMatchObject({
           exit: 0,
           logStatus: "unavailable",
@@ -392,6 +428,7 @@ describe.runIf(enabled)(
           suite,
         });
         // then: the partial diagnostics stay within the byte cap and say they are incomplete
+        assert(observed.kind === undefined);
         expect(observed.logStatus).toBe("truncated");
         expect(observed.output).toContain("Required suite observation");
         expect(observed.output).toContain("probe clue");
@@ -420,6 +457,7 @@ describe.runIf(enabled)(
           ],
         });
         // then: the author receives a bounded diagnostic and no raw credential values
+        assert(observed.kind === undefined);
         expect(observed).toMatchObject({
           exit: 7,
           logStatus: "available",
@@ -438,17 +476,7 @@ describe.runIf(enabled)(
       async () => {
         // given: another allocation already owns the exact reserved name
         using f = fixture();
-        const existing = f
-          .docker(
-            "container",
-            "create",
-            "--pull=never",
-            "--network=none",
-            "--name",
-            f.name,
-            image,
-          )
-          .trim();
+        const existing = f.reserve(f.name);
         try {
           // when: the new request encounters that name
           await expect(runProjectGate(f.options)).rejects.toThrow(
@@ -471,6 +499,71 @@ describe.runIf(enabled)(
         }
       },
     );
+
+    it("keeps a probe conflict uncertain after the command succeeds", async () => {
+      // given: an unused main reservation and a separately owned probe container
+      using f = fixture();
+      const existing = f.reserve(`${f.name}-probe`);
+      const since = Math.floor(Date.now() / 1000).toString();
+      try {
+        // when: the main command runs successfully and the probe's name is unavailable
+        await expect(
+          runProjectGate({
+            ...f.options,
+            suite: {
+              id: "unit",
+              probe: [node, "-e", 'console.log("suite completed")'],
+              input: "",
+              expectedDigest: digest("suite completed\n"),
+              commandDigest: digest("build complete\n"),
+            },
+          }),
+        ).rejects.toThrow("unused container reservation");
+        // then: Docker recorded a successful main command exit before the refusal
+        expect(
+          f.docker(
+            "events",
+            "--since",
+            since,
+            "--until",
+            new Date().toISOString(),
+            "--filter",
+            "event=die",
+            "--filter",
+            `label=ai-runner.project-check=${f.name}`,
+            "--format",
+            '{{index .Actor.Attributes "exitCode"}}',
+          ),
+        ).toBe("0\n");
+        // and: only the main container was removed and the probe remains untouched
+        expect(
+          f
+            .docker(
+              "container",
+              "ls",
+              "--all",
+              "--quiet",
+              "--no-trunc",
+              "--filter",
+              `name=${f.name}`,
+            )
+            .trim(),
+        ).toBe(existing);
+        expect(
+          f
+            .docker(
+              "container",
+              "inspect",
+              "--format",
+              "{{.State.Status}}",
+              existing,
+            )
+            .trim(),
+        ).toBe("created");
+      } finally {
+        f.docker("container", "rm", existing);
+      }
+    });
 
     it.each([
       ["timeout", [node, "-e", "setInterval(() => {}, 60_000)"], 5],

@@ -103,6 +103,11 @@ sequenceDiagram
         end
     else Confirmed failure
         App->>Store: Record evidence for correction or stop
+    else Launch refused before any create
+        Gate-->>App: Confirm no start and completed cleanup
+        App->>Git: Verify unchanged candidate
+        App->>Store: Save matching refusal and clear reservation
+        App-->>Owner: Restore environment and resume this check
     else Uncertain completion
         App-->>Owner: Inspect pending effect
     end
@@ -117,6 +122,8 @@ At initial selection on 2026-12-24, `typescript-eslint` 8.77.0 required TypeScri
 ## Direct project tasks
 
 The foreground [project workflow](../ai-runner/src/domain/project-flow.ts) controls planning, independent review, checks and one verified increment per step. A separate [project store](../ai-runner/src/infrastructure/config/project-state.ts) uses SQLite to retain the task, history and next action together. A writer lock covers effect admission through completion. Reads see the latest saved checkpoint. Every effect records its reservation first. A missing or ambiguous observation leaves the reservation pending for [owner inspection](runner-recovery.md#recover-a-project-task). The store admits only version 2 snapshots with a launcher pin and no queue field. Commands check the saved format when loading it, before allowing any effect. The writer revalidates the checkpoint under lock.
+
+Setup and check reservations precede the private candidate copy. A confirmed `notStarted` outcome requires that the adapter attempted no container creation for the entire operation and verified cleanup. The workflow rechecks the candidate and saves the stop, refusal and cleared reservation together. [Journal verification](../ai-runner/src/domain/project-verification.ts) pairs that event with the preceding reservation, resource and approved request without advancing the command index. A crash before this save leaves the reservation pending, as does uncertainty after starting the primary command even if the probe never starts.
 
 The approval reference binds the original Git snapshot, launcher revision, model configuration digest, [role guidance](project-guidance.md), project and requirements, ordered exact paths and plan, resolved activity assignments and provenance, limits, check recipes and execution policy. The [operator helper](../skills/ai-runner/references/operations.md) uses the same transitions as the foreground CLI. An owner confirms the exact helper request in a trusted terminal. Effect admission revalidates the operation, project, store, generation, full reference and expected HEAD, or the creation base and proposed inputs, under the relevant lock. The helper passes typed argv to the trusted launcher.
 

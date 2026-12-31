@@ -5,7 +5,10 @@ import { tmpdir, userInfo } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual, stripVTControlCharacters } from "node:util";
 import { z } from "zod";
-import type { GateObservation } from "../../domain/project-gates.js";
+import type {
+  GateNotStarted,
+  GateObservation,
+} from "../../domain/project-gates.js";
 import { interruption, runProcess, type ProcessResult } from "./process.js";
 
 const outputBytes = 64 * 1024;
@@ -92,6 +95,8 @@ const readinessReasons = {
   image: "Project check could not verify the approved local image.",
   imagePolicy:
     "Project check image identity or volume policy could not be verified.",
+  reservation:
+    "Project check could not query local Docker for the reservation.",
   timeout: "Project check Docker readiness inspection stopped (timeout).",
   cancelled: "Project check cancelled.",
 } as const;
@@ -364,10 +369,15 @@ async function runContainer(
     "--filter",
     `name=^/${name}$`,
   ];
-  const available = completed(
-    await docker(nameFilter, bounds),
-    "reservation lookup",
-  );
+  const lookup = await docker(nameFilter, bounds);
+  // Partial output can conceal a conflicting reservation. Keep it pending.
+  const lookupUnavailable =
+    lookup.kind === "exited"
+      ? lookup.code !== 0 && lookup.stdout.length === 0
+      : lookup.bytes === 0;
+  if (phase === "command" && lookupUnavailable)
+    throw new ReadinessRefusal(readinessReasons.reservation);
+  const available = completed(lookup, "reservation lookup");
   if (available.code !== 0 || available.stdout.length !== 0)
     throw new Error(
       "Project check could not verify an unused container reservation.",
@@ -673,8 +683,22 @@ export async function checkProjectReadiness(
 export async function runProjectGate(
   gate: ProjectGate,
   signal?: AbortSignal,
-): Promise<GateObservation> {
+): Promise<GateObservation | GateNotStarted> {
   checkRequest(gate, signal);
+  try {
+    // Let client cleanup settle before admitting a refusal to retry.
+    return await launchProjectGate(gate, signal);
+  } catch (error) {
+    if (error instanceof ReadinessRefusal)
+      return { kind: "notStarted", reason: error.reason };
+    throw error;
+  }
+}
+
+async function launchProjectGate(
+  gate: ProjectGate,
+  signal?: AbortSignal,
+): Promise<GateObservation> {
   const started = performance.now();
   const deadline = started + gate.timeoutSeconds * 1000;
   const { uid, gid, homedir } = localAccount();

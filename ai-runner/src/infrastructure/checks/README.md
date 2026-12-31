@@ -16,6 +16,14 @@ image and creates no container. If a prerequisite cannot be verified, the
 adapter returns a fixed reason for the stop. Each gate rechecks the same
 prerequisites before creating its first container.
 
+A typed `notStarted` outcome carries a fixed reason when a prerequisite fails
+at launch or Docker is unavailable during the main reservation lookup. The
+adapter can return it only before any create attempt and after client directory
+cleanup. The caller verifies and removes the source projection before the
+workflow can settle the reservation. A conflicting reservation, a failed probe
+lookup after the main command, or uncertain creation or cleanup keeps the
+reservation pending for inspection.
+
 The adapter uses the fixed local Docker executable and a local Unix socket.
 The operating-system account locates the Desktop socket even when `HOME` points
 to a test directory. Project inputs cannot select a daemon. The image must be
@@ -45,8 +53,8 @@ The host compares Docker's attached command exit with the inspected exit and has
 the exact command and probe stdout streams. Pin both nonempty digests in the recipe under `commandDigest` and `expectedDigest`, respectively. It returns a bounded diagnostic with recognizable
 credentials and control characters removed. The caller admits a check only when
 its exit and probe exit are zero and both digests match the approval.
-A blocked launch, exceeded deadline or output limit, cancellation or unverified
-cleanup yields no usable result. The adapter removes and verifies the absence
+An exceeded deadline or output limit, cancellation or unverified cleanup during
+execution yields no usable result. The adapter removes and verifies the absence
 of only its own container. Docker's private PID namespace terminates its child
 processes when its init stops. If create may have reached the daemon without a
 verifiable reply, preserve the reservation for inspection and reconcile by the
