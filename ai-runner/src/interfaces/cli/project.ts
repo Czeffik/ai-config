@@ -69,12 +69,56 @@ export function decodeTask(request: Request) {
   };
 }
 
+function reservedDetailSteps(row: ProjectTask["history"][number] | undefined) {
+  if (row?.event !== "reserved") return [];
+  const roles = (row.evidence as { roles?: unknown } | null)?.roles;
+  if (!Array.isArray(roles)) return [];
+  return roles.flatMap((entry: unknown) => {
+    const role = entry as { role?: unknown; step?: unknown } | null;
+    return role?.role === "detailPlanner" &&
+      typeof role.step === "string" &&
+      /^[A-Za-z0-9_-]{1,32}$/.test(role.step)
+      ? [role.step]
+      : [];
+  });
+}
+
+export function failedDetailSteps(t: ProjectTask) {
+  if (!t.stop || t.pending || t.tree !== null) return [];
+  const reservation = t.history
+    .filter((row) => row.event === "reserved" || row.event === "revise")
+    .at(-1);
+  if (reservation?.event !== "reserved") return [];
+  const settled = t.history[t.history.indexOf(reservation) + 1];
+  if (settled?.event !== "detailPlanner") return [];
+  const steps = reservedDetailSteps(reservation);
+  if (!steps.length) return [];
+  const calls = t.calls.slice(-steps.length);
+  if (
+    calls.length !== steps.length ||
+    !calls.every(
+      (call, index) =>
+        call.role === "detailPlanner" && call.step === steps[index],
+    )
+  )
+    return [];
+  return steps.filter((_step, index) => calls[index]?.error != null);
+}
+
 export function projectProgress(t: ProjectTask) {
-  const step = t.plan?.steps[t.cursor]?.id;
+  const step =
+    t.pending === "detailPlanner"
+      ? reservedDetailSteps(t.history.at(-1)).join(", ")
+      : t.approval
+        ? t.plan?.steps[t.cursor]?.id
+        : undefined;
   process.stderr.write(
     `Task ${t.id} · ${t.pending ?? t.phase}${step ? " · " + step : ""} · ${t.calls.length}/${t.project.maxCalls} calls completed\n`,
   );
 }
+
+const inspectPlanningStop =
+  "Inspect the private report, then revise once you can address the stop.";
 
 export function nextCommand(t: ProjectTask, home?: string) {
   if (t.pending) return "Inspect the unresolved effect. No automatic replay.";
@@ -92,8 +136,14 @@ export function nextCommand(t: ProjectTask, home?: string) {
     return prefix + "approve " + t.id + " --ref " + t.ref;
   if (t.phase === "blocked" && t.tree !== null)
     return "Inspect the unresolved review evidence. Execution cannot restart planning.";
-  if (["questions", "reviewed", "blocked"].includes(t.phase))
-    return (
+  const planningStopped =
+    t.stop !== null &&
+    ["planning", "detailing", "plan-review"].includes(t.phase);
+  if (
+    planningStopped ||
+    ["questions", "reviewed", "blocked"].includes(t.phase)
+  ) {
+    const revise =
       prefix +
       "revise " +
       t.id +
@@ -102,8 +152,11 @@ export function nextCommand(t: ProjectTask, home?: string) {
       " --live" +
       (t.project.recipePath && t.project.recipePath !== ".ai-runner.json"
         ? " --config '" + t.project.recipePath.replaceAll("'", "'\\''") + "'"
-        : "")
-    );
+        : "");
+    return planningStopped || t.phase === "blocked"
+      ? inspectPlanningStop + "\n" + revise
+      : revise;
+  }
   if (t.phase === "approved")
     return prefix + "execute " + t.id + " --live --trust-project";
   return (
@@ -160,16 +213,29 @@ export async function planPrompt(t: ProjectTask) {
   }
 }
 
+type UsageSummary = Readonly<{
+  inputTokens: number | null;
+  cachedInputTokens: number | null;
+  cacheWriteInputTokens: number | null;
+  outputTokens: number | null;
+  totalUsd: string | null;
+}>;
 type ProjectSummary = Readonly<{
   branch: string;
   worktree: string;
   next: string | null;
   elapsedMs: number;
-  totals: {
-    inputTokens: number | null;
-    outputTokens: number | null;
-    totalUsd: string | null;
-  };
+  totals: UsageSummary;
+  stageUsage: Readonly<
+    Record<
+      string,
+      UsageSummary & {
+        callCount: number;
+        pending: boolean;
+      }
+    >
+  >;
+  failedDetailSteps: readonly string[];
   verification: readonly {
     argv: readonly string[];
     passed: boolean;
@@ -177,8 +243,17 @@ type ProjectSummary = Readonly<{
   }[];
   codeReviews: readonly unknown[];
 }>;
+
+function usageText(usage: UsageSummary) {
+  const input = usage.inputTokens ?? "unknown";
+  const cacheRead = usage.cachedInputTokens ?? "unknown";
+  const cacheWrite = usage.cacheWriteInputTokens ?? "unknown";
+  const output = usage.outputTokens ?? "unknown";
+  return `${input} input (${cacheRead} cache read, ${cacheWrite} cache write) / ${output} output tokens · API equivalent USD ${usage.totalUsd ?? "unknown"}`;
+}
+
 export function taskText(t: ProjectTask, summary: ProjectSummary) {
-  const { totals, elapsedMs, next } = summary;
+  const { totals, elapsedMs, next, failedDetailSteps, stageUsage } = summary;
   const rows = [
     `Task ${t.id} · ${t.phase} · revision ${t.revision}`,
     `${t.repo} at ${t.base} (committed files only)`,
@@ -187,6 +262,8 @@ export function taskText(t: ProjectTask, summary: ProjectSummary) {
   ];
   if (t.pending) rows.push("Pending effect: " + t.pending);
   if (t.stop) rows.push("Stopped: " + t.stop);
+  if (failedDetailSteps.length)
+    rows.push("Failed detail steps: " + failedDetailSteps.join(", "));
   if (t.plan) {
     rows.push(
       "",
@@ -255,9 +332,21 @@ export function taskText(t: ProjectTask, summary: ProjectSummary) {
     rows.push("Code review: " + JSON.stringify(review));
   rows.push(
     "",
-    `${t.calls.length}/${t.project.maxCalls} calls · ${Math.round(elapsedMs / 1000)} s · ${totals.inputTokens ?? "unknown"} input / ${totals.outputTokens ?? "unknown"} output tokens · API equivalent USD ${totals.totalUsd ?? "unknown"}`,
+    `${t.calls.length}/${t.project.maxCalls} calls · ${Math.round(elapsedMs / 1000)} s · ${usageText(totals)}`,
   );
-  if (next) rows.push("", next);
+  for (const [stage, usage] of Object.entries(stageUsage)) {
+    if (usage.callCount || usage.pending)
+      rows.push(
+        `${stage} · ${usage.callCount} calls completed · ${usageText(usage)}`,
+      );
+  }
+  if (next?.startsWith(inspectPlanningStop + "\n"))
+    rows.push(
+      "",
+      inspectPlanningStop,
+      next.slice(inspectPlanningStop.length + 1),
+    );
+  else if (next) rows.push("", next);
   return (
     rows.map((line) => line.replace(/[\p{Cc}\p{Cf}]/gu, " ")).join("\n") + "\n"
   );

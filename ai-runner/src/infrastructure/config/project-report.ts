@@ -1,10 +1,14 @@
 import { join } from "node:path";
 import { checkSummary } from "../../domain/project-evidence.js";
 import type { GateResult } from "../../domain/project-gates.js";
-import type { ProjectTask } from "../../domain/project-task.js";
+import type { ProjectTask, TaskRole } from "../../domain/project-task.js";
 import { estimateLocalUsage } from "../../domain/usage/api-equivalent.js";
 import { turnTotals } from "../../domain/usage/turn-totals.js";
-import { nextCommand, taskText } from "../../interfaces/cli/project.js";
+import {
+  failedDetailSteps,
+  nextCommand,
+  taskText,
+} from "../../interfaces/cli/project.js";
 import { bundledRates } from "./api-pricing.js";
 
 export function taskTarget(t: ProjectTask, directory: string) {
@@ -16,6 +20,31 @@ export function taskTarget(t: ProjectTask, directory: string) {
     head: t.head,
   };
 }
+
+const stages = ["planning", "detailing", "plan-review", "execution"] as const;
+
+function usageStage(role: TaskRole): (typeof stages)[number] {
+  switch (role) {
+    case "planner":
+      return "planning";
+    case "detailPlanner":
+      return "detailing";
+    case "planReviewer":
+      return "plan-review";
+    default:
+      return "execution";
+  }
+}
+
+function usageTotals(
+  calls: Parameters<typeof turnTotals>[0],
+  pending: boolean,
+) {
+  return turnTotals(
+    pending ? [...calls, { usage: null, apiEquivalent: null }] : calls,
+  );
+}
+
 export function projectReport(
   t: ProjectTask,
   directory: string,
@@ -42,17 +71,24 @@ export function projectReport(
     ),
   }));
   const target = taskTarget(t, directory);
-  const totals = turnTotals(calls);
-  const complete = t.pending
-    ? {
-        ...totals,
-        inputTokens: null,
-        cachedInputTokens: null,
-        outputTokens: null,
-        reasoningOutputTokens: null,
-        totalUsd: null,
-      }
-    : totals;
+  const pendingStage =
+    t.pending && Object.hasOwn(t.team, t.pending)
+      ? usageStage(t.pending as TaskRole)
+      : null;
+  const stageUsage = Object.fromEntries(
+    stages.map((stage) => {
+      const observed = calls.filter((call) => usageStage(call.role) === stage);
+      const pending = stage === pendingStage;
+      return [
+        stage,
+        {
+          callCount: observed.length,
+          pending,
+          ...usageTotals(observed, pending),
+        },
+      ];
+    }),
+  );
   const data = {
     version: t.version,
     generation: t.history.length,
@@ -60,6 +96,7 @@ export function projectReport(
     phase: t.phase,
     pending: t.pending,
     stop: t.stop,
+    failedDetailSteps: failedDetailSteps(t),
     request: t.request,
     instructions: t.instructions,
     repo: t.repo,
@@ -93,7 +130,8 @@ export function projectReport(
         (sum, h) => sum + (h.evidence as { durationMs: number }).durationMs,
         0,
       ),
-    totals: complete,
+    totals: usageTotals(calls, t.pending !== null),
+    stageUsage,
     chargedUsd: null,
     changes: t.history
       .filter((h) => h.event === "committing")

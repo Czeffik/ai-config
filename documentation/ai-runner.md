@@ -45,7 +45,9 @@ npm --prefix ai-runner run test:e2e
 
 From the target project root, use the absolute launcher path. Start with `task preview --recipe` for offline settings. Use `task doctor` to check the local login. Follow [planning and execution](project-tasks.md) for the exact consent, approval, trust and acceptance steps. Keep model assignments separate from Git authority.
 
-Use the [inspection commands](project-tasks.md#inspection-and-recovery) with the original project and private store. Treat the full report as private. For token usage and estimates, see [task accounting](runner-design.md#usage).
+Use the [inspection commands](project-tasks.md#inspection-and-recovery) with the original project and private store. During detail planning, the CLI prints the reserved step IDs on stderr. If the batch settles with a stop, status and report show the failed step IDs when the recorded reservation and calls identify them. Inspect the private report for the role's evidence. For a settled planning stop, use the suggested revision command once you can address the stop. Leave a pending effect intact until it has been inspected.
+
+Status and report group model calls into planning, detailing, plan review and execution. Each stage shows cached input, cache-write input and the API-equivalent estimate. The JSON `stageUsage` entries retain observed subtotals under `known` and `knownUsd`. Missing observations and a pending model effect make the affected totals unknown. A reported zero is a measured count. Actual charges remain unknown. See [task accounting](runner-design.md#usage).
 
 ## Verify the package
 

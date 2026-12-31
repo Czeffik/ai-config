@@ -108,6 +108,26 @@ it("quotes the explicit task home in suggested commands", async () => {
   expect(command?.endsWith(` --ref ${reviewedRef}`)).toBe(true);
 });
 
+it("offers revision with the exact reference after a legacy detail stop", async () => {
+  // given: a settled checkpoint written before planning stopped in blocked
+  const { plannedTask } = await import("../fixtures/project-task.js");
+  const { nextCommand } = await import("../../src/interfaces/cli/project.js");
+  const task = plannedTask({
+    phase: "detailing",
+    ref: reviewedRef,
+    stop: "Unresolved guidance. Inspect the private report before continuing.",
+  });
+  // when: the operator inspects this checkpoint and an ordinary checkpoint
+  const command = nextCommand(task);
+  const continuing = nextCommand({ ...task, stop: null });
+  // then: only the ordinary checkpoint suggests replaying the workflow
+  expect(command).toMatch(/^Inspect the private report/);
+  expect(command).toContain(`task revise ${task.id}`);
+  expect(command).toContain(`--ref ${reviewedRef} --live`);
+  expect(command).not.toContain("task resume");
+  expect(continuing).toBe(`ai-runner task resume ${task.id} --live`);
+});
+
 it("offers inspection alone when the checked task has lost a reserved receipt", async () => {
   // given: a stopped writer's journal no longer settles its check
   const { plannedTask, edit, review } =

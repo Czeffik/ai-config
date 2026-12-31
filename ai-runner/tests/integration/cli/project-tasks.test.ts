@@ -752,6 +752,17 @@ it("reports the exact dated comparison for a task without inventing a charge", (
       knownUsd: "0.00324",
       totalUsd: "0.00324",
     },
+    stageUsage: {
+      planning: {
+        callCount: 1,
+        inputTokens: 1000,
+        cachedInputTokens: 400,
+        cacheWriteInputTokens: null,
+        outputTokens: 200,
+        knownUsd: "0.00324",
+        totalUsd: "0.00324",
+      },
+    },
     chargedUsd: null,
   });
 });
@@ -815,6 +826,22 @@ it(
           reasoningOutputTokens: 4,
         },
         totalUsd: null,
+      },
+      stageUsage: {
+        planning: {
+          callCount: 1,
+          inputTokens: 31,
+          cachedInputTokens: 7,
+          pending: false,
+        },
+        "plan-review": {
+          callCount: 1,
+          inputTokens: null,
+          cachedInputTokens: null,
+          known: { inputTokens: 31, cachedInputTokens: 7 },
+          pending: true,
+          totalUsd: null,
+        },
       },
     });
     expect(existsSync(join(f.home, "call-0"))).toBe(false);
@@ -1136,12 +1163,76 @@ it("reports the exact detail sessions that survived automatic revision", ({
     phase: "reviewed",
     callCount: 7,
     detailSessions: { A: "offline-1", B: "offline-5" },
+    failedDetailSteps: [],
   });
   expect(JSON.parse(f.prompt(6).split("\n").at(-1)!)).toMatchObject({
     role: "planReviewer",
     plan: report.plan,
   });
 }, 10_000);
+
+it.for([1, 2])(
+  "shows reserved and failed detail steps at schedule width %i",
+  { timeout: 10_000 },
+  (parallel, { onTestFinished }) => {
+    // given: A can be detailed, B reports an unresolved guidance conflict
+    const f = projectCli();
+    onTestFinished(f.dispose);
+    f.configure({ ...f.recipe, parallel, maxCalls: 12 });
+    const a = f.plan.steps[0]!;
+    const b = { ...a, id: "B" };
+    const plan = { ...f.plan, steps: [a, b] };
+    const details = {
+      A: { approach: a.approach, tests: a.tests, guidanceIssue: null },
+      B: {
+        approach: b.approach,
+        tests: b.tests,
+        guidanceIssue: "Private detail on two conflicting instructions.",
+      },
+    };
+    f.script([plan, { byStep: details }, { byStep: details }]);
+
+    // when: the foreground command settles the detail stop
+    const result = f.cli("plan", "Change old to new", "--live");
+
+    // then: stderr lists the reserved step IDs in plan order
+    expect(result.status).toBe(1);
+    expect(result.error.match(/detailPlanner · .* calls completed/g)).toEqual(
+      parallel === 1
+        ? [
+            "detailPlanner · A · 1/12 calls completed",
+            "detailPlanner · B · 2/12 calls completed",
+          ]
+        : ["detailPlanner · A, B · 1/12 calls completed"],
+    );
+    // and: the stopped task shows only B and requires inspection before revision
+    const id = result.data.id;
+    expect(result.data).toMatchObject({
+      pending: null,
+      failedDetailSteps: ["B"],
+      next: expect.stringMatching(/^Inspect [\s\S]*task revise /),
+      stageUsage: {
+        planning: { callCount: 1, cachedInputTokens: 7 },
+        detailing: { callCount: 2, cachedInputTokens: 14 },
+        "plan-review": { callCount: 0, cachedInputTokens: null },
+      },
+    });
+    expect(result.data.next).toContain("--ref " + result.data.ref);
+    expect(JSON.stringify(result.data)).not.toContain(details.B.guidanceIssue);
+    const status = execFileSync(
+      resolve("../bin/ai-runner"),
+      ["task", "status", id],
+      { cwd: f.repo, env: f.env, encoding: "utf8", timeout: 5000 },
+    );
+    expect(status).toContain("Failed detail steps: B");
+    expect(status).toContain("14 cache read");
+    expect(status).not.toContain(details.B.guidanceIssue);
+    const report = f.ok("report", id);
+    expect(report.failedDetailSteps).toEqual(["B"]);
+    expect(JSON.stringify(report.history)).toContain(details.B.guidanceIssue);
+    expect(existsSync(join(f.home, "call-3"))).toBe(false);
+  },
+);
 
 it("supplies the pinned sibling guide and scoped source in the first review", ({
   onTestFinished,
