@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -13,7 +14,10 @@ import { join } from "node:path";
 import { ordersChanges, ordersProject } from "../../fixtures/project-orders.js";
 import { waitForEvidence } from "../../fixtures/readiness.js";
 import { describe, expect, it, vi } from "vitest";
-import { runProjectGate } from "../../../src/infrastructure/checks/project.js";
+import {
+  checkProjectReadiness,
+  runProjectGate,
+} from "../../../src/infrastructure/checks/project.js";
 
 const image =
   "sha256:29c7aa180e2d0ab6a8ef00deb96ecd625ba76b061016b5bb52e314e60b72906a";
@@ -83,6 +87,31 @@ it("validates immutable image IDs and reservation names before opening Docker", 
   ).rejects.toThrow("reservation");
 });
 
+it("refuses a mutable image reference before inspecting Docker readiness", async () => {
+  // given: a tag instead of the immutable image approved for this task
+  const settings = { image: "latest", timeoutSeconds: 30 };
+  // when: readiness is checked
+  // then: it returns a safe refusal without consulting the local environment
+  await expect(checkProjectReadiness(settings)).resolves.toEqual({
+    kind: "refused",
+    reason: "Project check requires an immutable image ID.",
+  });
+});
+
+it.each([0, 1.5, 1801, NaN])(
+  "refuses an invalid Docker readiness timeout of %s seconds",
+  async (timeoutSeconds) => {
+    // given: an approved image and an invalid bound for local inspection
+    const settings = { image, timeoutSeconds };
+    // when: readiness is checked
+    // then: it returns a safe refusal before inspecting Docker
+    await expect(checkProjectReadiness(settings)).resolves.toEqual({
+      kind: "refused",
+      reason: "Invalid project check timeout.",
+    });
+  },
+);
+
 it("rejects candidate-hosted probe executables and pre-cancelled launches", async () => {
   // given: a path in the writable candidate projection or cancelled execution
   using f = fixture();
@@ -118,6 +147,44 @@ it("rejects a candidate-owned probe even when an approved interpreter launches i
   // then: it never reaches Docker
   await expect(runProjectGate({ ...f.options, suite })).rejects.toThrow(
     "trusted probe",
+  );
+});
+
+describe.runIf(enabled)("direct project Docker readiness", () => {
+  it.each([
+    ["accepts the approved local image", image, { kind: "ready" }],
+    [
+      "refuses a missing pinned image",
+      "sha256:" + randomBytes(32).toString("hex"),
+      {
+        kind: "refused",
+        reason: "Project check could not verify the approved local image.",
+      },
+    ],
+  ])(
+    "%s and cleans its private client directory",
+    { timeout: 10_000 },
+    async (_scenario, image, expected) => {
+      // given: a private temporary directory and a misleading host Docker selection
+      using f = fixture();
+      const before = readdirSync(f.root).sort();
+      vi.stubEnv("HOME", f.root);
+      vi.stubEnv("TMPDIR", f.root);
+      vi.stubEnv("DOCKER_HOST", "tcp://127.0.0.1:1");
+      try {
+        // when: readiness inspects the fixed local daemon without receiving a projection
+        const readiness = await checkProjectReadiness({
+          image,
+          timeoutSeconds: 7,
+        });
+        // then: it verifies the selected image or returns a safe refusal
+        expect(readiness).toEqual(expected);
+        // and: its private client directory is removed in either case
+        expect(readdirSync(f.root).sort()).toEqual(before);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
   );
 });
 

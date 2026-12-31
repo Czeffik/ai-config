@@ -56,31 +56,55 @@ shift 2
 exec "$@"
 `;
 
-type ProjectGate = Readonly<{
-  name: string;
-  image: string;
-  source: string;
-  argv: readonly string[];
-  suite: null | Readonly<{
-    id: string;
-    probe: readonly string[];
-    input: string;
-    expectedDigest: string;
-    commandDigest: string;
+type ProjectDockerRequest = Readonly<{ image: string; timeoutSeconds: number }>;
+type ProjectGate = ProjectDockerRequest &
+  Readonly<{
+    name: string;
+    source: string;
+    argv: readonly string[];
+    suite: null | Readonly<{
+      id: string;
+      probe: readonly string[];
+      input: string;
+      expectedDigest: string;
+      commandDigest: string;
+    }>;
   }>;
-  timeoutSeconds: number;
-}>;
 
+type DockerBounds = {
+  deadline: number;
+  outputBytes: number;
+  signal?: AbortSignal;
+};
 type Docker = (
   args: readonly string[],
-  options: {
-    deadline: number;
-    outputBytes: number;
-    signal?: AbortSignal;
-    input?: Buffer;
-  },
+  options: DockerBounds & { input?: Buffer },
 ) => Promise<ProcessResult>;
 type Exited = Extract<ProcessResult, { kind: "exited" }>;
+
+const readinessReasons = {
+  imageId: "Project check requires an immutable image ID.",
+  invalidTimeout: "Invalid project check timeout.",
+  account: "Project checks require an unprivileged local account.",
+  client: "Project check requires a trusted local Docker CLI and Unix socket.",
+  config: "Project check could not create a private Docker client directory.",
+  daemon: "Project check could not verify local Linux daemon resource bounds.",
+  image: "Project check could not verify the approved local image.",
+  imagePolicy:
+    "Project check image identity or volume policy could not be verified.",
+  timeout: "Project check Docker readiness inspection stopped (timeout).",
+  cancelled: "Project check cancelled.",
+} as const;
+type ReadinessReason = (typeof readinessReasons)[keyof typeof readinessReasons];
+type ProjectReadiness = Readonly<
+  { kind: "ready" } | { kind: "refused"; reason: ReadinessReason }
+>;
+
+class ReadinessRefusal extends Error {
+  constructor(readonly reason: ReadinessReason) {
+    super(reason);
+  }
+}
 
 const daemonPolicy = z.object({
   OSType: z.literal("linux"),
@@ -189,20 +213,27 @@ function validSourcePath(path: string) {
   return isAbsolute(path) && !/[\p{Cc},"]/u.test(path);
 }
 
+function checkReadinessRequest({
+  image,
+  timeoutSeconds,
+}: ProjectDockerRequest) {
+  if (typeof image !== "string" || !imageDigest.test(image))
+    throw new ReadinessRefusal(readinessReasons.imageId);
+  if (
+    !Number.isInteger(timeoutSeconds) ||
+    timeoutSeconds < 1 ||
+    timeoutSeconds > 1800
+  )
+    throw new ReadinessRefusal(readinessReasons.invalidTimeout);
+}
+
 function checkRequest(gate: ProjectGate, signal?: AbortSignal) {
   if (signal?.aborted) throw new Error("Project check cancelled.");
   if (!/^ai-runner-[a-f0-9]{64}$/u.test(gate.name))
     throw new Error("Invalid project check reservation name.");
-  if (!imageDigest.test(gate.image))
-    throw new Error("Project check requires an immutable image ID.");
+  checkReadinessRequest(gate);
   if (!validSourcePath(gate.source))
     throw new Error("Invalid project check source path.");
-  if (
-    !Number.isInteger(gate.timeoutSeconds) ||
-    gate.timeoutSeconds < 1 ||
-    gate.timeoutSeconds > 1800
-  )
-    throw new Error("Invalid project check timeout.");
   function argvValid(argv: readonly string[]) {
     return (
       !!argv[0] &&
@@ -243,11 +274,11 @@ function completed(result: ProcessResult, operation: string): Exited {
 }
 
 function decode<T>(
-  command: Exited,
+  command: ProcessResult,
   schema: z.ZodType<T>,
-  operation: string,
+  failure: Error,
 ): T {
-  if (command.code === 0) {
+  if (command.kind === "exited" && command.code === 0) {
     try {
       const decoded = schema.safeParse(JSON.parse(command.stdout.toString()));
       if (decoded.success) return decoded.data;
@@ -255,7 +286,7 @@ function decode<T>(
       /* Treat any malformed daemon reply as unverified. */
     }
   }
-  throw new Error(`Project check could not verify ${operation}.`);
+  throw failure;
 }
 
 function diagnosticText(stdout: Buffer, stderr: Buffer) {
@@ -411,7 +442,9 @@ async function runContainer(
         "inspection",
       ),
       containerInfo,
-      "container isolation and state",
+      new Error(
+        "Project check could not verify container isolation and state.",
+      ),
     );
     const { Config: config, HostConfig: host } = state;
     if (
@@ -533,6 +566,109 @@ function probeEvidence(
   return { observation, suffix, log };
 }
 
+function localAccount() {
+  let account;
+  try {
+    account = userInfo();
+  } catch {
+    throw new ReadinessRefusal(readinessReasons.account);
+  }
+  if (account.uid <= 0 || account.gid < 0)
+    throw new ReadinessRefusal(readinessReasons.account);
+  return account;
+}
+
+async function withDockerClient<T>(
+  home: string,
+  use: (docker: Docker) => Promise<T>,
+): Promise<T> {
+  const executable = ["/usr/local/bin/docker", "/usr/bin/docker"].find(
+    existsSync,
+  );
+  const socket = [
+    "/var/run/docker.sock",
+    join(home, ".docker", "run", "docker.sock"),
+  ].find(existsSync);
+  if (
+    !executable ||
+    !socket ||
+    !(await stat(socket).catch(() => null))?.isSocket()
+  ) {
+    throw new ReadinessRefusal(readinessReasons.client);
+  }
+  const configDir = await mkdtemp(
+    join(tmpdir(), "ai-runner-project-check-"),
+  ).catch(() => null);
+  if (!configDir) throw new ReadinessRefusal(readinessReasons.config);
+  try {
+    const docker: Docker = (args, options) =>
+      runProcess(
+        executable,
+        ["--host", `unix://${socket}`, "--config", configDir, ...args],
+        { HOME: configDir, PATH: "/usr/bin:/bin" },
+        options,
+      );
+    return await use(docker);
+  } finally {
+    await rm(configDir, { recursive: true, force: true }).catch(() => {
+      throw new Error(
+        "Project check could not remove its private Docker client directory.",
+      );
+    });
+  }
+}
+
+function requireReadinessTime(deadline: number, signal?: AbortSignal) {
+  const stopped = interruption(deadline, signal);
+  if (stopped) throw new ReadinessRefusal(readinessReasons[stopped]);
+}
+
+async function requireReadyDocker(
+  docker: Docker,
+  image: string,
+  bounds: DockerBounds,
+) {
+  // Join both clients before removing their shared private directory.
+  const [daemon, inspected] = await Promise.allSettled([
+    docker(["info", "--format", "{{json .}}"], bounds),
+    docker(["image", "inspect", "--format", "{{json .}}", image], bounds),
+  ]);
+  if (daemon.status !== "fulfilled" || inspected.status !== "fulfilled")
+    throw new Error("Project check could not complete its Docker inspections.");
+  requireReadinessTime(bounds.deadline, bounds.signal);
+  decode(
+    daemon.value,
+    daemonPolicy,
+    new ReadinessRefusal(readinessReasons.daemon),
+  );
+  const pinned = decode(
+    inspected.value,
+    imageInfo,
+    new ReadinessRefusal(readinessReasons.image),
+  );
+  if (pinned.Id !== image || Object.keys(pinned.Config.Volumes ?? {}).length)
+    throw new ReadinessRefusal(readinessReasons.imagePolicy);
+}
+
+/** Inspect only the local prerequisites for a future project gate. */
+export async function checkProjectReadiness(
+  settings: ProjectDockerRequest,
+): Promise<ProjectReadiness> {
+  try {
+    checkReadinessRequest(settings);
+    const deadline = performance.now() + settings.timeoutSeconds * 1000;
+    await withDockerClient(localAccount().homedir, (docker) =>
+      requireReadyDocker(docker, settings.image, { deadline, outputBytes }),
+    );
+    requireReadinessTime(deadline);
+    return { kind: "ready" };
+  } catch (error) {
+    if (error instanceof ReadinessRefusal)
+      return { kind: "refused", reason: error.reason };
+    throw new Error("Project check could not verify Docker readiness.");
+  }
+}
+
 /** The caller owns the durable reservation and exclusive custody of the exact source copy. */
 export async function runProjectGate(
   gate: ProjectGate,
@@ -541,28 +677,7 @@ export async function runProjectGate(
   checkRequest(gate, signal);
   const started = performance.now();
   const deadline = started + gate.timeoutSeconds * 1000;
-  const account = userInfo();
-  const { uid, gid } = account;
-  if (uid <= 0 || gid < 0)
-    throw new Error("Project checks require an unprivileged local account.");
-  const user = `${uid}:${gid}`;
-  const scratch = `rw,exec,nosuid,nodev,size=67108864,uid=${uid},gid=${gid},mode=0700`;
-  const executable = ["/usr/local/bin/docker", "/usr/bin/docker"].find(
-    existsSync,
-  );
-  const socket = [
-    "/var/run/docker.sock",
-    join(account.homedir, ".docker", "run", "docker.sock"),
-  ].find(existsSync);
-  if (
-    !executable ||
-    !socket ||
-    !(await stat(socket).catch(() => null))?.isSocket()
-  ) {
-    throw new Error(
-      "Project check requires a trusted local Docker CLI and Unix socket.",
-    );
-  }
+  const { uid, gid, homedir } = localAccount();
   const projection = await lstat(gate.source).catch(() => null);
   const source = await realpath(gate.source).catch(() => null);
   if (
@@ -576,47 +691,11 @@ export async function runProjectGate(
       "Project check requires a private runner-owned source directory.",
     );
   }
-  const configDir = await mkdtemp(
-    join(tmpdir(), "ai-runner-project-check-"),
-  ).catch(() => null);
-  if (!configDir)
-    throw new Error(
-      "Project check could not create a private Docker client directory.",
-    );
-  try {
-    const docker: Docker = (args, options) =>
-      runProcess(
-        executable,
-        ["--host", `unix://${socket}`, "--config", configDir, ...args],
-        { HOME: configDir, PATH: "/usr/bin:/bin" },
-        options,
-      );
+  const user = `${uid}:${gid}`;
+  const scratch = `rw,exec,nosuid,nodev,size=67108864,uid=${uid},gid=${gid},mode=0700`;
+  return withDockerClient(homedir, async (docker) => {
     const bounds = { deadline, outputBytes, ...(signal && { signal }) };
-    const [daemon, image] = await Promise.all([
-      docker(["info", "--format", "{{json .}}"], bounds),
-      docker(
-        ["image", "inspect", "--format", "{{json .}}", gate.image],
-        bounds,
-      ),
-    ]);
-    decode(
-      completed(daemon, "daemon inspection"),
-      daemonPolicy,
-      "local Linux daemon resource bounds",
-    );
-    const pinned = decode(
-      completed(image, "image inspection"),
-      imageInfo,
-      "the approved local image",
-    );
-    if (
-      pinned.Id !== gate.image ||
-      Object.keys(pinned.Config.Volumes ?? {}).length
-    ) {
-      throw new Error(
-        "Project check image identity or volume policy could not be verified.",
-      );
-    }
+    await requireReadyDocker(docker, gate.image, bounds);
     const common = {
       docker,
       source,
@@ -671,11 +750,5 @@ export async function runProjectGate(
       durationMs: Math.round(performance.now() - started),
       observation: probe?.observation ?? null,
     };
-  } finally {
-    await rm(configDir, { recursive: true, force: true }).catch(() => {
-      throw new Error(
-        "Project check could not remove its private Docker client directory.",
-      );
-    });
-  }
+  });
 }
