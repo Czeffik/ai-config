@@ -84,12 +84,13 @@ class WalletGit(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "darwin" and os.environ.get("AI_WALLET_MACOS") == "1",
                          "requires standalone macOS Codex sandbox and Command Line Tools")
     def test_native_read_failure_names_the_required_input_without_exposing_the_private_path(self):
-        # Given a genuine permission failure in the rules profile.
+        # Given a readable entry point that imports an unreadable rule.
         rules = self.guidance / "rules"
         rules.mkdir()
-        (rules / "collaboration.md").touch(mode=0)
+        (rules / "collaboration.md").write_text("[Requirements](requirements.md)")
+        (rules / "requirements.md").touch(mode=0)
         # When probing the prepared checkout, then report the failing phase and file.
-        expected = "^Wallet rules implementation sandbox preflight failed to read guidance/rules/collaboration.md$"
+        expected = "^Wallet rules implementation sandbox preflight failed to read guidance/rules/requirements.md$"
         with self.assertRaisesRegex(ValueError, expected):
             check_reads(self.binding, self.guidance, "rules", "implementation")
 

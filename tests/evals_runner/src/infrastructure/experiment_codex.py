@@ -2,9 +2,9 @@
 
 from contextlib import ExitStack
 import json
-import os
 from pathlib import Path
 import re
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -12,7 +12,6 @@ import time
 
 from domain.experiment import ACCESS_BLOCKED
 from domain.parsing import parse_answer
-from domain.source_evidence import reads_record
 from domain.trials import digest
 from infrastructure.account_usage import completed_trace_usage, count_responses, read_team
 from infrastructure.artifacts import RUNNER, file_digest
@@ -82,14 +81,15 @@ def sandbox(project, guidance, env, planning, script, *paths, timeout=30):
     )
 
 
+def supplied_inputs(project, guidance):
+    paths = [project / name for name in STARTER_FILES]
+    paths.extend(path for path in sorted(guidance.rglob("*")) if path.is_file())
+    return paths
+
+
 def check_reads(binding, guidance, adapter, phase):
     """Check the starter and supplied guidance without a login or a participant session."""
-    paths = [binding.project / name for name in STARTER_FILES]
-    if adapter != "plain":
-        paths.append(guidance / "rules/collaboration.md")
-    if adapter == "skills":
-        paths.extend(guidance / "skills" / skill / "SKILL.md"
-                     for skill in ("deliver-task", "define-task", "implement-change"))
+    paths = supplied_inputs(binding.project, guidance)
     script = """git rev-parse --verify HEAD
 for file do
     /bin/cat "$file" >/dev/null || { echo "$file"; exit 1; }
@@ -147,7 +147,7 @@ def root_trace(directory):
     return [parse_answer(line) for line in (directory / "trace.jsonl").read_text().splitlines()]
 
 
-def denied_read(item, project, inputs):
+def denied_read(item, inputs):
     """Require a failed read and an OS diagnostic naming the same supplied input."""
     code = item.get("exit_code")
     if item.get("status") != "failed" or type(code) is not int or code <= 0:
@@ -155,12 +155,17 @@ def denied_read(item, project, inputs):
     command, output = item.get("command"), item.get("aggregated_output")
     if not isinstance(command, str) or not isinstance(output, str):
         return False
+    try:
+        args = shlex.split(command)
+        if len(args) == 3 and Path(args[0]).name in ("sh", "bash", "zsh") and args[1] in ("-c", "-lc"):
+            args = shlex.split(args[2])
+    except ValueError:
+        return False
     for line in output.splitlines():
-        match = re.fullmatch(r"(?:cat|head|tail|sed|grep|rg): (.+): "
+        match = re.fullmatch(r"(cat|head|tail|sed|grep|rg): (.+): "
                              r"(?:Permission denied|Operation not permitted)(?: \(os error \d+\))?", line)
-        if not match or not reads_record(command, match[1]):
-            continue
-        if Path(os.path.normpath(project / match[1])) in inputs:
+        # A relative operand can refer to an unrelated working directory.
+        if match and args and Path(args[0]).name == match[1] and match[2] in args[1:] and Path(match[2]) in inputs:
             return True
     return False
 
@@ -177,9 +182,8 @@ def access_stop(directory, project, guidance):
         return "reported-access-concern", "The root trace is incomplete. The reported restriction is unverified."
     if not commands:
         return "reported-access-concern", "The participant reported a restriction without a recorded root shell command."
-    inputs = {project / name for name in STARTER_FILES}
-    inputs.update(path for path in guidance.rglob("*") if path.is_file())
-    if any(denied_read(event["item"], project, inputs) for event in commands if event["type"] == "item.completed"):
+    inputs = supplied_inputs(project, guidance)
+    if any(denied_read(event["item"], inputs) for event in commands if event["type"] == "item.completed"):
         return "environment-error", "The root shell recorded a denied read of a supplied input."
     return "reported-access-concern", "The root trace does not confirm a denied read of a supplied input."
 

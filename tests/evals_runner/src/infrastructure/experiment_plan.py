@@ -28,6 +28,8 @@ def prepare_guidance(directory, adapter, requested):
     if adapter in ("plain", "task"):
         return
     copy_shared_inputs(REPO, directory)
+    if not (directory / "rules/collaboration.md").is_file():
+        raise ValueError("Missing shared Wallet rules")
     models = directory / "config/models.json"
     config = parse_answer(models.read_text())
     assignment = {"tier": "experiment", "effort": requested["effort"]}
@@ -125,7 +127,7 @@ def variant_inputs(directory, variant, shared, *, runtime=None, binding=None):
     prompt = participant_request(shared)
     if not task:
         prompt += "\n" + capability["instructions"]
-        prompt += ("\nBefore reporting a read restriction, try cat on the required file in the supplied shell. "
+        prompt += ("\nBefore reporting a read restriction, try cat with the required file's absolute path. "
                    f"If access still blocks the work, put {ACCESS_BLOCKED} alone on the first line of your answer.")
     material = {**variant, "prompt": prompt, "guidance_sha256": tree_hash(directory),
                 "rules": capability["rules"], "skills": capability["skills"],

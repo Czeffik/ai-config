@@ -117,9 +117,10 @@ def main(arguments):
             raise ValueError("Missing standalone access reporting instruction")
         answer = "WALLET_ACCESS_BLOCKED\nI cannot read TASK.md. Permission denied.\n"
         if scenario == "read-denied":
+            task = project / "TASK.md"
             print(json.dumps({"type": "item.completed", "item": {
-                "id": "read", "type": "command_execution", "command": '/bin/sh -c "cat TASK.md"',
-                "exit_code": 1, "status": "failed", "aggregated_output": "cat: TASK.md: Permission denied\n",
+                "id": "read", "type": "command_execution", "command": f'cat "{task}"',
+                "exit_code": 1, "status": "failed", "aggregated_output": f"cat: {task}: Permission denied\n",
             }}))
     elif phase == "implementation":
         apply_wallet_fixture(project, scenario)

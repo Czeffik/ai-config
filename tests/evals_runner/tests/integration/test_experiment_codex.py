@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import shlex
 import tempfile
 import time
 import unittest
@@ -62,12 +63,17 @@ class StandaloneTest(unittest.TestCase):
         # Given a root command that mentions both a real rule and a different file.
         guidance = self.root / "guidance"
         rule = guidance / "rules/collaboration.md"
-        denied = {"type": "command_execution", "command": f"cat {rule} /other",
+        command = shlex.join(["/bin/bash", "-c", f'cat "{rule}" /other'])
+        denied = {"type": "command_execution", "command": command,
                   "exit_code": 1, "status": "failed", "aggregated_output": f"cat: {rule}: Operation not permitted\n"}
         cases = [
             (denied, "environment-error"),
             (dict(denied, aggregated_output="cat: /other: Permission denied"), "reported-access-concern"),
+            (dict(denied, command="cd ../other && cat TASK.md", aggregated_output="cat: TASK.md: Permission denied"),
+             "reported-access-concern"),
             (dict(denied, command="cat TASK.md"), "reported-access-concern"),
+            (dict(denied, command=f'cat "{rule}.bak"'), "reported-access-concern"),
+            (dict(denied, command="cat '"), "reported-access-concern"),
             (dict(denied, command=f"echo {rule}"), "reported-access-concern"),
             (dict(denied, exit_code=0, status="completed"), "reported-access-concern"),
             (dict(denied, type="agent_message"), "reported-access-concern"),
