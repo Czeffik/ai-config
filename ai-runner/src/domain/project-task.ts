@@ -60,7 +60,7 @@ const roles = z.strictObject({
 });
 export type TaskTeam = DeepReadonly<z.infer<typeof roles>>;
 export type TaskRole = keyof TaskTeam;
-const taskFiles = z.array(relativePath).min(1).max(24);
+const taskFiles = z.array(relativePath).min(1);
 const scopeSchema = z
   .array(
     z.strictObject({
@@ -68,15 +68,13 @@ const scopeSchema = z
       subjects: z.array(subjects).min(1).max(subjects.options.length),
     }),
   )
-  .min(1)
-  .max(24);
+  .min(1);
 type TaskScope = DeepReadonly<z.infer<typeof scopeSchema>>;
 
 function validScope(scope: TaskScope, files?: readonly string[]) {
   const declared = scope.flatMap((group) => group.files);
   const unique = new Set(declared);
   return (
-    declared.length <= 24 &&
     declared.length === unique.size &&
     declared.every(
       (path) =>

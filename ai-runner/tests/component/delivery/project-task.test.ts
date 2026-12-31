@@ -9,7 +9,12 @@ import { it, expect } from "vitest";
 import { join } from "node:path";
 import { existsSync, symlinkSync, writeFileSync, readFileSync } from "node:fs";
 import { projectCli } from "../../fixtures/project-cli.js";
-import { review, environment } from "../../fixtures/project-task.js";
+import {
+  edit,
+  environment,
+  exampleDraft,
+  review,
+} from "../../fixtures/project-task.js";
 
 it("keeps a dirty checkout untouched through correction, independent review and exact acceptance", ({
   onTestFinished,
@@ -195,6 +200,71 @@ it(
     expect(ready.phase).toBe("ready");
   },
 );
+
+it("previews, approves and stages all 25 exact paths in a single step", ({
+  onTestFinished,
+}) => {
+  // given: a recipe and a draft with a separate subject declaration per path
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  const added = Array.from({ length: 24 }, (_, i) => `src/value-${i}.txt`);
+  const files = ["src/input.ts", ...added];
+  const writes = Object.fromEntries(files.map((file) => [file, "new"]));
+  const scope = files.map((file) => ({ files: [file], subjects: ["code"] }));
+  const plan = {
+    ...f.plan,
+    steps: [{ ...f.plan.steps[0]!, files, scope }],
+  };
+  const check = [
+    "/usr/local/bin/node",
+    "-e",
+    `const fs = require('node:fs');
+for (const path of ${JSON.stringify(files)}) {
+  if (fs.readFileSync(path, 'utf8') !== 'new') process.exit(1);
+}
+process.stdout.write('ok');`,
+  ];
+  f.configure({
+    scope,
+    checks: [check],
+    environment: {
+      ...environment,
+      suites: [{ ...environment.suites[0]!, probe: check }],
+    },
+  });
+  const previewFile = join(f.home, "preview.json");
+  writeFileSync(
+    previewFile,
+    JSON.stringify({
+      plan: { ...exampleDraft, steps: [{ ...exampleDraft.steps[0]!, files }] },
+      subjects: ["code"],
+      correction: "Keep all assigned files in the candidate.",
+    }),
+  );
+  f.script([plan, review, { ...edit, writes }, review]);
+
+  // when: the owner previews, reviews, approves and runs the same exact scope
+  const preview = f.ok("preview", previewFile);
+  const reviewed = f.ok(
+    "plan",
+    "Update the input and add its values",
+    "--live",
+  );
+  f.ok("approve", reviewed.id, "--ref", reviewed.ref);
+  const ready = f.ok("execute", reviewed.id, "--live", "--trust-project");
+
+  // then: preview, writer, independent reviewer and committed tree cover the assigned paths
+  expect(preview.commitPreparation.paths).toEqual(files);
+  const writer = JSON.parse(f.prompt(2).trim().split("\n").at(-1)!);
+  expect(writer.assignment).toMatchObject({ files, scope });
+  const reviewer = JSON.parse(f.prompt(3).trim().split("\n").at(-1)!);
+  expect(reviewer.currentFiles).toMatchObject(writes);
+  expect(ready.phase).toBe("ready");
+  expect(ready.committedSteps).toBe(1);
+  expect(
+    f.git("diff", "--name-only", reviewed.base, ready.head).split("\n"),
+  ).toEqual([...files].sort());
+}, 30000);
 
 it("reviews an edited mandatory guide against its original instructions", ({
   onTestFinished,

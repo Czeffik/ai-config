@@ -60,6 +60,41 @@ it("binds subjects to exactly the planned paths, independently of filenames", ()
   expect(reference(changed)).not.toBe(reference(validated));
 });
 
+it.for(["one group", "one group per path"] as const)(
+  "accepts 25 exact paths in a draft and recipe with %s",
+  (layout) => {
+    // given: a step with an exact partition and the same scope as a planning hint
+    const files = Array.from({ length: 25 }, (_, i) => `input-${i}.ts`);
+    const scope = (
+      layout === "one group" ? [files] : files.map((file) => [file])
+    ).map((group) => ({ files: group, subjects: ["code"] }));
+    const plan = { ...draft, steps: [{ ...step, files, scope }] };
+
+    // when: both inputs are validated
+    // then: every path and subject declaration survives
+    expect(validateDraft(plan)).toEqual(plan);
+    expect(validateProject({ scope })?.scope).toEqual(scope);
+  },
+);
+
+it("rejects incomplete or repeated declarations for a step with over 24 paths", () => {
+  // given: 26 valid paths and one subject group for each path
+  const files = Array.from({ length: 26 }, (_, i) => `input-${i}.ts`);
+  const scope = files.map((file) => ({ files: [file], subjects: ["code"] }));
+  const incomplete = scope.slice(1);
+  const repeated = [scope[1]!, ...incomplete];
+
+  // when: a draft omits a path or repeats a declaration
+  // then: it cannot be reviewed, and recipe hints also require unique paths
+  expect(
+    validateDraft({ ...draft, steps: [{ ...step, files, scope: incomplete }] }),
+  ).toBeNull();
+  expect(
+    validateDraft({ ...draft, steps: [{ ...step, files, scope: repeated }] }),
+  ).toBeNull();
+  expect(validateProject({ scope: repeated })).toBeNull();
+});
+
 it.each(
   [
     undefined,
