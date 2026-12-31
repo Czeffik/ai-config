@@ -65,6 +65,59 @@ it("pins the same launcher settings for a task and the offline preview", ({
   expect(plan.team.planner).toEqual({ model: "fixture", effort: "medium" });
 }, 10000);
 
+it("returns a Wallet overflow rebuttal and a separate corruption check to plan review", ({
+  onTestFinished,
+}) => {
+  // given: one finding contradicts the allowed operations and another exposes a missing test
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  const request =
+    "Support payments and one refund per payment, with no top-ups. Replays have no effect. Reject corrupt Wallet histories.";
+  const plan = { ...f.plan, summary: request, criteria: [request] };
+  const blocking = [
+    "Two payments of 10 and both refunds overflow a wallet opened at INT_MAX.",
+    "The plan omits a test for impossible stored histories.",
+  ];
+  const summary =
+    "Balance plus outstanding payments equals opening credit. Payments transfer value, first refunds reverse the transfer and replays change nothing. The balance therefore cannot exceed opening credit.";
+  const tests =
+    "Verify both refunds restore INT_MAX. Reject a stored one-cent refund with zero balance and no outstanding payments.";
+  f.script([
+    plan,
+    { ...review, blocking },
+    { ...plan, summary, steps: [{ ...plan.steps[0], tests }] },
+    review,
+  ]);
+
+  // when: the runner revises the plan within its normal review allowance
+  const result = f.ok("plan", request, "--live");
+  const planner = f.prompt(2);
+  const reviewer = f.prompt(3);
+
+  // then: the planner gets both findings and a way to answer without an owner question
+  expect(planner).toContain("records evidence for rejections");
+  expect(planner).toContain("derive invariants from the allowed operations");
+  expect(planner).toContain("consider corrupt stored data separately");
+  expect(planner).toContain("explain the proof in summary");
+  expect(JSON.parse(planner.split("\n").at(-1)!)).toMatchObject({
+    role: "planner",
+    feedback: blocking,
+  });
+  // and: an independent reviewer gets the proof and the revised test alongside both findings
+  expect(reviewer).toContain("Verify rebuttals in plan.summary");
+  expect(reviewer).toContain("show how allowed operations reach it");
+  expect(JSON.parse(reviewer.split("\n").at(-1)!)).toMatchObject({
+    role: "planReviewer",
+    feedback: blocking,
+    plan: { summary, questions: [], steps: [{ tests }] },
+  });
+  expect(result).toMatchObject({
+    phase: "reviewed",
+    approval: null,
+    callCount: 4,
+  });
+}, 10_000);
+
 it("rejects a missing planning block even when the heading remains", ({
   onTestFinished,
 }) => {

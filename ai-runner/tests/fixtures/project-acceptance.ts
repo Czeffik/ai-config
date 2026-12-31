@@ -330,6 +330,7 @@ export const ordersAcceptance = {
       ...rootPlanning,
       ...planningRequirements,
       reviewScope,
+      correction,
     ],
     exclusions: [
       ...outsideOrders,
@@ -364,6 +365,7 @@ export const ordersAcceptance = {
         ...rootPlanning,
         ...planningRequirements,
         reviewScope,
+        correction,
         ...ordersWork,
       ],
       exclusions: [

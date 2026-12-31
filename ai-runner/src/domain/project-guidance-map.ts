@@ -59,6 +59,7 @@ const audiences = {
   all: [...work, "committing"],
   work,
   author: ["implementing", "correcting"],
+  revision: ["planning", "correcting"],
   review: ["plan-review", "code-review"],
   plan: ["planning", "detailing", "plan-review"],
   planner: ["planning", "detailing"],
@@ -191,7 +192,7 @@ const sections: readonly Selection[] = [
   ),
   block("rules/review.md#independence-and-evidence", "review", "inline"),
   ["rules/review.md#findings-and-severity", "review", "inline"],
-  block("rules/review.md#corrections-and-completion", "correcting", "inline"),
+  block("rules/review.md#corrections-and-completion", "revision", "inline"),
   ["rules/commits.md#atomic-commits", "committing", "inline"],
   [
     "rules/architecture.md#application-and-component-architecture",

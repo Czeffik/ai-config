@@ -15,6 +15,7 @@ it("keeps each group of instructions in its assigned phases", () => {
     plan: "skills/define-task/references/task-plan.md#task-card",
     planner: "skills/deliver-task/SKILL.md#plan-or-resume",
     author: "skills/implement-change/SKILL.md#validate-and-prepare-execution",
+    revision: "rules/review.md#corrections-and-completion",
     review: "rules/review.md#independence-and-evidence",
   };
   // when: mapping the complete lifecycle before subjects are known
@@ -31,11 +32,11 @@ it("keeps each group of instructions in its assigned phases", () => {
   );
   // then: review and authorship remain separate and only common rules reach Git
   expect(audiences).toEqual({
-    planning: ["all", "work", "plan", "planner"],
+    planning: ["all", "work", "plan", "planner", "revision"],
     detailing: ["all", "work", "plan", "planner"],
     "plan-review": ["all", "work", "plan", "review"],
     implementing: ["all", "work", "author"],
-    correcting: ["all", "work", "author"],
+    correcting: ["all", "work", "author", "revision"],
     "code-review": ["all", "work", "review"],
     committing: ["all"],
   });
