@@ -237,9 +237,27 @@ it("binds delegation to the current reviewed revision and invalidates it on revi
   expect(Object.isFrozen(approved.task)).toBe(true);
 });
 
+it.each(["writer", "runner"])(
+  "resolves a recipe with legacy check initiation %s as if omitted",
+  (checkInitiation) => {
+    // given: a valid recipe without the legacy setting
+    const recipe = { maxCalls: 8 };
+
+    // when: both forms are validated
+    const project = validateProject(recipe);
+    const legacy = validateProject({ ...recipe, checkInitiation });
+
+    // then: both resolve to the same settings with no legacy field
+    expect(project).not.toBeNull();
+    expect(project).not.toHaveProperty("checkInitiation");
+    expect(legacy).toStrictEqual(project);
+  },
+);
+
 it.each([
   { checks: [[]] },
   { checks: [[""]] },
+  { checkInitiation: "skip" },
   { maxCalls: 0 },
   { parallel: 20 },
   { models: { planner: { model: "x", effort: "unbounded" } } },
@@ -313,7 +331,6 @@ it("validates the direct policy, independent suites and draft models before appr
     checks: [["test"]],
     testDraft: true,
     commitSubject: "draft-or-title",
-    checkInitiation: "runner",
     models: { testDrafter: { model: "cheap", effort: "low" } },
   };
   // when: the recipe is decoded
@@ -323,11 +340,9 @@ it("validates the direct policy, independent suites and draft models before appr
     validateProject({ ...policy, checks: [["build"], ["test"]] }),
   ).toBeNull();
   expect(validateProject({ ...policy, commitSubject: "maybe" })).toBeNull();
-  expect(validateProject({ ...policy, checkInitiation: "skip" })).toBeNull();
   expect(validateProject({})).toMatchObject({
     commitSubject: "title",
     testDraft: false,
-    checkInitiation: "writer",
   });
 });
 

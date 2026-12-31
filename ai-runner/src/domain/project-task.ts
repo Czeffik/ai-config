@@ -99,7 +99,7 @@ const settings = z
     checks: z.array(commandSchema).max(16).default([]),
     models: roles.partial().default({}),
     environment: environmentSchema.optional(),
-    checkInitiation: z.enum(["writer", "runner"]).default("writer"),
+    checkInitiation: z.enum(["writer", "runner"]).optional(),
     commitSubject: z
       .enum(["title", "draft", "draft-or-title"])
       .default("title"),
@@ -115,7 +115,8 @@ const settings = z
     (value) =>
       !value.environment ||
       value.checks.length === value.environment.suites.length,
-  );
+  )
+  .transform(({ checkInitiation: _checkInitiation, ...project }) => project);
 export type Project = DeepReadonly<
   z.infer<typeof settings> & {
     recipePath?: string;

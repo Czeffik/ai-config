@@ -70,7 +70,7 @@ def task_recipe(shared, variant):
     commands, environment = recipe_checks(shared["environment"]["task_image"])
     return {"setup": [], "checks": commands, "environment": environment, "models": dict.fromkeys(ROLES, model),
             "scope": planning_scope(shared["files"]),
-            "checkInitiation": "writer", "commitSubject": "title", "testDraft": False,
+            "commitSubject": "title", "testDraft": False,
             "maxCalls": budget["task_calls"], "timeoutSeconds": budget["call_seconds"],
             "parallel": variant["parallelism"], "planRevisions": 1, "corrections": 2,
             **({"maxTokens": budget["task_token_threshold"]} if budget["task_token_threshold"] is not None else {})}

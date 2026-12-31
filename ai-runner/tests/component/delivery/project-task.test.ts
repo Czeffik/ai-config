@@ -219,6 +219,102 @@ it("asks a question before planning and accepts a later recipe only after fresh 
 const inputCheck =
   "if(require('node:fs').readFileSync('src/input.ts','utf8')!=='new'){ console.error('expected new');process.exit(1) }process.stdout.write('ok')";
 
+it.for([undefined, "writer", "runner"] as const)(
+  "runs approved checks in order after correction with checkInitiation %s",
+  { timeout: 90000 },
+  (checkInitiation, { onTestFinished }) => {
+    // given: two approved checks and a scripted writer whose first edit fails
+    const f = projectCli();
+    onTestFinished(f.dispose);
+    const inputCommand = f.recipe.checks[0]!;
+    const inputSuite = f.recipe.environment.suites[0]!;
+    const node = "/usr/local/bin/node";
+    const readTest =
+      "require('node:fs').readFileSync('src/input.test.cjs','utf8')";
+    const testCommand = [
+      node,
+      "-e",
+      `if(${readTest}.includes('expected new'))process.stdout.write('ok')`,
+    ];
+    const testSuite = {
+      ...inputSuite,
+      id: "test-source",
+      probe: [
+        node,
+        "-e",
+        `if(${readTest}===${JSON.stringify(inputCheck)})process.stdout.write('ok')`,
+      ],
+    };
+    const checks = [inputCommand, testCommand];
+    const suites = [inputSuite, testSuite];
+    f.configure({
+      checks,
+      environment: { ...f.recipe.environment, suites },
+      checkInitiation,
+    });
+
+    // when: the operator approves and executes the recipe
+    const plan = f.ok("plan", "Change old to new", "--live");
+    f.ok("approve", plan.id, "--ref", plan.ref);
+    const ready = f.ok("execute", plan.id, "--live", "--trust-project");
+
+    // then: only the first check runs on the rejected tree, and both run on the correction
+    const report = f.ok("report", plan.id);
+    expect(ready.phase).toBe("ready");
+    expect(report.project).not.toHaveProperty("checkInitiation");
+    const tree = f.git("rev-parse", ready.head + "^{tree}");
+    const failedTree = report.verification[0].tree;
+    expect(failedTree).not.toBe(tree);
+    const failed = {
+      attempt: 1,
+      tree: failedTree,
+      argv: inputCommand,
+      passed: false,
+      exitCode: 1,
+      verifiedSuites: [],
+    };
+    const passed = checks.map((argv, index) => ({
+      attempt: 2,
+      tree,
+      argv,
+      passed: true,
+      exitCode: 0,
+      verifiedSuites: [suites[index]!.id],
+    }));
+    expect(report.verification).toMatchObject([failed, ...passed]);
+
+    // and: each writer receives the strict response contract and the approved checks
+    for (const [index, role, required, results] of [
+      [2, "implementer", ["guidanceIssue", "summary"], []],
+      [3, "corrector", ["guidanceIssue", "summary", "support"], [failed]],
+    ] as const) {
+      const { prompt, schema } = f.submission(index);
+      expect(schema).toMatchObject({ required, additionalProperties: false });
+      expect(schema).not.toHaveProperty("properties.checks");
+      const context = JSON.parse(prompt.trimEnd().split("\n").at(-1)!);
+      expect(context).toMatchObject({
+        role,
+        checks,
+        requiredObservations: suites,
+        results,
+      });
+      expect(context).not.toHaveProperty("checkInitiation");
+      expect(context).not.toHaveProperty("checkIds");
+    }
+
+    // and: the fresh reviewer receives both passing results before the corrected commit
+    const fresh = JSON.parse(f.prompt(4).trimEnd().split("\n").at(-1)!);
+    expect(fresh).toMatchObject({
+      role: "finalReviewer",
+      tree,
+      results: passed,
+    });
+    expect(report.changes).toMatchObject([
+      { attempt: 2, tree, reviewSession: "offline-4" },
+    ]);
+  },
+);
+
 it(
   "corrects and reviews a large non-final candidate, then reviews the full cumulative change",
   { timeout: 90000 },
