@@ -216,6 +216,69 @@ it("asks a question before planning and accepts a later recipe only after fresh 
   expect(f.ok("approve", plan.id, "--ref", revised.ref).phase).toBe("approved");
 }, 60000);
 
+it("keeps open review findings and a planner response through an owner clarification", ({
+  onTestFinished,
+}) => {
+  // given: an automatic revision answers a false objection and needs one owner decision
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  f.configure();
+  const findings = [
+    "The commit subject is absent.",
+    "Isolate the CLI mapping.",
+  ];
+  const response = "Step A already supplies the subject under title mode.";
+  const clarification = "Keep the handler signature and production wiring.";
+  const revised = {
+    ...f.plan,
+    summary:
+      "Use a recording service to verify the command, count and response.",
+  };
+  f.script([
+    f.plan,
+    { ...review, blocking: findings },
+    {
+      ...f.plan,
+      steps: [],
+      summary: response,
+      questions: ["Which API must stay stable?"],
+    },
+    revised,
+    review,
+  ]);
+  const paused = f.ok("plan", "Test the CLI", "--live");
+  expect(paused.phase).toBe("questions");
+
+  // when: the owner clarifies the contract in a new process
+  const replacement = f.ok(
+    "revise",
+    paused.id,
+    clarification,
+    "--ref",
+    paused.ref,
+    "--live",
+  );
+
+  // then: both new roles can assess the outstanding work and the rebuttal
+  for (const index of [3, 4]) {
+    const input = JSON.parse(f.prompt(index).split("\n").at(-1)!);
+    expect(input.ownerInput).toEqual([clarification]);
+    expect(input.feedback).toEqual(expect.arrayContaining(findings));
+    expect(input.feedback).toContainEqual(expect.stringContaining(response));
+  }
+  expect(JSON.parse(f.prompt(4).split("\n").at(-1)!).plan).toEqual(revised);
+  expect(replacement).toMatchObject({
+    phase: "reviewed",
+    approval: null,
+    callCount: 5,
+  });
+  expect(replacement.ref).not.toBe(paused.ref);
+  expect(f.cli("approve", paused.id, "--ref", paused.ref).status).not.toBe(0);
+  expect(f.ok("approve", paused.id, "--ref", replacement.ref).phase).toBe(
+    "approved",
+  );
+}, 30000);
+
 const inputCheck =
   "if(require('node:fs').readFileSync('src/input.ts','utf8')!=='new'){ console.error('expected new');process.exit(1) }process.stdout.write('ok')";
 

@@ -6,7 +6,11 @@ import { collectProjection } from "./project-projection.js";
 import { z } from "zod";
 import { join } from "node:path";
 import { mkdirSync, rmSync } from "node:fs";
-import type { Assignment, TaskPorts } from "../../domain/project-flow.js";
+import {
+  isPlanning,
+  type Assignment,
+  type TaskPorts,
+} from "../../domain/project-flow.js";
 import { plannedCommits } from "../../domain/project-commit.js";
 import { containsCredential } from "../../domain/contract-values.js";
 import {
@@ -231,7 +235,12 @@ function prepareSubmission(
       : { feedback: draft ? [] : t.feedback, results: [] };
   const input = { ...context, ...evidence };
   const prompt = introduction + JSON.stringify(input);
-  if (Buffer.byteLength(prompt) > maxPromptBytes || containsCredential(input))
+  const tooLarge = Buffer.byteLength(prompt) > maxPromptBytes;
+  if (tooLarge && isPlanning(t) && t.feedback.length)
+    throw Error(
+      "Role guidance and required plan feedback exceed the 512 KiB prompt limit.",
+    );
+  if (tooLarge || containsCredential(input))
     throw Error("Unsafe or excessive task context.");
   return {
     guidance: prepared.evidence,

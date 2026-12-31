@@ -109,7 +109,7 @@ In the target Git root, use the same `runner` and `store` variables. Run plannin
 "$runner" --home "$store" --json task status ID
 ```
 
-To answer a question or change plan inputs, revise with the full currently observed reference. Revision creates a new approval target. It reloads the project default recipe unless you repeat the alternate `--config`.
+To answer a question or change plan inputs, revise with the full currently observed reference. Revision clears the previous verdict and approval. It keeps open findings and the planner’s response to them when a question interrupts replanning. The next planner and independent reviewer receive that feedback alongside your clarifications. If the required context exceeds the 512 KiB prompt limit, the runner stops before dispatch. Revision reloads the project default recipe unless you repeat the alternate `--config`.
 
 ```sh
 "$runner" --home "$store" --json task revise ID 'Clarification or requested change' --ref REF --live

@@ -260,6 +260,12 @@ function afterTurns(
     return {
       phase,
       plan: first,
+      // A question can replace the proposal with an empty step list. Preserve
+      // the response to open findings for the next independent review.
+      feedback:
+        first.questions.length && t.feedback.length
+          ? [...new Set([...t.feedback, "Previous planner — " + first.summary])]
+          : t.feedback,
       guidanceDigest: null,
       ref: planReference(
         { ...t, plan: first, guidanceDigest: null },

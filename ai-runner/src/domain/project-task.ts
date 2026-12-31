@@ -460,7 +460,6 @@ export function decideTask(task: ProjectTask, decision: Decision): TaskOutcome {
     review: null,
     planRound: 0,
     detailed: 0,
-    feedback: [],
     stop: null,
     instructions: [...task.instructions, decision.text],
     project: decision.project,

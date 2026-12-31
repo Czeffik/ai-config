@@ -405,6 +405,26 @@ it("refuses to dispatch when required correction findings do not fit", ({
   expect(existsSync(join(f.home, "call-0"))).toBe(false);
 }, 10_000);
 
+it("stops before dispatch when a revision cannot include all open plan feedback", ({
+  onTestFinished,
+}) => {
+  // given: the required feedback exceeds the entire prompt budget
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  const task = roleCheckpoint(f, {
+    phase: "planning",
+    feedback: Array.from({ length: 60 }, (_, i) => i + "…".repeat(3900)),
+  });
+  // when: a revision would lose evidence
+  const turn = f.turn(task, { role: "planner" });
+  // then: the full checkpoint is left for inspection without a partial submission
+  expect(turn).toMatchObject({
+    sessionId: null,
+    error: expect.stringMatching(/plan feedback.*512 KiB/u),
+  });
+  expect(existsSync(join(f.home, "call-0"))).toBe(false);
+}, 10_000);
+
 it("initializes a planning-only recipe without dispatching a role", ({
   onTestFinished,
 }) => {

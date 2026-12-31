@@ -237,6 +237,40 @@ it("binds delegation to the current reviewed revision and invalidates it on revi
   expect(Object.isFrozen(approved.task)).toBe(true);
 });
 
+it("keeps open feedback across repeated revisions without carrying the old verdict", () => {
+  // given: no automatic revisions remain and approval is unavailable
+  const feedback = ["Show how to control a final service."];
+  const task = plannedTask({
+    phase: "blocked",
+    feedback,
+    review: {
+      summary: "Check test feasibility",
+      blocking: feedback,
+      risks: [],
+    },
+  });
+  const decision = {
+    action: "revise" as const,
+    ref: task.ref,
+    text: "The public handler signature stays the same.",
+    project: task.project,
+    team: task.team,
+  };
+  // when: a clarification is followed by another before a fresh review
+  const first = decideTask(task, decision);
+  if (first.kind !== "changed") throw Error(first.reason);
+  const second = decideTask(
+    { ...first.task, ref: "new" },
+    { ...decision, ref: "new", text: "Leave production wiring alone." },
+  );
+  // then: both planners receive the same unresolved finding exactly once
+  for (const result of [first, second])
+    expect(result).toMatchObject({
+      kind: "changed",
+      task: { feedback, review: null, approval: null, guidanceDigest: null },
+    });
+});
+
 it.each(["writer", "runner"])(
   "resolves a recipe with legacy check initiation %s as if omitted",
   (checkInitiation) => {
