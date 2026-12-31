@@ -14,7 +14,8 @@
 
 ## Rules for the task
 
-Follow global `AGENTS.md` or `CLAUDE.md` symlinks to `rules/collaboration.md`. Resolve links from each file's real directory. With or without skills, read only applicable sections and reuse them across phases. Follow all matching instructions, including conditional reads. Other links are references. Report missing required sources before dependent work.
+Follow global `AGENTS.md` or `CLAUDE.md` symlinks to `rules/collaboration.md`. Resolve links from each file's real directory. <!-- runner:start rules-for-the-task -->With or without skills, read only applicable sections and reuse them across phases. Follow all matching instructions, including conditional reads. Other links are references. Report missing required sources before dependent work.
+<!-- runner:end rules-for-the-task -->
 
 - Requirements, acceptance criteria or plans → [Requirements](requirements.md)
 - Code (including scripts) → [Architecture](architecture.md) for boundaries, [Clean code](clean-code.md) for implementation, [Testing](testing.md) for affected checks

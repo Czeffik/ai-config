@@ -20,9 +20,11 @@ Default to one independent reviewer across applicable criteria. Add specialists 
 ## Independence and evidence
 
 - Provide the agreed task, scope, requirements, acceptance criteria, applicable rules, current artifact or diff, necessary context and verification evidence. Omit the author's full reasoning history and avoid steering conclusions.
-- Reviewers may inspect related code and documents and run checks. Reviewers never edit the artifact. The author owns corrections.
+- <!-- runner:start independence-and-evidence -->
+  Reviewers may inspect related code and documents and run checks. Reviewers never edit the artifact. The author owns corrections.
 - Trace consequences through dependencies. Separate introduced or exposed issues from unrelated existing ones. Existing issues alone do not expand scope.
 - Distinguish observed failures, supported inferences and open questions. Tests and code alone cannot establish business requirements. Zero findings is valid.
+<!-- runner:end independence-and-evidence -->
 
 ## Findings and severity
 
@@ -32,7 +34,8 @@ Default to one independent reviewer across applicable criteria. Add specialists 
 
 ## Corrections and completion
 
-- The author checks each finding against evidence and agreement, fixes valid issues in scope and records evidence for rejections.
+- <!-- runner:start corrections-and-completion -->
+  The author checks each finding against evidence and agreement, fixes valid issues in scope and records evidence for rejections.<!-- runner:end corrections-and-completion -->
 - Bring unresolved material disputes and changes to requirements, scope or consequential design to me. Continue unaffected agreed work.
 - Rerun affected checks. Obtain targeted re-review of changes and consequences on the handoff version. For small fixes, skip full restarts. Involve only affected specialists. No fixed round limit applies. If progress stalls, report the issue and seek a decision.
 - Report scope, findings, dispositions, checks and limitations. Disclose unavailable required independent review and leave it unmet. Self-review cannot substitute.
