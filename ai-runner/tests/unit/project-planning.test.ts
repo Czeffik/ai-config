@@ -364,3 +364,34 @@ it("does not override a guidance stop or a partial effect with an automatic repa
     expect(h.roles).toHaveLength(4);
   }
 });
+
+it.each([{}, { ...detail, tests: "INCOMPLETE" }])(
+  "never resubmits a settled failed repair on resume",
+  async (failed) => {
+    // given: an explicit incomplete marker and one unusable follow-up
+    const h = taskHarness([
+      plan,
+      { ...detail, tests: "INCOMPLETE" },
+      detail,
+      detail,
+      failed,
+    ]);
+    // when: the first repair settles
+    const out = await driveTask(planning({ parallel: 3 }), h.ports);
+    // then: only a revision can start more work
+    if (out.kind !== "changed") throw Error();
+    expect(out.task).toMatchObject({
+      phase: "blocked",
+      pending: null,
+      stop: expect.stringMatching(/repair failed/i),
+    });
+    expect((await driveTask(out.task, h.ports)).kind).toBe("rejected");
+    expect(h.roles).toEqual([
+      "planner",
+      "detailPlanner",
+      "detailPlanner",
+      "detailPlanner",
+      "detailPlanner",
+    ]);
+  },
+);

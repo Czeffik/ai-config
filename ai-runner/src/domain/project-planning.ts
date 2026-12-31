@@ -60,8 +60,9 @@ export function incompleteFields(
       : [];
   return requested.filter(
     (field) =>
-      answer[field].length >= planTextLimit - 100 &&
-      !/[.!?]["'”’)`\]]*$/u.test(answer[field]),
+      answer[field] === "INCOMPLETE" ||
+      (answer[field].length >= planTextLimit - 100 &&
+        !/[.!?]["'”’)`\]]*$/u.test(answer[field])),
   );
 }
 
@@ -82,17 +83,12 @@ export function detailedPlan(
 ): Patch {
   const repairs = t.detailRepairs.filter((r) => !details.has(r.step));
   const sessions = new Map(Object.entries(t.detailSessions));
-  let exhausted: string | null = null;
   const steps = t.plan!.steps.map((step) => {
     const detail = details.get(step.id);
     if (!detail) return step;
     const repair = t.detailRepairs.find((r) => r.step === step.id);
     if (detail.incomplete.length) {
-      const issue = { step: step.id, fields: detail.incomplete };
-      repairs.push(issue);
-      if (repair)
-        exhausted =
-          incompleteMessage(issue) + " Repair failed. Revise the plan.";
+      repairs.push({ step: step.id, fields: detail.incomplete });
     } else sessions.set(step.id, detail.sessionId);
     const replace = repair?.fields ?? fields;
     return {
@@ -101,6 +97,11 @@ export function detailedPlan(
       tests: replace.includes("tests") ? detail.tests : step.tests,
     };
   });
+  // Pending repairs are always in the next batch. A settled attempt without
+  // a valid answer consumes that opportunity too.
+  const exhausted = repairs.find((issue) =>
+    t.detailRepairs.some((r) => r.step === issue.step),
+  );
   return {
     detailSessions: Object.fromEntries(sessions),
     detailRepairs: repairs,
@@ -110,7 +111,11 @@ export function detailedPlan(
       : sessions.size === steps.length
         ? "plan-review"
         : "detailing",
-    stop: stop ?? exhausted,
+    stop: exhausted
+      ? [incompleteMessage(exhausted), stop, "Repair failed. Revise the plan."]
+          .filter(Boolean)
+          .join(" ")
+      : stop,
   };
 }
 
