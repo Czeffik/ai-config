@@ -27,10 +27,10 @@ class ExperimentCLI(unittest.TestCase):
             stub.write_text(f"#!/bin/sh\necho unexpected >> '{self.home}/client.log'\nexit 1\n")
             stub.chmod(0o700)
 
-    def cli(self, *args, status=0):
+    def cli(self, *args, status=0, umask=-1):
         self.path.write_text(json.dumps(self.config))
         result = subprocess.run([sys.executable, "-B", RUNNER / "evaluate.py", "experiment", *args], cwd=self.home,
-                                text=True, capture_output=True, timeout=900, env=self.env)
+                                text=True, capture_output=True, timeout=900, env=self.env, umask=umask)
         self.assertFalse((self.home / "client.log").exists())
         if status is None:
             self.assertNotEqual(0, result.returncode)
@@ -55,6 +55,27 @@ else:
     sys.exit(125)
 """)
         stub.chmod(0o700)
+
+    def test_linked_worktree_permissions_are_checked_before_the_first_standalone_attempt(self):
+        # Given a mixed matrix starting with a standalone participant and a private destination parent.
+        parent = self.home / "series"
+        parent.mkdir(mode=0o700)
+        plan = self.cli("preview", self.path)
+        self.assertEqual("plain", plan["matrix"][0]["variant"])
+        args = ("run", self.path, parent / "run", "--offline", "--expect", plan["plan_sha256"])
+
+        # When Git checks out owner-only files.
+        error = self.cli(*args, status=None, umask=0o077)
+
+        # Then the batch stops before any attempt and removes the probe.
+        self.assertIn("0600", error)
+        self.assertIn("0644", error)
+        self.assertIn("umask 022", error)
+        self.assertEqual([], list(parent.iterdir()))
+
+        # And the same plan under the normal mask reaches the next prerequisite.
+        self.assertIn("Build the current checkout", self.cli(*args, status=None, umask=0o022))
+        self.assertEqual([], list(parent.iterdir()))
 
     def test_task_matrix_requires_the_current_built_launcher_before_any_attempt(self):
         plan = self.cli("preview", self.path)

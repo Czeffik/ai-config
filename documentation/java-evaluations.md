@@ -133,6 +133,8 @@ npm --prefix ai-runner run build
 
 A null launcher in `task_runtime` allows preview. Before running any task-containing experiment, use a preview with a build. The evaluator compares the compiled files with a fresh compilation from clean runner inputs and fingerprints Node and the installed production dependencies. If source, build or dependency inputs change, build again and inspect a fresh preview. Standalone-only experiments and report collection can run without the launcher.
 
+Before the first attempt of a batch with task variants, `experiment run` checks a disposable linked Git worktree beside the destination. This applies offline and live, even when a standalone participant goes first. If Git creates Wallet starter files with mode `0600` instead of `0644`, the permission check stops the batch before creating the run directory. Use `umask 022` in a subshell for that run and keep the experiment directory owner-only (`0700`).
+
 Task variants also require the local Java and Node checker in `environment.task_image`. The [Dockerfile](../tests/evals/experiments/Wallet-checker.Dockerfile) lists its two pinned Linux arm64 base images. Confirm both exact IDs are already available on the selected local daemon before building. Run these commands from the repository root:
 
 ```sh

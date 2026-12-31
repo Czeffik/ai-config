@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import os
+import stat
 import tempfile
 import time
 
@@ -41,14 +42,20 @@ def preflight(plan, live, expected, isolated_host, interactive, destination, ope
             raise ValueError("Install the standalone Codex client before live execution")
     environment = plan["shared"]["environment"]
     if "task" in adapters:
-        runtime = plan["task_runtime"]
-        if runtime["launcher"] is None:
-            raise ValueError("Build the current checkout's task launcher and put the pinned Node version on PATH")
-        if resolve_task_image(environment["task_image"]) != environment["task_image"]:
-            raise ValueError("Local task checker image drifted")
-        if live:
-            with tempfile.TemporaryDirectory() as temp:
-                binding = prepare(Path(temp), linked=False)
+        with tempfile.TemporaryDirectory(dir=destination.resolve().parent) as temp:
+            # The primary starter sets modes explicitly. A linked checkout inherits the caller's umask.
+            binding = prepare(private_root(Path(temp)), linked=True)
+            for name in java_delivery.STARTER_FILES:
+                mode = stat.S_IMODE((binding.project / name).stat().st_mode)
+                if mode != 0o644:
+                    raise ValueError(f"Git created a Wallet worktree file with mode {mode:04o}. Expected 0644. "
+                                     "Use umask 022 for the experiment and keep the run directory owner-only.")
+            runtime = plan["task_runtime"]
+            if runtime["launcher"] is None:
+                raise ValueError("Build the current checkout's task launcher and put the pinned Node version on PATH")
+            if resolve_task_image(environment["task_image"]) != environment["task_image"]:
+                raise ValueError("Local task checker image drifted")
+            if live:
                 variant = next(v for v in plan["variants"].values() if v["adapter"] == "task")
                 task_configuration(runtime, binding, variant["recipe"], variant["launcher"], login=True)
     if delivery_checks.resolve_image(environment["image"]) != environment["image"]:
