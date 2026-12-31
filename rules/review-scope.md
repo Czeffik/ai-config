@@ -1,3 +1,4 @@
+<!-- runner:start review-scope-and-timing -->
 # Review scope and timing
 
 Assess each artifact separately. Obtain independent review if the user, project or selected skill explicitly requires it or any condition below applies.
@@ -10,3 +11,5 @@ Assess each artifact separately. Obtain independent review if the user, project 
 When independent review applies, use the [review criteria](review.md) for requirements and designs before dependent implementation, code after checks and before handoff, and maintained documents before others rely on them.
 
 Otherwise, demonstrable self-checks suffice for low-risk, reversible local changes. Verify internal renames with the build and affected tests. Run corrected documentation commands when authorized and check output. If required checks fail or are unavailable, reassess risk, report gaps and leave verification open.
+<!-- runner:end review-scope-and-timing -->
+<!-- runner:require review.md if review -->

@@ -6,6 +6,7 @@ Review each artifact against the [agreement](collaboration.md), intended outcome
 
 Use [review scope and timing](review-scope.md) to decide when independent review applies.
 
+<!-- runner:start one-reviewer-applicable-criteria -->
 ## One reviewer, applicable criteria
 
 Default to one independent reviewer across applicable criteria. Add specialists only on explicit user request or explicit configuration in the selected procedure. Assign distinct responsibilities.
@@ -16,6 +17,8 @@ Default to one independent reviewer across applicable criteria. Add specialists 
 - [Testing](testing.md) — Check scenarios and failures exercised through affected boundaries.
 - [Engineering](engineering.md) — Check integration resources, failures and operational data.
 - [Documentation](documentation.md) — Verify descriptions, rationale and commands against the maintained system.
+<!-- runner:end one-reviewer-applicable-criteria -->
+<!-- runner:require system-architecture.md -->
 
 ## Independence and evidence
 

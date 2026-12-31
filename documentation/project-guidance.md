@@ -41,7 +41,7 @@ Adding comments changes the pinned file digest. A project that imports a local c
 
 ### Declare required imports
 
-The original thirteen launcher excerpts have no imports. A `block` row defaults to `"none"`. To declare dependencies, set the fifth argument to `"declared"` and place one requirement per line immediately after the closing marker. Keep these lines together.
+The original thirteen launcher excerpts have no imports. A `block` row defaults to `"none"`. To declare dependencies, set the fifth argument to `"declared"` and place one requirement per line immediately after the closing marker. Keep these lines together. The [review scope](../rules/review-scope.md) uses a conditional import, while the [review criteria](../rules/review.md) require the system architecture rules whenever that block applies.
 
 ```markdown
 <!-- runner:start local-checks -->

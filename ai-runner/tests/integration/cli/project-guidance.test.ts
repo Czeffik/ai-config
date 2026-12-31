@@ -11,6 +11,8 @@ import { dirname, join, resolve } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { projectCli } from "../../fixtures/project-cli.js";
 import { projectLauncher } from "../../fixtures/project-launcher.js";
+import { ordersPlan } from "../../fixtures/project-orders.js";
+import { review } from "../../fixtures/project-task.js";
 import type { TaskPreview } from "../../../src/domain/project-guidance.js";
 
 const orders = resolve("examples/orders.json");
@@ -170,6 +172,74 @@ it("rejects an older standalone planning procedure with the same heading", ({
     reason: "unresolved-procedure",
     source: `project:${imported}`,
   });
+}, 10_000);
+
+it("keeps explicit review imports after a verb change and out of planner evidence", ({
+  onTestFinished,
+}) => {
+  // given: reworded launcher guidance and a nested policy with a review-only import
+  const f = projectLauncher(onTestFinished);
+  const reviewPath = join(f.launcher, "rules/review.md");
+  writeFileSync(
+    reviewPath,
+    readFileSync(reviewPath, "utf8").replace(
+      "Check [system guarantees]",
+      "Consult [system guarantees]",
+    ),
+  );
+  f.gitLauncher("commit", "-qam", "Rephrase the system review instruction");
+
+  const readme = "# Orders\n\nClerks look up orders by number.\n";
+  const data = "Keep order numbers stable across storage changes.";
+  writeFileSync(join(f.repo, "README.md"), readme);
+  writeFileSync(join(f.repo, "src/AGENTS.md"), "Read [policy](policy.md).");
+  writeFileSync(
+    join(f.repo, "src/policy.md"),
+    [
+      "Preserve the existing order workflow.",
+      "",
+      "<!-- runner:start local-checks -->",
+      "Consult the data policy.",
+      "<!-- runner:end local-checks -->",
+      "<!-- runner:require data.md if review -->",
+    ].join("\n"),
+  );
+  writeFileSync(join(f.repo, "src/data.md"), data);
+  writeFileSync(
+    join(f.repo, "src/orders.ts"),
+    "export const orderNumbers = [17, 23];\n",
+  );
+  f.git("add", "README.md", "src");
+  f.git("commit", "-qm", "Pin Orders evidence and nested review policy");
+  f.script([ordersPlan, review]);
+
+  // when: preview resolves the proposed scope and planning discovers that scope
+  const preview: TaskPreview = f.ok("preview", orders);
+  const plan = f.ok("plan", "Look up orders by number", "--live");
+  const planner = f.prompt(0);
+  const reviewer = f.prompt(1);
+  const { currentFiles } = JSON.parse(planner.split("\n").at(-1)!);
+
+  // then: review receives the declared imports while the planner gets ordinary evidence
+  expect(plan.phase).toBe("reviewed");
+  const reviewPhase = preview.phases.find((p) => p.role === "planReviewer")!;
+  expect
+    .soft(reviewPhase.selected.map((s) => s.source))
+    .toEqual(
+      expect.arrayContaining([
+        "distribution:rules/system-architecture.md",
+        "project:src/data.md",
+      ]),
+    );
+  expect
+    .soft(reviewer.match(/^## .+$/gm))
+    .toContain("## distribution:rules/system-architecture.md");
+  expect
+    .soft(reviewer.match(/^## src\/data\.md\n\n.+$/m)?.[0])
+    .toBe(`## src/data.md\n\n${data}`);
+  expect(currentFiles["README.md"]).toBe(readme);
+  expect(currentFiles["src/policy.md"]).toBeUndefined();
+  expect(currentFiles["src/data.md"]).toBeUndefined();
 }, 10_000);
 
 it("shows the standalone Orders obligations without project guidance, login or execution", ({
