@@ -6,6 +6,7 @@ import {
   readdirSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -17,14 +18,22 @@ import type {
   TaskCandidate,
   TaskTarget,
 } from "../../domain/project-task.js";
-import { parents, readRegular, requireGit, stat } from "../git/files.js";
+import {
+  directory,
+  parents,
+  readRegular,
+  requireGit,
+  stat,
+  type File,
+  type Mode,
+} from "../git/files.js";
 import { records, text } from "../git/repository.js";
 import {
   addProjectWorktree,
-  projectFiles,
   projectGit,
   readProjectCandidate,
   readProjectHead,
+  readProjectSnapshot,
   writeProjectCommit,
 } from "./project-git.js";
 
@@ -37,8 +46,17 @@ export {
 
 const maxFileBytes = 2 * 1024 * 1024;
 
-type Snapshot = Readonly<{ content: string; mode: number }>;
-type Change = Readonly<{ before: Snapshot | undefined; after: string }>;
+type Snapshot = Readonly<{
+  content: string;
+  mode: number;
+  dev: number;
+  ino: number;
+}>;
+type Change = Readonly<{
+  before: Snapshot | undefined;
+  after: string | null;
+  mode: Mode;
+}>;
 type Refusal = Readonly<{ refused: string }>;
 
 function isText(content: string) {
@@ -83,7 +101,7 @@ function editPath(cwd: string, path: string): Snapshot | undefined | Refusal {
       return {
         refused: "An edit requires a bounded regular file with one link.",
       };
-    const bytes = readRegular(absolute).bytes;
+    const bytes = readRegular(absolute, true, entry.size).bytes;
     let content: string;
     try {
       content = text(bytes);
@@ -92,7 +110,12 @@ function editPath(cwd: string, path: string): Snapshot | undefined | Refusal {
     }
     if (!isText(content))
       return { refused: "Project edits require UTF-8 text." };
-    return { content, mode: entry.mode & 0o777 };
+    return {
+      content,
+      mode: entry.mode & 0o7777,
+      dev: entry.dev,
+      ino: entry.ino,
+    };
   }
   throw new Error("Missing project edit path.");
 }
@@ -134,8 +157,8 @@ function becomesIgnored(cwd: string, changes: ReadonlyMap<string, Change>) {
     for (const parent of [".", ...parents(paths)]) {
       const rule = join(parent, ".gitignore");
       const change = changes.get(rule);
-      const entry = stat(join(cwd, rule));
-      if (!change && !entry?.isFile()) continue;
+      if (change?.after === null) continue;
+      if (!change && !stat(join(cwd, rule))?.isFile()) continue;
       const bytes = change
         ? Buffer.from(change.after)
         : readRegular(join(cwd, rule)).bytes;
@@ -153,31 +176,66 @@ function becomesIgnored(cwd: string, changes: ReadonlyMap<string, Change>) {
   }
 }
 
-function installEdit(cwd: string, path: string, change: Change) {
+function permissions(mode: Mode) {
+  return mode === "100755" ? 0o755 : 0o644;
+}
+
+function matchesBaseline(
+  before: Snapshot | undefined | Refusal,
+  file: File | undefined,
+): before is Snapshot | undefined {
+  return before === undefined
+    ? file === undefined
+    : !("refused" in before) &&
+        !!file &&
+        before.mode === permissions(file.mode) &&
+        file.bytes.equals(Buffer.from(before.content));
+}
+
+function applyEdit(cwd: string, path: string, change: Change) {
+  const { before, after } = change;
   const present = editPath(cwd, path);
   requireGit(
-    present === undefined
-      ? change.before === undefined
-      : !("refused" in present) &&
-          present.content === change.before?.content &&
-          present.mode === change.before.mode,
-    "The project file changed before its edit was written.",
+    before === undefined
+      ? present === undefined
+      : present &&
+          !("refused" in present) &&
+          present.content === before.content &&
+          present.mode === before.mode &&
+          present.dev === before.dev &&
+          present.ino === before.ino,
+    "The project file changed before its measured edit.",
   );
   const destination = join(cwd, path);
+  if (after === null) {
+    unlinkSync(destination);
+    return;
+  }
   const parent = dirname(destination);
   mkdirSync(parent, { recursive: true, mode: 0o755 });
   const temporary = join(parent, `.ai-runner-edit-${randomUUID()}`);
-  const mode = change.before?.mode ?? 0o644;
-  writeFileSync(temporary, change.after, { flag: "wx", mode });
+  const mode = permissions(change.mode);
+  writeFileSync(temporary, after, { flag: "wx", mode });
   try {
     chmodSync(temporary, mode);
-    if (change.before) {
+    if (before) {
       renameSync(temporary, destination);
     } else {
       linkSync(temporary, destination);
     }
   } finally {
     if (stat(temporary)) unlinkSync(temporary);
+  }
+}
+
+function pruneDeletedParents(cwd: string, deleted: readonly string[]) {
+  // A retained file, link, gitlink or unrelated entry keeps its parent alive.
+  for (const path of [...parents(deleted)].sort(
+    (a, b) => b.length - a.length,
+  )) {
+    const absolute = join(cwd, path);
+    directory(absolute);
+    if (readdirSync(absolute).length === 0) rmdirSync(absolute);
   }
 }
 
@@ -188,26 +246,35 @@ export function stageProjection(
   files: readonly MeasuredText[],
 ): TaskCandidate {
   const { cwd } = target;
-  requireGit(
-    readProjectCandidate(target, scope).tree === expectedTree,
-    "Stale projection.",
+  const { candidate, contents, parentFiles } = readProjectSnapshot(
+    target,
+    scope,
   );
+  requireGit(candidate.tree === expectedTree, "Stale projection.");
+  const approved = new Set(scope);
   const changes = new Map<string, Change>();
   for (const { path, content } of files) {
     requireGit(
-      scope.includes(path) &&
+      approved.has(path) &&
         path.toLowerCase() !== ".ai-runner.json" &&
         !changes.has(path) &&
-        isText(content) &&
+        (content === null ||
+          (typeof content === "string" && isText(content))) &&
         !projectIgnored(cwd, path),
       "Invalid measured path or text.",
     );
     const before = editPath(cwd, path);
+    const original = contents.get(path);
     requireGit(
-      !before || (!("refused" in before) && before.content !== content),
+      matchesBaseline(before, original) &&
+        (content === null ? before !== undefined : before?.content !== content),
       "Unsupported projected change.",
     );
-    changes.set(path, { before, after: content });
+    changes.set(path, {
+      before,
+      after: content,
+      mode: original?.mode ?? parentFiles.get(path)?.mode ?? "100644",
+    });
   }
   requireGit(
     changes.size && !becomesIgnored(cwd, changes),
@@ -223,9 +290,14 @@ function stageChanges(
 ) {
   const { cwd } = target;
   // After the first write, any uncertainty propagates to the durable reservation.
-  for (const [path, change] of changes) installEdit(cwd, path, change);
+  const deleted: string[] = [];
+  for (const [path, change] of changes) {
+    applyEdit(cwd, path, change);
+    if (change.after === null) deleted.push(path);
+  }
+  if (deleted.length) pruneDeletedParents(cwd, deleted);
   projectGit(cwd, ["add", "--", ...changes.keys()]);
-  const candidate = readProjectCandidate(target);
+  const { candidate, contents: staged } = readProjectSnapshot(target);
   const stagedPaths = records(
     projectGit(cwd, [
       "diff",
@@ -244,16 +316,18 @@ function stageChanges(
       stagedPaths.every((path) => changes.has(path)),
     "Git staged changes outside the exact edit batch or omitted an edited path.",
   );
-  const staged = projectFiles(cwd, candidate.tree);
   for (const [path, change] of changes) {
     const file = staged.get(path);
+    if (change.after === null) {
+      requireGit(!file, "Git retained a deleted path while staging.");
+      continue;
+    }
     requireGit(
       file && file.bytes.equals(Buffer.from(change.after)),
       "Git changed the exact edited content while staging.",
     );
     requireGit(
-      file.mode ===
-        ((change.before?.mode ?? 0o644) & 0o100 ? "100755" : "100644"),
+      file.mode === change.mode,
       "Staged file mode differs from the measured change.",
     );
   }

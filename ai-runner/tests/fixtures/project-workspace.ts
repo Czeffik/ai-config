@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { TaskTarget } from "../../src/domain/project-task.js";
 import { systemGit } from "../../src/infrastructure/config/system-git.js";
 import { createWorkspace } from "./workspace.js";
@@ -36,8 +36,11 @@ export function projectWorkspace(
     writeFileSync(join(original, "src/file.txt"), "one two\n");
     writeFileSync(join(original, "src/repeated.txt"), "one one\n");
     writeFileSync(join(original, ".gitignore"), "node_modules/\n*.ignored\n");
-    for (const [path, { content, mode }] of Object.entries(extraFiles))
-      writeFileSync(join(original, path), content, { mode, flag: "wx" });
+    for (const [path, { content, mode }] of Object.entries(extraFiles)) {
+      const file = join(original, path);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, content, { mode, flag: "wx" });
+    }
     git("add", ".");
     git(
       "-c",

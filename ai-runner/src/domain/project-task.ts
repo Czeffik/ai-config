@@ -29,7 +29,8 @@ export type TaskTurn = Readonly<{
   partial?: string;
   error?: string;
 }>;
-export type MeasuredText = Readonly<{ path: string; content: string }>;
+/** Absence is measured as null. A zero-byte file has empty string content. */
+export type MeasuredText = Readonly<{ path: string; content: string | null }>;
 export type TaskTarget = Readonly<{
   repo: string;
   cwd: string;

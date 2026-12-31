@@ -1,5 +1,8 @@
 import { guidanceRequests } from "../../src/domain/project-scope.js";
-import { decideTask } from "../../src/domain/project-task.js";
+import {
+  decideTask,
+  type MeasuredText,
+} from "../../src/domain/project-task.js";
 import { it, expect } from "vitest";
 import { driveTask } from "../../src/domain/project-flow.js";
 import {
@@ -113,6 +116,105 @@ it("checks each correction and reviews the latest candidate before committing", 
     "commit",
   ]);
 });
+
+it("freezes exact deletions and empty files through correction and review", async () => {
+  // given: both move paths are approved and the first check needs a correction
+  const files = ["input.ts", "replacement.ts"];
+  const task = plannedTask({
+    phase: "approved",
+    approval: "operator",
+    plan: {
+      ...draft,
+      steps: [{ ...step, files, scope: [{ files, subjects: ["code"] }] }],
+    },
+  });
+  const h = taskHarness([edit, edit, review], [false, true]);
+  const moving: readonly MeasuredText[] = [
+    { path: "input.ts", content: null },
+    { path: "replacement.ts", content: "" },
+  ];
+  const restoring: readonly MeasuredText[] = [
+    { path: "input.ts", content: "" },
+    { path: "replacement.ts", content: null },
+  ];
+  const staged: (readonly MeasuredText[])[] = [];
+  const digestInputs: string[] = [];
+
+  // when: both turns report measured changes against their current copy
+  const out = await driveTask(task, {
+    ...h.ports,
+    digest(value) {
+      digestInputs.push(value);
+      return h.ports.digest(value);
+    },
+    async ask(...args) {
+      const turn = await h.ports.ask(...args);
+      if (args[1].role === "implementer") return { ...turn, files: moving };
+      if (args[1].role === "corrector") return { ...turn, files: restoring };
+      return turn;
+    },
+    edit(t, approved, measured) {
+      expect(h.states.at(-1)).toMatchObject({
+        pending: "staging",
+        frozen: { files: measured },
+      });
+      expect(approved.files).toEqual(files);
+      staged.push(measured);
+      return h.ports.edit(t, approved, measured);
+    },
+  });
+
+  // then: staging and verification distinguish absence from zero bytes
+  expect(staged).toEqual([moving, restoring]);
+  expect(digestInputs).toContain(JSON.stringify(["ref", moving, edit.checks]));
+  expect(digestInputs).toContain(
+    JSON.stringify(["ref", restoring, edit.checks]),
+  );
+  expect(out).toMatchObject({ kind: "changed", task: { phase: "ready" } });
+  expect(h.roles).toEqual(["implementer", "corrector", "finalReviewer"]);
+  expect(h.effects).toEqual([
+    "branch",
+    "edit",
+    "check",
+    "edit",
+    "check",
+    "commit",
+  ]);
+});
+
+it("keeps an interrupted deletion reserved and refuses replay", async () => {
+  // given: the writer removes one approved tracked file
+  const task = plannedTask({ phase: "approved", approval: "operator" });
+  const h = taskHarness([edit]);
+  const files: readonly MeasuredText[] = [{ path: "input.ts", content: null }];
+  let attempts = 0;
+  const ports: typeof h.ports = {
+    ...h.ports,
+    async ask(...args) {
+      return { ...(await h.ports.ask(...args)), files };
+    },
+    edit(_task, _step, measured) {
+      attempts++;
+      expect(measured).toEqual(files);
+      throw Error("interrupted after unlink");
+    },
+  };
+
+  // when: staging may have unlinked the file before interruption
+  await expect(driveTask(task, ports)).rejects.toThrow(
+    "interrupted after unlink",
+  );
+
+  // then: a restart preserves the exact removal and never stages, checks or commits
+  const pending = h.states.at(-1)!;
+  expect(pending).toMatchObject({ pending: "staging", frozen: { files } });
+  await expect(driveTask(pending, ports)).resolves.toMatchObject({
+    kind: "rejected",
+  });
+  expect(attempts).toBe(1);
+  expect(h.effects).toEqual(["branch"]);
+});
+
 it("refuses a second use of a reviewer thread and preserves missing evidence", async () => {
   // given: the reviewer claims the implementation session
   const h = taskHarness([edit, review], [], true);

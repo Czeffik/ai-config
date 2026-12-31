@@ -9,6 +9,7 @@ import {
   requireFiles,
   requireGit,
   requireUnlinkedScope,
+  safeInventory,
   stat,
 } from "../git/files.js";
 import {
@@ -277,10 +278,14 @@ export function readProjectDiff(cwd: string, from: string, to: string) {
   );
 }
 
-export function readProjectCandidate(
+export function readProjectCandidate(target: TaskTarget): TaskCandidate {
+  return readProjectSnapshot(target).candidate;
+}
+
+export function readProjectSnapshot(
   target: TaskTarget,
   scope?: readonly string[],
-): TaskCandidate {
+) {
   verifyLinkedWorktree(target);
   const { cwd } = target;
   const index = records(
@@ -293,7 +298,10 @@ export function readProjectCandidate(
   const tree = oid(value(cwd, "write-tree"));
   const git = objectReader(cwd);
   const { files, links } = treeEntries(git, tree);
-  const parentLinks = treeEntries(git, target.head).links;
+  const { files: parentFiles, links: parentLinks } = treeEntries(
+    git,
+    target.head,
+  );
   requireGit(
     links.size === parentLinks.size &&
       [...links].every(([path, link]) => {
@@ -302,10 +310,14 @@ export function readProjectCandidate(
       }),
     "Staged symlink or gitlink entries changed from the expected parent.",
   );
-  if (scope) requireUnlinkedScope(scope, [...links.keys()]);
+  if (scope) {
+    requireUnlinkedScope(scope, [...links.keys()]);
+    safeInventory([...files.keys(), ...scope]);
+  }
   // Verify every gitlink is empty before invoking status. Git can skip these
   // entries now that their index and filesystem identities were checked.
-  requireFiles(cwd, readBlobs(git, files), true, readWorktreeLinks(git, links));
+  const contents = readBlobs(git, files);
+  requireFiles(cwd, contents, true, readWorktreeLinks(git, links));
   const status = records(
     projectGit(cwd, [
       "status",
@@ -322,7 +334,7 @@ export function readProjectCandidate(
     "Project worktree has unstaged, untracked or ignored changes.",
   );
   const diff = readProjectDiff(cwd, target.head, tree);
-  return {
+  const candidate = {
     tree,
     diff,
     paths: diff.length
@@ -339,6 +351,7 @@ export function readProjectCandidate(
         )
       : [],
   };
+  return { candidate, contents, parentFiles };
 }
 
 export function writeProjectCommit(

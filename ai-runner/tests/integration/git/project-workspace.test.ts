@@ -1,5 +1,6 @@
 import {
   linkSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   rmSync,
@@ -336,4 +337,191 @@ test("rejects an unchanged empty file or binary source before any edit is writte
   }
   expect(gitAt(target.cwd, "status", "--short")).toBe("");
   expect(inspectTaskBranch(target).tree).toBe(tree);
+});
+
+test("commits an exact delete-and-add move while preserving unrelated tracked files", () => {
+  // given: an approved executable source with private nested parents
+  const source = "src/old/bin/runner.sh";
+  const destination = "tools/runner.sh";
+  const emptied = "src/file.txt";
+  const { target, gitAt, tree } = measuredPair(
+    projectWorkspace({ [source]: { content: "old\n", mode: 0o755 } }),
+  );
+
+  // when: the writer moves and edits the file and empties a separate file
+  const candidate = stageProjection(
+    target,
+    tree,
+    [source, destination, emptied],
+    [
+      { path: source, content: null },
+      { path: destination, content: "moved and edited\n" },
+      { path: emptied, content: "" },
+    ],
+  );
+  const head = commitTask(
+    target,
+    candidate.tree,
+    "Move runner and clear input",
+  );
+
+  // then: Git records precisely one checked child with the source absent
+  expect(candidate.paths).toEqual([emptied, source, destination]);
+  expect(gitAt(target.cwd, "rev-list", "--parents", "-1", head).trim()).toBe(
+    `${head} ${target.head}`,
+  );
+  expect(gitAt(target.cwd, "rev-parse", `${head}^{tree}`).trim()).toBe(
+    candidate.tree,
+  );
+  expect(gitAt(target.cwd, "ls-tree", head, "--", source)).toBe("");
+  expect(gitAt(target.cwd, "ls-tree", head, "--", destination)).toMatch(
+    /^100644 blob /u,
+  );
+  expect(gitAt(target.cwd, "show", `${head}:${destination}`)).toBe(
+    "moved and edited\n",
+  );
+  expect(gitAt(target.cwd, "show", `${head}:${emptied}`)).toBe("");
+  expect(gitAt(target.cwd, "show", `${head}:src/repeated.txt`)).toBe(
+    "one one\n",
+  );
+  expect(
+    lstatSync(join(target.cwd, "src/old"), { throwIfNoEntry: false }),
+  ).toBeUndefined();
+  expect(gitAt(target.cwd, "status", "--short")).toBe("");
+  expect(readFileSync(join(target.repo, source), "utf8")).toBe("old\n");
+});
+
+test("restores the original executable mode on a same-step correction", () => {
+  // given: the first candidate moves an executable to a new path
+  const original = "src/cmd.sh";
+  const destination = "tools/bin/cmd.sh";
+  const scope = [original, destination];
+  const { target, gitAt, tree } = measuredPair(
+    projectWorkspace({ [original]: { content: "original\n", mode: 0o755 } }),
+  );
+  const first = stageProjection(target, tree, scope, [
+    { path: original, content: null },
+    { path: destination, content: "" },
+  ]);
+
+  // when: a delete is based on the superseded tree
+  expect(() =>
+    stageProjection(target, tree, scope, [
+      { path: destination, content: null },
+    ]),
+  ).toThrow("Stale projection.");
+
+  // then: Git still has the empty destination in the first candidate
+  expect(gitAt(target.cwd, "show", `${first.tree}:${destination}`)).toBe("");
+
+  // when: a correction removes the candidate-only empty file and restores the original with changed bytes
+  const corrected = stageProjection(target, first.tree, scope, [
+    { path: original, content: "corrected\n" },
+    { path: destination, content: null },
+  ]);
+
+  // then: the refreshed candidate keeps the original path executable on the same parent
+  expect(corrected.paths).toEqual([original]);
+  expect(gitAt(target.cwd, "ls-tree", corrected.tree, "--", original)).toMatch(
+    /^100755 blob /u,
+  );
+  expect(gitAt(target.cwd, "show", `${corrected.tree}:${original}`)).toBe(
+    "corrected\n",
+  );
+  expect(gitAt(target.cwd, "ls-tree", corrected.tree, "--", destination)).toBe(
+    "",
+  );
+  expect(
+    lstatSync(join(target.cwd, "tools"), { throwIfNoEntry: false }),
+  ).toBeUndefined();
+  expect(gitAt(target.cwd, "rev-parse", "HEAD").trim()).toBe(target.head);
+});
+
+test.each([
+  ["unapproved", "src/repeated.txt", "Invalid measured path or text."],
+  ["missing", "src/missing.txt", "Unsupported projected change."],
+  ["binary", "src/binary.dat", "Unsupported projected change."],
+  ["ignored", "src/repeated.txt", "Invalid measured path or text."],
+  ["recipe", ".ai-runner.json", "Invalid measured path or text."],
+  ["directory", "src", "Git tree paths collide between a file and directory"],
+  [
+    "case alias",
+    "SRC/repeated.txt",
+    "Repository paths collide on a case-insensitive filesystem",
+  ],
+  [
+    "ancestor collision",
+    "src/file.txt/child",
+    "Git tree paths collide between a file and directory",
+  ],
+] as const)(
+  "does not stage a batch with a %s deletion",
+  (problem, denied, reason) => {
+    // given: a valid edit alongside a colliding or ineligible deletion
+    const fixture = projectWorkspace({
+      "src/binary.dat": { content: "a\0b" },
+      ".ai-runner.json": { content: "{}" },
+    });
+    const { target, gitAt, tree } = measuredPair(fixture);
+    if (problem === "ignored")
+      writeFileSync(
+        join(fixture.original, ".git/info/exclude"),
+        "src/repeated.txt\n",
+      );
+    const valid = { path: "src/file.txt", content: "corrected\n" };
+    const scope =
+      problem === "unapproved" ? [valid.path] : [valid.path, denied];
+
+    // when: one entry cannot be removed under the approved scope and baseline
+    expect(() =>
+      stageProjection(target, tree, scope, [
+        valid,
+        { path: denied, content: null },
+      ]),
+    ).toThrow(reason);
+
+    // then: the worktree and index remain at their original state
+    expect(gitAt(target.cwd, "status", "--short")).toBe("");
+    expect(inspectTaskBranch(target).tree).toBe(tree);
+    expect(readFileSync(join(target.cwd, valid.path), "utf8")).toBe(
+      "one two\n",
+    );
+  },
+);
+
+test("checks inherited ignore rules when a measured batch deletes an override", () => {
+  // given: the local negation allows an approved destination under an inherited rule
+  const rule = "src/.gitignore";
+  const destination = "src/new.ignored";
+  const { target, gitAt, tree } = measuredPair(
+    projectWorkspace({ [rule]: { content: "!new.ignored\n" } }),
+  );
+  const scope = [rule, destination];
+
+  // when: the same edit removes the negation before creating the destination
+  expect(() =>
+    stageProjection(target, tree, scope, [
+      { path: rule, content: null },
+      { path: destination, content: "hidden\n" },
+    ]),
+  ).toThrow("Empty or ignored change.");
+
+  // then: Git still has its original rules and neither file was changed
+  expect(gitAt(target.cwd, "status", "--short", "--ignored")).toBe("");
+  expect(readFileSync(join(target.cwd, rule), "utf8")).toBe("!new.ignored\n");
+
+  // when: only the override is deleted and no path starts matching a rule
+  const candidate = stageProjection(
+    target,
+    tree,
+    [rule],
+    [{ path: rule, content: null }],
+  );
+
+  // then: Git verifies the deletion and retains the parent with its tracked files
+  expect(candidate.paths).toEqual([rule]);
+  expect(gitAt(target.cwd, "status", "--short")).toBe(`D  ${rule}\n`);
+  expect(readFileSync(join(target.cwd, "src/file.txt"), "utf8")).toBe(
+    "one two\n",
+  );
 });
