@@ -981,12 +981,14 @@ it("supplies bounded committed Markdown to a planner with no known scope", ({
   f.git("add", ".");
   f.git("commit", "-qm", "Pin planning evidence and local rules");
   writeFileSync(join(f.repo, "README.md"), "Unapproved README text.");
+  f.configure({ maxCalls: 2 });
 
   // when: the built CLI dispatches its initial planner with shell disabled
   expect(f.ok("plan", "Update the reader", "--live").phase).toBe("reviewed");
   const { prompt, argv } = f.submission(0);
   expect(argv[argv.indexOf("shell_tool") - 1]).toBe("--disable");
-  const { currentFiles, inventory } = JSON.parse(prompt.split("\n").at(-1)!);
+  const { currentFiles, inventory, remainingCalls, executionCallsPerStep } =
+    JSON.parse(prompt.split("\n").at(-1)!);
 
   // then: only the bounded README and ordinary code arrive as evidence
   expect(inventory).toContain("src/input.ts");
@@ -995,6 +997,13 @@ it("supplies bounded committed Markdown to a planner with no known scope", ({
   expect(prompt).not.toContain("synthetic-fixture");
   expect(prompt).not.toContain("Do not include this section.");
   expect(prompt.match(/Keep the review independent\./g)).toHaveLength(1);
+  expect(prompt).not.toContain("#dispatch-ready-assignments");
+  expect(prompt).toContain("A writer cannot run them mid-step");
+  expect(prompt).toContain("cite existing verification");
+  expect(prompt).toContain("a runnable predecessor");
+  // and: the remaining call covers plan review without reserving execution
+  expect(remainingCalls).toBe(1);
+  expect(executionCallsPerStep).toBe(0);
   expect(f.prompt(1).match(/Use an isolated store\./g)).toHaveLength(1);
   expect(f.prompt(1)).not.toContain("Do not include this section.");
 }, 10_000);
@@ -1054,6 +1063,8 @@ it("keeps recipe dependencies readable when a plan leaves production wiring unto
     expect(entries).toEqual([]);
     expect(argv.join(" ")).not.toContain('="write"');
     expect(prompt).not.toContain("synthetic-fixture");
+    const prerequisite =
+      "skills/implement-change/SKILL.md#dispatch-ready-assignments";
     if (context.assignment) {
       const { id, files, scope } = context.assignment;
       const step = steps.find((s) => s.id === id)!;
@@ -1061,7 +1072,13 @@ it("keeps recipe dependencies readable when a plan leaves production wiring unto
         files: step.files,
         scope: step.scope,
       });
+      if (id === "step0") expect(prompt).not.toContain(prerequisite);
+      else expect(prompt).toContain(prerequisite);
+    } else {
+      expect(prompt).toContain(prerequisite);
     }
+    expect(prompt).toContain("Keep each step buildable");
+    expect(prompt).toContain("read-only context");
   }
   expect(report.calls[3].guidance.scope).toEqual(steps.flatMap((s) => s.scope));
   expect(f.prompt(3)).toContain(
@@ -1075,7 +1092,12 @@ it("reports the exact detail sessions that survived automatic revision", ({
   // given: the reviewer only asks for a change to the second step
   const f = projectCli();
   onTestFinished(f.dispose);
-  f.configure({ ...f.recipe, parallel: 1 });
+  f.configure({
+    ...f.recipe,
+    parallel: 1,
+    maxCalls: 14,
+    commitSubject: "draft",
+  });
   const first = f.plan.steps[0]!;
   const second = { ...first, id: "B" };
   const plan = { ...f.plan, steps: [first, second] };
@@ -1097,7 +1119,18 @@ it("reports the exact detail sessions that survived automatic revision", ({
   // when: a fresh process inspects the final review
   const result = f.ok("plan", "Change old to new", "--live");
   const report = f.ok("report", result.id);
-  // then: only the changed step has a new detail receipt
+  // then: each planner sees the budget left after its own start, including the required subject draft
+  for (const [index, remainingCalls] of [
+    [0, 13],
+    [4, 9],
+  ] as const) {
+    expect(JSON.parse(f.prompt(index).split("\n").at(-1)!)).toMatchObject({
+      remainingCalls,
+      executionCallsPerStep: 3,
+      detailedSteps: index === 0 ? [] : ["A", "B"],
+    });
+  }
+  // and: only the changed step has a new detail receipt
   expect(report).toMatchObject({
     phase: "reviewed",
     callCount: 7,

@@ -188,7 +188,7 @@ export function planningBudgetStop(t: ProjectTask) {
   // preserve capacity for the current steps until the revised draft arrives.
   const planner = t.phase === "planning";
   const steps = planner && !t.planRound ? 1 : t.plan!.steps.length;
-  const reserve = t.project.environment ? executionCalls(t.project, steps) : 0;
+  const reserve = executionCalls(t.project, steps);
   const details = t.phase === "detailing" ? pendingDetails(t).length : 0;
   const required = t.calls.length + Number(planner) + details + 1 + reserve;
   if (required <= t.project.maxCalls) return null;

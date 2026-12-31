@@ -410,6 +410,7 @@ export const changedTask = (task: ProjectTask): TaskOutcome =>
   Object.freeze({ kind: "changed", task: freeze(task) });
 
 export function executionCalls(project: Project, steps: number) {
+  if (!project.environment) return 0;
   return steps * (project.commitSubject === "draft" ? 3 : 2);
 }
 

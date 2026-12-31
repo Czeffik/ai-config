@@ -19,6 +19,7 @@ import {
   testDraftSchema,
   subjectDraftSchema,
   planReviewSchema,
+  executionCalls,
   passedPlanReview,
   codeReviewSchema,
   type ProjectTask,
@@ -212,6 +213,13 @@ function prepareSubmission(
         )
       : currentFiles,
     inventory: t.phase === "planning" ? [...files.keys()] : undefined,
+    ...(t.phase === "planning"
+      ? {
+          remainingCalls: t.project.maxCalls - t.calls.length - 1,
+          executionCallsPerStep: executionCalls(t.project, 1),
+          detailedSteps: Object.keys(t.detailSessions),
+        }
+      : {}),
     tree: t.tree,
     parent: t.head,
     testDraft: a.role === "implementer" ? t.draft : undefined,

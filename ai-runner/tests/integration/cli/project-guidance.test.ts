@@ -102,6 +102,7 @@ it("returns a Wallet overflow rebuttal and a separate corruption check to plan r
   expect(JSON.parse(planner.split("\n").at(-1)!)).toMatchObject({
     role: "planner",
     feedback: blocking,
+    detailedSteps: [],
   });
   // and: an independent reviewer gets the proof and the revised test alongside both findings
   expect(reviewer).toContain("Verify rebuttals in plan.summary");
@@ -420,7 +421,19 @@ it("previews a runner adapter change with its committed project guidance", () =>
   );
   // when: previewing one source file through the built CLI
   const result: TaskPreview = f.ok("preview", file);
-  // then: the implementer receives the actual pinned policies once each
+  // then: planning and writing share the same integration prerequisite
+  const prerequisite =
+    "distribution:skills/implement-change/SKILL.md#dispatch-ready-assignments";
+  for (const phase of result.phases) {
+    const selected = phase.selected.map((s) => s.source);
+    expect(selected.includes(prerequisite)).toBe(
+      ["planner", "planReviewer", "implementer", "corrector"].includes(
+        phase.role,
+      ),
+    );
+  }
+  expect(result.sources[prerequisite]!.text).toContain("even a reused one");
+  // and: the implementer receives the actual pinned policies once each
   const phase = result.phases.find((p) => p.role === "implementer")!;
   for (const path of [
     "documentation/project-tasks.md",

@@ -59,6 +59,13 @@ const audiences = {
   all: [...work, "committing"],
   work,
   author: ["implementing", "correcting"],
+  planAndAuthor: [
+    "planning",
+    "detailing",
+    "plan-review",
+    "implementing",
+    "correcting",
+  ],
   revision: ["planning", "correcting"],
   review: ["plan-review", "code-review"],
   plan: ["planning", "detailing", "plan-review"],
@@ -174,7 +181,7 @@ const sections: readonly Selection[] = [
   ),
   block(
     "skills/implement-change/SKILL.md#dispatch-ready-assignments",
-    "author",
+    "planAndAuthor",
     "reference",
     "integration",
   ),
