@@ -26,8 +26,12 @@ const suite = z.strictObject({
   id,
   requiredFiles: z
     .array(
-      relativePath.refine(
-        (path) => !path.toLowerCase().split("/").includes(".git"),
+      relativePath.refine((path) =>
+        path
+          .split("/")
+          .every(
+            (part) => part.toLowerCase() !== ".git" && !part.endsWith("."),
+          ),
       ),
     )
     .min(1)

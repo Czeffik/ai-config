@@ -159,6 +159,7 @@ export function revisePlan(
     return { phase: "blocked", feedback, stop };
   return {
     phase: "planning",
+    stop: null,
     feedback,
     planRound: t.planRound + 1,
     guidanceDigest: null,

@@ -491,7 +491,37 @@ it("blocks a repeated infeasible plan even when the recipe hints include the fil
   expect(h.effects).toEqual([]);
 });
 
-it("accepts a pinned input without requiring edit authority and rejects nonliteral paths", () => {
+it("revises after restored guidance exposes a missing input on resume", async () => {
+  // given: guidance preflight stopped the original draft before dispatch
+  const task = walletPlan();
+  const h = taskHarness([feasible, detail, detail, detail, review]);
+  // when: the pinned guidance is available on resume
+  const out = await driveTask(
+    {
+      ...task,
+      plan: deferred,
+      phase: "detailing",
+      guidanceDigest: null,
+      stop: "Missing guidance.",
+    },
+    {
+      ...h.ports,
+      guidance: () => ({
+        kind: "verified",
+        digest: "instructions",
+        hasBaseFile: (path: string) => path === publicChecks,
+      }),
+    },
+  );
+  // then: the previous stop no longer prevents revision or review
+  expect(out).toMatchObject({
+    kind: "changed",
+    task: { phase: "reviewed", stop: null },
+  });
+  expect(h.roles[0]).toBe("planner");
+});
+
+it("accepts literal check inputs and rejects unsafe or ambiguous paths", () => {
   // given: a suite names exact candidate paths
   const { environment, checks } = walletPlan().project;
   // when: the recipe is loaded
@@ -504,6 +534,8 @@ it("accepts a pinned input without requiring edit authority and rejects nonliter
     ["/abs"],
     ["*.java"],
     [".git/index"],
+    ["src./launcher"],
+    ["src/launcher."],
     [launcher, launcher],
   ]) {
     const suite = { ...environment!.suites[0], requiredFiles };

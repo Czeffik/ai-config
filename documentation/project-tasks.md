@@ -78,7 +78,7 @@ The runner starts the approved checks in recipe order after each edit. Older rec
 
 Use the optional `requiredFiles` array on a suite to declare exact candidate paths its command or probe needs. For example, add `"requiredFiles": ["src/input.test.cjs"]` to the suite above. Before detail planning and review, the runner checks that each file exists in the pinned Git base as a regular file or is assigned for editing by that step. A later assignment or a recipe scope hint cannot supply an earlier check. A missing input triggers a bounded plan revision or a stop identifying the step, suite and path.
 
-The runner checks declared paths without interpreting shell commands. This establishes whether the step can supply its inputs. The actual checks still have to verify the resulting files and behavior.
+The runner checks declared paths without interpreting shell commands. This establishes whether the step can supply its inputs. An edit assignment can also permit deletion. The actual checks still have to verify the resulting files and behavior.
 
 Each suite probe is `/usr/local/bin/node -e` with one approved JavaScript literal. The runner injects Node permission mode and read access to `/candidate`. A probe reads candidate data without importing or executing it. Use synthetic stdin and assert meaningful behavior that can be observed through data. Pin the SHA-256 of both nonempty raw stdout streams. In this example the project test and the separate assertion must each emit `ok` with no newline. Use deterministic output for the command, and send variable diagnostics to stderr. A missing, different or unsuccessful observation fails the gate.
 
