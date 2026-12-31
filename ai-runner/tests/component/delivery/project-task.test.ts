@@ -49,6 +49,19 @@ it("keeps a dirty checkout untouched through correction, independent review and 
   // then: one verified commit and inspection remain separate from acceptance
   expect(ready.phase).toBe("ready");
   expect(ready.approval).toBe("delegated");
+  expect(JSON.parse(f.prompt(1).split("\n").at(-1)!)).not.toHaveProperty(
+    "planApproval",
+  );
+  for (const index of [2, 3, 4]) {
+    const input = JSON.parse(f.prompt(index).split("\n").at(-1)!);
+    expect(input.planApproval).toEqual({
+      ref: plan.ref,
+      actor: "delegated",
+      reviewPassed: true,
+      reviewSession: "offline-1",
+    });
+    expect(input.verifiedSteps).toEqual([]);
+  }
   expect(f.prompt(3)).toContain("expected new");
   expect(f.prompt(4)).toContain("+new");
   expect(readFileSync(join(ready.worktree, "src/input.ts"), "utf8")).toBe(
@@ -397,6 +410,7 @@ it(
     const second = {
       ...first,
       id: "B",
+      dependsOn: [first.id],
       title: "Add notes",
       files: ["notes.txt"],
       scope: [{ files: ["notes.txt"], subjects: ["documents"] }],
@@ -460,6 +474,32 @@ it(
     expect(ready.committedSteps).toBe(2);
     const firstCommit = f.git("rev-parse", ready.head + "^");
     expect(f.git("rev-parse", firstCommit + "^")).toBe(plan.base);
+    const next = JSON.parse(f.prompt(7).split("\n").at(-1)!);
+    expect(next.planApproval).toEqual({
+      ref: plan.ref,
+      actor: "operator",
+      reviewPassed: true,
+      reviewSession: "offline-3",
+    });
+    expect(next.verifiedSteps).toEqual([
+      {
+        step: first.id,
+        parent: plan.base,
+        head: firstCommit,
+        tree: f.git("rev-parse", firstCommit + "^{tree}"),
+        attempt: 2,
+        reviewSession: "offline-6",
+        verifiedSuites: ["test"],
+      },
+    ]);
+    expect(next.results).toEqual([]);
+    expect(next.currentFiles["src/input.ts"]).toBe("new");
+    expect(next.assignment.files).toEqual(["notes.txt"]);
+    const permissions = f
+      .submission(7)
+      .argv.find((arg) => arg.startsWith("permissions="));
+    expect(permissions).toContain('notes.txt"="write"');
+    expect(permissions).not.toContain('src/input.ts"="write"');
     const documents = "distribution:rules/documentation.md#documentation";
     expect(f.prompt(6)).not.toContain(documents);
     expect(f.prompt(8)).toContain(documents);

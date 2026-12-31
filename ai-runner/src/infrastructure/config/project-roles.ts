@@ -19,6 +19,7 @@ import {
   testDraftSchema,
   subjectDraftSchema,
   planReviewSchema,
+  passedPlanReview,
   codeReviewSchema,
   type ProjectTask,
   type TaskTurn,
@@ -54,7 +55,7 @@ import {
   type GuidancePhase,
 } from "../../domain/project-guidance-map.js";
 import { projectGit, readProjectDiff } from "./project-git.js";
-import { codeRoleEvidence } from "./project-role-evidence.js";
+import { codeRoleEvidence, verifiedSteps } from "./project-role-evidence.js";
 
 const maxPromptBytes = 512 * 1024;
 
@@ -187,19 +188,29 @@ function prepareSubmission(
       : undefined;
   // Give assigned sources first claim on the shared byte budget. Recipe
   // dependencies supply evidence without adding guidance or editable paths.
-  const dependencies =
-    phase === "detailing" || phase === "plan-review"
-      ? (t.project.scope?.flatMap((group) => group.files) ?? [])
-      : [];
+  const execution = !draft && !isPlanning(t);
+  const dependencies = [
+    ...(execution
+      ? t.plan!.steps.slice(0, t.cursor).flatMap((s) => s.files)
+      : []),
+    ...(!draft && t.project.scope
+      ? t.project.scope.flatMap((group) => group.files)
+      : []),
+  ];
+  const currentFiles = scopedSources(
+    scope.length
+      ? [...scope, ...dependencies]
+      : unscopedFiles(files, view.omitted, prepared.evidence),
+    files,
+  );
   const context = {
     role: a.role,
     omittedLinks: view.omitted,
-    currentFiles: scopedSources(
-      scope.length
-        ? [...scope, ...dependencies]
-        : unscopedFiles(files, view.omitted, prepared.evidence),
-      files,
-    ),
+    currentFiles: execution
+      ? Object.fromEntries(
+          Object.entries(currentFiles).filter(([path]) => scope.includes(path)),
+        )
+      : currentFiles,
     inventory: t.phase === "planning" ? [...files.keys()] : undefined,
     tree: t.tree,
     parent: t.head,
@@ -211,6 +222,19 @@ function prepareSubmission(
     planDiscussion: isPlanning(t) ? t.planDiscussion : undefined,
     base: t.base,
     plan: t.plan,
+    ...(execution && t.approval
+      ? {
+          planApproval: {
+            ref: t.ref,
+            actor: t.approval,
+            reviewPassed: passedPlanReview(t.review),
+            reviewSession: t.calls
+              .filter((call) => call.role === "planReviewer")
+              .at(-1)?.sessionId,
+          },
+          verifiedSteps: verifiedSteps(t),
+        }
+      : {}),
     assignment: a.step,
     repairFields:
       a.role === "detailPlanner"
@@ -239,6 +263,15 @@ function prepareSubmission(
         )
       : { feedback: draft ? [] : t.feedback, results: [] };
   const input = { ...context, ...evidence };
+  // Extra sources must never displace the complete diff or check evidence.
+  if (
+    execution &&
+    dependencies.length &&
+    Buffer.byteLength(
+      introduction + JSON.stringify({ ...input, currentFiles }),
+    ) <= maxPromptBytes
+  )
+    input.currentFiles = currentFiles;
   const prompt = introduction + JSON.stringify(input);
   const tooLarge = Buffer.byteLength(prompt) > maxPromptBytes;
   if (

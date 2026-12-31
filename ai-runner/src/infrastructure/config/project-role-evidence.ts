@@ -3,8 +3,13 @@ import {
   checkSummary,
   maxInlineCheckOutputBytes,
 } from "../../domain/project-evidence.js";
-import type { GateRequest, GateResult } from "../../domain/project-gates.js";
+import {
+  passedGates,
+  type GateRequest,
+  type GateResult,
+} from "../../domain/project-gates.js";
 import type { ProjectTask } from "../../domain/project-task.js";
+import { hash } from "./repository.js";
 
 const historicalBytes = 32 * 1024;
 const excerptMarker = Buffer.from("\n[project check log excerpt truncated]\n");
@@ -55,6 +60,57 @@ type Reservation = Pick<ProjectTask, "ref" | "head" | "tree" | "attempt"> & {
   pending: string;
   gate?: GateRequest;
 };
+
+// A correction can leave several checked trees in history. Only the batch
+// bound to the reviewed commit is evidence for a later assignment.
+export function verifiedSteps(task: ProjectTask) {
+  const steps = [];
+  let parent = task.base;
+  let checks: GateResult[] = [];
+  for (const [index, row] of task.history.entries()) {
+    if (row.event === "staging") checks = [];
+    if (row.event === "checking") checks.push(row.evidence as GateResult);
+    if (row.event !== "committing") continue;
+    const previous = task.history[index - 1];
+    const intent = previous?.evidence as Reservation & { commit: unknown };
+    const { head, ...change } = row.evidence as NonNullable<
+      ProjectTask["reviewedChange"]
+    > & { head: string };
+    const { step, tree, attempt, reviewSession, checksDigest } = change;
+    const cursor: number = steps.length;
+    if (
+      previous?.event !== "reserved" ||
+      intent.pending !== "committing" ||
+      intent.ref !== task.ref ||
+      intent.step !== cursor ||
+      intent.head !== parent ||
+      intent.tree !== tree ||
+      intent.attempt !== attempt ||
+      JSON.stringify(intent.commit) !== JSON.stringify(change) ||
+      change.parent !== parent ||
+      step !== task.plan!.steps[cursor]?.id ||
+      !reviewSession ||
+      checksDigest !== "sha256:" + hash(JSON.stringify(checks)) ||
+      !passedGates(
+        { ...task, head: parent, cursor, tree, checks },
+        task.project.environment!,
+        attempt,
+      )
+    )
+      return [];
+    steps.push({
+      step,
+      parent,
+      head,
+      tree,
+      attempt,
+      reviewSession,
+      verifiedSuites: checks.map((check) => check.request.suite!.id),
+    });
+    parent = head;
+  }
+  return steps.length === task.cursor && parent === task.head ? steps : [];
+}
 
 const respondingRoles = [
   "implementer",

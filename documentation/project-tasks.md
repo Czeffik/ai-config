@@ -86,7 +86,7 @@ The approved literal is the required independent suite. It proves only the asser
 
 When you already know affected paths or dependencies, you can supply an optional `scope` array in the recipe. For example, use `"scope": [{"files":["api/lookup"],"subjects":["entry-point"]},{"files":["domain/service"],"subjects":["domain"]}]`. List each exact path in one group, with one or more distinct [subjects](#preview-guidance-offline) per group.
 
-The root planner receives these hints. Step planners and the plan reviewer also receive the committed dependency sources in `currentFiles`, with assigned files first in the shared 128 KiB text budget. This lets them check how a test can supply a controlled service to an entry point even when the production wiring stays unchanged. These additional sources grant no edit permission. The proposed paths still determine the step and review guidance.
+The root planner receives these hints. Step planners, reviewers and writers also receive dependency sources in `currentFiles`. Assigned files come first in the shared 128 KiB text budget, followed during execution by files from earlier steps and then recipe dependencies. This lets a writer use the actual contracts and tests produced by a predecessor. These additional sources grant no edit permission. The proposed paths still determine the step and review guidance.
 
 The planner partitions each step’s files into subject groups based on the behavior, boundaries and checks involved. Every file must appear exactly once in that step’s scope. The independent reviewer must block incomplete or inapplicable declarations, such as a missing `adapter` subject for an external client. Check the assignments with the displayed plan before approval. A revision changes the plan reference.
 
@@ -134,6 +134,8 @@ Only approve after reviewing the committed base, requirements, exact paths, role
 For an interactive owner workflow, `task run 'Describe your change' --live --trust-project` handles questions and displays a full plan reference plus a 12-character approval challenge. Enter saves the reviewed plan for inspection. Entering the exact challenge approves the plan and proceeds. Run it from a terminal with the same launcher and private store.
 
 Planning can use credits without Docker. After approval and project trust, the runner checks the local Docker connection, daemon limits and approved image before each test drafter, implementer or corrector starts. This inspection runs no project command, creates no container and pulls no image. If a prerequisite is missing, the runner saves the reason and keeps the approval without reserving that model call. [Resume the same task](runner-recovery.md#recover-a-project-task) after restoring the environment. Setup and checks still verify the environment at launch because it can change during an edit.
+
+Writers and code reviewers receive the approved reference, decision actor, review verdict and review session in `planApproval`. Each entry in `verifiedSteps` identifies an earlier commit, its parent, tree, checked attempt, review session and passing probes. Those checks cover only that tree. The current candidate has its own `currentFiles` and `results`. Extra sources are omitted when needed to fit the complete diff and required evidence.
 
 The implementer returns `summary` and `guidanceIssue`. The corrector also returns `support`. Both roles set `guidanceIssue` to `null` unless conflicting instructions prevent the edit. Neither role selects checks.
 

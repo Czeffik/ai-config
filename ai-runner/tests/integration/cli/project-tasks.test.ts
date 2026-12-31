@@ -384,6 +384,47 @@ it("omits check transcripts from the subject drafter", ({ onTestFinished }) => {
   });
 }, 10000);
 
+it("keeps the approved verdict and required evidence ahead of optional context", ({
+  onTestFinished,
+}) => {
+  // given: a passing review with lengthy advice and a large read-only dependency
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  const files = ["src/contract.txt"];
+  writeFileSync(join(f.repo, files[0]!), "x".repeat(120 * 1024));
+  f.git("add", ...files);
+  f.git("commit", "-qm", "Include the read-only contract");
+  const advice = Array.from({ length: 20 }, () => "界".repeat(4000));
+  const task = roleCheckpoint(f, {
+    phase: "code-review",
+    approval: "delegated",
+    review: { ...review, advice, risks: advice },
+    project: validateProject({
+      ...f.recipe,
+      scope: [{ files, subjects: ["code"] }],
+    })!,
+  });
+  f.script([review]);
+
+  // when: the complete diff fits only without the extra source
+  const diff = "+" + "a".repeat(390 * 1024);
+  const turn = f.turn(task, {
+    role: "codeReviewer",
+    step: f.plan.steps[0]!,
+    diff,
+  });
+
+  // then: the independent reviewer still sees the assigned file and the whole change
+  expect(turn.error).toBeUndefined();
+  const input = JSON.parse(f.prompt(0).split("\n").at(-1)!);
+  expect(input.planApproval).toMatchObject({
+    ref: task.ref,
+    reviewPassed: true,
+  });
+  expect(input.currentFiles).toEqual({ "src/input.ts": "old" });
+  expect(input.candidateDiff).toBe(diff);
+}, 10_000);
+
 it("refuses to dispatch when required correction findings do not fit", ({
   onTestFinished,
 }) => {
