@@ -22,6 +22,7 @@ import { taskTurn } from "../codex/project-task.js";
 import {
   applyFiles,
   requireFiles,
+  requireUnlinkedScope,
   safeInventory,
   parents,
 } from "../git/files.js";
@@ -171,14 +172,7 @@ function prepareSubmission(
     throw Error("Unexpected role phase.");
   const groups = assignmentScope(t, phase, a.step);
   const scope = groups.flatMap((group) => group.files);
-  if (
-    view.omitted.some((path) =>
-      scope.some((file) => file === path || file.startsWith(path + "/")),
-    )
-  )
-    throw Error(
-      "Symlink, submodule or descendant requested as an editable file.",
-    );
+  requireUnlinkedScope(scope, view.omitted);
   const prepared = prepare(t, {
     phase,
     scope: groups,
@@ -259,8 +253,6 @@ async function projectRole(
     files = readBlobs(git, view.files);
     request = prepareSubmission(t, a, directory, view, files, prepare);
     if (scope) {
-      if (view.omitted.length)
-        throw Error("Symlink, submodule or unsupported writer input.");
       safeInventory([...files.keys(), ...scope]);
       applyFiles(cwd, new Map(), files);
       for (const path of parents(scope))

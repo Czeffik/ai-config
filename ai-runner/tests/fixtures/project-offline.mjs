@@ -46,8 +46,14 @@ registerHooks({
         format: "module",
         shortCircuit: true,
         source: `
-        import {readFileSync} from "node:fs";
+        import {existsSync, lstatSync, readFileSync} from "node:fs";
+        import {join} from "node:path";
         export async function runProjectGate({source,suite}){
+          const omitted=join(process.env.HOME,"omitted-gate-paths.json");
+          if(existsSync(omitted)){
+            for(const path of JSON.parse(readFileSync(omitted,"utf8")))
+              if(lstatSync(join(source,path),{throwIfNoEntry:false})) throw Error("Project gate copy contains an omitted path.");
+          }
           if(readFileSync(source+"/src/input.ts","utf8")==="unavailable") throw Error("Project check requires a trusted local Docker CLI and Unix socket.");
           if(suite?.id==="orders"){
             const failed=readFileSync(source+"/src/orders.ts","utf8").includes("?? orders[0]");
