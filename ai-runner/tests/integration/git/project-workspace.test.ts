@@ -60,7 +60,7 @@ test("pins a dirty linked source and commits exactly one checked child without h
       "--no-textconv",
       "--no-color",
       "--no-renames",
-      "--binary",
+      "--text",
       "--full-index",
       target.head,
       candidate.tree,

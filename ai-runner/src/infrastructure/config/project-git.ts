@@ -15,7 +15,6 @@ import { oid, records, text } from "../git/repository.js";
 import { systemGit } from "./system-git.js";
 
 const maxGitBytes = 4 * 1024 * 1024;
-const maxDiffBytes = 128 * 1024;
 
 function gitEnvironment(): NodeJS.ProcessEnv {
   return {
@@ -249,6 +248,22 @@ const diffOptions = [
   "--no-renames",
 ] as const;
 
+export function readProjectDiff(cwd: string, from: string, to: string) {
+  // Measured changes are text. Show their actual lines even when attributes
+  // classify a file as binary or suppress its diff.
+  return text(
+    projectGit(cwd, [
+      "diff",
+      ...diffOptions,
+      "--text",
+      "--full-index",
+      from,
+      to,
+      "--",
+    ]).bytes,
+  );
+}
+
 export function readProjectCandidate(target: TaskTarget): TaskCandidate {
   verifyLinkedWorktree(target);
   const { cwd } = target;
@@ -276,22 +291,10 @@ export function readProjectCandidate(target: TaskTarget): TaskCandidate {
   );
   const tree = oid(value(cwd, "write-tree"));
   requireFiles(cwd, projectFiles(cwd, tree), true);
-  const diff = projectGit(cwd, [
-    "diff",
-    ...diffOptions,
-    "--binary",
-    "--full-index",
-    target.head,
-    tree,
-    "--",
-  ]).bytes;
-  requireGit(
-    diff.length <= maxDiffBytes,
-    "The project diff exceeds the review size limit.",
-  );
+  const diff = readProjectDiff(cwd, target.head, tree);
   return {
     tree,
-    diff: text(diff),
+    diff,
     paths: diff.length
       ? records(
           projectGit(cwd, [

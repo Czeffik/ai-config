@@ -127,23 +127,21 @@ it("asks a question before planning and accepts a later recipe only after fresh 
   expect(f.ok("approve", plan.id, "--ref", revised.ref).phase).toBe("approved");
 }, 60000);
 
+const inputCheck =
+  "if(require('node:fs').readFileSync('src/input.ts','utf8')!=='new'){ console.error('expected new');process.exit(1) }process.stdout.write('ok')";
+
 it(
-  "serializes two independent writers on successive parents, then reviews cumulative ordered commits",
+  "corrects and reviews a large non-final candidate, then reviews the full cumulative change",
   { timeout: 90000 },
   ({ onTestFinished }) => {
-    // given: two disjoint writing scopes and one independent reviewer per increment
+    // given: Git attributes that hide text by default and a large checked first step
     const f = projectCli();
     onTestFinished(f.dispose);
-    f.configure({
-      environment,
-      checks: [
-        [
-          "/usr/local/bin/node",
-          "-e",
-          "if(require('node:fs').readFileSync('src/input.ts','utf8')==='new')process.stdout.write('ok')",
-        ],
-      ],
-    });
+    writeFileSync(join(f.repo, ".gitattributes"), "src/input.ts -diff\n");
+    f.git("add", ".gitattributes");
+    f.git("commit", "-qm", "Suppress the input diff by default");
+    f.configure();
+    const largeLine = "// " + "x".repeat(132 * 1024) + " end of large line";
     const first = f.plan.steps[0]!;
     const second = {
       ...first,
@@ -162,7 +160,10 @@ it(
         A: {
           summary: "Changed old input",
           checks: ["test"],
-          writes: { "src/input.ts": "new" },
+          writes: {
+            "src/input.ts": "bad",
+            "src/input.test.cjs": `${largeLine}\n${inputCheck}\n`,
+          },
         },
         B: {
           summary: "Added notes",
@@ -177,6 +178,11 @@ it(
       detail,
       review,
       authors,
+      {
+        summary: "Corrected the input",
+        checks: ["test"],
+        writes: { "src/input.ts": "new" },
+      },
       review,
       authors,
       review,
@@ -185,19 +191,96 @@ it(
     const plan = f.ok("plan", "Change input and add notes", "--live");
     f.ok("approve", plan.id, "--ref", plan.ref);
     const ready = f.ok("execute", plan.id, "--live", "--trust-project");
-    // then: the second writer observed the verified child and the final reviewer saw the full solution
+    // then: the corrector sees the complete measured candidate and failed check
+    const correction = JSON.parse(f.prompt(5).split("\n").at(-1)!);
+    expect(correction).toMatchObject({
+      role: "corrector",
+      results: [
+        { passed: false, output: expect.stringContaining("expected new") },
+      ],
+    });
+    expect(correction.candidateDiff).toContain(`\n+${largeLine}\n`);
+    expect(correction.candidateDiff).toContain("\n+bad\n");
+
+    // and: the next writer starts from the verified child and both reviewers see complete patches
     expect(readFileSync(join(f.home, "snapshot-4"), "utf8")).toBe("old");
-    expect(readFileSync(join(f.home, "snapshot-6"), "utf8")).toBe("new");
+    expect(readFileSync(join(f.home, "snapshot-7"), "utf8")).toBe("new");
     expect(ready.committedSteps).toBe(2);
-    expect(f.git("rev-parse", ready.head + "^^")).toBe(plan.base);
+    const firstCommit = f.git("rev-parse", ready.head + "^");
+    expect(f.git("rev-parse", firstCommit + "^")).toBe(plan.base);
     const documents = "distribution:rules/documentation.md#documentation";
-    expect(f.prompt(5)).not.toContain(documents);
-    expect(f.prompt(7)).toContain(documents);
-    expect(f.prompt(7)).toContain("Preserve the nested contract.");
-    expect(f.prompt(7)).toContain("cumulativeDiff");
-    expect(f.prompt(7)).toContain("+new");
-    expect(f.prompt(7)).toContain("+written");
+    expect(f.prompt(6)).not.toContain(documents);
+    expect(f.prompt(8)).toContain(documents);
+    expect(f.prompt(8)).toContain("Preserve the nested contract.");
+    const firstReview = JSON.parse(f.prompt(6).split("\n").at(-1)!);
+    const finalReview = JSON.parse(f.prompt(8).split("\n").at(-1)!);
+    const patch = (from: string, to: string) =>
+      f.git("diff", "--text", "--full-index", from, to) + "\n";
+    expect(firstReview).toMatchObject({
+      role: "codeReviewer",
+      candidateDiff: patch(plan.base, firstCommit),
+    });
+    expect(finalReview).toMatchObject({
+      role: "finalReviewer",
+      candidateDiff: patch(firstCommit, ready.head),
+      cumulativeDiff: patch(plan.base, ready.head),
+    });
+    expect(finalReview.cumulativeDiff).toContain("\n+new\n");
+    expect(finalReview.cumulativeDiff).toContain("\n+written\n");
     expect(ready.phase).toBe("ready");
+  },
+);
+
+it.for([
+  { input: "new", role: "finalReviewer" },
+  { input: "bad", role: "corrector" },
+])(
+  "preserves the candidate when its serialized diff cannot fit the $role prompt",
+  {
+    timeout: 90000,
+  },
+  ({ input, role }, { onTestFinished }) => {
+    // given: escaping makes a valid text patch too large for the role prompt
+    const f = projectCli();
+    onTestFinished(f.dispose);
+    f.configure();
+    f.script([
+      f.plan,
+      review,
+      {
+        summary: "Changed input and its check",
+        checks: ["test"],
+        writes: {
+          "src/input.ts": input,
+          "src/input.test.cjs": `// ${"\\".repeat(260 * 1024)}\n${inputCheck}\n`,
+        },
+      },
+    ]);
+
+    // when: the checked tree needs review or correction
+    const plan = f.ok("plan", "Change input and check it", "--live");
+    f.ok("approve", plan.id, "--ref", plan.ref);
+    const execution = f.cli("execute", plan.id, "--live", "--trust-project");
+
+    // then: the role is never launched and neither branch advances
+    expect(execution.status).toBe(1);
+    const stopped = execution.data;
+    expect(stopped).toMatchObject({
+      stop: expect.stringMatching(/excessive task context/u),
+      committedSteps: 0,
+      head: plan.base,
+      pending: null,
+    });
+    const report = f.ok("report", plan.id);
+    expect(report.verification).toMatchObject([{ passed: input === "new" }]);
+    expect(report.calls.at(-1)).toMatchObject({ role, sessionId: null });
+    expect(existsSync(join(f.home, "call-3"))).toBe(false);
+    expect(f.git("rev-parse", stopped.branch, "main")).toBe(
+      `${plan.base}\n${plan.base}`,
+    );
+    expect(f.git("-C", stopped.worktree, "write-tree")).toBe(
+      report.verification[0].tree,
+    );
   },
 );
 

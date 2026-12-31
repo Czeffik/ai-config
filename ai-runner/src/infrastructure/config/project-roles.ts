@@ -47,7 +47,7 @@ import {
   projectDirectives,
   type GuidancePhase,
 } from "../../domain/project-guidance-map.js";
-import { projectGit } from "./project-git.js";
+import { projectGit, readProjectDiff } from "./project-git.js";
 import { codeRoleEvidence } from "./project-role-evidence.js";
 
 const maxPromptBytes = 512 * 1024;
@@ -186,18 +186,7 @@ function prepareSubmission(
   });
   const cumulative =
     final && t.cursor > 0
-      ? text(
-          projectGit(join(directory, "worktree"), [
-            "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-color",
-            "--no-renames",
-            t.base,
-            t.tree!,
-            "--",
-          ]).bytes,
-        )
+      ? readProjectDiff(join(directory, "worktree"), t.base, t.tree!)
       : undefined;
   const context = {
     role: a.role,
