@@ -79,6 +79,13 @@ def _usage(sessions, reliable):
             "cost_usd": _usd(known_price) if reliable and len(priced) == len(usages) else None}
 
 
+def _phase_usage(sessions, reliable):
+    phases = {}
+    for session in sessions:
+        phases.setdefault(session["phase"], []).append(session)
+    return {phase: _usage(entries, reliable) for phase, entries in phases.items()}
+
+
 def _duration_difference(wall, decision, approval):
     if None not in (wall, decision, approval) and 0 <= decision <= wall and 0 <= approval <= wall - decision:
         return wall - decision - approval
@@ -110,6 +117,7 @@ def _attempt(row, price):
         gaps.append("Some session settings are unobserved.")
     decision = row.get("decision_seconds", 0.0 if row["wall_seconds"] is not None else None)
     return {**row, "sessions": sessions, "usage": usage, "evidence_gaps": list(dict.fromkeys(gaps)),
+            "phase_usage": _phase_usage(sessions, row["usage_complete"]),
             "decision_seconds": decision,
             "active_seconds": _duration_difference(row["wall_seconds"], decision, row["approval_seconds"])}
 
@@ -170,8 +178,9 @@ def _product_outcomes(primary):
 
 def _summarize(rows, planned):
     primary = [row for row in rows if "retry_of" not in row]
-    usage = _usage([session for row in rows for session in row["sessions"]],
-                   all(row["usage_complete"] for row in rows))
+    sessions = [session for row in rows for session in row["sessions"]]
+    reliable = all(row["usage_complete"] for row in rows)
+    usage = _usage(sessions, reliable)
     # Missing attempts have no incurred cost. A started attempt with no usable price makes the total incomplete.
     if any(row["usage"]["cost_usd"] is None for row in rows):
         usage["cost_usd"] = None
@@ -193,6 +202,7 @@ def _summarize(rows, planned):
             "cost_usd": price, "known_cost_usd": usage["known_cost_usd"],
             "cost_per_accepted_usd": _usd(Decimal(price) / len(accepted)) if accepted and price is not None else None,
             "attempts_with_gaps": sum(bool(row["evidence_gaps"]) for row in rows), "usage": usage,
+            "phase_usage": _phase_usage(sessions, reliable),
             "statistics": _statistics([_metrics(row) for row in primary], METRICS)}
 
 

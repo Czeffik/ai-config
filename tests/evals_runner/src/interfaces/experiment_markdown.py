@@ -79,6 +79,10 @@ def _settings(settings):
     return " / ".join(settings.get(name) or "unobserved" for name in SETTINGS)
 
 
+def _phase_measurements(phase, usage):
+    return phase, _measure(usage, "calls"), _measure(usage, "cached_input"), _cost(usage)
+
+
 def _summary(summaries):
     lines = ["## Variant summary", ""]
     lines += _table(("Variant", "Rounds started / planned", "Product graded / planned", "Product pass",
@@ -110,8 +114,13 @@ def _summary(summaries):
                      for name, row in summaries.items()])
     lines += ["", "¹ Number of attempts with evidence gaps. Partial counts and prices cover available receipts. "
               "Cache hit rate is summed cached input divided by summed input over receipts with both counts. "
-              "Input includes cached input. Output includes reasoning.",
-              "", "### Original attempts by variant", "", "Values show median [minimum, maximum] and sample count.", ""]
+              "Input includes cached input. Output includes reasoning."]
+    phases = [(name, *_phase_measurements(phase, usage)) for name, row in summaries.items()
+              for phase, usage in row.get("phase_usage", {}).items()]
+    if phases:
+        lines += ["", "### Usage by phase across all recorded attempts", "",
+                  *_table(("Variant", "Phase", LABELS["calls"], LABELS["cached_input"], LABELS["cost_usd"]), phases)]
+    lines += ["", "### Original attempts by variant", "", "Values show median [minimum, maximum] and sample count.", ""]
     metric_names = next(iter(summaries.values()))["statistics"] if summaries else ()
     lines += _table(("Measure", *summaries),
                     [(LABELS[key], *(_stat(key, row["statistics"][key]) for row in summaries.values()))
@@ -203,6 +212,9 @@ def _attempt(row):
     usage = row["usage"]
     lines = [f"### {_text(row['id'])} · {_text(row['variant'])}", "",
              f"Requested settings {_text(_settings(row['requested']))}.", ""]
+    diagnosis = row["workflow"].get("diagnosis")
+    if diagnosis:
+        lines += [f"Planning stop ({_text(diagnosis['kind'])}). {_text(diagnosis['reason'])}", ""]
     lines += _table(("Capture", "Candidate revision", "Snapshot SHA-256"),
                     [(capture["state"], capture["revision"], capture["snapshot_sha256"])])
     lines += ["", *_table(tuple(LABELS[key] for key in TIMES), [tuple(_number(row[key]) for key in TIMES)])]
@@ -214,6 +226,9 @@ def _attempt(row):
     measurements = ("calls", *COUNTS, "cache_hit_rate")
     lines += ["", *_table((*(LABELS[key] for key in measurements), "API-equivalent USD"),
                           [(*(_measure(usage, key) for key in measurements), _cost(usage))])]
+    if row.get("phase_usage"):
+        lines += ["", *_table(("Phase", LABELS["calls"], LABELS["cached_input"], LABELS["cost_usd"]),
+                              [_phase_measurements(phase, entry) for phase, entry in row["phase_usage"].items()])]
     detail = row.get("detail_activity")
     if detail is not None:
         overlap = {True: "overlap observed", False: "no overlap observed", None: "no treatment observed"}

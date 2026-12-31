@@ -186,6 +186,8 @@ The attempt journal is written before launch and after freeze. A hard interrupti
 
 ### Review a candidate and read the report
 
+Use `phase_usage` in the JSON report and the phase tables in Markdown to compare calls, cached input and API-equivalent estimates. Attempt totals show one run. Variant totals include stopped attempts and retries. Incomplete prices retain known subtotals. A missing measurement differs from a measured zero.
+
 Give an independent assessor the anonymous `candidate/source` and `candidate/commits.txt` under the attempt directory and the frozen rubric in `report.json` under `plan.shared.rubric`. Review the handoff separately against the exact revision and checks. Only edit `assessment.json`. Preserve its target, including the snapshot, revision, run, attempt and evidence hashes. Fill in `reviewer`, attest `independent: true` only for an assessor outside the participant team and its internal review, and give concrete evidence for every `pass` or `fail`. Use `unverified` for missing judgments. Supply an explicit independent `decision` under `criteria`. The six criteria and all automated release gates still apply. The separate `human` entry records a name, status and evidence. Set `approval.human_release` before the run to require human sign-off in addition to independent acceptance. These are local attestations. Neither runner readiness nor an approval of the plan grants release credit.
 
 Run `collect` again to incorporate the decisions. The following **synthetic example** illustrates two rows of the summary for one matched round with the default prices. The first variant retries a no-output attempt and receives a passing independent review on its clean reference. The second delivers the same source with uncommitted changes.

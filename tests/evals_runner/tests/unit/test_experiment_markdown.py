@@ -8,6 +8,20 @@ from tests.unit.test_experiment_report import attempt, plan, session
 
 
 class ExperimentMarkdownTests(unittest.TestCase):
+    def test_planning_block_and_phase_usage_are_visible(self):
+        # Given a verified stop and one metered detail launch.
+        original = attempt(sessions=[session(phase="detailing", cached_input=0)])
+        original["workflow"].update(stop="blocked", stage="blocked", diagnosis={
+            "kind": "assignment", "steps": ["integration"],
+            "reason": "Assignment conflict for step integration.",
+        })
+
+        # When rendering, then the actual step and its cached inputs and cost remain inspectable.
+        markdown = render(report(plan(), [original]))
+        self.assertIn("| plain | detailing | 1 | 0 | $0.00015 |", markdown)
+        self.assertIn("| detailing | 1 | 0 | $0.00015 |", markdown)
+        self.assertIn("Planning stop (assignment). Assignment conflict for step integration.", markdown)
+
     def test_organization_is_visible_when_business_rules_fail_and_build_failures_have_no_structural_evidence(self):
         # Given a good dependency graph and a bad refund alongside a noncompiling patch.
         original = attempt(product={"status": "fail", "behavior": "fail", "architecture": "pass",

@@ -38,6 +38,27 @@ def attempt(variant="plain", number=1, **changes):
 
 
 class ExperimentReportTests(unittest.TestCase):
+    def test_stop_and_retry_usage_is_reported_by_actual_phase(self):
+        # Given a blocked original and a later attempt with incomplete detailing usage.
+        original = attempt(sessions=[session(phase="planning"),
+                                     session(phase="detailing", session="detail-a", cached_input=0)])
+        original["workflow"]["stop"] = "blocked"
+        retry = attempt(id="retry", retry_of=original["id"], usage_complete=False,
+                        sessions=[session(phase="detailing", session="detail-b", cached_input=None)])
+
+        # When reporting metered usage, then phase estimates include stopped work and preserve partial receipts.
+        result = report(plan(), [original, retry])
+        first = result["attempts"][0]["phase_usage"]
+        phases = result["summary"]["plain"]["phase_usage"]
+        self.assertEqual((1, 80, "0.000074"), tuple(first["planning"][key]
+                                                   for key in ("calls", "cached_input", "cost_usd")))
+        self.assertEqual((1, 0, "0.00015"), tuple(first["detailing"][key]
+                                                 for key in ("calls", "cached_input", "cost_usd")))
+        self.assertEqual(2, phases["detailing"]["calls"])
+        self.assertIn("cached_input", phases["detailing"]["partial_fields"])
+        self.assertEqual("0.00015", phases["detailing"]["known_cost_usd"])
+        self.assertIsNone(phases["detailing"]["cost_usd"])
+
     def test_decision_and_approval_waits_are_separate_and_both_reduce_active_time(self):
         # Given measured wall time of four seconds including one second of approval wait.
         trial = attempt(decision_seconds=1.5)
