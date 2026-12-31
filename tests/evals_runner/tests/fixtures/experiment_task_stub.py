@@ -113,6 +113,8 @@ def main():
                 report["calls"].pop()
             if mode == "question-pending":
                 report["pending"] = "planner"
+            if mode == "question-stale-guidance":
+                report["guidanceDigest"] = "sha256:" + "c" * 64
             if mode == "question-tokens":
                 report["totals"] = {"inputTokens": 10, "outputTokens": 5}
     else:
@@ -217,6 +219,8 @@ def main():
                 report["calls"][-1]["sessionId"] = report["calls"][0]["sessionId"]
         elif action == "report":
             assert operands == [TASK_ID]
+            if mode in ("review-question-conflict", "review-verdict-conflict"):
+                report["history"][-1]["evidence"][0]["questions"] = ["A different question."]
             if mode == "report-guidance" and report["phase"] == "ready":
                 report["guidanceDigest"] = "sha256:" + "d" * 64
             if mode == "reviewed-report" and report["phase"] == "reviewed":
@@ -231,6 +235,10 @@ def main():
         else:
             raise AssertionError(f"Unexpected invocation: {action}")
 
+    if action in ("plan", "revise") and report["phase"] in ("reviewed", "questions", "blocked"):
+        role = report["calls"][-1]["role"]
+        answer = report["plan"] if role == "planner" else report["review"]
+        report.setdefault("history", []).append({"event": role, "evidence": [answer]})
     for role_call in report["calls"]:
         role_call["requested"] = report["project"]["models"][role_call["role"]]
     report["reservedCalls"] = report["callCount"] = len(report["calls"])

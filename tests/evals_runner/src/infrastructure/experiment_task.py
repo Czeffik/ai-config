@@ -139,7 +139,8 @@ def _planning_phase(data, binding):
     questions = (review or {}).get("questions", [])
     if any(items != [] and not valid_questions(items) for items in (blocking, evidence, questions)):
         return None
-    if (phase == "questions" and data.get("stop", True) is None and _observed_text(plan.get("summary"))
+    if (phase == "questions" and data.get("stop", True) is None and data.get("guidanceDigest") is None
+            and _observed_text(plan.get("summary"))
             and isinstance(plan.get("criteria"), list) and isinstance(plan.get("steps"), list)
             and valid_questions(plan.get("questions"))):
         # An automatic redraft can retain the previous request for changes or evidence.
@@ -245,6 +246,14 @@ def _planning_receipts(report, previous):
         if len(steps) > 1:
             expected.extend(("detailPlanner", step["id"]) for step in steps)
         expected.append(("planReviewer", None))
+    # A session receipt identifies the role. Its settled answer must match the checkpoint.
+    history = report.get("history")
+    if not isinstance(history, list) or not history or not isinstance(history[-1], dict):
+        return False
+    role = expected[-1][0]
+    answer = report["plan"] if role == "planner" else report["review"]
+    if history[-1].get("event") != role or history[-1].get("evidence") != [answer]:
+        return False
     earlier = 0 if previous is None else len(previous["calls"])
     return (len(calls) - earlier >= len(expected)
             and all((call.get("role"), call.get("step")) == pair

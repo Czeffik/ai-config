@@ -182,9 +182,10 @@ class ExperimentTask(unittest.TestCase):
         self.assertEqual(["plan", "report"], [row[0] for row in self.commands(root)])
 
     def test_unverified_question_is_never_passed_to_the_operator(self):
-        # Given an unsettled checkpoint, substituted questions or a missing planner session.
+        # Given inconsistent guidance, a missing session or a different recorded answer.
         for mode in ("question-pending", "question-report", "question-receipt", "review-question-no-receipt",
-                     "unresolved-question", "unresolved-evidence", "question-retained-no-receipt"):
+                     "unresolved-question", "unresolved-evidence", "question-retained-no-receipt",
+                     "review-question-conflict", "review-verdict-conflict", "question-stale-guidance"):
             with self.subTest(mode=mode):
                 dialogue = RecordingDialogue(CLARIFICATION)
 
