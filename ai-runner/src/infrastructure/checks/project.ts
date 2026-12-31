@@ -84,6 +84,7 @@ type Docker = (
   options: DockerBounds & { input?: Buffer },
 ) => Promise<ProcessResult>;
 type Exited = Extract<ProcessResult, { kind: "exited" }>;
+type ContainerPhase = "command" | "probe";
 
 const readinessReasons = {
   imageId: "Project check requires an immutable image ID.",
@@ -331,6 +332,17 @@ function boundDiagnostic(text: string, limit: number, keepEnd = false) {
   };
 }
 
+export function canRefuseAfterLookup(
+  lookup: ProcessResult,
+  phase: ContainerPhase,
+): boolean {
+  if (phase !== "command") return false;
+  // Partial output can conceal a conflicting reservation. Keep it pending.
+  return lookup.kind === "exited"
+    ? lookup.code !== 0 && lookup.stdout.length === 0
+    : lookup.bytes === 0;
+}
+
 async function runContainer(
   input: Readonly<{
     docker: Docker;
@@ -342,7 +354,7 @@ async function runContainer(
     deadline: number;
     signal: AbortSignal | undefined;
     argv: readonly string[];
-    phase: "command" | "probe";
+    phase: ContainerPhase;
     stdin: Buffer;
   }>,
 ) {
@@ -370,12 +382,7 @@ async function runContainer(
     `name=^/${name}$`,
   ];
   const lookup = await docker(nameFilter, bounds);
-  // Partial output can conceal a conflicting reservation. Keep it pending.
-  const lookupUnavailable =
-    lookup.kind === "exited"
-      ? lookup.code !== 0 && lookup.stdout.length === 0
-      : lookup.bytes === 0;
-  if (phase === "command" && lookupUnavailable)
+  if (canRefuseAfterLookup(lookup, phase))
     throw new ReadinessRefusal(readinessReasons.reservation);
   const available = completed(lookup, "reservation lookup");
   if (available.code !== 0 || available.stdout.length !== 0)
