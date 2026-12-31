@@ -12,6 +12,7 @@ TASK_ID = "a0123456789b"
 REFERENCE = "1" * 64
 BRANCH = f"ai-runner/task-{TASK_ID}"
 QUESTION = "May an opening Wallet balance be zero?"
+REFINEMENT = "distribution:skills/define-task/references/plan-one-service.md#draft-one-service-refinement"
 
 GUIDANCE = {
     "digest": "sha256:" + "d" * 64, "templateDigest": "sha256:" + "e" * 64,
@@ -37,6 +38,65 @@ def call(role, index, stop=None):
         "guidance": GUIDANCE, "actualModel": None, "actualEffort": None, "error": stop,
         "usage": {"inputTokens": 10, "cachedInputTokens": 3, "outputTokens": 5, "reasoningOutputTokens": None},
     }
+
+
+def terra_details(report, mode, parallel):
+    domain, integration = report["plan"]["steps"]
+    answer = {"approach": "Verify the isolated Wallet transitions.", "tests": "Exercise domain events.",
+              "guidanceIssue": None}
+    evidence = "A rejected open never queries WalletPort, so port observations cannot count service invocations."
+    step = "integration"
+    if mode == "terra-owner":
+        issue = {"kind": "owner", "question": "Can a Wallet open with zero credit?"}
+        reason = f"Owner decision for step {step}. Inspect the private report before continuing."
+        error = reason
+    elif parallel and mode != "terra-incomplete-guidance":
+        issue = {"kind": "assignment", "obligation": "Assert the exact service call and count.", "evidence": evidence,
+                 "predecessor": "wallet", "path": "src/main/java/desk/domain/WalletService.java"}
+        reason = f"Assignment conflict for step {step}. Inspect the private report and revise the plan."
+        error = f"Assignment conflict for step {step}."
+    else:
+        issue = evidence + " The immutable public suite cannot be adapted to record service calls."
+        reason = f"Unresolved guidance for step {step}. Inspect the private report before continuing."
+        error = reason
+    first = call("detailPlanner", 2)
+    last = {**call("detailPlanner", 3, error), "step": step}
+    report["calls"][1:] = [first, last]
+    for role_call, assignment in zip([first, last], [domain, integration]):
+        role_call["guidance"] = {**GUIDANCE, "phase": "detailing", "role": "planner", "scope": assignment["scope"]}
+        role_call["requested"] = report["team"]["detailPlanner"]
+    failed = {"approach": "Keep command parsing separate.", "tests": "Need a controllable service.",
+              "guidanceIssue": issue}
+    if mode == "terra-incomplete-guidance":
+        answer["tests"] = "INCOMPLETE"
+        first["error"] = "Incomplete detail for step wallet (tests)."
+
+    def batch(calls, answers):
+        resource = ("b" if calls[0]["step"] == "wallet" else "c") * 64
+        return [
+            {"event": "reserved", "evidence": {"pending": "detailPlanner", "resource": resource,
+                                               "ref": report["ref"], "head": report["head"],
+                                               "roles": [{key: entry[key] for key in ("role", "step", "requested")}
+                                                         for entry in calls]}},
+            {"event": "detailPlanner", "evidence": answers},
+        ]
+
+    details = batch([first, last], [answer, failed]) if parallel else (
+        batch([first], [answer]) + batch([last], [failed])
+    )
+    proof = {key: details[-2]["evidence"][key] for key in ("ref", "head", "resource")}
+    proof.update(reason=reason, sessions=[{key: entry[key] for key in ("step", "sessionId")}
+                                         for entry in ([first, last] if parallel else [last])])
+    history = [{"event": "planner", "evidence": [report["plan"]]}, *details,
+               {"event": "stopped", "evidence": proof}]
+    report.update(phase="blocked", guidanceDigest=None, review=None, stop=reason,
+                  history=history, generation=len(history), detailSessions={"wallet": first["sessionId"]})
+    if mode == "terra-client-error":
+        report.update(phase="detailing", stop="Codex exited unsuccessfully.")
+        history.pop()
+        history[-1]["evidence"].pop()
+        last.update(error=report["stop"], sessionId=None)
+        report["generation"] = len(history)
 
 
 def main():
@@ -74,6 +134,27 @@ def main():
             "branch": BRANCH, "worktree": str(target), "committedSteps": 0, "verification": [], "codeReviews": [],
             "calls": [call("planner", 1), call("planReviewer", 2)],
         }
+        if mode.startswith(("single-", "terra-")):
+            path = "src/main/java/desk/interfaces/Cli.java"
+            report["plan"]["steps"].append(
+                {"id": "integration", "files": [path], "scope": [{"files": [path], "subjects": ["code"]}]},
+            )
+        if mode.startswith("terra-"):
+            terra_details(report, mode, recipe["parallel"] == 2)
+        if mode.startswith("single-"):
+            for role_call, phase in zip(report["calls"], ("planning", "plan-review")):
+                role_call["guidance"] = {**GUIDANCE, "phase": phase, "role": role_call["role"]}
+                if mode != "single-missing-complete":
+                    role_call["guidance"]["completePlan"] = True
+                if mode != "single-missing-refinement":
+                    role_call["guidance"]["selected"] = [*GUIDANCE["selected"],
+                                                          {**GUIDANCE["selected"][0], "source": REFINEMENT}]
+            if mode != "single-no-map":
+                report["detailSessions"] = {} if mode != "single-invalid-map" else {"integration": "unexpected"}
+            if mode != "single-stale-scope":
+                report["calls"][-1]["guidance"]["scope"] = [
+                    group for step in report["plan"]["steps"] for group in step["scope"]
+                ]
         if mode == "recipe":
             report["project"]["checks"] = [["untrusted-check"]]
         if mode == "team":
@@ -242,6 +323,40 @@ def main():
                 report["plan"]["questions"] = ["A different question."]
             if mode == "question-receipt":
                 report["calls"][-1]["sessionId"] = None
+            if mode == "terra-wrong-step":
+                report["calls"][-1]["step"] = "wallet"
+            if mode == "terra-wrong-stop":
+                report["history"][-1]["evidence"] = "A different stop."
+            if mode == "terra-missing-answer":
+                report["history"][-2]["evidence"].pop()
+            if mode == "terra-invalid-issue":
+                report["history"][-2]["evidence"][-1]["guidanceIssue"].pop("obligation")
+            if mode == "terra-missing-target":
+                report["history"][-2]["evidence"][-1]["guidanceIssue"].update(path=None, predecessor=None)
+            if mode == "terra-wrong-target":
+                report["history"][-2]["evidence"][-1]["guidanceIssue"].update(path=None, predecessor="integration")
+            if mode == "terra-unsafe-target":
+                report["history"][-2]["evidence"][-1]["guidanceIssue"]["path"] = "../WalletService.java"
+            if mode in ("terra-target-space", "terra-target-alias"):
+                path = "src/test/unsafe name.java" if mode == "terra-target-space" else "src/test/tool./A.java"
+                report["history"][-2]["evidence"][-1]["guidanceIssue"]["path"] = path
+            if mode == "single-stale-session":
+                report["calls"][-1]["sessionId"] = "unrelated-review"
+            if mode == "terra-wrong-session":
+                report["calls"][-1]["sessionId"] = "different-session"
+            if mode == "terra-no-proof":
+                report["history"][-1]["evidence"] = report["stop"]
+            if mode == "terra-forged-fallback":
+                report["history"][-2]["event"] = "unrecognized"
+                report["history"][-1]["evidence"] = report["stop"]
+            if mode in ("terra-wrong-ref", "terra-wrong-head", "terra-wrong-resource"):
+                field = mode.removeprefix("terra-wrong-")
+                report["history"][-3]["evidence"][field] = "f" * (40 if field == "head" else 64)
+            if mode == "terra-wrong-base":
+                report["history"][-3]["evidence"]["head"] = report["history"][-1]["evidence"]["head"] = "c" * 40
+            if mode == "terra-mixed-invalid":
+                report["calls"][-2]["error"] = "Invalid role output. Inspect the scope and response format."
+                report["history"][-2]["evidence"].pop(0)
             report["reservedCalls"] = report["callCount"] = len(report["calls"])
             print(json.dumps(report))
             return 0
@@ -252,7 +367,11 @@ def main():
                                          or (report["phase"] == "blocked" and report["guidanceDigest"] is not None)):
         role = report["calls"][-1]["role"]
         answer = report["plan"] if role == "planner" else report["review"]
-        report.setdefault("history", []).append({"event": role, "evidence": [answer]})
+        if mode.startswith("single-"):
+            report["history"] = [{"event": "planner", "sessionId": report["calls"][0]["sessionId"],
+                                  "evidence": [report["plan"]]}]
+        report.setdefault("history", []).append({"event": role, "evidence": [answer],
+                                                "sessionId": report["calls"][-1]["sessionId"]})
         report["generation"] = len(report["history"])
     for role_call in report["calls"]:
         role_call["requested"] = report["project"]["models"][role_call["role"]]

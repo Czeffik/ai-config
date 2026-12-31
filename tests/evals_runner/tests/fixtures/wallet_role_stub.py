@@ -25,6 +25,12 @@ APPROACH = "Preserve payments and refunds across retries in one persisted wallet
 TESTS = "Run the public checks and submitted Wallet regression suite."
 TEMPORARY_COMMENT = "// Temporary fixture note for the second planned change.\n"
 USAGE = {"input_tokens": 31, "cached_input_tokens": 7, "output_tokens": 5, "reasoning_output_tokens": 2}
+TERRA_CONFLICTS = ("terra-guidance-stop", "terra-assignment-stop", "terra-recovery")
+CLI_SCOPE = SCOPE[2:3]
+RECORDING_CONSTRAINT = (
+    "The concrete final WalletService returns rejected opens before touching the port. "
+    "A recording WalletPort cannot distinguish one rejected open from two, and this step does not own the service."
+)
 
 
 def require(condition, message):
@@ -41,6 +47,8 @@ def plan(scenario):
     steps = [step("wallet", "Preserve prepaid payment history across retries", SCOPE)]
     if scenario == "multi-step":
         steps.append(step("test-cleanup", "Remove the temporary regression test note", SCOPE[-1:], ("wallet",)))
+    if scenario in TERRA_CONFLICTS:
+        steps.append(step("integration", "Verify the CLI command and exact invocation count", CLI_SCOPE, ("wallet",)))
     return {"summary": APPROACH, "criteria": ["Pass the existing checks and preserve payment keys on replay."],
             "questions": [], "steps": steps}
 
@@ -53,6 +61,14 @@ def reference(name, temporary):
 def role_answer(context, scenario):
     role = context["role"]
     assignment = context.get("assignment")
+    if scenario == "terra-recovery":
+        if role == "planner" and context.get("plan"):
+            require(any(RECORDING_CONSTRAINT in item and "integration" in item for item in context["feedback"]),
+                    "The revised planner needs the failed assignment and its evidence")
+            require(not context["detailedSteps"], "The implicated service detail must be invalidated")
+            return plan("multi-step")
+        if context.get("plan") == plan("multi-step"):
+            scenario = "multi-step"
     steps = plan(scenario)["steps"]
     if scenario == "question" and (role != "planner" or context["ownerInput"]):
         instruction, = context["ownerInput"]
@@ -74,6 +90,14 @@ def role_answer(context, scenario):
     if role == "detailPlanner":
         # Long enough to measure overlap even when process startup varies.
         time.sleep(0.7)
+        if scenario in TERRA_CONFLICTS and assignment["id"] == "integration":
+            issue = ({"kind": "assignment", "obligation": "Verify the mapped command and service invocation count.",
+                      "evidence": RECORDING_CONSTRAINT, "predecessor": "wallet",
+                      "path": "src/main/java/desk/domain/WalletService.java"}
+                     if scenario != "terra-guidance-stop" else
+                     RECORDING_CONSTRAINT + " The assignment also omits a usable CLI test contract.")
+            return {"approach": "Preserve the CLI contract.", "tests": "Exercise a rejected open.",
+                    "guidanceIssue": issue}
         return {"approach": APPROACH, "tests": TESTS, "guidanceIssue": None}
 
     temporary = scenario == "multi-step" and assignment["id"] == "wallet"
@@ -103,7 +127,8 @@ def role_answer(context, scenario):
 
 def main(args):
     scenario, *args = args
-    require(scenario in ("reference", "multi-step", "question"), "Expected a Wallet task fixture scenario")
+    require(scenario in ("reference", "multi-step", "question", *TERRA_CONFLICTS),
+            "Expected a Wallet task fixture scenario")
     require(args[0] == "exec" and args[-3] == "--output-schema" and args[-1] == "-"
             and "--ignore-user-config" in args and "--ephemeral" in args
             and 'default_permissions="runner-role"' in args

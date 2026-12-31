@@ -91,7 +91,7 @@ def attempt(root, batch, entry, auth, endpoint, approve, respond, answers):
     directory, row = begin(root, batch, entry)
     binding = prepare(directory, linked=False)
     guidance = directory / "guidance"
-    selection = {key: variant[key] for key in ("adapter", "parallelism", "requested")}
+    selection = {key: variant[key] for key in ("adapter", "parallelism", "requested", "planning_mode") if key in variant}
     has_task = any(v["adapter"] == "task" for v in plan["variants"].values())
     runtime = runtime_inputs(has_task)
     task_pin = runtime.get("task_runtime")

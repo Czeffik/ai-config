@@ -23,11 +23,14 @@ TASK_ID = re.compile(r"[0-9a-f]{12}")
 PLAN_REF = re.compile(r"[0-9a-f]{64}")
 GUIDANCE_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 REVISION = re.compile(r"[0-9a-f]{40}")
+STEP_ID = re.compile(r"[A-Za-z0-9_-]{1,32}")
 REPORT_SECONDS = 10
 PLANNING_FIELDS = ("phase", "pending", "approval", "head", "stop", "callCount", "reservedCalls")
 PLANNING_BINDING = ("ref", "guidanceDigest", "plan", "review")
 ROLE_ACTIONS = {"plan", "revise", "execute"}
 SETTLED_PLANNING_STOPS = {"needs_decision", "blocked", "budget-exhausted", "budget-unverified"}
+DETAIL_STOPS = {"assignment": "Assignment conflict", "guidance": "Unresolved guidance", "owner": "Owner decision"}
+COMPLETE_PLAN_REFINEMENT = "distribution:skills/define-task/references/plan-one-service.md#draft-one-service-refinement"
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,7 @@ class TaskDispatch:
     prior_refs: tuple[str, ...] = ()
     pinned_plan: dict | None = None
     planning_report: dict | None = None
+    diagnosis: dict | None = None
     executed: bool = False
 
 
@@ -219,6 +223,14 @@ def _extends_calls(report, previous):
     return isinstance(calls, list) and calls[:len(earlier)] == earlier
 
 
+def _planning_call(report, call, role, step=None, *, mapped):
+    return (isinstance(call, dict) and call.get("role") == role and call.get("step") == step
+            and _observed_text(call.get("sessionId")) and call.get("requested") == report["team"][role]
+            and _guidance(call, report["launcher"], report["base"])
+            and (not mapped or (call["guidance"].get("phase") == PHASES[role]
+                                and call["guidance"].get("role") == ("planner" if step else role))))
+
+
 def _revision_budget(report):
     if report["callCount"] >= report["project"]["maxCalls"]:
         return "budget-exhausted"
@@ -237,42 +249,175 @@ def _confirmed_stop(report, previous, generation):
     earlier = [] if previous is None else previous.get("history")
     if (not isinstance(history, list) or not isinstance(earlier, list)
             or len(history) <= len(earlier) or history[:len(earlier)] != earlier
+            or any(not isinstance(row, dict) for row in history)
             or _counter(generation) != len(history) or _counter(report.get("generation")) != len(history)):
-        return False
+        return None
     last = history[-1]
-    return (isinstance(last, dict) and last.get("event") in ("stopped", "infeasible")
-            and last.get("evidence") == report["stop"])
+    reason = report["stop"]
+    evidence = last.get("evidence")
+    if last.get("event") == "infeasible" and evidence == reason:
+        return {"kind": "preflight", "reason": reason, "steps": []}
+    if last.get("event") != "stopped":
+        return None
+    if evidence == reason and "Insufficient call budget." in reason:
+        return {"kind": "budget", "reason": reason, "steps": []}
+    if isinstance(evidence, dict) and len(history) >= 3 and history[-2].get("event") == "detailPlanner":
+        return _detail_stop(report, evidence)
+    return None
 
 
-def _planning_receipts(report, previous, *, runner_stop=None):
+def _assignment_path(path):
+    return (isinstance(path, str) and re.fullmatch(r"[A-Za-z0-9._/-]+", path)
+            and _safe_path(path) and not any(part.endswith(".") for part in path.split("/")))
+
+
+def _detail_issue(answer, preceding_steps):
+    if (not isinstance(answer, dict) or set(answer) != {"approach", "tests", "guidanceIssue"}
+            or any(not isinstance(answer[field], str) for field in ("approach", "tests"))):
+        return None
+    issue = answer["guidanceIssue"]
+    if issue is None:
+        return "none"
+    if _observed_text(issue):
+        return "guidance"
+    if (isinstance(issue, dict) and set(issue) == {"kind", "obligation", "evidence", "predecessor", "path"}
+            and issue["kind"] == "assignment" and all(_observed_text(issue[key]) for key in ("obligation", "evidence"))):
+        predecessor, path = issue["predecessor"], issue["path"]
+        if (predecessor is not None or path is not None) and (
+            predecessor is None or _observed_text(predecessor) in preceding_steps
+        ) and (path is None or _assignment_path(path)):
+            return "assignment"
+    if (isinstance(issue, dict) and set(issue) == {"kind", "question"} and issue["kind"] == "owner"
+            and _observed_text(issue["question"])):
+        return "owner"
+    return None
+
+
+def _detail_call_outcome(call):
+    error, step = call.get("error"), call["step"]
+    if error is None and "error" in call:
+        return "none"
+    if _observed_text(error):
+        if error.startswith(f"Incomplete detail for step {step} ("):
+            return "detail-repair"
+        for kind, label in DETAIL_STOPS.items():
+            if error.startswith(f"{label} for step {step}."):
+                return kind
+    return "client"
+
+
+def _detail_stop(report, evidence):
+    """Prove the failed detail belongs to the final settled reservation and exact assignment."""
+    history = report["history"]
+    if (report["review"] is not None or not isinstance(report["plan"], dict)
+            or not isinstance(report["plan"].get("steps"), list)):
+        return None
+    reserved, detail, _ = history[-3:]
+    booking = reserved.get("evidence") if reserved.get("event") == "reserved" else None
+    if not isinstance(booking, dict) or booking.get("pending") != "detailPlanner":
+        return None
+    if (booking.get("head") != report["head"] or booking["head"] != report["base"]
+            or any(not PLAN_REF.fullmatch(_observed_text(booking.get(key)) or "") for key in ("ref", "resource"))):
+        return None
+    roles, answers = booking.get("roles"), detail.get("evidence")
+    if (not isinstance(roles, list) or not roles or not isinstance(answers, list)
+            or len(roles) > min(report["project"]["parallel"], len(report["calls"]))):
+        return None
+    calls = report["calls"][-len(roles):]
+    bindings = {key: booking[key] for key in ("ref", "head", "resource")}
+    sessions = [{key: call.get(key) for key in ("step", "sessionId")} for call in calls]
+    if evidence != {**bindings, "reason": report["stop"], "sessions": sessions}:
+        return None
+    steps = report["plan"]["steps"]
+    if any(not isinstance(step, dict) or not STEP_ID.fullmatch(_observed_text(step.get("id")) or "") for step in steps):
+        return None
+    ordered = [step["id"] for step in steps]
+    by_id = dict(zip(ordered, steps))
+    if len(by_id) != len(steps):
+        return None
+    for role, call in zip(roles, calls):
+        step = by_id.get(_observed_text(call.get("step")))
+        if (role != {key: call.get(key) for key in ("role", "step", "requested")}
+                or step is None or not _planning_call(report, call, "detailPlanner", step["id"], mapped=True)
+                or not isinstance(step.get("scope"), list) or not step["scope"]
+                or call["guidance"].get("scope") != step["scope"]):
+            return None
+    if len({call["step"] for call in calls}) != len(calls):
+        return None
+    outcomes = [_detail_call_outcome(call) for call in calls]
+    failed = [call["step"] for call, outcome in zip(calls, outcomes) if outcome != "none"]
+    if not failed or not any(step in report["stop"] for step in failed):
+        return None
+    # A repair can exhaust its opportunity without a valid replacement answer.
+    exhausted_repair = (report["stop"].startswith("Incomplete detail for step ")
+                        and report["stop"].endswith("Repair failed. Revise the plan."))
+    if "client" in outcomes:
+        if not exhausted_repair or any(outcome in DETAIL_STOPS for outcome in outcomes):
+            return None
+        return {"kind": "detail-repair", "reason": report["stop"], "steps": failed}
+    if len(answers) != len(calls):
+        return None
+    for answer, call, outcome in zip(answers, calls, outcomes):
+        preceding = set(ordered[:ordered.index(call["step"])])
+        issue = _detail_issue(answer, preceding)
+        if issue != outcome and not (outcome == "detail-repair" and issue in ("none", "guidance")):
+            return None
+    kind = next(name for name in ("owner", "guidance", "detail-repair", "assignment") if name in outcomes)
+    return {"kind": kind, "reason": report["stop"], "steps": failed}
+
+
+def _planning_sessions_match(report, calls):
+    history = report.get("history")
+    if not isinstance(history, list) or not all(isinstance(row, dict) for row in history):
+        return False
+    roles = ("planner", "planReviewer")
+    observed = [(row["event"], row.get("sessionId")) for row in history if row.get("event") in roles]
+    return observed == [(call["role"], call["sessionId"]) for call in calls if call["role"] in roles]
+
+
+def _planning_receipts(report, previous, *, runner_stop=False):
     calls = report.get("calls")
     if (not isinstance(calls, list) or not _extends_calls(report, previous)
             or _counter(report.get("reservedCalls")) != len(calls)
             or _counter(report.get("callCount")) != len(calls) or len(calls) > report["project"]["maxCalls"]):
+        return False
+    project = report["project"]
+    mode = project.get("planningMode", "detailed")
+    mapped = "detailSessions" in report
+    current_recipe = "editPolicy" in project or "planningMode" in project
+    if mode not in ("detailed", "single") or (current_recipe and not mapped):
+        return False
+    if mapped and not isinstance(report["detailSessions"], dict):
         return False
     seen = set()
     for call in calls:
         session = _observed_text(call.get("sessionId")) if isinstance(call, dict) else None
         if session is None or session in seen or call.get("role") not in ("planner", "detailPlanner", "planReviewer"):
             return False
+        guidance = call.get("guidance")
+        if mode == "single":
+            role = call["role"]
+            if (role == "detailPlanner" or not _planning_call(report, call, role, mapped=True)
+                    or guidance.get("completePlan") is not True
+                    or not any(part["source"] == COMPLETE_PLAN_REFINEMENT for part in guidance["selected"])):
+                return False
+        elif isinstance(guidance, dict) and "completePlan" in guidance:
+            return False
         seen.add(session)
-    if runner_stop is not None:
-        return _confirmed_stop(report, previous, runner_stop.get("generation"))
+    if mode == "single" and report["detailSessions"]:
+        return False
+    if current_recipe and not _planning_sessions_match(report, calls):
+        return False
+    if runner_stop:
+        return True
     # Only automatic revisions within one owner instruction can reuse details.
     if previous is not None:
         calls = calls[len(previous["calls"]):]
     if not calls:
         return False
 
-    mapped = "detailSessions" in report
-
     def successful(call, role, step=None):
-        return (isinstance(call, dict) and call.get("role") == role and call.get("step") == step
-                and call.get("error", True) is None and _observed_text(call.get("sessionId"))
-                and call.get("requested") == report["team"][role]
-                and _guidance(call, report["launcher"], report["base"])
-                and (not mapped or (call["guidance"].get("phase") == PHASES[role]
-                                    and call["guidance"].get("role") == ("planner" if step else role))))
+        return (_planning_call(report, call, role, step, mapped=mapped) and call.get("error", True) is None)
 
     # A session receipt identifies the role. Its settled answer must match the checkpoint.
     history = report.get("history")
@@ -287,7 +432,7 @@ def _planning_receipts(report, previous, *, runner_stop=None):
             report["review"] is None or (len(calls) >= 2 and successful(calls[-2], "planReviewer"))
         )
     steps = report["plan"]["steps"]
-    detailed_steps = steps if len(steps) > 1 else []
+    detailed_steps = steps if mode == "detailed" and len(steps) > 1 else []
     if not mapped:
         expected = [("planner", None), *(("detailPlanner", step["id"]) for step in detailed_steps),
                     ("planReviewer", None)]
@@ -295,7 +440,7 @@ def _planning_receipts(report, previous, *, runner_stop=None):
         return len(last) == len(expected) and all(successful(call, *pair) for call, pair in zip(last, expected))
 
     detail_sessions = report["detailSessions"]
-    if (not isinstance(detail_sessions, dict) or detail_sessions.keys() != {step["id"] for step in detailed_steps}
+    if (detail_sessions.keys() != {step["id"] for step in detailed_steps}
             or any(not _observed_text(session) for session in detail_sessions.values())):
         return False
 
@@ -303,6 +448,10 @@ def _planning_receipts(report, previous, *, runner_stop=None):
     planner = next((call for call in reversed(calls[:-1]) if call.get("role") != "detailPlanner"), None)
     if (not successful(calls[0], "planner") or not successful(planner, "planner")
             or not successful(calls[-1], "planReviewer")):
+        return False
+    if current_recipe and calls[-1]["guidance"].get("scope") != [
+        group for step in steps for group in step["scope"]
+    ]:
         return False
 
     # The latest attempt for each step must be the one accepted by the runner.
@@ -450,6 +599,7 @@ def _sessions(report, expected_team):
         )}
         sessions.append({
             "phase": PHASES.get(role, "unknown"), "role": role or "unknown", "session": session, "observed": observed,
+            "step": _observed_text(call.get("step")),
             "input": inputs, "cached_input": cached, "output": outputs, "reasoning": reasoning,
             "seconds": None if duration is None else duration / 1000, "responses": _counter(call.get("responseCount")),
             "error": _observed_text(call.get("error")),
@@ -474,6 +624,7 @@ def _prepare_recipe(path, root, binding, variant):
     recipe = variant["recipe"]
     if (recipe["setup"] != [] or not recipe["checks"] or recipe["models"] != variant["task_settings"]["team"]
             or recipe["parallel"] != variant["parallelism"] or binding.project != root / "project"
+            or recipe.get("planningMode", "detailed") != variant.get("planning_mode", "detailed")
             or variant["requested"]["provider"] != "openai" or variant["requested"]["service_tier"] != "default"):
         raise ValueError("Task adapter requires the frozen Wallet recipe and starter")
     if path.exists():
@@ -505,20 +656,27 @@ def _dispatch(invoke, store, recipe_path, binding, variant, gaps, deadline, dial
             dispatch = replace(dispatch, pinned_plan={key: plan[key] for key in PLANNING_BINDING})
             label = phase if dispatch.stage == "plan" else f"{phase}-{plan['revision']}"
             receipt = invoke("report", dispatch.task_id, label=label)
-            runner_stop = plan if phase == "runner-blocked" else None
+            runner_stop = phase == "runner-blocked"
             if (receipt.code != 0 or not _matches(receipt.data, variant, binding, dispatch)
                     or not all(key in receipt.data and receipt.data[key] == plan[key] for key in PLANNING_FIELDS)
                     or not _planning_receipts(receipt.data, dispatch.planning_report, runner_stop=runner_stop)):
                 gaps.append("The planning report did not verify the exact checkpoint and cumulative role receipts")
                 return dispatch
+            diagnosis = None
+            if runner_stop:
+                diagnosis = _confirmed_stop(receipt.data, dispatch.planning_report, plan.get("generation"))
+                if diagnosis is None:
+                    gaps.append("The runner stop did not match the settled planning history and call evidence")
+                    return dispatch
             dispatch = replace(dispatch, planning_report=receipt.data)
             if phase == "reviewed":
                 break
             if phase in ("blocked", "runner-blocked"):
+                _verify_source(binding)
                 reviewer = {} if runner_stop else {"reviewer": receipt.data["calls"][-1]["sessionId"]}
                 if dialogue:
                     dialogue.record("blocked", plan["ref"], starts=plan["callCount"], **reviewer)
-                return replace(dispatch, current=replace(dispatch.current, stop="blocked"))
+                return replace(dispatch, current=replace(dispatch.current, stop="blocked"), diagnosis=diagnosis)
 
             ref = plan["ref"]
             questions = plan["plan"]["questions"] or plan["review"]["questions"]
@@ -634,7 +792,8 @@ def _outcome(dispatch, report, checkpoint, target, uncertain, expected_team, gap
         "workflow": {"stop": "completed" if completed else _stop(dispatch.current, checkpoint),
                      "stage": phase if isinstance(phase, str) else dispatch.stage,
                      "corrections": corrections, "handoff_present": handoff is not None,
-                     "internal_ready": internal_ready},
+                     "internal_ready": internal_ready,
+                     **({"diagnosis": dispatch.diagnosis} if dispatch.diagnosis else {})},
         "detail_activity": _detail_activity(report or {}),
         "sessions": sessions, "usage_complete": usage_complete, "approval_seconds": 0.0, "gaps": gaps,
         "binding": target, "handoff": handoff, "uncertain": uncertain,

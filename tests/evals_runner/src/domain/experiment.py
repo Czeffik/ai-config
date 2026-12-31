@@ -82,7 +82,8 @@ def selections(config):
     validate_controls(config)
     validate_settings(config["settings"])
     factor, variants = config["factor"], config["variants"]
-    if factor not in ("workflow", "parallelism", *config["settings"]) or not isinstance(variants, list) or not variants:
+    if (factor not in ("workflow", "parallelism", "planning_mode", *config["settings"])
+            or not isinstance(variants, list) or not variants):
         raise ValueError("Select at least one variant and one supported comparison factor")
     integer(config["rounds"], 1, 1000)
     integer(config["start"], 0, len(variants) - 1)
@@ -91,25 +92,39 @@ def selections(config):
         adapter = entry["adapter"]
         task = adapter == "task"
         varies_setting = factor in config["settings"]
-        fields(entry, "name", "adapter", *(["parallelism"] if task else []), *(["value"] if varies_setting else []))
+        explicit_mode = task and "planning_mode" in entry
+        fields(entry, "name", "adapter", *(["parallelism"] if task else []), *(["value"] if varies_setting else []),
+               *(["planning_mode"] if explicit_mode else []))
         name = entry["name"]
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", name) or name in result:
             raise ValueError("Choose distinct short variant names")
-        if adapter not in ("plain", "rules", "skills", "task") or (factor == "parallelism" and not task):
+        if adapter not in ("plain", "rules", "skills", "task") or (factor in ("parallelism", "planning_mode") and not task):
             raise ValueError("Unsupported adapter for this comparison")
         parallel = integer(entry["parallelism"], 1, 4) if task else None
+        mode = entry.get("planning_mode", "detailed")
+        if mode not in ("detailed", "single"):
+            raise ValueError("Select detailed or single planning")
         settings = {**config["settings"], **({factor: entry["value"]} if varies_setting else {})}
         validate_settings(settings)
         if task and (settings["service_tier"] != "default" or "task_image" not in config["environment"]):
             raise ValueError("Current task variants require the unforced default service tier and a pinned task image")
-        result[name] = {"adapter": adapter, "parallelism": parallel, "requested": {"provider": "openai", **settings}}
-    workflows = {(v["adapter"], v["parallelism"]) for v in result.values()}
+        result[name] = {"adapter": adapter, "parallelism": parallel, "requested": {"provider": "openai", **settings},
+                        **({"planning_mode": mode} if explicit_mode else {})}
+    workflows = {(v["adapter"], v["parallelism"], _planning_mode(v)) for v in result.values()}
     if factor in config["settings"]:
         if len(workflows) != 1 or len({v["requested"][factor] for v in result.values()}) != len(variants):
             raise ValueError("Vary only the declared setting and keep workflow fixed")
     elif len(workflows) != len(variants):
         raise ValueError("Choose distinct workflows or task configurations")
+    elif factor == "planning_mode" and len({v["parallelism"] for v in result.values()}) != 1:
+        raise ValueError("Vary only the planning mode and keep task parallelism fixed")
+    elif factor == "parallelism" and len({_planning_mode(v) for v in result.values()}) != 1:
+        raise ValueError("Vary only parallelism and keep the planning mode fixed")
     return result
+
+
+def _planning_mode(variant):
+    return variant.get("planning_mode", "detailed") if variant["adapter"] == "task" else None
 
 
 def expand(config):
@@ -132,6 +147,8 @@ def expand(config):
             "reference", "dirty", "timeout", "starter", "no-output", "tampered", "weak-tests",
             "known-bad", "incomplete", "mismatch", "access-reported", "read-denied",
         }
+        if adapter == "task" and _planning_mode(variants[entry["variant"]]) == "detailed":
+            allowed.update(("terra-guidance-stop", "terra-assignment-stop", "terra-recovery"))
         if adapter == "skills":
             allowed.update(("blocked", "provisional", "question", "review-failed", "stale-review"))
             if config["approval"]["skills_plan"] == "human":
@@ -149,6 +166,10 @@ def expand(config):
         values = {name: v.get(key, v["requested"].get(key)) for name, v in variants.items()}
         if len(set(values.values())) > 1:
             differences[key] = values
+    if any(v.get("planning_mode") == "single" for v in variants.values()):
+        modes = {name: _planning_mode(v) for name, v in variants.items()}
+        if len(set(modes.values())) > 1:
+            differences["planning_mode"] = modes
     return {"protocol": PROTOCOL, "factor": factor, "variants": variants, "matrix": matrix, "differences": differences,
             "interpretation": ("Descriptive only. Workflows bundle multiple changes." if factor == "workflow"
                                else "Single factor by design. Check observed settings and matched evidence first."),

@@ -405,3 +405,93 @@ else:
             self.assertEqual(attempt["detail_activity"]["overlap"], overlap)
             self.assertEqual(2, report["committedSteps"])
         self.assertEqual(plans[0], plans[1])
+
+    @unittest.skipUnless(os.environ.get("AI_WALLET_DOCKER") == "1", "requires local Wallet images, JARs and built task CLI")
+    def test_native_terra_assignment_recovers_before_approval_in_both_schedules(self):
+        # Given the rejected-open observation conflict in both detail schedules.
+        self.real_docker()
+        self.config.update(factor="parallelism", variants=self.config["variants"][3:],
+                           fixtures={"r1-1": "terra-recovery", "r1-2": "terra-recovery"})
+
+        # When the planner replaces the infeasible draft with the two-step reference fixture.
+        serial, parallel = self.offline()["attempts"]
+
+        # Then the evaluator admits only the revised review and both checked deliveries agree.
+        self.assertEqual(serial["capture"]["snapshot_sha256"], parallel["capture"]["snapshot_sha256"])
+        for attempt, widths in ((serial, [1, 1]), (parallel, [2])):
+            task = self.run_dir / attempt["id"] / "task"
+            reviewed = json.loads((task / "reviewed.stdout.json").read_text())
+            final = json.loads((task / "report.stdout.json").read_text())
+            batches = [row["evidence"] for row in reviewed["history"]
+                       if row["event"] == "reserved" and row["evidence"]["pending"] == "detailPlanner"]
+            self.assertEqual(widths * 2, [len(batch["roles"]) for batch in batches])
+            self.assertEqual(["planner", "detailPlanner", "detailPlanner"] * 2 + ["planReviewer"],
+                             [entry["role"] for entry in reviewed["calls"]])
+            self.assertIn("Assignment conflict for step integration", reviewed["calls"][2]["error"])
+            self.assertEqual({"wallet": reviewed["calls"][4]["sessionId"],
+                              "test-cleanup": reviewed["calls"][5]["sessionId"]}, reviewed["detailSessions"])
+            self.assertIsNone(reviewed["approval"])
+            approvals = [row["evidence"]["ref"] for row in final["history"] if row["event"] == "approve"]
+            self.assertEqual([reviewed["ref"]], approvals)
+            self.assertNotEqual(batches[0]["ref"], reviewed["ref"])
+            self.assertEqual(reviewed["ref"], final["ref"])
+            self.assertEqual("delegated", final["approval"])
+            self.assertEqual(2, final["committedSteps"])
+            self.assertEqual(11, attempt["usage"]["calls"])
+            self.assertEqual("pass", attempt["product"]["status"])
+
+    @unittest.skipUnless(os.environ.get("AI_WALLET_DOCKER") == "1", "requires local Wallet images, JARs and built task CLI")
+    def test_matched_planning_mode_preserves_plan_approval_and_delivery(self):
+        # Given the same two-step fixture and fixed schedule.
+        self.real_docker()
+        detailed = self.config["variants"][4]
+        single = dict(detailed, name="single", planning_mode="single")
+        self.config.update(factor="planning_mode", variants=[detailed, single],
+                           fixtures={"r1-1": "multi-step", "r1-2": "multi-step"})
+
+        # When both modes complete the delivery.
+        detailed_result, single_result = self.offline()["attempts"]
+
+        # Then single mode removes only the detailing launches and preserves both verified commits.
+        self.assertEqual([8, 6], [row["usage"]["calls"] for row in (detailed_result, single_result)])
+        self.assertEqual(detailed_result["capture"]["snapshot_sha256"], single_result["capture"]["snapshot_sha256"])
+        self.assertEqual(detailed_result["product"], single_result["product"])
+        self.assertEqual("pass", single_result["product"]["status"])
+        self.assertEqual({"calls": 0, "overlap": None}, single_result["detail_activity"])
+        verified = []
+        for result in (detailed_result, single_result):
+            report = json.loads((self.run_dir / result["id"] / "task/report.stdout.json").read_text())
+            self.assertEqual("delegated", report["approval"])
+            self.assertEqual(2, report["committedSteps"])
+            verified.append(report)
+        self.assertEqual(verified[0]["plan"], verified[1]["plan"])
+        self.assertEqual({}, verified[1]["detailSessions"])
+        self.assertEqual("single", verified[1]["project"]["planningMode"])
+
+    @unittest.skipUnless(os.environ.get("AI_WALLET_DOCKER") == "1", "requires local Wallet images and built task CLI")
+    def test_native_terra_detail_stops_do_not_approve_or_start_a_writer(self):
+        # Given the two observed CLI test constraints in their respective detail schedules.
+        self.real_docker()
+        self.config.update(variants=self.config["variants"][3:],
+                           fixtures={"r1-1": "terra-guidance-stop", "r1-2": "terra-assignment-stop"})
+
+        # When the runner settles both attempts without delivering a candidate.
+        result = self.offline()
+
+        # Then the evaluator verifies each detailed stop from the journal.
+        for row, kind in zip(result["attempts"], ("guidance", "assignment")):
+            with self.subTest(kind=kind):
+                self.assertEqual("blocked", row["workflow"]["stop"])
+                self.assertEqual(kind, row["workflow"]["diagnosis"]["kind"])
+                self.assertEqual(["integration"], row["workflow"]["diagnosis"]["steps"])
+                self.assertEqual("unverified", row["capture"]["state"])
+                self.assertIsNotNone(row["phase_usage"]["detailing"]["cached_input"])
+                task = self.run_dir / row["id"] / "task"
+                report = json.loads((task / "runner-blocked.stdout.json").read_text())
+                self.assertEqual(["reserved", "detailPlanner", "stopped"],
+                                 [event["event"] for event in report["history"][-3:]])
+                self.assertEqual(report["base"], report["head"])
+                self.assertEqual(0, report["committedSteps"])
+                self.assertIsNone(report["approval"])
+                self.assertFalse((task / "approve.stdout.json").exists())
+                self.assertFalse((task / "execute.stdout.json").exists())

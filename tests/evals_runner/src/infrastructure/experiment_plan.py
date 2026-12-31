@@ -11,7 +11,7 @@ from domain.experiment import ACCESS_BLOCKED, expand
 from domain.parsing import parse_answer
 from domain.trials import digest
 from infrastructure.artifacts import REPO, RUNNER, file_digest, fixture_file
-from infrastructure.comparison_project import prepare
+from infrastructure.comparison_project import SCOPE, prepare
 from infrastructure.delivery_project import tree_hash, write_json
 from infrastructure.experiment_task_runtime import task_env, task_runtime, task_source
 from infrastructure.wallet_runner_checks import recipe_checks
@@ -71,11 +71,18 @@ def task_recipe(shared, variant):
     model = {k: variant["requested"][k] for k in ("model", "effort")}
     commands, environment = recipe_checks(shared["environment"]["task_image"])
     return {"setup": [], "checks": commands, "environment": environment, "models": dict.fromkeys(ROLES, model),
-            "scope": planning_scope(shared["files"]),
+            "scope": planning_scope(shared["files"]), "editPolicy": wallet_edit_policy(),
+            **({"planningMode": variant["planning_mode"]} if "planning_mode" in variant else {}),
             "commitSubject": "title", "testDraft": False,
             "maxCalls": budget["task_calls"], "timeoutSeconds": budget["call_seconds"],
             "parallel": variant["parallelism"], "planRevisions": 1, "corrections": 2,
             **({"maxTokens": budget["task_token_threshold"]} if budget["task_token_threshold"] is not None else {})}
+
+
+def wallet_edit_policy():
+    return {"files": list(SCOPE["editable"]),
+            "trees": [{"root": root, "extension": ".java"} for root in SCOPE["java_roots"]],
+            "readOnly": list(SCOPE["immutable"])}
 
 
 def participant_request(shared):
@@ -125,6 +132,11 @@ def variant_inputs(directory, variant, shared, *, runtime=None, binding=None):
     prepare_guidance(directory, adapter, variant["requested"])
     capability = ADAPTERS["task-serial" if task else adapter]
     prompt = participant_request(shared)
+    if task:
+        prompt += ("\nFor the first increment that changes a boundary, state how that boundary will be verified "
+                   "and who owns each production edit needed for that verification. Keep each increment buildable. "
+                   "Verify domain behavior before integrating real adapters and entry points. Treat the starter "
+                   "inventory and recipe scope as context. List only the exact authorized edits for each step.")
     if "operator" in shared and adapter in ("task", "skills"):
         prompt += ("\nDecide routine technical details yourself. Raise only unresolved business choices for the "
                    "operator. Identify missing evidence or conflicting guidance separately.")
@@ -162,7 +174,13 @@ def case_inputs(binding, config):
         case["operator"] = config["operator"]
     case["planning_context"] = {
         "verification": "The two supplied offline commands are the complete CI for this fixture. "
-                        "There is no other pipeline to configure. Run maintained architecture checks from SubmissionTests.",
+                        "The standard checker uses Temurin JDK 25 with javac --release 21 and -proc:none. "
+                        "The external grader owns hidden behavior, architecture and mutation checks. "
+                        "Provide executable maintained regression and architecture checks in SubmissionTests "
+                        "using the Java standard library.",
+        "check_inputs": "src/test/java/PublicChecks.java is an existing read-only check input. "
+                        "src/test/java/SubmissionTests.java is the missing required check input. "
+                        "Include the missing file in the first increment that runs the supplied checks.",
         "planning": "The request starts with the complete TASK.md. Use the starter contract below even when "
                     "a step has only a subset of files. Describe dependencies as planned contracts. "
                     "Implementation and verification of prior steps happen after planning and approval. "

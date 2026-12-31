@@ -42,6 +42,32 @@ class ExperimentTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "workflow fixed"):
                 expand(config)
 
+    def test_planning_mode_comparison_keeps_schedule_and_settings_fixed(self):
+        # Given matched task recipes comparing the default with a single planner.
+        detailed = self.config["variants"][3]
+        single = dict(detailed, name="single", planning_mode="single")
+        config = dict(self.config, variants=[detailed, single], factor="planning_mode")
+
+        # When expanding the matrix, then only planning mode varies.
+        plan = expand(config)
+        self.assertEqual({"planning_mode": {"serial": "detailed", "single": "single"}}, plan["differences"])
+        self.assertEqual("single", plan["variants"]["single"]["planning_mode"])
+        self.assertNotIn("planning_mode", plan["variants"]["serial"])
+
+        # And standalone adapters and unmatched task schedules or modes are rejected.
+        for changes in ({"parallelism": 2}, {"planning_mode": "unknown"}, {"adapter": "plain"}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                expand(dict(config, variants=[detailed, dict(single, **changes)]))
+        configs = [
+            dict(config, factor="parallelism", variants=[detailed, dict(single, parallelism=2)]),
+            dict(config, factor="model", variants=[
+                dict(detailed, value="gpt-6.1-terra"), dict(single, value="gpt-6.2-sol"),
+            ]),
+        ]
+        for invalid in configs:
+            with self.subTest(factor=invalid["factor"]), self.assertRaises(ValueError):
+                expand(invalid)
+
     def test_different_fixture_scenarios_cannot_be_compared_as_one_factor(self):
         task = dict(self.config, factor="parallelism", variants=self.config["variants"][3:])
         standalone = dict(self.config, factor="model", variants=[

@@ -65,7 +65,7 @@ class ExperimentTask(unittest.TestCase):
         }
 
     def invoke(self, mode, parallelism=1, seconds=30, *, dirty_source=False, verify_runtime=lambda: None,
-               dialogue=None, budget=None):
+               dialogue=None, budget=None, planning_mode=None):
         root = self.root / f"{mode}-{parallelism}"
         binding = prepare(root, linked=False)
         if dirty_source:
@@ -75,6 +75,10 @@ class ExperimentTask(unittest.TestCase):
             if budget:
                 variant["recipe"].update(budget)
                 variant["task_settings"]["project"].update(budget)
+            if planning_mode is not None:
+                variant["planning_mode"] = planning_mode
+                variant["recipe"]["planningMode"] = planning_mode
+                variant["task_settings"]["project"]["planningMode"] = planning_mode
             result = run_task(root, binding, variant, {**env, "TASK_STUB_MODE": mode},
                               time.monotonic() + seconds, runner=self.runner, verify_runtime=verify_runtime,
                               dialogue=dialogue)
@@ -313,6 +317,71 @@ class ExperimentTask(unittest.TestCase):
                 self.assertEqual("blocked", result["workflow"]["stop"])
                 self.assertEqual(count, len(result["sessions"]))
                 self.assertIsNone(result["binding"])
+
+    def test_wallet_detail_block_has_verified_step_and_reason_in_both_schedules(self):
+        # Given both forms of the CLI verification constraint and a separate owner decision.
+        for mode, parallel, kind in (("terra-blocked", 1, "guidance"), ("terra-blocked", 2, "assignment"),
+                                     ("terra-owner", 2, "owner")):
+            with self.subTest(parallelism=parallel, kind=kind):
+                dialogue = RecordingDialogue()
+
+                # When the private CLI report confirms the plan, reservations and stop.
+                root, starter, result = self.invoke(mode, parallel, dialogue=dialogue)
+
+                # Then it records the affected integration step without any approval, writer or commit.
+                self.assertEqual(["plan", "report"], [row[0] for row in self.commands(root)])
+                self.assertEqual(("blocked", STARTING_REF, {"starts": 3}), dialogue.events[-1])
+                self.assertEqual("blocked", result["workflow"]["stop"])
+                diagnosis = result["workflow"]["diagnosis"]
+                self.assertEqual(kind, diagnosis["kind"])
+                self.assertEqual(["integration"], diagnosis["steps"])
+                self.assertIn("for step integration", diagnosis["reason"])
+                self.assertEqual(["blocked"], [event[0] for event in dialogue.events])
+                self.assertEqual(["planner", "detailPlanner", "detailPlanner"],
+                                 [call["role"] for call in result["sessions"]])
+                self.assertTrue(result["usage_complete"], result)
+                self.assertIsNone(result["binding"])
+                self.assertFalse(result["uncertain"])
+                self.assertEqual(starter.base, capture(starter, root / "candidate")["revision"])
+
+    def test_client_failure_or_conflicting_detail_evidence_cannot_be_a_verified_block(self):
+        # Given a client failure or mismatched stage, reservation evidence or answer.
+        for mode in ("terra-client-error", "terra-wrong-step", "terra-wrong-stop", "terra-missing-answer",
+                     "terra-invalid-issue", "terra-missing-target", "terra-wrong-target", "terra-unsafe-target",
+                     "terra-target-space", "terra-target-alias",
+                     "terra-wrong-session", "terra-no-proof", "terra-forged-fallback", "terra-wrong-ref",
+                     "terra-wrong-head", "terra-wrong-resource", "terra-wrong-base", "terra-mixed-invalid"):
+            with self.subTest(mode=mode):
+                root, _, result = self.invoke(mode, 2)
+
+                # Then the evaluator keeps the error classification and withholds approval.
+                self.assertEqual("error", result["workflow"]["stop"])
+                self.assertNotIn("diagnosis", result["workflow"])
+                self.assertTrue(all(row[0] in ("plan", "report") for row in self.commands(root)))
+                self.assertIsNone(result["binding"])
+
+    def test_incomplete_sibling_cannot_approve_past_a_guidance_stop(self):
+        # Given separate incomplete detail and unresolved guidance from one reservation.
+        root, _, result = self.invoke("terra-incomplete-guidance", 2)
+
+        # Then the settled stop preserves both affected steps and never requests approval.
+        self.assertEqual(["plan", "report"], [row[0] for row in self.commands(root)])
+        self.assertEqual("blocked", result["workflow"]["stop"])
+        self.assertEqual("guidance", result["workflow"]["diagnosis"]["kind"])
+        self.assertEqual(["wallet", "integration"], result["workflow"]["diagnosis"]["steps"])
+        self.assertIsNone(result["binding"])
+
+    def test_single_planner_cannot_request_approval_with_a_missing_or_wrong_mode_receipt(self):
+        # Given multi-step plans with one root planner and a reviewer.
+        for mode, requested, verified in (
+            ("single-reviewed", "single", True), ("single-wrong-mode", "detailed", False),
+            ("single-no-map", "single", False), ("single-invalid-map", "single", False),
+            ("single-missing-complete", "single", False), ("single-missing-refinement", "single", False),
+            ("single-stale-scope", "single", False), ("single-stale-session", "single", False),
+        ):
+            with self.subTest(mode=mode, requested=requested):
+                root, _, _ = self.invoke(mode, planning_mode=requested)
+                self.assertEqual(verified, any(row[0] == "approve" for row in self.commands(root)))
 
     def test_revision_blocking_review_records_the_new_reference_without_approval(self):
         # Given a settled revision with a new reference and a blocking review.

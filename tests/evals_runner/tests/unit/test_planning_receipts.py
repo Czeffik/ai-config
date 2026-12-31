@@ -3,7 +3,7 @@
 from copy import deepcopy
 import unittest
 
-from fixtures.experiment_task_stub import call
+from fixtures.experiment_task_stub import REFINEMENT, call
 from infrastructure.experiment_task import _planning_receipts
 
 
@@ -35,12 +35,15 @@ class PlanningReceiptTest(unittest.TestCase):
             plan["questions"] = ["Can the opening balance be zero?"]
             review = None
         role = "planner" if plan["questions"] else "planReviewer"
+        history = [{"event": entry["role"], "sessionId": entry["sessionId"]}
+                   for entry in calls if entry["role"] in ("planner", "planReviewer")]
+        history[-1].update(event=role, evidence=[deepcopy(plan if plan["questions"] else review)])
         return {
             "project": {"maxCalls": 14},
             "phase": "reviewed",
             "plan": plan,
             "review": review,
-            "history": [{"event": role, "evidence": [deepcopy(plan if plan["questions"] else review)]}],
+            "history": history,
             "launcher": {"revision": "a" * 40},
             "base": "b" * 40,
             "team": self.team,
@@ -131,6 +134,49 @@ class PlanningReceiptTest(unittest.TestCase):
         self.assertFalse(_planning_receipts(self.report(
             calls, steps=self.steps[:1], detailSessions={"wallet": "local-session-1"},
         ), None))
+
+    def test_single_planner_requires_explicit_mode_and_an_empty_map_without_detail_calls(self):
+        # Given a two-step plan reviewed after one planning call.
+        calls = [self.receipt("planner", 1), self.receipt("planReviewer", 2)]
+        for role_call in calls:
+            guidance = role_call["guidance"]
+            guidance["completePlan"] = True
+            guidance["selected"].append({**guidance["selected"][0], "source": REFINEMENT})
+        calls[-1]["guidance"]["scope"] = [group for step in self.steps for group in step["scope"]]
+        project = {"maxCalls": 14, "planningMode": "single"}
+
+        # When verifying the mode-pinned report, then only an empty detail map is valid.
+        self.assertTrue(_planning_receipts(self.report(calls, project=project, detailSessions={}), None))
+        for index in (0, 1):
+            stale = deepcopy(self.report(calls, project=project, detailSessions={}))
+            stale["calls"][index]["sessionId"] = "unrelated-session"
+            self.assertFalse(_planning_receipts(stale, None))
+        for stale_scope in ([], self.steps[0]["scope"]):
+            stale = deepcopy(self.report(calls, project=project, detailSessions={}))
+            stale["calls"][-1]["guidance"]["scope"] = stale_scope
+            self.assertFalse(_planning_receipts(stale, None))
+        for invalid in (
+            self.report(calls, project=project),
+            self.report(calls, project=project, detailSessions=None),
+            self.report(calls, project=project, detailSessions={"wallet": "local-session-1"}),
+            self.report(calls, detailSessions={}),
+            self.report(calls, project={"maxCalls": 14, "planningMode": "unknown"}, detailSessions={}),
+            self.report([calls[0], self.receipt("detailPlanner", 3, self.steps[0]), calls[1]],
+                        project=project, detailSessions={}),
+        ):
+            with self.subTest(project=invalid["project"], mapping=invalid.get("detailSessions")):
+                self.assertFalse(_planning_receipts(invalid, None))
+
+    def test_receipt_guidance_must_identify_the_selected_planning_mode(self):
+        # Given a single planner with normal detailed guidance.
+        planner, review = self.receipt("planner", 1), self.receipt("planReviewer", 2)
+        project = {"maxCalls": 14, "planningMode": "single"}
+        self.assertFalse(_planning_receipts(self.report([planner, review], project=project, detailSessions={}), None))
+
+        # And a detailed plan with a receipt claiming complete-plan treatment.
+        planner["guidance"]["completePlan"] = True
+        self.assertFalse(_planning_receipts(self.report([planner, review], steps=self.steps[:1], detailSessions={}),
+                                            None))
 
     def test_mapped_detail_must_prove_the_requested_role_step_and_pinned_scope(self):
         # Given a genuine mapped detail receipt.

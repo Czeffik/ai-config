@@ -80,6 +80,27 @@ class WalletExperimentRecipe(unittest.TestCase):
                                "grader_sha256", "planned_attempts"):
             self.assertNotIn(operator_input, workflows["variants"]["skills"]["prompt"])
 
+    def test_wallet_recipe_binds_editable_files_separately_from_planning_context(self):
+        # When preparing a matched preview, then native recipes pin the grader's editable scope.
+        workflows, _ = self.prepare()
+        shared = workflows["shared"]
+        variant = workflows["variants"]["serial"]
+        recipe = variant["recipe"]
+        self.assertNotIn("planningMode", recipe)
+        self.assertEqual({
+            "files": shared["scope"]["editable"],
+            "trees": [{"root": root, "extension": ".java"} for root in shared["scope"]["java_roots"]],
+            "readOnly": shared["scope"]["immutable"],
+        }, recipe["editPolicy"])
+        self.assertIn("src/test/java/PublicChecks.java", [path for group in recipe["scope"] for path in group["files"]])
+        self.assertNotIn("src/test/java/SubmissionTests.java", shared["files"])
+        for variant in workflows["variants"].values():
+            self.assertIn("Temurin JDK 25", variant["prompt"])
+            self.assertIn("--release 21", variant["prompt"])
+            self.assertIn("external grader", variant["prompt"])
+        self.assertIn("first increment", workflows["variants"]["serial"]["prompt"])
+        self.assertIn("who owns", workflows["variants"]["serial"]["prompt"])
+
     def test_round_count_rotates_both_blocks_and_refuses_to_replace_saved_plans(self):
         # When preparing two rounds, then each block rotates its second round independently.
         workflows, models = self.prepare("--rounds", "2")
