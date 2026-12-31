@@ -3,20 +3,27 @@ import {
   observedSuite,
   passedGates,
   type GateRequest,
+  type GateResult,
 } from "./project-gates.js";
 import { codeReviewSchema, type ProjectTask } from "./project-task.js";
 
 type Reservation = Pick<ProjectTask, "ref" | "head" | "tree" | "attempt"> & {
   step: number;
   pending: string;
+  resource: string;
   gate?: GateRequest;
 };
 
-function reservation(t: ProjectTask, index: number) {
+function reservation(
+  t: ProjectTask,
+  index: number,
+  pending = t.history[index]?.event,
+) {
   const row = t.history[index - 1];
   if (row?.event !== "reserved") return null;
   const r = row.evidence as Reservation;
-  return r?.pending === t.history[index]?.event &&
+  return r &&
+    r.pending === pending &&
     r.ref === t.ref &&
     r.head === t.head &&
     r.step === t.cursor &&
@@ -24,6 +31,81 @@ function reservation(t: ProjectTask, index: number) {
     r.attempt === t.attempt
     ? r
     : null;
+}
+
+function matchRefusal(
+  t: ProjectTask,
+  rowIndex: number,
+  pending: "setup" | "checking",
+  gate: GateRequest,
+  refused: Set<string>,
+) {
+  const intent = reservation(t, rowIndex, pending);
+  const evidence = t.history[rowIndex]!.evidence as
+    | (Pick<Reservation, "pending" | "resource" | "gate"> & { reason: string })
+    | null;
+  const approved = JSON.stringify(gate);
+  if (
+    !intent ||
+    evidence?.pending !== pending ||
+    typeof intent.resource !== "string" ||
+    !intent.resource ||
+    evidence.resource !== intent.resource ||
+    refused.has(intent.resource) ||
+    typeof evidence.reason !== "string" ||
+    !evidence.reason.trim() ||
+    Object.keys(evidence).some(
+      (key) => !["pending", "resource", "gate", "reason"].includes(key),
+    ) ||
+    JSON.stringify(intent.gate) !== approved ||
+    JSON.stringify(evidence.gate) !== approved
+  )
+    return false;
+  refused.add(intent.resource);
+  return true;
+}
+
+function setupIssue(t: ProjectTask) {
+  let setupDone = 0;
+  const refused = new Set<string>();
+  for (const [index, row] of t.history.entries()) {
+    const label = "setup " + (setupDone + 1);
+    if (
+      row.event === "reserved" &&
+      (row.evidence as Reservation)?.pending === "setup"
+    ) {
+      const next = t.history[index + 1]?.event;
+      if (next !== "setup" && next !== "notStarted")
+        return label + " settlement";
+    }
+    if (row.event !== "setup" && row.event !== "notStarted") continue;
+    if (setupDone >= t.project.setup.length) return label + " settlement";
+    const gate = gateRequest(
+      { ...t, setupDone },
+      t.project.environment!,
+      t.attempt,
+    );
+    if (row.event === "notStarted") {
+      if (!matchRefusal(t, index, "setup", gate, refused))
+        return label + " launch refusal";
+      continue;
+    }
+    const receipt = row.evidence as GateResult | null;
+    const approved = JSON.stringify(gate);
+    if (
+      !receipt ||
+      JSON.stringify(reservation(t, index)?.gate) !== approved ||
+      JSON.stringify(receipt.request) !== approved ||
+      receipt.passed !== (receipt.exit === 0 && receipt.observation === null)
+    )
+      return label + " receipt";
+    setupDone += Number(receipt.passed);
+  }
+  return t.tree &&
+    setupDone === t.setupDone &&
+    setupDone < t.project.setup.length
+    ? null
+    : "the next approved setup command";
 }
 
 function reviewerRole(t: ProjectTask) {
@@ -93,14 +175,34 @@ function gateReceiptIssue(
 // have identical file contents. Failed prefixes are useful to a corrector.
 function gateBatchIssue(t: ProjectTask, stageIndex: number) {
   let checkIndex = 0;
+  const refused = new Set<string>();
   for (let rowIndex = stageIndex + 1; rowIndex < t.history.length; rowIndex++) {
     const row = t.history[rowIndex]!;
     if (row.event === "reserved") {
       const intent = row.evidence as Reservation;
-      if (!intent?.pending || t.history[rowIndex + 1]?.event !== intent.pending)
+      const next = t.history[rowIndex + 1]?.event;
+      if (
+        !intent?.pending ||
+        (next !== intent.pending &&
+          !(intent.pending === "checking" && next === "notStarted"))
+      )
         return intent?.pending === "checking"
           ? "check " + (checkIndex + 1) + " settlement"
           : "an unsettled reservation";
+    }
+    if (row.event === "notStarted") {
+      if (
+        checkIndex >= t.project.checks.length ||
+        t.checks[checkIndex - 1]?.passed === false ||
+        !matchRefusal(
+          t,
+          rowIndex,
+          "checking",
+          gateRequest(t, t.project.environment!, t.attempt, checkIndex),
+          refused,
+        )
+      )
+        return "check " + (checkIndex + 1) + " launch refusal";
     }
     if (row.event === "checking") {
       const issue = gateReceiptIssue(t, rowIndex, checkIndex);
@@ -125,6 +227,11 @@ export function verificationStop(t: ProjectTask) {
       ". The operator must reconcile the private journal and worktree before starting a new task."
     );
   }
+  if (t.phase === "setup") {
+    const issue = setupIssue(t);
+    return issue ? missing(issue) : null;
+  }
+
   const stage = t.history.map((row) => row.event).lastIndexOf("staging");
   const staged = t.history[stage]?.evidence as
     { tree: string; attempt: number } | undefined;

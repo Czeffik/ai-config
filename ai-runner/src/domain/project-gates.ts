@@ -42,7 +42,13 @@ export function gateRequest(
 export type GateRequest = ReturnType<typeof gateRequest>;
 export type CheckLogStatus =
   "available" | "unavailable" | "truncated" | "withheld";
+export type GateNotStarted = Readonly<{
+  kind: "notStarted";
+  reason: string;
+  exit?: never;
+}>;
 export type GateObservation = Readonly<{
+  kind?: never;
   exit: number;
   durationMs: number;
   output: string;
@@ -53,6 +59,18 @@ export type GateObservation = Readonly<{
     commandDigest: string;
   }> | null;
 }>;
+
+export function validGateRefusal(
+  value: GateObservation | GateNotStarted,
+): value is GateNotStarted {
+  return (
+    value.kind === "notStarted" &&
+    typeof value.reason === "string" &&
+    !!value.reason.trim() &&
+    Object.keys(value).every((key) => key === "kind" || key === "reason")
+  );
+}
+
 export function observedSuite(
   suite: GateRequest["suite"],
   observation: GateObservation["observation"] | undefined,

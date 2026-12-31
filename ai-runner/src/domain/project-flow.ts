@@ -12,8 +12,10 @@ import { validateWriter } from "./project-policy.js";
 import {
   gateRequest,
   observeGate,
+  validGateRefusal,
   type GateRequest,
   type GateObservation,
+  type GateNotStarted,
   type GateResult,
 } from "./project-gates.js";
 import { containsCredential, freeze } from "./contract-values.js";
@@ -67,11 +69,12 @@ export type TaskPorts = Readonly<{
     task: ProjectTask,
     gate: GateRequest,
     resource: string,
-  ): Promise<GateObservation>;
+  ): Promise<GateObservation | GateNotStarted>;
   commitGuidance(task: ProjectTask): GuidanceEvidence;
   commit(task: ProjectTask, subject: string): string;
 }>;
 type Patch = Partial<ProjectTask>;
+type Effect = { patch: Patch; evidence: unknown; event?: "notStarted" };
 export function recordTask(
   task: ProjectTask,
   at: number,
@@ -441,7 +444,7 @@ async function workspaceEffect(
   t: ProjectTask,
   ports: TaskPorts,
   resource: string,
-): Promise<{ patch: Patch; evidence: unknown }> {
+): Promise<Effect> {
   const step = t.plan!.steps[t.cursor]!;
   switch (t.phase) {
     case "approved": {
@@ -489,8 +492,23 @@ async function workspaceEffect(
     case "setup":
     case "checking": {
       const gate = gateRequest(t, t.project.environment!, t.attempt);
-      const check = observeGate(gate, await ports.check(t, gate, resource));
+      const observation = await ports.check(t, gate, resource);
       inspectCandidate(t, ports);
+      if ("kind" in observation) {
+        if (!validGateRefusal(observation))
+          throw Error("Invalid gate launch refusal.");
+        return {
+          patch: { stop: observation.reason },
+          event: "notStarted",
+          evidence: {
+            pending: t.phase,
+            resource,
+            gate,
+            reason: observation.reason,
+          },
+        };
+      }
+      const check = observeGate(gate, observation);
       const patch =
         t.phase === "setup" ? afterSetup(t, check) : afterCheck(t, check);
       return { patch, evidence: check };
@@ -568,6 +586,7 @@ async function advance(t: ProjectTask, ports: TaskPorts): Promise<ProjectTask> {
   const candidate = inspectCandidate(t, ports);
   if (
     [
+      "setup",
       "checking",
       "correcting",
       "code-review",
@@ -656,14 +675,14 @@ async function advance(t: ProjectTask, ports: TaskPorts): Promise<ProjectTask> {
     },
   );
   ports.save(reservation);
-  const { patch, evidence } = requests.length
+  const { patch, evidence, event }: Effect = requests.length
     ? await observeRoles(t, requests, ports, resource)
     : await workspaceEffect(commit, t, ports, resource);
   if (requests.length) inspectCandidate(t, ports);
   return recordTask(
     { ...reservation, pending: null, ...patch },
     ports.now(),
-    pending,
+    event ?? pending,
     evidence,
   );
 }
