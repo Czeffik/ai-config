@@ -166,10 +166,8 @@ it("freezes exact deletions and empty files through correction and review", asyn
 
   // then: staging and verification distinguish absence from zero bytes
   expect(staged).toEqual([moving, restoring]);
-  expect(digestInputs).toContain(JSON.stringify(["ref", moving, edit.checks]));
-  expect(digestInputs).toContain(
-    JSON.stringify(["ref", restoring, edit.checks]),
-  );
+  expect(digestInputs).toContain(JSON.stringify(["ref", moving]));
+  expect(digestInputs).toContain(JSON.stringify(["ref", restoring]));
   expect(out).toMatchObject({ kind: "changed", task: { phase: "ready" } });
   expect(h.roles).toEqual(["implementer", "corrector", "finalReviewer"]);
   expect(h.effects).toEqual([
@@ -524,6 +522,27 @@ it("reserves each direct effect, keeps the writer alone and records no polling c
     "checking",
     "finalReviewer",
     "committing",
+  ]);
+  expect(h.states.find((t) => t.phase === "staging")?.frozen).toEqual({
+    resource: expect.any(String),
+    files: [{ path: "input.ts", content: "new" }],
+    binding: expect.any(String),
+    summary: edit.summary,
+  });
+  const history = h.states.at(-1)!.history;
+  expect(history.find((entry) => entry.event === "staging")?.evidence).toEqual({
+    step: step.id,
+    attempt: 1,
+    tree: "basex",
+    summary: edit.summary,
+  });
+  expect(
+    history
+      .filter((entry) => entry.event === "checking")
+      .map((entry) => entry.evidence),
+  ).toMatchObject([
+    { argv: ["test"], passed: true },
+    { argv: ["build"], passed: true },
   ]);
 });
 

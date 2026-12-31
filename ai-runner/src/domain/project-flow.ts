@@ -231,9 +231,8 @@ function projectionBinding(
   t: ProjectTask,
   ports: TaskPorts,
   files: readonly MeasuredText[],
-  checks: readonly string[],
 ) {
-  return ports.digest(JSON.stringify([binding(t, ports), files, checks]));
+  return ports.digest(JSON.stringify([binding(t, ports), files]));
 }
 
 function nextWriter(t: ProjectTask) {
@@ -311,9 +310,8 @@ function afterTurns(
     frozen: {
       resource,
       files,
-      binding: projectionBinding({ ...t, attempt }, ports, files, first.checks),
+      binding: projectionBinding({ ...t, attempt }, ports, files),
       summary: first.summary,
-      checks: first.checks,
     },
   };
 }
@@ -467,8 +465,7 @@ async function workspaceEffect(
       const frozen = t.frozen!;
       if (
         !frozen ||
-        frozen.binding !==
-          projectionBinding(t, ports, frozen.files, frozen.checks) ||
+        frozen.binding !== projectionBinding(t, ports, frozen.files) ||
         frozen.files.some((f) => !step.files.includes(f.path))
       )
         throw Error("Stale or invalid projection.");
@@ -491,7 +488,6 @@ async function workspaceEffect(
           attempt: t.attempt,
           tree: result.tree,
           summary: frozen.summary,
-          requested: frozen.checks,
         },
       };
     }
