@@ -1,5 +1,6 @@
 import { taskInstructions } from "../../src/domain/project-instructions.js";
 import { expect, it } from "vitest";
+import { markdownSections } from "../fixtures/guidance-distribution.js";
 import { previewInputs } from "../fixtures/project-guidance.js";
 import {
   previewTask,
@@ -26,13 +27,36 @@ function inputs(
         paths: Object.keys(sources),
         read(path: string) {
           reads.push(path);
-          return Object.hasOwn(sources, path)
-            ? { text: sources[path]!, sections: [] }
-            : undefined;
+          if (!Object.hasOwn(sources, path)) return undefined;
+          const text = sources[path]!;
+          return { text, sections: markdownSections(text) };
         },
       },
     } satisfies GuidanceCommand,
   };
+}
+
+function distributionWithGuides(
+  guides: Record<string, string>,
+  link: string,
+): GuidanceCommand["distribution"] {
+  const { documents, command } = previewInputs();
+  const collaborationPath = "rules/collaboration.md";
+  const collaboration = documents.get(collaborationPath)!;
+  const workingMode = collaboration.sections.find(
+    ({ id }) => id === "working-mode",
+  )!;
+  const updated = collaboration.text.replace(
+    workingMode.text,
+    "## Working mode\nRead [required guidance](" + link + ").",
+  );
+  for (const [path, text] of Object.entries({
+    ...guides,
+    [collaborationPath]: updated,
+  })) {
+    documents.set(path, { path, text, sections: markdownSections(text) });
+  }
+  return { ...command.distribution, read: () => documents };
 }
 
 it("binds a shared rule and its conditional descendants to their requiring paths", () => {
@@ -224,6 +248,71 @@ it("supplies the same detail projection through preview and the shared resolver"
   );
 });
 
+it("still rejects a backlink in pinned distribution guidance", () => {
+  // given: two distribution rules require each other
+  const { command } = inputs({});
+  const distribution = distributionWithGuides(
+    {
+      "rules/first.md": "Read [second](second.md).",
+      "rules/second.md": "Read [first](first.md).",
+    },
+    "first.md",
+  );
+
+  // when: resolving the applicable distribution guidance
+  const result = resolveGuidance({ ...command, distribution });
+
+  // then: the strict distribution cycle policy still aborts delivery
+  expect(result).toEqual({
+    kind: "rejected",
+    reason: "source-cycle",
+    source: "distribution:rules/first.md",
+  });
+});
+
+it.each(["project", "distribution"] as const)(
+  "returns a structured instruction limit rejection along a deep %s section chain",
+  (root) => {
+    // given: thousands of short sequential sections spread across individually small files
+    const sectionsPerGuide = 400;
+    const guides = Object.fromEntries(
+      Array.from({ length: 15 }, (_, guide) => {
+        const sections = Array.from(
+          { length: sectionsPerGuide },
+          (_, section) => {
+            const id = guide * sectionsPerGuide + section;
+            const next =
+              section + 1 === sectionsPerGuide ? `chain-${guide + 1}.md` : "";
+            return `# S${id}\nRead [next](${next}#s${id + 1}).`;
+          },
+        );
+        return [`rules/chain-${guide}.md`, sections.join("\n\n")];
+      }),
+    );
+    const { command } = inputs(
+      root === "project"
+        ? { ...guides, "AGENTS.md": "Read [first](rules/chain-0.md#s0)." }
+        : {},
+    );
+    const distribution =
+      root === "distribution"
+        ? distributionWithGuides(guides, "chain-0.md#s0")
+        : command.distribution;
+
+    // when: resolving the applicable guidance
+    const result = resolveGuidance({ ...command, distribution });
+
+    // then: the role byte budget provides the rejection
+    expect(result).toEqual({
+      kind: "rejected",
+      reason: "instruction-limit",
+      source: expect.stringMatching(
+        new RegExp(`^${root}:rules/chain-\\d+\\.md#s\\d+$`),
+      ),
+    });
+  },
+);
+
 it.each([
   [
     "Read [first](guide.md).",
@@ -382,38 +471,20 @@ it("rejects unsafe scope before reading pinned facts", () => {
 
 it("delivers a self-linked section once and keeps scoped guides at their own depth", () => {
   // given: a parent references a child guide and a rule links to one of its headings
+  const text =
+    "Read [specific policy](#use-fixtures).\n# Use fixtures\nPreserve the accepted fixture.";
   const { command } = inputs(
     {
       "AGENTS.md":
         "See [the child guide](child/AGENTS.md). Read [policy](policy.md).",
-      "policy.md": "Read [specific policy](#use-fixtures).",
+      "policy.md": text,
       "child/AGENTS.md": "Use the child's test fixture.",
       "sibling/AGENTS.md": "Use the sibling's test fixture.",
     },
     [{ files: ["child/a.ts", "sibling/b.ts"], subjects: ["domain"] }],
   );
-  const read = command.project.read;
-  const text =
-    "Read [specific policy](#use-fixtures).\n# Use fixtures\nPreserve the accepted fixture.";
-  const project = {
-    ...command.project,
-    read(path: string) {
-      return path === "policy.md"
-        ? {
-            text,
-            sections: [
-              {
-                id: "use-fixtures",
-                text: "# Use fixtures\nPreserve the accepted fixture.",
-              },
-            ],
-          }
-        : read(path);
-    },
-  };
-
   // when: preparing guidance for both paths
-  const result = resolveGuidance({ ...command, project });
+  const result = resolveGuidance(command);
 
   // then: a self-reference is covered by the whole policy and the sibling inherits no child exception
   if (result.kind !== "resolved") throw Error(result.reason);
@@ -537,23 +608,8 @@ it("imports an explicitly required section from another directory at the linking
     "verify/AGENTS.md":
       "# Shared\nPreserve the checks.\n# Local\nOnly for verify.",
   });
-  const initial = command.project;
-  const project = {
-    ...initial,
-    read(path: string) {
-      const file = initial.read(path);
-      return path === "verify/AGENTS.md"
-        ? {
-            text: file!.text,
-            sections: [
-              { id: "shared", text: "# Shared\nPreserve the checks." },
-            ],
-          }
-        : file;
-    },
-  };
   // when: working on a domain path outside the verification directory
-  const result = resolveGuidance({ ...command, project });
+  const result = resolveGuidance(command);
   // then: only the requested section is applicable
   if (result.kind !== "resolved") throw Error(result.reason);
   expect(result.sources["project:verify/AGENTS.md#shared"]?.text).toBe(

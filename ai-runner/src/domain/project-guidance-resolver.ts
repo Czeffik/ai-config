@@ -311,27 +311,38 @@ function recordProjection(
 type Projection = ReturnType<typeof recordProjection>;
 type Catalog = ReturnType<typeof sourceCatalog>;
 
-function followLinks(
+function* activeLinks(
   path: string,
   text: string,
   phase: GuidancePhase,
   group: ScopeGroup,
   skip: (source: string, reason: string) => void,
-  use: (source: string, condition?: string) => void,
 ) {
   const scope = guidanceScope(group.subjects);
   try {
     const active = (condition: string) =>
       projectCondition(condition, phase, scope, group.files);
-    for (const { source, condition } of projectDirectives(path, text, active)) {
-      if (condition && !active(condition))
-        skip(source, "inactive condition: " + condition);
-      else use(source, condition);
+    for (const link of projectDirectives(path, text, active)) {
+      if (link.condition && !active(link.condition))
+        skip(link.source, "inactive condition: " + link.condition);
+      else yield link;
     }
   } catch (error) {
     if (error instanceof GuidanceError && !error.source)
       throw new GuidanceError(error.reason, path);
     throw error;
+  }
+}
+
+type GuideVisit = Generator<GuideVisit, void>;
+
+function followGuideLinks(guide: GuideVisit) {
+  // Keep the importer's remaining links on the stack while visiting each dependency.
+  const visits = [guide];
+  while (visits.length) {
+    const next = visits.at(-1)!.next();
+    if (next.done) visits.pop();
+    else visits.push(next.value);
   }
 }
 
@@ -349,12 +360,12 @@ function distributionRules(
   const completed = new Set<string>();
   const skip = (source: string, reason: string) =>
     projection.skip("distribution:" + source, reason);
-  function visit(
+  function* visit(
     source: string,
     reason: string,
     delivery: Selection["delivery"],
     slice?: readonly [string, string],
-  ) {
+  ): GuideVisit {
     if (visiting.has(source))
       throw new GuidanceError("source-cycle", "distribution:" + source);
     if (completed.has(source)) return;
@@ -366,36 +377,38 @@ function distributionRules(
       delivery,
       slice,
     );
-    followLinks(
-      source.split("#")[0]!,
+    const path = source.split("#")[0]!;
+    for (const { source: target, condition } of activeLinks(
+      path,
       value.text,
       phase,
       group,
       skip,
-      (target, condition) => {
-        if (
-          mappedSource(target) &&
-          rules.some(
-            (rule) =>
-              rule.delivery &&
-              (rule.source === target || rule.source.startsWith(target + "#")),
-          )
+    )) {
+      if (
+        mappedSource(target) &&
+        rules.some(
+          (rule) =>
+            rule.delivery &&
+            (rule.source === target || rule.source.startsWith(target + "#")),
         )
-          return;
-        if (standaloneProcedure(target.split("#")[0]!))
-          throw new GuidanceError(
-            "unresolved-procedure",
-            "distribution:" + target,
-          );
-        visit(target, condition ?? "required by " + source, "reference");
-      },
-    );
+      )
+        continue;
+      if (standaloneProcedure(target.split("#")[0]!))
+        throw new GuidanceError(
+          "unresolved-procedure",
+          "distribution:" + target,
+        );
+      yield visit(target, condition ?? "required by " + source, "reference");
+    }
     visiting.delete(source);
     completed.add(source);
   }
   for (const rule of rules) {
     if (rule.delivery)
-      visit(rule.source, rule.reason, rule.delivery, rule.slice);
+      followGuideLinks(
+        visit(rule.source, rule.reason, rule.delivery, rule.slice),
+      );
     else skip(rule.source, rule.reason);
   }
 }
@@ -472,12 +485,12 @@ function projectRules(
   function followGuide(directory: string, group: ScopeGroup, guide: string) {
     const visiting = new Set<string>();
     const completed = new Set<string>();
-    function visit(
+    function* visit(
       source: string,
       reason: string,
       delivery: Selection["delivery"],
       affected = group,
-    ) {
+    ): GuideVisit {
       const key = "project:" + source;
       if (visiting.has(source)) throw new GuidanceError("source-cycle", key);
       const bindingKey = JSON.stringify([source, affected.files]);
@@ -487,27 +500,26 @@ function projectRules(
       const value = projection.include("project", source, reason, delivery);
       projection.bind({ source: key, directory, ...affected });
       const path = source.split("#")[0]!;
-      followLinks(
+      for (const { source: target, condition } of activeLinks(
         path,
         value.text,
         phase,
         affected,
         skip,
-        (target, condition) => {
-          const imported = scopeForReference(source, target, affected);
-          if (imported)
-            visit(
-              target,
-              condition ?? "required by " + source,
-              "reference",
-              imported,
-            );
-        },
-      );
+      )) {
+        const imported = scopeForReference(source, target, affected);
+        if (imported)
+          yield visit(
+            target,
+            condition ?? "required by " + source,
+            "reference",
+            imported,
+          );
+      }
       visiting.delete(source);
       completed.add(bindingKey);
     }
-    visit(guide, "directory scope", "inline");
+    followGuideLinks(visit(guide, "directory scope", "inline"));
   }
 
   for (const [directory, groups] of directories) {
