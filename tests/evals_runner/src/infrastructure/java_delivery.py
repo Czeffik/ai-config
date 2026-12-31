@@ -14,7 +14,8 @@ from domain.replay_checks import receipt
 FIXTURE = PROJECTS_DIR / "java"
 STARTER = FIXTURE / "project"
 STANDARDS = SUITE / "standards/java"
-STANDARD_FILES = ("grade.sh", "ArchitectureChecks.java", "ReplayChecks.java")
+REPLAY_FILES = ("ReplayChecks.java", "java")
+STANDARD_FILES = ("grade.sh", "ArchitectureChecks.java", *REPLAY_FILES)
 STARTER_FILES = (
     "README.md", "TASK.md", "src/main/java/desk/Main.java", "src/main/java/desk/domain/Command.java",
     "src/main/java/desk/domain/Event.java", "src/main/java/desk/domain/Wallet.java",
@@ -58,7 +59,7 @@ def checker_files(root, suite):
     if suite == "architecture":
         standard_files.append("ArchitectureChecks.java")
     if suite in REPLAY_SUITES:
-        standard_files.append("ReplayChecks.java")
+        standard_files.extend(REPLAY_FILES)
     sources = [fixture_file(STANDARDS, name) for name in standard_files]
     if suite == "architecture":
         for name, checksum in JARS.items():
@@ -77,7 +78,7 @@ def checker_files(root, suite):
     for path in sources:
         copy = target / path.name
         shutil.copyfile(path, copy)
-        copy.chmod(0o644)
+        copy.chmod(0o755 if path.name == "java" else 0o644)
     target.chmod(0o755)
     return target
 

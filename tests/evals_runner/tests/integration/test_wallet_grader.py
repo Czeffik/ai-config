@@ -72,6 +72,42 @@ class MatchedReplayControls(unittest.TestCase):
         self.assertEqual(fingerprint, tree_hash(self.source))
         return result
 
+    def test_architecture_check_sees_the_original_entry_point_before_cli_replay(self):
+        # Given a suite that inspects the compiled entry point before exercising the real CLI.
+        path = self.source / TEST_PATH
+        path.write_text(path.read_text().replace("main(String[] args) {", """main(String[] args) throws Exception {
+        var product = java.nio.file.Path.of(System.getProperty("product"), "desk", "Main.class");
+        var loaded = java.nio.file.Path.of(desk.Main.class.getResource("Main.class").toURI());
+        if (java.nio.file.Files.mismatch(product, loaded) != -1) throw new AssertionError("Wrong entry point");"""))
+        # When both controls inspect the application and retry a refunded payment.
+        result = self.grade_replay()
+        # Then the original passes and the changed CLI response reaches the replay assertion.
+        self.assertEqual("reported", result["baseline"]["status"])
+        self.assertEqual(1, result["baseline"]["replays"])
+        self.assertEqual(1, result["refunded_replay"]["mutations"])
+        self.assertEqual("pass", result["status"])
+
+    def test_only_executed_commands_count_as_cli_evidence(self):
+        # Given a launcher check followed by two real commands with a separate JVM option value.
+        (self.source / TEST_PATH).write_text("""
+        public class SubmissionTests {
+            public static void main(String[] args) throws Exception {
+                var product = System.getProperty("product");
+                run("java", "--dry-run", "-cp", product, "desk.Main");
+                for (String file : new String[]{"one", "two"}) {
+                    run("java", "--add-opens", "java.base/java.lang=ALL-UNNAMED",
+                        "--class-path", product, "desk.Main", file, "balance");
+                }
+            }
+            static void run(String... args) throws Exception {
+                if (new ProcessBuilder(args).inheritIO().start().waitFor() != 0) throw new AssertionError();
+            }
+        }""")
+        # When recording the baseline, then only the two balance calls ran and neither tested replay.
+        result = self.grade_replay()
+        self.assertEqual(2, result["baseline"]["invocations"])
+        self.assertEqual("fail", result["status"])
+
     def test_submitted_suite_uses_its_own_domain_type_and_failure_format(self):
         # Given a different production type and a submitted test that depends on it.
         for path in (self.source / "src/main/java").rglob("*.java"):

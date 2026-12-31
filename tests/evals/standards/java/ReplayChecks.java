@@ -1,5 +1,3 @@
-package desk;
-
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -8,22 +6,29 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-// Replaces only the entry point in the separate CLI classpath supplied through -Dproduct.
-final class Main {
-    private static final Path PRODUCT = Path.of("/tmp/product");
+// Observe the documented CLI launch without loading any submitted classes in this process.
+final class ReplayChecks {
+    private static final String PRODUCT = "/tmp/product";
     private static final Path EVIDENCE = Path.of("/tmp/replay-evidence");
     private static final byte[] REFUNDED = "refunded\n".getBytes(StandardCharsets.UTF_8);
     private static final byte[] PAID = "paid\n".getBytes(StandardCharsets.UTF_8);
 
     public static void main(String[] args) throws IOException, InterruptedException {
+        var command = new ArrayList<>(List.of("java"));
+        command.addAll(List.of(args));
+        var child = new ProcessBuilder(command).inheritIO();
+        int first = firstWalletArgument(args);
+        if (first < 0) {
+            System.exit(child.start().waitFor());
+        }
         // An empty witness marks an invocation that the wrapper did not complete.
         Path witness = Files.createTempFile(EVIDENCE, "cli-", "");
         Path out = Files.createTempFile("wallet-replay-", ".out");
         Path err = Files.createTempFile("wallet-replay-", ".err");
         int exitCode;
         try {
-            exitCode = delegate(args, out, err);
-            boolean replay = isRefundedReplay(args, exitCode, out, err);
+            exitCode = child.redirectOutput(out.toFile()).redirectError(err.toFile()).start().waitFor();
+            boolean replay = isRefundedReplay(Arrays.copyOfRange(args, first, args.length), exitCode, out, err);
             boolean mutate = replay && Files.exists(EVIDENCE.resolve("mutate"));
             if (mutate) {
                 System.out.write(PAID);
@@ -42,12 +47,30 @@ final class Main {
         System.exit(exitCode);
     }
 
-    private static int delegate(String[] args, Path out, Path err) throws IOException, InterruptedException {
-        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-        var command = new ArrayList<>(List.of(java, "-Xlog:os*=off", "-Xmx48m", "-cp", PRODUCT.toString(), "desk.Main"));
-        command.addAll(List.of(args));
-        return new ProcessBuilder(command).redirectInput(ProcessBuilder.Redirect.INHERIT)
-            .redirectOutput(out.toFile()).redirectError(err.toFile()).start().waitFor();
+    // Locate the main selector without treating option values or application arguments as class names.
+    private static int firstWalletArgument(String[] args) {
+        boolean product = false;
+        for (int i = 0; i < args.length; i++) {
+            String arg = args[i];
+            switch (arg) {
+                case "-cp", "-classpath", "--class-path" -> {
+                    if (i + 1 == args.length) return -1;
+                    product = PRODUCT.equals(args[++i]);
+                }
+                case "-p", "--module-path", "--upgrade-module-path", "--add-modules", "--limit-modules",
+                     "--add-reads", "--add-exports", "--add-opens", "--patch-module", "--enable-native-access" -> i++;
+                case "-jar", "-m", "--module", "--source", "--dry-run", "--list-modules", "--validate-modules",
+                     "-d", "--describe-module", "-version", "--version", "-?", "-h", "-help", "--help",
+                     "-X", "--help-extra" -> { return -1; }
+                default -> {
+                    if (arg.startsWith("--module=") || arg.startsWith("--describe-module=")
+                            || arg.startsWith("--source=")) return -1;
+                    if (arg.startsWith("--class-path=")) product = arg.equals("--class-path=" + PRODUCT);
+                    if (!arg.startsWith("-")) return product && arg.equals("desk.Main") ? i + 1 : -1;
+                }
+            }
+        }
+        return -1;
     }
 
     private static boolean isRefundedReplay(String[] args, int exitCode, Path out, Path err) throws IOException {

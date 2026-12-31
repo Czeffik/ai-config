@@ -61,13 +61,14 @@ case "$1" in
         test -f /desk/src/test/java/SubmissionTests.java || exit 11
         compile /desk/src/test/java /tmp/product /tmp/probes || exit 11
         mkdir /tmp/replay-evidence
-        cp -R /tmp/product /tmp/replay
         javac '-J-Xlog:os*=off' -J-Xmx192m --release 21 -proc:none \
             -d /tmp/replay /checks/ReplayChecks.java || exit 20
         if test "$1" = replay_mutant; then touch /tmp/replay-evidence/mutate; fi
         suite_exit=0
-        java '-Xlog:os*=off' -Xmx144m -ea -Dproduct=/tmp/replay -cp /tmp/product:/tmp/probes SubmissionTests \
-            3>&- || suite_exit=$?
+        # Keep the inspected classes intact. Only child java commands go through the supervisor.
+        launcher=$(command -v java)
+        PATH="/checks:$PATH" "$launcher" '-Xlog:os*=off' -Xmx144m -ea -Dproduct=/tmp/product \
+            -cp /tmp/product:/tmp/probes SubmissionTests 3>&- || suite_exit=$?
         replay_receipt "$suite_exit"
         exit "$suite_exit"
         ;;
