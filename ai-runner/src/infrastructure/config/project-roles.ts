@@ -1,4 +1,7 @@
-import { writerSchema, correctionSchema } from "../../domain/project-policy.js";
+import {
+  writerResponseSchema,
+  correctionResponseSchema,
+} from "../../domain/project-policy.js";
 import { collectProjection } from "./project-projection.js";
 import { z } from "zod";
 import { join } from "node:path";
@@ -56,10 +59,16 @@ const schemas = {
   "code-review": codeReviewSchema,
   "test-draft": testDraftSchema,
   "subject-draft": subjectDraftSchema,
-  implementing: writerSchema,
-  correcting: correctionSchema,
+  implementing: writerResponseSchema,
+  correcting: correctionResponseSchema,
   committing: null,
 };
+
+export function projectRoleResponseSchema(phase: ProjectTask["phase"]) {
+  const schema = schemas[phase as keyof typeof schemas];
+  return schema && z.toJSONSchema(schema, { target: "draft-7" });
+}
+
 function objectReader(repo: string): ObjectReader {
   return {
     operate: (args, options) => projectGit(repo, args, [0], options?.input),
@@ -152,7 +161,7 @@ function prepareSubmission(
       : draft === "subjectDrafter"
         ? "committing"
         : (t.phase as GuidancePhase);
-  const schema = schemas[t.phase as keyof typeof schemas];
+  const schema = projectRoleResponseSchema(t.phase);
   const role = final
     ? "codeReviewer"
     : a.role === "detailPlanner"
@@ -236,7 +245,7 @@ function prepareSubmission(
   return {
     guidance: prepared.evidence,
     prompt,
-    schema: z.toJSONSchema(schema, { target: "draft-7" }),
+    schema,
   };
 }
 

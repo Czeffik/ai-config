@@ -6,6 +6,21 @@ import {
 } from "../../src/domain/project-task.js";
 import { draft, plannedTask, step } from "../fixtures/project-task.js";
 import { planReference } from "../../src/domain/project-flow.js";
+import { validateWriter } from "../../src/domain/project-policy.js";
+
+it("keeps local writer validation compatible with omitted nullable fields", () => {
+  // given: a writer response without explicit guidance or support
+  const { environment } = plannedTask().project;
+  const answer = { summary: "Updated the input.", checks: [] };
+
+  // when: both local writer roles validate the response
+  const written = validateWriter(answer, environment!, "runner");
+  const corrected = validateWriter(answer, environment!, "runner", true);
+
+  // then: a missing guidance issue stays absent and the support default applies
+  expect(written).toStrictEqual(answer);
+  expect(corrected).toStrictEqual({ ...answer, support: null });
+});
 
 it("binds the launcher commit and model source digest into the reviewed reference", () => {
   // given: the same plan, project and requested settings

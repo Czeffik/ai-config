@@ -429,7 +429,7 @@ export const ordersAcceptance = {
       paths,
       subjects,
       choice: model,
-      schemaRequired: ["summary", "checks"],
+      schemaRequired: ["guidanceIssue", "summary", "checks"],
       sources: [...common, reviewScope, ...author, ...ordersWork],
       exclusions: [
         ...outsideOrders,
@@ -448,7 +448,7 @@ export const ordersAcceptance = {
       paths,
       subjects,
       choice: model,
-      schemaRequired: ["summary", "checks", "support"],
+      schemaRequired: ["guidanceIssue", "summary", "checks", "support"],
       sources: [...common, reviewScope, ...author, correction, ...ordersWork],
       exclusions: [
         ...outsideOrders,

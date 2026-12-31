@@ -279,6 +279,35 @@ test("classifies a model refusal without exposing provider text", async (context
   });
 });
 
+test("classifies a response schema refusal without exposing provider text", async (context) => {
+  // given: a provider failure with a structured error code and private detail
+  const fixture = fakeTaskCodex(context, {
+    events: [
+      {
+        type: "turn.failed",
+        error: {
+          message: JSON.stringify({
+            code: "invalid_json_schema",
+            detail: "synthetic private schema detail",
+          }),
+        },
+      },
+    ],
+    status: 1,
+  });
+
+  // when: settling the failed process
+  const result = await fixture.turn(fixture.cwd, choice, prompt, schema, 3);
+
+  // then: only the fixed diagnostic category is returned
+  expect(result).toEqual({
+    sessionId: null,
+    usage: null,
+    answer: undefined,
+    error: "Codex exec response schema was rejected.",
+  });
+});
+
 test("enables native file changes only for the exact writable paths", async (context) => {
   // given: a stopped writer reporting a native file change
   const answer = { kind: "complete" };

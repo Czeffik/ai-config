@@ -24,6 +24,8 @@ const outputBytes = 2 * 1024 * 1024;
 const stopGraceMs = 1000;
 const unknownExit =
   "Could not confirm Codex exec and its tool processes stopped.";
+const leftoverProcessError = "Codex exec left a tool process running.";
+const responseSchemaError = "Codex exec response schema was rejected.";
 
 function inlineToml(value: unknown): string {
   if (typeof value !== "object" || !value) return JSON.stringify(value);
@@ -251,12 +253,12 @@ function runTurn(
       const pid = child.pid;
       try {
         if (pid !== undefined && (await stopGroup(pid)))
-          error ??= "Codex exec left a tool process running.";
+          error ??= leftoverProcessError;
         if (
           (nativePid !== undefined && (await stopGroup(nativePid))) ||
           leftDescendant
         )
-          error ??= "Codex exec left a tool process running.";
+          error ??= leftoverProcessError;
         if (pid !== undefined && nativePid === undefined && !nativeNotStarted)
           throw Error(unknownExit);
         if (pid === undefined || nativeNotStarted)
@@ -279,6 +281,8 @@ function runTurn(
 }
 
 function diagnosticError(raw: string) {
+  if (/"code"\s*:\s*"invalid_json_schema"/.test(raw))
+    return responseSchemaError;
   if (
     /unknown configuration field|invalid configuration|unexpected argument|unknown feature/i.test(
       raw,
@@ -463,10 +467,11 @@ function decodeTurn(
       /* Usage is independent of the structured response. */
     }
   }
-  const failure =
-    error && error !== "Codex exec failed."
-      ? error
-      : (providerError ?? diagnosticError(diagnostic) ?? error);
+  const reportedError = providerError ?? diagnosticError(diagnostic);
+  let failure =
+    error && error !== "Codex exec failed." ? error : (reportedError ?? error);
+  if (error === leftoverProcessError && reportedError === responseSchemaError)
+    failure = `${reportedError} ${error}`;
   return {
     sessionId,
     usage,

@@ -12,6 +12,17 @@ interface RequestRecord {
     name?: string;
     tools?: readonly { name?: string }[];
   }[];
+  readonly text?: {
+    readonly format?: {
+      readonly type?: string;
+      readonly strict?: boolean;
+      readonly schema?: {
+        readonly properties?: Readonly<Record<string, unknown>>;
+        readonly required?: readonly string[];
+        readonly additionalProperties?: boolean;
+      };
+    };
+  };
 }
 
 export async function loopbackResponses(command: string, output: object) {
@@ -31,6 +42,7 @@ export async function loopbackResponses(command: string, output: object) {
 export async function responsesFixture(
   calls: readonly object[],
   output: object,
+  { requireStrictFormat = false } = {},
 ) {
   const requests: RequestRecord[] = [];
   const sse = (...events: object[]) =>
@@ -56,6 +68,32 @@ export async function responsesFixture(
     } catch {
       response.writeHead(400).end();
       return;
+    }
+    if (requireStrictFormat) {
+      const format = requests.at(-1)?.text?.format;
+      const { properties, required, additionalProperties } =
+        format?.schema ?? {};
+      const names = Object.keys(properties ?? {});
+      if (
+        format?.type !== "json_schema" ||
+        format.strict !== true ||
+        additionalProperties !== false ||
+        !Array.isArray(required) ||
+        required.length !== names.length ||
+        !names.every((name) => required.includes(name))
+      ) {
+        response.writeHead(400, { "Content-Type": "application/json" }).end(
+          JSON.stringify({
+            error: {
+              message: "Synthetic schema details",
+              type: "invalid_request_error",
+              param: "text.format.schema",
+              code: "invalid_json_schema",
+            },
+          }),
+        );
+        return;
+      }
     }
     response.setHeader("Content-Type", "text/event-stream");
     const call = calls[requests.length - 1];

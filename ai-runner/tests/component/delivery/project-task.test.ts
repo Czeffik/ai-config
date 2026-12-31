@@ -545,7 +545,7 @@ it("passes an unchanged measured writer rebuttal to a fresh final reviewer", ({
     },
   ]);
   expect(f.submission(4).schema).toMatchObject({
-    required: ["summary", "checks", "support"],
+    required: ["guidanceIssue", "summary", "checks", "support"],
   });
   const fresh = JSON.parse(f.prompt(5).split("\n").at(-1)!);
   expect(fresh.feedback).toEqual([

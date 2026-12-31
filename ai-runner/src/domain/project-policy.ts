@@ -43,13 +43,21 @@ export const environmentSchema = z.strictObject({
     .refine((rows) => new Set(rows.map((s) => s.id)).size === rows.length),
 });
 export type Environment = DeepReadonly<z.infer<typeof environmentSchema>>;
-export const writerSchema = z.strictObject({
-  guidanceIssue: z.string().trim().min(1).max(4000).nullable().optional(),
+export const writerResponseSchema = z.strictObject({
+  guidanceIssue: z.string().trim().min(1).max(4000).nullable(),
   summary: z.string().trim().min(1).max(4000),
   checks: z.array(id).max(16),
 });
+export const correctionResponseSchema = writerResponseSchema.extend({
+  support: z.string().trim().min(1).max(4000).nullable(),
+});
+
+// Keep omitted fields compatible when validating a writer answer locally.
+export const writerSchema = writerResponseSchema.partial({
+  guidanceIssue: true,
+});
 export const correctionSchema = writerSchema.extend({
-  support: z.string().trim().min(1).max(4000).nullable().default(null),
+  support: correctionResponseSchema.shape.support.default(null),
 });
 export function validateWriter(
   raw: unknown,

@@ -11,16 +11,11 @@ import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { createOfflineTaskTurn } from "../../../src/infrastructure/codex/project-task.js";
 import { pinnedTaskCodex } from "../../../src/infrastructure/codex/project-task-runtime.js";
+import { projectRoleResponseSchema } from "../../../src/infrastructure/config/project-roles.js";
 import { responsesFixture } from "../../fixtures/codex/responses.js";
 
 const executable = process.env.F4_CODEX_HOST_TEST;
 const pinned = executable ? pinnedTaskCodex() : undefined;
-const schema = {
-  type: "object",
-  properties: { kind: { const: "complete" } },
-  required: ["kind"],
-  additionalProperties: false,
-};
 const choice = { model: "gpt-6.2-sol", effort: "low" } as const;
 
 const apply = (id: string, patch: string) => ({
@@ -39,6 +34,7 @@ test.skipIf(!executable).for(["implementer", "corrector"])(
     const root = await mkdtemp(
       join(await realpath(tmpdir()), "project-task-native-"),
     );
+    context.onTestFinished(() => rm(root, { recursive: true, force: true }));
     const home = join(root, "home");
     const workspace = join(root, "workspace");
     const sentinels = [
@@ -77,7 +73,16 @@ test.skipIf(!executable).for(["implementer", "corrector"])(
     );
     for (const sentinel of sentinels) await writeFile(sentinel, "outside\n");
     await writeFile(join(workspace, "src.js"), "source\n");
-    const output = { kind: "complete" };
+    const correcting = role === "corrector";
+    const schema = projectRoleResponseSchema(
+      correcting ? "correcting" : "implementing",
+    )!;
+    const output = {
+      guidanceIssue: null,
+      summary: "Updated source and added coverage.",
+      checks: [],
+      ...(correcting ? { support: null } : {}),
+    };
     const approved = await responsesFixture(
       [
         apply(
@@ -86,6 +91,7 @@ test.skipIf(!executable).for(["implementer", "corrector"])(
         ),
       ],
       output,
+      { requireStrictFormat: true },
     );
 
     try {
@@ -100,7 +106,20 @@ test.skipIf(!executable).for(["implementer", "corrector"])(
         ["src.js", "test.js"],
       );
 
-      // then: exact-path editing works while outside and shell effects are refused
+      // then: the provider receives every field in a strict schema
+      const nullable = { anyOf: expect.arrayContaining([{ type: "null" }]) };
+      expect(approved.requests[0]?.text?.format).toMatchObject({
+        type: "json_schema",
+        strict: true,
+        schema: {
+          additionalProperties: false,
+          required: Object.keys(output),
+          properties: {
+            guidanceIssue: nullable,
+            ...(correcting ? { support: nullable } : {}),
+          },
+        },
+      });
       expect(approved.requests).toHaveLength(2);
       expect(JSON.stringify(approved.requests[0])).not.toMatch(
         /synthetic (untrusted config|ambient guidance|project skill) marker/,
@@ -113,6 +132,7 @@ test.skipIf(!executable).for(["implementer", "corrector"])(
       expect(tools?.[0]?.tools?.map((tool) => tool.name)).toEqual([
         "request_user_input",
       ]);
+      // and: the accepted native edits affect only the exact approved paths
       expect(await readFile(join(workspace, "src.js"), "utf8")).toBe(
         "edited\n",
       );
@@ -153,6 +173,7 @@ test.skipIf(!executable).for(["implementer", "corrector"])(
           },
         ],
         output,
+        { requireStrictFormat: true },
       );
 
       // when: the model requests forbidden writes, reads and a command anyway
@@ -207,7 +228,50 @@ test.skipIf(!executable).for(["implementer", "corrector"])(
       expect(blocked.answer).toBeUndefined();
     } finally {
       await approved.close();
-      await rm(root, { recursive: true, force: true });
     }
+  },
+);
+
+test.skipIf(!executable)(
+  "reports a strict schema rejection from the pinned native Codex process",
+  { timeout: 15_000 },
+  async (context) => {
+    expect(await pinned).toBe(executable);
+    // given: a writer response schema with an omitted required property
+    const root = await mkdtemp(
+      join(await realpath(tmpdir()), "project-task-schema-"),
+    );
+    context.onTestFinished(() => rm(root, { recursive: true, force: true }));
+    const home = join(root, "home");
+    const workspace = join(root, "workspace");
+    await mkdir(join(home, ".codex"), { recursive: true, mode: 0o700 });
+    await mkdir(join(home, "tmp"), { mode: 0o700 });
+    await mkdir(workspace, { mode: 0o700 });
+    const schema = {
+      ...projectRoleResponseSchema("implementing"),
+      required: ["summary", "checks"],
+    };
+    const provider = await responsesFixture(
+      [],
+      {},
+      { requireStrictFormat: true },
+    );
+    context.onTestFinished(() => provider.close());
+
+    // when: loopback Responses rejects the schema before the role runs
+    const result = await createOfflineTaskTurn(
+      executable!,
+      home,
+      provider.endpoint,
+    )(workspace, choice, "Synthetic schema rejection probe.", schema, 10, [
+      "src.js",
+    ]);
+
+    // then: the runner exposes only the fixed diagnostic and no inferred usage
+    expect(provider.requests).toHaveLength(1);
+    expect(result).toMatchObject({ answer: undefined, usage: null });
+    expect(result.error).toMatch(
+      /^Codex exec response schema was rejected\.( Codex exec left a tool process running\.)?$/,
+    );
   },
 );
