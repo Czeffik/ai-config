@@ -246,8 +246,8 @@ def sessions(directory, home, phase, seconds):
         return rows, False
 
 
-def session(root, binding, variant, auth, deadline, phase, prompt, fixture, checks, client_sha256):
-    directory = root / phase
+def session(root, binding, variant, auth, deadline, phase, prompt, fixture, checks, client_sha256, label=None):
+    directory = root / (label or phase)
     directory.mkdir()
     skills = variant["adapter"] == "skills" and phase != "review"
     with isolated_home(auth) as env, ExitStack() as stack:
@@ -311,21 +311,27 @@ def skills_prompt(variant, request, guidance, phase, plan, review):
             + "\nIndependent review\n" + review)
 
 
-def run_codex(root, binding, variant, auth, deadline, call_seconds, approve, fixture=None, checks=None, client_sha256=None):
+def run_codex(root, binding, variant, auth, deadline, call_seconds, approve, fixture=None, checks=None, client_sha256=None,
+              *, dialogue=None):
     guidance = root / "guidance"
     request = variant["prompt"]
     skills = variant["adapter"] == "skills"
     if variant["rules"]:
         request += f"\nFollow {guidance}/rules/collaboration.md and its reading map."
-    steps = ("planning", "review", "implementation") if skills else ("implementation",)
+    phase = "planning" if skills else "implementation"
     rows, gaps, handoff, plan, review = [], [], None, None, None
     wait, complete = 0.0, True
     planning = {}
-    for phase in steps:
+    decisions = []
+    while True:
         prompt = skills_prompt(variant, request, guidance, phase, plan, review) if skills else request
+        label = phase
+        if phase == "planning" and decisions:
+            label = f"planning-{len(decisions) + 1}"
+            prompt += "\nRevise the plan using these operator decisions.\n" + "\n".join(decisions)
         until = min(deadline, time.monotonic() + call_seconds)
         client_stop, records, reliable, answer, uncertain = session(
-            root, binding, variant, auth, until, phase, prompt, fixture, checks, client_sha256)
+            root, binding, variant, auth, until, phase, prompt, fixture, checks, client_sha256, label)
         stop = client_stop
         rows.extend(records)
         complete &= reliable
@@ -334,31 +340,53 @@ def run_codex(root, binding, variant, auth, deadline, call_seconds, approve, fix
         if stop != "completed":
             if phase == "review":
                 planning["state"] = "review_failed"
+                if dialogue:
+                    dialogue.record("review_failed", digest(plan))
+            elif phase == "planning" and decisions:
+                dialogue.record("revision_failed", ref)
             break
         if phase != "implementation" and (
                 git(binding.project, "rev-parse", "HEAD").decode().strip() != binding.base
                 or git(binding.project, "status", "--porcelain", "--untracked-files=all")):
             raise ValueError("Planning changed the clean starter")
         if reports_access_block(answer, phase):
-            stop, reason = access_stop(root / phase, binding.project, guidance)
+            stop, reason = access_stop(root / label, binding.project, guidance)
             gaps.append(reason)
+            if phase != "implementation":
+                planning["state"] = "blocked" if phase == "planning" else "review_failed"
+                if dialogue:
+                    ref = digest(plan) if phase == "review" else digest({"response": answer, "decisions": decisions})
+                    dialogue.record(planning["state"], ref, starts=len(rows) if complete else None)
             break
         if phase == "implementation":
             handoff = answer
             break
         if phase == "planning":
             draft = planning_state(answer)
-            if draft.state != "candidate":
-                stop = draft.state
-                planning["state"] = stop
-                break
-            if not reliable:
+            ref = digest({"response": answer, "decisions": decisions})
+            if not complete and draft.state in ("candidate", "needs_decision"):
                 # Partial reconciliation can omit an author from the independence check.
                 stop = planning["state"] = "review_failed"
                 gaps.append("Incomplete planning session receipts prevent verification of reviewer independence")
+                if dialogue:
+                    dialogue.record(stop, ref)
+                break
+            if draft.state == "needs_decision" and dialogue:
+                instruction = dialogue.clarify(ref, list(draft.questions), deadline, starts=len(rows))
+                if instruction:
+                    decisions.append(instruction)
+                    continue
+            if draft.state != "candidate":
+                stop = draft.state
+                planning["state"] = stop
+                if dialogue and stop != "needs_decision":
+                    dialogue.record(stop, ref)
                 break
             plan = draft.plan
-            authors = {r["session"] for r in records}
+            if decisions:
+                plan += "\nOperator decisions\n" + "\n".join(decisions)
+            authors = {r["session"] for r in rows}
+            phase = "review"
             continue
 
         reference = digest(plan)
@@ -366,6 +394,8 @@ def run_codex(root, binding, variant, auth, deadline, call_seconds, approve, fix
         state = reviewed_state(answer, reference, reviewer, authors)
         planning = {"state": state, "handoff_sha256": reference, "reviewer": reviewer}
         write_json(root / "review.json", {**planning, "response_sha256": digest(answer)})
+        if dialogue:
+            dialogue.record(state, reference, reviewer=reviewer, starts=len(rows) if complete else None)
         if state != "ready_for_approval":
             stop = state
             break
@@ -385,10 +415,14 @@ def run_codex(root, binding, variant, auth, deadline, call_seconds, approve, fix
         planning.update(actor=policy, approved=approved and not expired)
         write_json(root / "approval.json", {"handoff_sha256": reference, "actor": policy,
                                             "approved": planning["approved"], "synthetic": fixture is not None})
+        if dialogue:
+            dialogue.record("approved" if planning["approved"] else "approval-withheld", reference,
+                            actor=policy, wait_seconds=wait)
         if not planning["approved"]:
             stop = "timeout" if expired else "approval-withheld"
             gaps.append("No timely approval of the reviewed planning handoff")
             break
+        phase = "implementation"
     return {"workflow": {"stop": stop, "client_stop": client_stop, "stage": phase, "handoff_present": bool(handoff),
                          "corrections": None, "internal_ready": False, **({"planning": planning} if planning else {})},
             "handoff": handoff, "sessions": rows, "usage_complete": complete and not uncertain,

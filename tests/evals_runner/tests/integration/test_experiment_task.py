@@ -15,6 +15,27 @@ from infrastructure.experiment_task import run_task
 from infrastructure.participant import isolated_home
 
 
+STARTING_REF = "1" * 64
+REVISED_REF = f"{2:064x}"
+CLARIFICATION = "A Wallet may start with a zero balance."
+QUESTION = "May an opening Wallet balance be zero?"
+
+
+class RecordingDialogue:
+    def __init__(self, *answers):
+        self.answers = iter(answers)
+        self.events = []
+        self.deadlines = []
+
+    def clarify(self, ref, questions, deadline, *, starts):
+        self.events.append(("needs_decision", ref, {"questions": questions}))
+        self.deadlines.append(deadline)
+        return next(self.answers, None)
+
+    def record(self, state, ref, **facts):
+        self.events.append((state, ref, facts))
+
+
 class ExperimentTask(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -43,14 +64,20 @@ class ExperimentTask(unittest.TestCase):
             "prompt": "Make the Wallet change within the stated scope.\n\nUse the fixed check descriptions.",
         }
 
-    def invoke(self, mode, parallelism=1, seconds=30, *, dirty_source=False, verify_runtime=lambda: None):
+    def invoke(self, mode, parallelism=1, seconds=30, *, dirty_source=False, verify_runtime=lambda: None,
+               dialogue=None, budget=None):
         root = self.root / f"{mode}-{parallelism}"
         binding = prepare(root, linked=False)
         if dirty_source:
             (binding.project / "README.md").write_text("Drifted starter\n")
         with isolated_home(None) as env:
-            result = run_task(root, binding, self.plan(parallelism), {**env, "TASK_STUB_MODE": mode},
-                              time.monotonic() + seconds, runner=self.runner, verify_runtime=verify_runtime)
+            variant = self.plan(parallelism)
+            if budget:
+                variant["recipe"].update(budget)
+                variant["task_settings"]["project"].update(budget)
+            result = run_task(root, binding, variant, {**env, "TASK_STUB_MODE": mode},
+                              time.monotonic() + seconds, runner=self.runner, verify_runtime=verify_runtime,
+                              dialogue=dialogue)
         return root, binding, result
 
     def commands(self, root):
@@ -114,6 +141,164 @@ class ExperimentTask(unittest.TestCase):
                 self.assertIsNone(result["binding"])
                 self.assertIsNone(result["handoff"])
                 self.assertTrue(result["gaps"])
+
+    def test_settled_question_stops_without_an_admitted_answer(self):
+        # Given no dialogue or a dialogue that declines a verified question.
+        for parallelism, dialogue in enumerate((None, RecordingDialogue()), 1):
+            with self.subTest(dialogue=dialogue):
+                # When the task stops at that question.
+                root, _, result = self.invoke("question", parallelism, dialogue=dialogue)
+
+                # Then neither revision nor approval is attempted.
+                self.assertEqual(["plan", "report"], [row[0] for row in self.commands(root)])
+                self.assertEqual("needs_decision", result["workflow"]["stop"])
+                self.assertEqual("questions", result["workflow"]["stage"])
+                self.assertTrue(result["usage_complete"], result)
+                self.assertIsNone(result["binding"])
+                if dialogue is not None:
+                    self.assertEqual([("needs_decision", STARTING_REF, {"questions": [QUESTION]})], dialogue.events)
+
+    def test_unverified_question_is_never_passed_to_the_operator(self):
+        # Given an unsettled checkpoint, substituted questions or a missing planner session.
+        for mode in ("question-pending", "question-report", "question-receipt"):
+            with self.subTest(mode=mode):
+                dialogue = RecordingDialogue(CLARIFICATION)
+
+                # When handling the task's alleged question.
+                root, _, result = self.invoke(mode, dialogue=dialogue)
+
+                # Then only reads follow planning.
+                self.assertTrue(all(row[0] == "report" for row in self.commands(root)[1:]))
+                self.assertEqual([], dialogue.events)
+                self.assertEqual("error", result["workflow"]["stop"])
+                self.assertIsNone(result["binding"])
+
+    def test_exhausted_or_unknown_native_budget_preserves_the_question_without_prompting(self):
+        # Given no eligible next launch under the frozen recipe.
+        for mode, budget, stop in (("question", {"maxCalls": 1}, "budget-exhausted"),
+                                   ("question-tokens", {"maxTokens": 15}, "budget-exhausted"),
+                                   ("question-unknown", {"maxTokens": 15}, "budget-unverified")):
+            with self.subTest(mode=mode):
+                dialogue = RecordingDialogue(CLARIFICATION)
+                # When the verified planner asks, then neither operator nor revision is invoked.
+                root, _, result = self.invoke(mode, dialogue=dialogue, budget=budget)
+                self.assertEqual(["plan", "report"], [row[0] for row in self.commands(root)])
+                self.assertEqual([], dialogue.deadlines)
+                self.assertEqual("needs_decision", dialogue.events[0][0])
+                self.assertEqual(stop, result["workflow"]["stop"])
+
+    def test_revision_preserves_a_prior_blocking_review_until_the_fresh_review_passes(self):
+        # Given a qualifying question with prior review findings and an admitted instruction.
+        dialogue = RecordingDialogue(CLARIFICATION)
+
+        # When responding to the question during the same attempt.
+        root, _, result = self.invoke("question-retained-review", dialogue=dialogue)
+
+        # Then the exact instruction, prior reference and original recipe are forwarded once.
+        plan, questions, revise, reviewed, approve, execute, report = self.commands(root)
+        self.assertEqual(["revise", questions[1], CLARIFICATION, "--ref", STARTING_REF, "--config", plan[3], "--live"],
+                         revise)
+        self.assertEqual(["approve", questions[1], "--ref", REVISED_REF, "--delegated"], approve)
+        self.assertEqual(questions, reviewed)
+        self.assertEqual(["execute", questions[1], "--live", "--trust-project"], execute)
+        self.assertEqual(questions, report)
+        self.assertEqual([
+            ("needs_decision", STARTING_REF, {"questions": [QUESTION]}),
+            ("ready_for_approval", REVISED_REF, {"reviewer": "local-session-5", "starts": 5}),
+            ("approved", REVISED_REF, {"actor": "delegated"}),
+        ], dialogue.events)
+        # And both the original and revised receipts contribute to the cumulative usage once.
+        self.assertEqual("completed", result["workflow"]["stop"])
+        self.assertTrue(result["usage_complete"], result)
+        self.assertEqual(["planner", "planReviewer", "planner", "planner", "planReviewer", "implementer",
+                          "finalReviewer"], [call["role"] for call in result["sessions"]])
+        self.assertEqual(70, sum(call["input"] for call in result["sessions"]))
+        self.assertEqual(REVISED_REF, json.loads(result["handoff"])["ref"])
+        evidence = root / "task"
+        self.assertEqual([QUESTION],
+                         json.loads((evidence / "questions.stdout.json").read_text())["plan"]["questions"])
+        self.assertEqual([CLARIFICATION], json.loads((evidence / "revise-2.stdout.json").read_text())["instructions"])
+
+    def test_each_revision_uses_its_own_reference_files_and_the_original_deadline(self):
+        # Given answers to two successive verified business questions.
+        second = "The maximum is 2147483647 cents."
+        dialogue = RecordingDialogue(CLARIFICATION, second)
+
+        # When the plan remains in questions after the first revision.
+        root, _, result = self.invoke("revision-questions", dialogue=dialogue)
+
+        # Then the revised question binds only the next revision, with the original deadline.
+        evidence = root / "task"
+        self.assertEqual(["plan", "report", "revise", "report", "revise", "report", "approve", "execute", "report"],
+                         [row[0] for row in self.commands(root)])
+        self.assertEqual([
+            ("needs_decision", STARTING_REF, {"questions": [QUESTION]}),
+            ("needs_decision", REVISED_REF, {"questions": ["What is the maximum Wallet balance?"]}),
+        ], dialogue.events[:2])
+        self.assertEqual(2, len(dialogue.deadlines))
+        self.assertEqual(*dialogue.deadlines)
+        self.assertEqual(REVISED_REF, json.loads((evidence / "questions-2.stdout.json").read_text())["ref"])
+        self.assertEqual([CLARIFICATION, second],
+                         json.loads((evidence / "revise-3.stdout.json").read_text())["instructions"])
+        self.assertEqual("completed", result["workflow"]["stop"])
+        self.assertEqual(f"{3:064x}", json.loads(result["handoff"])["ref"])
+
+    def test_bad_revision_cannot_reach_approval_or_request_another_answer(self):
+        # Given a revised task that fails its input binding, report, fresh review or planning.
+        for mode, stop, uncertain in (
+            ("revision-instructions", "error", True), ("revision-number", "error", True),
+            ("revision-stale-ref", "error", True), ("revision-reused-reviewer", "error", False),
+            ("revision-changed-receipt", "error", True), ("revision-no-output", "no-output", False),
+            ("revision-interrupted", "interrupted", True),
+        ):
+            with self.subTest(mode=mode):
+                dialogue = RecordingDialogue(CLARIFICATION)
+
+                # When the adapter evaluates the result and collects evidence.
+                root, _, result = self.invoke(mode, dialogue=dialogue)
+
+                # Then it records failure and issues no further effect.
+                actions = [row[0] for row in self.commands(root)]
+                self.assertEqual(["plan", "report", "revise"], actions[:3])
+                self.assertTrue(all(action == "report" for action in actions[3:]))
+                self.assertEqual([
+                    ("needs_decision", STARTING_REF, {"questions": [QUESTION]}),
+                    ("revision_failed", STARTING_REF, {}),
+                ], dialogue.events)
+                self.assertEqual(stop, result["workflow"]["stop"])
+                self.assertEqual(uncertain, result["uncertain"])
+                self.assertIsNone(result["binding"])
+                if uncertain:
+                    self.assertEqual([10], [call["input"] for call in result["sessions"]])
+
+    def test_revision_blocking_review_records_the_new_reference_without_approval(self):
+        # Given a settled revision with a new reference and a blocking review.
+        dialogue = RecordingDialogue(CLARIFICATION)
+
+        # When collecting the revised report.
+        root, _, result = self.invoke("revision-blocked", dialogue=dialogue)
+
+        # Then approval is withheld and all planning calls are counted once.
+        self.assertEqual(["plan", "report", "revise", "report"], [row[0] for row in self.commands(root)])
+        self.assertEqual(("blocked", REVISED_REF, {"reviewer": "local-session-3", "starts": 3}), dialogue.events[-1])
+        self.assertEqual("blocked", result["workflow"]["stop"])
+        self.assertTrue(result["usage_complete"], result)
+        self.assertEqual(3, len(result["sessions"]))
+        self.assertIsNone(result["handoff"])
+
+    def test_revised_approval_must_still_match_the_delegated_actor(self):
+        # Given passing revised planning receipts and a conflicting approval actor.
+        dialogue = RecordingDialogue(CLARIFICATION)
+
+        # When the adapter compares the approval receipt.
+        root, _, result = self.invoke("revision-approval", dialogue=dialogue)
+
+        # Then the revision stays reviewed and execution is withheld.
+        self.assertEqual(["plan", "report", "revise", "report", "approve", "report"],
+                         [row[0] for row in self.commands(root)])
+        self.assertEqual(["needs_decision", "ready_for_approval"], [event[0] for event in dialogue.events])
+        self.assertEqual("error", result["workflow"]["stop"])
+        self.assertIsNone(result["binding"])
 
     def test_dirty_input_and_expired_budget_prevent_dispatch(self):
         # Given a drifted starter or an expired deadline.

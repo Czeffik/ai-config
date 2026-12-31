@@ -32,6 +32,21 @@ def approve(plan, review, deadline):
     return {"handoff_sha256": reference, "approved": accepted}
 
 
+def respond(ref, questions, deadline):
+    print("\nWallet planning questions\n", terminal_text(encode(questions)), file=sys.stderr)
+    print("Answer only if the entire set requires a business decision within the agreed scope. "
+          "For missing evidence, technical choices or unresolved guidance press Enter to stop. "
+          "Exclude secrets. Supply one JSON line with the exact ref, answer and source.\n"
+          f'{{"ref":"{ref}","kind":"business","answer":"","source":""}}', file=sys.stderr, flush=True)
+    ready = select.select([sys.stdin], [], [], max(0, deadline - time.monotonic()))[0]
+    if ready:
+        try:
+            return parse_answer(sys.stdin.readline(8192))
+        except ValueError:
+            return None
+    return None
+
+
 def main(argv):
     parser = argparse.ArgumentParser(prog="evaluate.py experiment", description=__doc__, allow_abbrev=False)
     actions = parser.add_subparsers(dest="action", required=True)
@@ -47,6 +62,7 @@ def main(argv):
     mode.add_argument("--offline", action="store_true", help="Use local protocol fixtures only")
     mode.add_argument("--live", action="store_true", help="Authorize actual model usage for this invocation")
     execute.add_argument("--expect", metavar="PLAN_SHA256")
+    execute.add_argument("--operator", help="Attest to the named responder controlling the live terminal")
     execute.add_argument("--isolated-host", action="store_true", help="Attest to a trusted disposable host")
     replay = actions.add_parser("collect", allow_abbrev=False)
     replay.add_argument("directory", type=Path)
@@ -62,7 +78,8 @@ def main(argv):
         if args.offline and args.isolated_host:
             parser.error("--isolated-host is a live-only attestation")
         run(parse_answer(args.config.read_text()), args.directory, live=args.live, expected=args.expect,
-            isolated_host=args.isolated_host, interactive=sys.stdin.isatty(), approve=approve)
+            isolated_host=args.isolated_host, interactive=sys.stdin.isatty(), approve=approve,
+            operator=args.operator, respond=respond)
     result = collect(args.directory, args.action == "collect" and args.regrade)
     output = encode(result)
     atomic(args.directory / "report.json", output)

@@ -125,6 +125,9 @@ def variant_inputs(directory, variant, shared, *, runtime=None, binding=None):
     prepare_guidance(directory, adapter, variant["requested"])
     capability = ADAPTERS["task-serial" if task else adapter]
     prompt = participant_request(shared)
+    if "operator" in shared and adapter in ("task", "skills"):
+        prompt += ("\nDecide routine technical details yourself. Raise only unresolved business choices for the "
+                   "operator. Identify missing evidence or conflicting guidance separately.")
     if adapter == "skills" and shared["approval"]["skills_plan"] == "delegated":
         capability = {**capability, "skills": ["define-task", "implement-change"],
                       "instructions": "Use $define-task, independent review and delegated plan approval before "
@@ -155,6 +158,8 @@ def case_inputs(binding, config):
     case = shared_case(binding, config["environment"]["image"])
     del case["requested"]
     case["environment"].update(config["environment"])
+    if "operator" in config:
+        case["operator"] = config["operator"]
     case["planning_context"] = {
         "verification": "The two supplied offline commands are the complete CI for this fixture. "
                         "There is no other pipeline to configure. Run maintained architecture checks from SubmissionTests.",

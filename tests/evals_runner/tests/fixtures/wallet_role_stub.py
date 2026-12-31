@@ -54,7 +54,14 @@ def role_answer(context, scenario):
     role = context["role"]
     assignment = context.get("assignment")
     steps = plan(scenario)["steps"]
+    if scenario == "question" and (role != "planner" or context["ownerInput"]):
+        instruction, = context["ownerInput"]
+        require("What must a refunded replay return?" in instruction and "Return refunded" in instruction
+                and "TASK.md" in instruction, "Expected the original question, decision and authority")
     if role == "planner":
+        if scenario == "question" and not context["ownerInput"]:
+            return {"summary": "Clarify refund replay.", "criteria": [], "steps": [],
+                    "questions": ["What must a refunded replay return?"]}
         return plan(scenario)
     if role == "planReviewer":
         require(context["plan"]["steps"] == steps, "Expected the Wallet step assignments")
@@ -93,7 +100,7 @@ def role_answer(context, scenario):
 
 def main(args):
     scenario, *args = args
-    require(scenario in ("reference", "multi-step"), "Expected a Wallet task fixture scenario")
+    require(scenario in ("reference", "multi-step", "question"), "Expected a Wallet task fixture scenario")
     require(args[0] == "exec" and args[-3] == "--output-schema" and args[-1] == "-"
             and "--ignore-user-config" in args and "--ephemeral" in args
             and 'default_permissions="runner-role"' in args

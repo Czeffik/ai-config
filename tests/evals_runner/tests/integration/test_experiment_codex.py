@@ -13,6 +13,7 @@ from unittest.mock import patch
 from domain.trials import digest
 from infrastructure.comparison_project import capture, prepare
 from infrastructure.experiment_codex import access_stop, run_codex
+from infrastructure.experiment_dialogue import Dialogue
 from infrastructure.experiment_plan import preview, variant_inputs
 from infrastructure.artifacts import SUITE
 from interfaces.experiment import approve, terminal_text
@@ -143,6 +144,33 @@ class StandaloneTest(unittest.TestCase):
         self.check_stop("incomplete", "review_failed")
         self.assertFalse((self.root / "review").exists())
 
+    def test_denied_read_during_replanning_takes_precedence_over_a_question(self):
+        # Given the second planner repeats the business question alongside a denied read.
+        def clarify(ref, questions, deadline):
+            return {"ref": ref, "kind": "business", "answer": "Return refunded.", "source": "TASK.md"}
+
+        policy = {"responder": "operator", "max_revisions": 2}
+        dialogue = Dialogue(self.root, policy, clarify, {}, time.monotonic())
+        # When only the second trace contains evidence of a denial.
+        result = run_codex(self.root, self.binding, self.variant, None, time.monotonic() + 40, 20,
+                           self.fail, fixture="replan-denied", dialogue=dialogue)
+        # Then the recorded denial ends the attempt without another clarification or approval.
+        self.assertEqual("environment-error", result["workflow"]["stop"])
+        self.assertEqual("completed", result["workflow"]["client_stop"])
+        self.assertEqual(["needs_decision", "answered", "blocked"], [e["state"] for e in dialogue.events])
+        self.assertFalse((self.root / "review").exists())
+        self.assertFalse((self.root / "approval.json").exists())
+
+    def test_incomplete_question_receipt_cannot_spend_an_operator_decision(self):
+        # Given a planner question without complete session receipts.
+        policy = {"responder": "operator", "max_revisions": 1}
+        dialogue = Dialogue(self.root, policy, self.fail, {}, time.monotonic())
+        # When the question arrives, then neither clarification nor another planner can run.
+        result = run_codex(self.root, self.binding, self.variant, None, time.monotonic() + 40, 20,
+                           self.fail, fixture="incomplete-question", dialogue=dialogue)
+        self.assertEqual("review_failed", result["workflow"]["stop"])
+        self.assertFalse((self.root / "planning-2").exists())
+
     def test_stale_review_never_prompts(self):
         self.check_stop("stale-review", "review_failed")
 
@@ -159,7 +187,23 @@ class StandaloneTest(unittest.TestCase):
         self.assertTrue((self.root / "planning/prompt.txt").read_text().startswith("$define-task\n"))
         self.assertEqual("delegated", json.loads((self.root / "approval.json").read_text())["actor"])
 
-    def test_review_for_a_different_plan_stops_before_implementation(self):
-        # Given an approval bound to an earlier handoff, when the plan changes, then withhold execution.
-        self.assertEqual("approval-withheld", self.invoke(True, handoff_sha256="earlier")["workflow"]["stop"])
+    def test_old_approval_cannot_authorize_the_same_plan_text_after_clarification(self):
+        # Given the planner repeats its exact proposal after an authorized decision.
+        def clarify(ref, questions, deadline):
+            return {"ref": ref, "kind": "business", "answer": "Return refunded.", "source": "TASK.md"}
+
+        def stale_approval(plan, review, deadline):
+            original = json.loads((self.root / "planning/answer.txt").read_text())["plan"]
+            revised = json.loads((self.root / "planning-2/answer.txt").read_text())["plan"]
+            self.assertEqual(original, revised)
+            self.assertIn("Return refunded.", plan)
+            return {"approved": True, "handoff_sha256": digest(original)}
+
+        policy = {"responder": "operator", "max_revisions": 1}
+        dialogue = Dialogue(self.root, policy, clarify, {}, time.monotonic())
+        # When only the original plan text is approved, then the reviewed revision cannot execute.
+        result = run_codex(self.root, self.binding, self.variant, None, time.monotonic() + 40, 20,
+                           stale_approval, fixture="question", dialogue=dialogue)
+        self.assertEqual("approval-withheld", result["workflow"]["stop"])
+        self.assertEqual("approval-withheld", dialogue.events[-1]["state"])
         self.assertFalse((self.root / "implementation").exists())

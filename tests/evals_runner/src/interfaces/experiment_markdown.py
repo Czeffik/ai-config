@@ -8,7 +8,8 @@ from domain.experiment_report import COUNTS, SETTINGS, TIMES
 
 UNAVAILABLE = "unavailable"
 LABELS = {
-    "wall_seconds": "Wall (s)", "approval_seconds": "Approval wait (s)", "active_seconds": "Active (s)",
+    "wall_seconds": "Wall (s)", "decision_seconds": "Decision wait (s)", "approval_seconds": "Approval wait (s)",
+    "active_seconds": "Active (s)",
     "grading_seconds": "External grading (s)", "calls": "Session starts", "responses": "Model calls (responses)",
     "input": "Input", "uncached_input": "Uncached input", "cached_input": "Cached input",
     "output": "Output", "reasoning": "Reasoning", "tokens": "Total tokens", "cache_hit_rate": "Cache hit rate",
@@ -205,6 +206,11 @@ def _attempt(row):
     lines += _table(("Capture", "Candidate revision", "Snapshot SHA-256"),
                     [(capture["state"], capture["revision"], capture["snapshot_sha256"])])
     lines += ["", *_table(tuple(LABELS[key] for key in TIMES), [tuple(_number(row[key]) for key in TIMES)])]
+    if row.get("dialogue"):
+        lines += ["", *_table(("Planning event", "Reference", "Reviewer or approver", "Elapsed (s)", "Starts", "USD"),
+                              [(event["state"], event["ref"], event.get("reviewer") or event.get("actor", "—"),
+                                _number(event["elapsed_seconds"]), event.get("starts"), event.get("cost_usd"))
+                               for event in row["dialogue"]["events"]])]
     measurements = ("calls", *COUNTS, "cache_hit_rate")
     lines += ["", *_table((*(LABELS[key] for key in measurements), "API-equivalent USD"),
                           [(*(_measure(usage, key) for key in measurements), _cost(usage))])]
@@ -242,7 +248,7 @@ def render(report):
                                      row["workflow"]["corrections"], (row.get("product") or {}).get("status"),
                                      row["release"].get("status")) for row in report["attempts"]])
     if report["attempts"]:
-        lines += ["", "## Attempt evidence", "", "Session durations can overlap. Active time subtracts known approval "
+        lines += ["", "## Attempt evidence", "", "Session durations can overlap. Active time subtracts known decision and approval "
                   "wait from wall time. External grading time is reported separately. Settings are listed in provider, "
                   "model, effort and service tier order."]
     for row in report["attempts"]:

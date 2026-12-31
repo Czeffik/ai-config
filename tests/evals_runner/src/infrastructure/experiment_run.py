@@ -10,6 +10,7 @@ from infrastructure import delivery_checks, java_delivery
 from infrastructure.comparison_project import prepare
 from infrastructure.delivery_project import git, tree_hash, write_json
 from infrastructure.experiment_codex import check_client, check_reads, phases, run_codex
+from infrastructure.experiment_dialogue import Dialogue
 from infrastructure.experiment_launcher import launch_task
 from infrastructure.experiment_plan import (
     case_inputs, prepare_guidance, preview, runtime_inputs, task_configuration, variant_inputs,
@@ -19,10 +20,13 @@ from infrastructure.experiment_task_runtime import resolve_task_image
 from infrastructure.participant import login
 
 
-def preflight(plan, live, expected, isolated_host, interactive, destination):
+def preflight(plan, live, expected, isolated_host, interactive, destination, operator=None):
     if expected is not None and expected != plan["plan_sha256"]:
         raise ValueError("Experiment drifted from the inspected plan")
     adapters = {v["adapter"] for v in plan["variants"].values()}
+    responder = plan["shared"].get("operator", {}).get("responder") if live else None
+    if operator != responder or (responder and not interactive):
+        raise ValueError("Operator assistance requires the configured --operator and a live terminal")
     if live:
         if not expected or not isolated_host or "fixtures" in plan["config"]:
             raise ValueError("Live dispatch requires --expect, --isolated-host and no offline fixture overrides")
@@ -73,7 +77,7 @@ def qualify_codex(root, plan):
         write_json(root / "codex-preflight.json", {"verified_reads": checked})
 
 
-def attempt(root, batch, entry, auth, endpoint, approve):
+def attempt(root, batch, entry, auth, endpoint, approve, respond, answers):
     plan = batch["plan"]
     variant = plan["variants"][entry["variant"]]
     config = plan["config"]
@@ -92,21 +96,25 @@ def attempt(root, batch, entry, auth, endpoint, approve):
     budget = config["budgets"]
     started = time.monotonic()
     deadline = started + budget["attempt_seconds"]
+    fixture = config.get("fixtures", {}).get(entry["id"], "reference") if offline else None
+    dialogue = None
+    if "operator" in config and variant["adapter"] in ("skills", "task"):
+        dialogue = Dialogue(directory, config["operator"], respond, answers, started)
     if variant["adapter"] == "task":
         def verify_runtime():
             if digest(runtime_inputs(True)) != plan["runtime_sha256"]:
                 raise ValueError("Frozen task runtime changed before invocation")
-        fixture = config.get("fixtures", {}).get(entry["id"], "reference") if offline else None
         result = launch_task(directory, binding, variant, deadline, fixture, runtime=task_pin,
-                             verify_runtime=verify_runtime)
+                             verify_runtime=verify_runtime, dialogue=dialogue)
     else:
-        fixture = config.get("fixtures", {}).get(entry["id"], "reference") if offline else None
         if offline:
             def approve(plan_text, review, until):
                 return {"approved": fixture != "denied", "handoff_sha256": digest(plan_text)}
         result = run_codex(directory, binding, variant, auth, deadline, budget["call_seconds"], approve, fixture,
-                           (config["environment"]["image"], endpoint), plan["codex_sha256"])
+                           (config["environment"]["image"], endpoint), plan["codex_sha256"], dialogue=dialogue)
     elapsed = time.monotonic() - started
+    if dialogue is not None and dialogue.events:
+        row.update(dialogue=dialogue.summary(), decision_seconds=dialogue.wait)
     if tree_hash(guidance) != variant["guidance_sha256"]:
         raise ValueError("Participant guidance changed during execution")
     freeze(directory, row, result, elapsed)
@@ -114,9 +122,16 @@ def attempt(root, batch, entry, auth, endpoint, approve):
     return row
 
 
-def run(config, destination, *, live, expected, isolated_host, interactive, approve):
+def run(config, destination, *, live, expected, isolated_host, interactive, approve, operator=None, respond=None):
     plan = preview(config)
-    auth, endpoint = preflight(plan, live, expected, isolated_host, interactive, destination)
+    auth, endpoint = preflight(plan, live, expected, isolated_host, interactive, destination, operator)
+    if not live:
+        def respond(ref, questions, deadline):
+            if questions == ["What must a refunded replay return?"]:
+                return {"ref": ref, "kind": "business", "answer": "Return refunded without changing the wallet.",
+                        "source": "TASK.md, Pay once and Refund once"}
+            return None
+    answers = {}
     root = private_root(destination, create=True)
     policy = config["retry"]
     with writer(root):
@@ -126,7 +141,7 @@ def run(config, destination, *, live, expected, isolated_host, interactive, appr
         for original in plan["matrix"]:
             entry = original
             for number in range(policy["limit"] + 1):
-                row = attempt(root, batch, entry, auth, endpoint, approve)
+                row = attempt(root, batch, entry, auth, endpoint, approve, respond, answers)
                 if row["uncertain"] or row["workflow"]["stop"] == "interrupted":
                     return
                 if row["workflow"]["stop"] not in policy["on"]:

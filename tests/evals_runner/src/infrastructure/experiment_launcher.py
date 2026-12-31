@@ -11,11 +11,11 @@ from infrastructure.experiment_task_runtime import task_env
 from infrastructure.participant import isolated_home
 
 
-def launch_task(root, binding, variant, deadline, fixture, *, runtime, verify_runtime):
+def launch_task(root, binding, variant, deadline, fixture, *, runtime, verify_runtime, dialogue=None):
     env = task_env(runtime["node"])
     if fixture is None:
         return run_task(root, binding, variant, env, deadline, runner=runtime["launcher"],
-                        verify_runtime=verify_runtime)
+                        verify_runtime=verify_runtime, dialogue=dialogue)
     with isolated_home(None) as isolated:
         home = Path(isolated["HOME"])
         (home / "tmp").mkdir()
@@ -28,7 +28,7 @@ def launch_task(root, binding, variant, deadline, fixture, *, runtime, verify_ru
         env.update(task_env(runtime["node"], home=home), TMPDIR=isolated["TMPDIR"],
                    NODE_OPTIONS="--import=" + hook.as_uri(), AI_RUNNER_CHECKS_DOCKER="1")
         outcome = run_task(root, binding, variant, env, deadline, runner=runtime["launcher"],
-                           verify_runtime=verify_runtime)
+                           verify_runtime=verify_runtime, dialogue=dialogue)
         marker = home / "wallet-roles.jsonl"
         if marker.is_file():
             (root / "task" / marker.name).write_bytes(marker.read_bytes())

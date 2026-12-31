@@ -38,6 +38,14 @@ def attempt(variant="plain", number=1, **changes):
 
 
 class ExperimentReportTests(unittest.TestCase):
+    def test_decision_and_approval_waits_are_separate_and_both_reduce_active_time(self):
+        # Given measured wall time of four seconds including one second of approval wait.
+        trial = attempt(decision_seconds=1.5)
+        # When reporting, then include both waits in elapsed time and subtract each once.
+        result = report(plan(), [trial])
+        self.assertEqual(1.5, result["attempts"][0]["active_seconds"])
+        self.assertEqual(1.5, result["summary"]["plain"]["statistics"]["decision_seconds"]["median"])
+
     def test_usage_counts_launches_and_responses_once_and_deduplicates_token_subsets(self):
         # Given overlapping coordinator and child sessions with differently sized cache ratios.
         trial = attempt(sessions=[session(), session(role="worker", session="session-b", input=400, cached_input=20,

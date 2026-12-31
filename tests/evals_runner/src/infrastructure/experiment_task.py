@@ -9,6 +9,7 @@ import signal
 import subprocess
 import time
 
+from domain.experiment_planning import valid_questions
 from infrastructure.comparison_project import (
     Binding, SCOPE, _directory_identity, _editable, _location, _regular_file, _safe_path, _verify_binding,
 )
@@ -23,6 +24,10 @@ PLAN_REF = re.compile(r"[0-9a-f]{64}")
 GUIDANCE_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 REVISION = re.compile(r"[0-9a-f]{40}")
 REPORT_SECONDS = 10
+PLANNING_FIELDS = ("phase", "pending", "approval", "head", "stop", "callCount", "reservedCalls")
+PLANNING_BINDING = ("ref", "guidanceDigest", "plan", "review")
+ROLE_ACTIONS = {"plan", "revise", "execute"}
+SETTLED_PLANNING_STOPS = {"needs_decision", "blocked", "budget-exhausted", "budget-unverified"}
 
 
 @dataclass(frozen=True)
@@ -38,7 +43,10 @@ class TaskDispatch:
     stage: str = "preflight"
     current: Invocation = Invocation(stop="error")
     task_id: str | None = None
-    reviewed: dict | None = None
+    instructions: tuple[str, ...] = ()
+    prior_refs: tuple[str, ...] = ()
+    pinned_plan: dict | None = None
+    planning_report: dict | None = None
     executed: bool = False
 
 
@@ -66,13 +74,13 @@ def _invoke(command, action, args, evidence, project, env, deadline, label):
             process.wait()
             # Task roles and checks have their own process groups.
             stop = "interrupted" if isinstance(error, KeyboardInterrupt) else "timeout"
-            return Invocation(stop=stop, uncertain=action in {"plan", "execute"})
+            return Invocation(stop=stop, uncertain=action in ROLE_ACTIONS)
     try:
         data = json.loads(stdout.read_text(encoding="utf-8"))
     except (UnicodeError, ValueError):
         data = None
     if code < 0:
-        return Invocation(code, stop="interrupted", uncertain=action in {"plan", "execute"})
+        return Invocation(code, stop="interrupted", uncertain=action in ROLE_ACTIONS)
     return Invocation(code, data if isinstance(data, dict) else None)
 
 
@@ -105,27 +113,46 @@ def _matches(data, variant, binding, dispatch):
         and data.get("base") == binding.base
         and data.get("launcher") == variant["launcher"]
         and data.get("request") == variant["prompt"]
-        and data.get("instructions") == []
-        and _counter(data.get("revision")) == 1
+        and data.get("instructions") == list(dispatch.instructions)
+        and _counter(data.get("revision")) == len(dispatch.instructions) + 1
         and data.get("project") == variant["task_settings"]["project"]
         and data.get("team") == variant["task_settings"]["team"]
         and isinstance(data.get("ref"), str)
         and PLAN_REF.fullmatch(data["ref"]) is not None
-        and (dispatch.reviewed is None
-             or all(data.get(key) == value for key, value in dispatch.reviewed.items()))
+        and data["ref"] not in dispatch.prior_refs
+        and (dispatch.pinned_plan is None
+             or all(key in data and data[key] == value for key, value in dispatch.pinned_plan.items()))
     )
 
 
-def _reviewed(data, binding):
+def _planning_phase(data, binding):
+    if (data.get("pending", True) is not None or data.get("approval", True) is not None
+            or data.get("head") != binding.base):
+        return None
+    phase = data.get("phase")
+    plan, review = data.get("plan"), data.get("review")
+    if not isinstance(plan, dict):
+        return None
+    if (phase == "questions" and data.get("stop", True) is None and _observed_text(plan.get("summary"))
+            and isinstance(plan.get("criteria"), list) and isinstance(plan.get("steps"), list)
+            and valid_questions(plan.get("questions"))):
+        # A question from an automatic redraft can retain the prior blocking review.
+        if review is None or (isinstance(review, dict) and valid_questions(review.get("blocking"))):
+            return phase
+    if (phase == "reviewed" and data.get("stop", True) is None and _reviewed(data)
+            and review.get("blocking") == []):
+        return phase
+    if (phase == "blocked" and _reviewed(data) and valid_questions(review.get("blocking"))):
+        return phase
+    return None
+
+
+def _reviewed(data):
     guidance = data.get("guidanceDigest")
     if not isinstance(guidance, str) or not GUIDANCE_DIGEST.fullmatch(guidance):
         return False
-    if (data.get("phase") != "reviewed" or "pending" not in data or data["pending"] is not None
-            or "approval" not in data or data["approval"] is not None or data.get("head") != binding.base):
-        return False
     plan, review = data.get("plan"), data.get("review")
-    if (not isinstance(plan, dict) or not isinstance(review, dict)
-            or plan.get("questions") != [] or review.get("blocking") != []
+    if (not isinstance(review, dict) or plan.get("questions") != []
             or not isinstance(plan.get("criteria"), list) or not plan["criteria"]):
         return False
     steps = plan.get("steps")
@@ -170,21 +197,52 @@ def _guidance(call, launcher, base):
     return True
 
 
-def _planning_receipts(report):
-    steps = report["plan"]["steps"]
+def _extends_calls(report, previous):
+    if previous is None:
+        return True
     calls = report.get("calls")
-    if (not isinstance(calls, list) or report.get("reservedCalls") != len(calls)
-            or report.get("callCount") != len(calls) or len(calls) < 2):
+    earlier = previous["calls"]
+    return isinstance(calls, list) and calls[:len(earlier)] == earlier
+
+
+def _revision_budget(report):
+    if report["callCount"] >= report["project"]["maxCalls"]:
+        return "budget-exhausted"
+    limit = report["project"].get("maxTokens")
+    if limit is not None:
+        totals = report.get("totals")
+        if not isinstance(totals, dict) or any(_counter(totals.get(k)) is None for k in ("inputTokens", "outputTokens")):
+            return "budget-unverified"
+        if totals["inputTokens"] + totals["outputTokens"] >= limit:
+            return "budget-exhausted"
+    return None
+
+
+def _planning_receipts(report, previous):
+    calls = report.get("calls")
+    if (not isinstance(calls, list) or not _extends_calls(report, previous)
+            or _counter(report.get("reservedCalls")) != len(calls)
+            or _counter(report.get("callCount")) != len(calls) or len(calls) > report["project"]["maxCalls"]):
         return False
-    details = [("detailPlanner", step["id"]) for step in steps] if len(steps) > 1 else []
-    expected = [("planner", None), *details, ("planReviewer", None)]
-    last = calls[-len(expected):]
-    return (len(last) == len(expected)
-            and all(isinstance(call, dict) and (call.get("role"), call.get("step")) == pair
+    seen = set()
+    for call in calls:
+        session = _observed_text(call.get("sessionId")) if isinstance(call, dict) else None
+        if session is None or session in seen or call.get("role") not in ("planner", "detailPlanner", "planReviewer"):
+            return False
+        seen.add(session)
+    expected = [("planner", None)]
+    if report["phase"] != "questions":
+        steps = report["plan"]["steps"]
+        if len(steps) > 1:
+            expected.extend(("detailPlanner", step["id"]) for step in steps)
+        expected.append(("planReviewer", None))
+    earlier = 0 if previous is None else len(previous["calls"])
+    return (len(calls) - earlier >= len(expected)
+            and all((call.get("role"), call.get("step")) == pair
                     and call.get("error", True) is None and _observed_text(call.get("sessionId"))
                     and call.get("requested") == report["team"][pair[0]]
                     and _guidance(call, report["launcher"], report["base"])
-                    for call, pair in zip(last, expected)))
+                    for call, pair in zip(calls[-len(expected):], expected)))
 
 
 def _delivery_receipts(report):
@@ -355,45 +413,76 @@ def _prepare_recipe(path, root, binding, variant):
     return recipe
 
 
-def _dispatch(invoke, store, recipe_path, binding, variant, gaps):
+def _dispatch(invoke, store, recipe_path, binding, variant, gaps, deadline, dialogue):
     dispatch = TaskDispatch()
     try:
         _verify_source(binding)
         dispatch = replace(dispatch, stage="plan")
-        result = invoke("plan", variant["prompt"], "--config", str(recipe_path), "--live")
-        dispatch = replace(dispatch, current=result)
-        dispatch = replace(dispatch, task_id=_task_id(store))
-        if result.code != 0:
-            return dispatch
+        current = invoke("plan", variant["prompt"], "--config", str(recipe_path), "--live")
+        dispatch = replace(dispatch, current=current, task_id=_task_id(store))
+        while True:
+            plan = dispatch.current.data
+            if dispatch.current.code != 0 and not (dispatch.current.code == 1 and plan and plan.get("phase") == "blocked"):
+                return dispatch
+            if dispatch.task_id is None or not _matches(plan, variant, binding, dispatch):
+                gaps.append("Task plan did not match the frozen inputs or the exact expected revision")
+                return dispatch
+            phase = _planning_phase(plan, binding)
+            if phase is None or not all(key in plan for key in (*PLANNING_BINDING, *PLANNING_FIELDS)):
+                gaps.append("Task planning did not produce settled questions or an independently reviewed Wallet plan")
+                return dispatch
+            dispatch = replace(dispatch, pinned_plan={key: plan[key] for key in PLANNING_BINDING})
+            label = phase if dispatch.stage == "plan" else f"{phase}-{plan['revision']}"
+            receipt = invoke("report", dispatch.task_id, label=label)
+            if (receipt.code != 0 or not _matches(receipt.data, variant, binding, dispatch)
+                    or not all(key in receipt.data and receipt.data[key] == plan[key] for key in PLANNING_FIELDS)
+                    or not _planning_receipts(receipt.data, dispatch.planning_report)):
+                gaps.append("The planning report did not verify the exact checkpoint and cumulative role receipts")
+                return dispatch
+            dispatch = replace(dispatch, planning_report=receipt.data)
+            if phase == "reviewed":
+                break
+            if phase == "blocked":
+                if dialogue:
+                    dialogue.record("blocked", plan["ref"], reviewer=receipt.data["calls"][-1]["sessionId"],
+                                    starts=plan["callCount"])
+                return replace(dispatch, current=replace(dispatch.current, stop="blocked"))
 
-        plan = result.data
-        if dispatch.task_id is None or not _matches(plan, variant, binding, dispatch):
-            gaps.append("Task plan did not match the frozen launcher, source, request, recipe and team")
-            return dispatch
-        if not _reviewed(plan, binding):
-            gaps.append("Task plan needs a passing review, pinned guidance and Wallet-scoped editable files")
-            return dispatch
+            ref, questions = plan["ref"], plan["plan"]["questions"]
+            if dialogue and (reason := _revision_budget(receipt.data)):
+                dialogue.record("needs_decision", ref, questions=questions, starts=plan["callCount"])
+                return replace(dispatch, current=replace(dispatch.current, stop=reason))
+            instruction = dialogue.clarify(ref, questions, deadline, starts=plan["callCount"]) if dialogue else None
+            if instruction is None:
+                return replace(dispatch, current=replace(dispatch.current, stop="needs_decision"))
 
-        reviewed = {key: plan[key] for key in ("ref", "guidanceDigest", "plan", "review")}
-        dispatch = replace(dispatch, reviewed=reviewed)
-        receipt = invoke("report", dispatch.task_id, label="reviewed")
-        if (receipt.code != 0 or not _matches(receipt.data, variant, binding, dispatch)
-                or not _reviewed(receipt.data, binding) or not _planning_receipts(receipt.data)):
-            gaps.append("The reviewed report did not verify the exact plan and independent planning receipts")
-            return dispatch
+            dispatch = replace(dispatch, current=Invocation(stop="error"), stage="revise", pinned_plan=None,
+                               instructions=(*dispatch.instructions, instruction),
+                               prior_refs=(*dispatch.prior_refs, ref))
+            _verify_source(binding)
+            current = invoke("revise", dispatch.task_id, instruction, "--ref", ref,
+                             "--config", str(recipe_path), "--live", label=f"revise-{len(dispatch.instructions) + 1}")
+            dispatch = replace(dispatch, current=current)
 
         _verify_source(binding)
+        if dialogue is not None:
+            dialogue.record("ready_for_approval", plan["ref"], reviewer=receipt.data["calls"][-1]["sessionId"],
+                            starts=plan["callCount"])
         dispatch = replace(dispatch, stage="approve")
-        result = invoke("approve", dispatch.task_id, "--ref", reviewed["ref"], "--delegated")
+        result = invoke("approve", dispatch.task_id, "--ref", plan["ref"], "--delegated")
         dispatch = replace(dispatch, current=result)
         if result.code != 0:
             return dispatch
 
         approved = result.data
         if (not _matches(approved, variant, binding, dispatch) or approved.get("approval") != "delegated"
-                or approved.get("phase") != "approved" or approved.get("pending", True) is not None):
+                or approved.get("phase") != "approved" or approved.get("pending", True) is not None
+                or approved.get("stop", True) is not None or approved.get("head") != binding.base
+                or any(approved.get(key) != plan[key] for key in ("callCount", "reservedCalls"))):
             gaps.append("Task approval did not match the reviewed plan and delegated policy")
             return dispatch
+        if dialogue is not None:
+            dialogue.record("approved", plan["ref"], actor="delegated")
 
         _verify_source(binding)
         dispatch = replace(dispatch, stage="execute")
@@ -405,6 +494,8 @@ def _dispatch(invoke, store, recipe_path, binding, variant, gaps):
 
 
 def _read_report(invoke, dispatch, variant, binding, gaps):
+    if dispatch.current.stop in SETTLED_PLANNING_STOPS:
+        return dispatch.planning_report, False
     report, conflicting = None, False
     if dispatch.task_id is None:
         gaps.append("No private task identity was available")
@@ -414,7 +505,9 @@ def _read_report(invoke, dispatch, variant, binding, gaps):
             receipt = invoke("report", dispatch.task_id, until=time.monotonic() + REPORT_SECONDS)
         except (OSError, ValueError, subprocess.SubprocessError):
             receipt = Invocation(stop="error")
-        if receipt.code == 0 and _matches(receipt.data, variant, binding, dispatch):
+        if (receipt.code == 0 and _matches(receipt.data, variant, binding, dispatch)
+                and (not dispatch.instructions
+                     or ("pending" in receipt.data and _extends_calls(receipt.data, dispatch.planning_report)))):
             report = receipt.data
         elif receipt.data is not None:
             conflicting = True
@@ -476,8 +569,8 @@ def _outcome(dispatch, report, checkpoint, target, uncertain, expected_team, gap
 
 
 def run_task(root: Path, binding: Binding, variant: dict, env: dict, deadline: float, *,
-             runner: Path, verify_runtime) -> dict:
-    """Approve one reviewed scope under the delegated policy and execute its frozen recipe."""
+             runner: Path, verify_runtime, dialogue=None) -> dict:
+    """Run a Wallet task, allowing verified questions to revise it before independent approval."""
     evidence = root / "task"
     evidence.mkdir(mode=0o700, exist_ok=True)
     store = evidence / "store"
@@ -492,12 +585,15 @@ def run_task(root: Path, binding: Binding, variant: dict, env: dict, deadline: f
         return _invoke(command, action, args, evidence, binding.project, env, until, label or action)
 
     gaps = []
-    dispatch = _dispatch(invoke, store, recipe_path, binding, variant, gaps)
+    dispatch = _dispatch(invoke, store, recipe_path, binding, variant, gaps, deadline, dialogue)
     report, conflicting = _read_report(invoke, dispatch, variant, binding, gaps)
+    if dispatch.stage == "revise" and dispatch.current.stop not in SETTLED_PLANNING_STOPS:
+        dialogue.record("revision_failed", dispatch.planning_report["ref"])
     checkpoint = report or dispatch.current.data or {}
     pending = checkpoint.get("pending", True if dispatch.executed else None) is not None
     missing_report = report is None and (dispatch.executed or (
-        dispatch.task_id is not None and dispatch.current.code is not None and not conflicting
+        dispatch.task_id is not None and dispatch.current.code is not None
+        and (not conflicting or dispatch.stage == "revise")
     ))
     uncertain = dispatch.current.uncertain or pending or missing_report
     if uncertain:
@@ -505,4 +601,6 @@ def run_task(root: Path, binding: Binding, variant: dict, env: dict, deadline: f
     target = None
     if dispatch.executed and report is not None and not uncertain and not conflicting:
         target = _candidate_binding(report, dispatch, binding, store, gaps)
-    return _outcome(dispatch, report, checkpoint, target, uncertain, variant["task_settings"]["team"], gaps)
+    accounting = dispatch.planning_report if report is None and dispatch.instructions else report
+    return _outcome(dispatch, accounting, checkpoint, target, uncertain,
+                    variant["task_settings"]["team"], gaps)

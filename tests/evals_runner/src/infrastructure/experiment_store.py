@@ -14,6 +14,7 @@ from domain.experiment_release import assess, review_template
 from domain.experiment_report import report
 from domain.parsing import parse_answer
 from domain.trials import digest
+from infrastructure.artifacts import file_digest
 from infrastructure.comparison_project import capture
 from infrastructure.delivery_project import git, tree_hash
 from infrastructure.wallet_comparison import grader_inputs
@@ -181,6 +182,10 @@ def read_batch(root):
         directory = root / row["id"]
         if directory.is_symlink() or not directory.is_dir():
             raise ValueError("Missing or redirected attempt directory")
+        if "dialogue" in row:
+            ledger = directory / "decisions.json"
+            if ledger.is_symlink() or not ledger.is_file() or file_digest(ledger) != row["dialogue"]["sha256"]:
+                raise ValueError("Operator decision ledger changed")
         if row["capture"]["state"] == "delivered":
             verify_candidate(directory, row)
     return batch

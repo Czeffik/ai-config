@@ -10,7 +10,7 @@ from domain.pricing import TOKEN_TYPES, cost_usd
 
 SETTINGS = ("provider", "model", "effort", "service_tier")
 COUNTS = ("input", "uncached_input", "cached_input", "output", "reasoning", "tokens", "responses")
-TIMES = ("wall_seconds", "approval_seconds", "active_seconds", "grading_seconds")
+TIMES = ("wall_seconds", "decision_seconds", "approval_seconds", "active_seconds", "grading_seconds")
 OUTCOMES = ("product_pass", "release_accepted")
 METRICS = (*TIMES, "calls", *COUNTS, "cache_hit_rate", "corrections", "cost_usd")
 
@@ -79,8 +79,10 @@ def _usage(sessions, reliable):
             "cost_usd": _usd(known_price) if reliable and len(priced) == len(usages) else None}
 
 
-def _duration_difference(wall, approval):
-    return wall - approval if wall is not None and approval is not None and 0 <= approval <= wall else None
+def _duration_difference(wall, decision, approval):
+    if None not in (wall, decision, approval) and 0 <= decision <= wall and 0 <= approval <= wall - decision:
+        return wall - decision - approval
+    return None
 
 
 def _attempt(row, price):
@@ -88,6 +90,14 @@ def _attempt(row, price):
     rates = (price["rates"].get(requested["model"])
              if requested["provider"] == "openai" and requested["service_tier"] in ("default", "standard") else None)
     sessions = [_session_usage(session, requested, rates) for session in row["sessions"]]
+    if "dialogue" in row:
+        events = []
+        for event in row["dialogue"]["events"]:
+            starts = event.get("starts")
+            if starts and starts <= len(sessions):
+                event = {**event, "cost_usd": _usage(sessions[:starts], True)["cost_usd"]}
+            events.append(event)
+        row = {**row, "dialogue": {**row["dialogue"], "events": events}}
     usage = _usage(sessions, row["usage_complete"])
     gaps = [*row["gaps"], *row["capture"].get("gaps", [])]
     if not usage["complete"]:
@@ -98,8 +108,10 @@ def _attempt(row, price):
         gaps.append("Incomplete model response counts.")
     if usage["calls"] and any(session["usage"]["unknown_settings"] for session in sessions):
         gaps.append("Some session settings are unobserved.")
+    decision = row.get("decision_seconds", 0.0 if row["wall_seconds"] is not None else None)
     return {**row, "sessions": sessions, "usage": usage, "evidence_gaps": list(dict.fromkeys(gaps)),
-            "active_seconds": _duration_difference(row["wall_seconds"], row["approval_seconds"])}
+            "decision_seconds": decision,
+            "active_seconds": _duration_difference(row["wall_seconds"], decision, row["approval_seconds"])}
 
 
 def _accepted(row):

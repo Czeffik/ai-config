@@ -74,6 +74,6 @@ class ExperimentMarkdownTests(unittest.TestCase):
         # When rendering, then the subset is labeled partial and no unit cost or active time is implied.
         markdown = render(report(plan(), [partial]))
         self.assertIn("$0.000074 (partial) | unavailable |", markdown)
-        self.assertIn("| 4 | unavailable | unavailable | 8 |", markdown)
+        self.assertIn("| 4 | 0 | unavailable | unavailable | 8 |", markdown)
         self.assertIn("- A session receipt is missing.", markdown)
         self.assertIn("- Incomplete participant token usage.", markdown)

@@ -3,10 +3,22 @@
 import json
 import unittest
 
-from domain.experiment_planning import planning_state, reviewed_state
+from domain.experiment_planning import Decision, business_decision, planning_state, reviewed_state
 
 
 class PlanEligibility(unittest.TestCase):
+    def test_only_a_sourced_business_answer_for_the_exact_reference_is_admitted(self):
+        # Given the authorized operator's reply to the current questions.
+        reply = {"ref": "current", "kind": "business", "answer": "Return refunded.", "source": "TASK.md"}
+        # When the reply is stale, incomplete, unclassified or outside the bounded contract, then stop.
+        for changes in ({"ref": "old"}, {"kind": "technical"}, {"kind": "missing_evidence"}, {"source": " "},
+                        {"answer": ""}, {"answer": "A" * 4001}, {"source": "A" * 513}, {"answer": "a\0b"},
+                        {"approved": True}):
+            with self.subTest(changes=changes):
+                self.assertIsNone(business_decision({**reply, **changes}, "current"))
+        self.assertIsNone(business_decision(None, "current"))
+        self.assertEqual(Decision("Return refunded.", "TASK.md"), business_decision(reply, "current"))
+
     def test_partial_or_contradictory_candidates_are_blocked(self):
         # Given successful clients with malformed or incomplete plans.
         draft = {"status": "candidate", "plan": "Plan", "blocking": [], "questions": []}

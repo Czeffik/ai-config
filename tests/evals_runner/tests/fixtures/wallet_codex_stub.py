@@ -15,6 +15,7 @@ SCENARIOS = {
     "reference", "dirty", "timeout", "no-output", "starter", "known-bad", "weak-tests",
     "tampered", "incomplete", "mismatch", "denied", "access-reported", "read-denied",
     "review-denied", "blocked", "provisional", "question", "review-failed", "stale-review",
+    "incomplete-question", "replan-denied",
 }
 USAGE = {
     "input_tokens": 100, "cached_input_tokens": 20, "output_tokens": 10,
@@ -104,7 +105,7 @@ def main(arguments):
         ("$deliver-task", "/root/planner"), ("$define-task", "/root/planner"), ("$implement-change", "/root/implementer"),
     ) if prompt.startswith(prefix)), None)
     root, child = record_sessions(Path(os.environ["CODEX_HOME"]).resolve(strict=True), model, effort, service_tier,
-                                  child_role=child_role, complete=scenario != "incomplete" or phase == "review")
+                                  child_role=child_role, complete=not scenario.startswith("incomplete") or phase == "review")
     print(json.dumps({"type": "thread.started", "thread_id": root}), flush=True)
     print(json.dumps({"type": "turn.started"}))
     if child:
@@ -119,7 +120,8 @@ def main(arguments):
         draft = {"status": "candidate", "plan": PLAN, "questions": [], "blocking": []}
         if scenario == "blocked":
             draft.update(status="blocked", blocking=["Missing evidence"])
-        if scenario == "question":
+        if scenario == "replan-denied" or (
+                scenario in ("question", "incomplete-question") and "Business decision:" not in prompt):
             draft.update(status="needs_decision", questions=["What must a refunded replay return?"])
         assert set(draft) == set(schema["required"])
         answer = "Provisional plan with blockers" if scenario == "provisional" else json.dumps(draft)
@@ -134,7 +136,8 @@ def main(arguments):
             response["ref"] = "0" * 64
         assert set(response) == set(schema["required"])
         answer = json.dumps(response)
-    if scenario in {"access-reported", "read-denied"} or (scenario == "review-denied" and phase == "review"):
+    if (scenario in {"access-reported", "read-denied"} or (scenario == "review-denied" and phase == "review")
+            or (scenario == "replan-denied" and "Business decision:" in prompt)):
         if "WALLET_ACCESS_BLOCKED" not in prompt:
             raise ValueError("Missing standalone access reporting instruction")
         answer = "WALLET_ACCESS_BLOCKED\nI cannot read TASK.md. Permission denied.\n"
@@ -150,6 +153,8 @@ def main(arguments):
                 "exit_code": 1, "status": "failed", "aggregated_output": f"cat: {task}: Permission denied\n",
             }}))
     elif phase == "implementation":
+        if scenario == "question":
+            assert "Business decision:" in prompt
         apply_wallet_fixture(project, scenario)
         answer = None if scenario in {"no-output", "timeout"} else HANDOFF
     if answer is not None:

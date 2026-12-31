@@ -11,6 +11,7 @@ import sys
 TASK_ID = "a0123456789b"
 REFERENCE = "1" * 64
 BRANCH = f"ai-runner/task-{TASK_ID}"
+QUESTION = "May an opening Wallet balance be zero?"
 
 GUIDANCE = {
     "digest": "sha256:" + "d" * 64, "templateDigest": "sha256:" + "e" * 64,
@@ -31,7 +32,7 @@ def git(*args, cwd=None):
 
 def call(role, index, stop=None):
     return {
-        "role": role, "step": "wallet" if index > 2 else None,
+        "role": role, "step": None if role in ("planner", "planReviewer") else "wallet",
         "sessionId": f"local-session-{index}", "durationMs": 125,
         "guidance": GUIDANCE, "actualModel": None, "actualEffort": None, "error": stop,
         "usage": {"inputTokens": 10, "cachedInputTokens": 3, "outputTokens": 5, "reasoningOutputTokens": None},
@@ -87,11 +88,66 @@ def main():
             stop = "Codex exec returned invalid output."
             report.update(phase="planning", stop=stop, plan=None, review=None, guidanceDigest=None)
             report["calls"] = [{**call("planner", 1, stop), "sessionId": None, "usage": None}]
+        if mode.startswith(("question", "revision")):
+            report.update(phase="questions", guidanceDigest=None, review=None)
+            report["plan"].update(questions=[QUESTION], steps=[])
+            if mode == "question-retained-review":
+                report["review"] = {"summary": "Earlier review", "blocking": ["Missing Wallet policy"], "risks": []}
+                report["calls"].append(call("planner", 3))
+            else:
+                report["calls"].pop()
+            if mode == "question-pending":
+                report["pending"] = "planner"
+            if mode == "question-tokens":
+                report["totals"] = {"inputTokens": 10, "outputTokens": 5}
     else:
         report = json.loads(snapshot.read_text())
-        if action == "approve":
-            assert operands == [TASK_ID, "--ref", REFERENCE, "--delegated"]
-            report.update(approval="operator" if mode == "approval" else "delegated", phase="approved")
+        if action == "revise":
+            task_id, text, ref_flag, ref, config_flag, config, live = operands
+            assert (task_id, ref_flag, ref, config_flag, config, live) == (
+                TASK_ID, "--ref", report["ref"], "--config", str(evidence / "recipe.json"), "--live",
+            )
+            revision = report["revision"] + 1
+            report.update(
+                phase="reviewed", revision=revision, ref=f"{revision:064x}",
+                instructions=[*report["instructions"], text], guidanceDigest="sha256:" + "c" * 64,
+                review={"summary": "New review", "blocking": [], "risks": []},
+            )
+            report["plan"].update(questions=[], steps=[
+                {"id": "wallet", "files": ["README.md"], "scope": [{"files": ["README.md"], "subjects": ["code"]}]},
+            ])
+            index = len(report["calls"]) + 1
+            report["calls"].extend([call("planner", index), call("planReviewer", index + 1)])
+            if mode == "revision-questions" and revision == 2:
+                report.update(phase="questions", guidanceDigest=None, review=None)
+                report["plan"].update(questions=["What is the maximum Wallet balance?"], steps=[])
+                report["calls"].pop()
+            if mode == "revision-instructions":
+                report["instructions"][-1] += " Changed."
+            if mode == "revision-number":
+                report["revision"] += 1
+            if mode == "revision-stale-ref":
+                report["ref"] = REFERENCE
+            if mode == "revision-reused-reviewer":
+                report["calls"][-1]["sessionId"] = report["calls"][-2]["sessionId"]
+            if mode == "revision-changed-receipt":
+                report["calls"][0]["usage"]["inputTokens"] += 1
+            if mode == "revision-blocked":
+                report.update(phase="blocked", stop="Revise the plan to address the blocking findings.")
+                report["review"]["blocking"] = ["Missing Wallet policy"]
+            if mode == "revision-no-output":
+                stop = "Codex exec returned invalid output."
+                report.update(phase="planning", stop=stop, plan=None, review=None, guidanceDigest=None)
+                report["calls"][-2:] = [call("planner", index, stop)]
+            if mode == "revision-interrupted":
+                report.update(phase="planning", pending="planner", review=None, guidanceDigest=None)
+                report["calls"] = report["calls"][:-2]
+                snapshot.write_text(json.dumps(report))
+                os.kill(os.getpid(), signal.SIGTERM)
+        elif action == "approve":
+            assert operands == [TASK_ID, "--ref", report["ref"], "--delegated"]
+            report.update(approval="operator" if mode in ("approval", "revision-approval") else "delegated",
+                          phase="approved")
             if mode == "approval-guidance":
                 report["guidanceDigest"] = "sha256:" + "d" * 64
         elif action == "execute":
@@ -111,17 +167,18 @@ def main():
                 (evidence / "detached.pid").write_text(str(detached.pid))
                 signal.pause()
             stop = "Codex exec timed out." if mode == "settled-timeout" else None
-            report["calls"] += [call("implementer", 3, stop)]
+            index = len(report["calls"]) + 1
+            report["calls"] += [call("implementer", index, stop)]
             if mode == "settled-timeout":
                 report.update(phase="correcting", stop=stop)
-                report["calls"] += [{**call("corrector", 4, stop), "usage": None}]
+                report["calls"] += [{**call("corrector", index + 1, stop), "usage": None}]
             else:
                 git("commit", "-qm", "Deliver Wallet", cwd=target)
                 report.update(head=git("rev-parse", "HEAD", cwd=target), phase="ready", committedSteps=1)
-                report["calls"] += [call("finalReviewer", 4)]
+                report["calls"] += [call("finalReviewer", index + 1)]
                 tree = git("rev-parse", "HEAD^{tree}", cwd=target)
                 report["changes"] = [{"step": "wallet", "head": report["head"], "parent": report["base"],
-                                      "tree": tree, "attempt": 1, "reviewSession": "local-session-4",
+                                      "tree": tree, "attempt": 1, "reviewSession": f"local-session-{index + 1}",
                                       "guidance": {**GUIDANCE, "role": "runner",
                                                    "scope": report["plan"]["steps"][0]["scope"]}}]
                 report["verification"] = [{"argv": argv, "passed": True, "exitCode": 0, "tree": tree, "attempt": 1,
@@ -149,6 +206,10 @@ def main():
                 report["guidanceDigest"] = "sha256:" + "d" * 64
             if mode == "reviewed-report" and report["phase"] == "reviewed":
                 report["calls"][-1]["guidance"] = None
+            if mode == "question-report":
+                report["plan"]["questions"] = ["A different question."]
+            if mode == "question-receipt":
+                report["calls"][-1]["sessionId"] = None
             report["reservedCalls"] = report["callCount"] = len(report["calls"])
             print(json.dumps(report))
             return 0

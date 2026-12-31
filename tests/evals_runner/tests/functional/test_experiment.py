@@ -201,6 +201,50 @@ else:
         self.assertEqual("invalid", tampered["capture"]["state"])
         self.assertIsNone(tampered["product"])
 
+    def test_standalone_revision_and_private_ledger_survive_collection(self):
+        # Given an operator-assisted skills attempt with the existing human policy.
+        self.docker_failure()
+        self.config.update(variants=self.config["variants"][2:3], fixtures={"r1-1": "question"},
+                           operator={"responder": "wallet-operator", "max_revisions": 1})
+        # When the synthetic operator answers and the human fixture approves the reviewed revision.
+        result = self.offline(status=2)
+        row, = result["attempts"]
+        directory = self.run_dir / row["id"]
+        path = directory / "decisions.json"
+        ledger = json.loads(path.read_text())
+        # Then the original answer survives and only the revised version is approved.
+        self.assertEqual("completed", row["workflow"]["stop"])
+        self.assertEqual(7, row["usage"]["calls"])
+        original_event, _, reviewed_event, _ = row["dialogue"]["events"]
+        self.assertEqual((2, 5), (original_event["starts"], reviewed_event["starts"]))
+        self.assertEqual(("0.000262", "0.000655"), (original_event["cost_usd"], reviewed_event["cost_usd"]))
+        self.assertEqual(1, ledger["version"])
+        self.assertEqual("wallet-operator", ledger["responder"])
+        question, answer, review, approval = ledger["events"]
+        self.assertEqual("needs_decision", question["state"])
+        self.assertEqual(question["ref"], answer["ref"])
+        self.assertIn("TASK.md", answer["source"])
+        self.assertIn(answer["answer"], (directory / "planning-2/prompt.txt").read_text())
+        self.assertNotIn(answer["answer"], (directory / "planning/prompt.txt").read_text())
+        self.assertNotIn(answer["answer"], json.dumps(result))
+        self.assertNotEqual(review["ref"], question["ref"])
+        self.assertEqual(review["ref"], approval["ref"])
+        self.assertEqual("human", approval["actor"])
+        self.assertEqual(result, self.cli("collect", self.run_dir, status=2))
+        path.write_text("{}")
+        self.assertIn("ledger changed", self.cli("collect", self.run_dir, status=None))
+
+    def test_wrong_live_operator_identity_is_rejected_before_launch(self):
+        # Given a frozen responder, when a different actor is supplied, then no run starts.
+        self.config.update(variants=self.config["variants"][2:3],
+                           operator={"responder": "wallet-operator", "max_revisions": 1})
+        self.config["approval"]["skills_plan"] = "delegated"
+        plan = self.cli("preview", self.path)
+        error = self.cli("run", self.path, self.run_dir, "--live", "--expect", plan["plan_sha256"],
+                         "--operator", "another", "--isolated-host", status=None)
+        self.assertIn("configured --operator", error)
+        self.assertFalse(self.run_dir.exists())
+
     def real_docker(self):
         if checker := os.environ.get("AI_WALLET_TASK_CHECK_IMAGE"):
             self.config["environment"]["task_image"] = checker
@@ -209,6 +253,40 @@ else:
         self.env.update({key: os.environ[key] for key in ("DOCKER_HOST", "AI_CONFIG_JAVA_LIBS")
                          if key in os.environ})
         self.env["PATH"] = str(self.home) + os.pathsep + os.environ["PATH"]
+
+    @unittest.skipUnless(os.environ.get("AI_WALLET_DOCKER") == "1", "requires local Wallet images, JARs and built task CLI")
+    def test_operator_decision_is_reused_and_reviewed_in_the_same_two_originals(self):
+        # Given the same business question in skills and the native task workflow.
+        self.real_docker()
+        self.config.update(variants=self.config["variants"][2:4], fixtures={"r1-1": "question", "r1-2": "question"},
+                           operator={"responder": "wallet-operator", "max_revisions": 1})
+        self.config["approval"]["skills_plan"] = "delegated"
+        # When both revise and deliver under their original limits.
+        result = self.offline()
+        skills, task = result["attempts"]
+        # Then all launches count once and the private answer is shared without exposing it in reports.
+        self.assertEqual(["r1-1", "r1-2"], result["realized_order"])
+        self.assertEqual([7, 5], [row["usage"]["calls"] for row in (skills, task)])
+        self.assertEqual(skills["capture"]["snapshot_sha256"], task["capture"]["snapshot_sha256"])
+        self.assertEqual(skills["product"], task["product"])
+        for row in (skills, task):
+            self.assertEqual("pass", row["product"]["status"])
+            self.assertEqual("unverified", row["release"]["status"])
+            self.assertIsNotNone(row["usage"]["cost_usd"])
+            self.assertEqual("completed", row["workflow"]["stop"])
+            events = row["dialogue"]["events"]
+            self.assertEqual(["needs_decision", "answered", "ready_for_approval", "approved"],
+                             [event["state"] for event in events])
+            self.assertEqual(row == task, events[1]["reused"])
+            self.assertNotEqual(events[0]["ref"], events[2]["ref"])
+            self.assertEqual(events[2]["ref"], events[3]["ref"])
+            self.assertIn(events[2]["reviewer"], [session["session"] for session in row["sessions"]])
+        report = json.loads((self.run_dir / "r1-2/task/report.stdout.json").read_text())
+        self.assertEqual(2, report["revision"])
+        self.assertEqual(1, len(report["instructions"]))
+        self.assertIn("Return refunded without changing", report["instructions"][0])
+        self.assertNotIn("Return refunded without changing", json.dumps(result))
+        self.assertEqual(result, self.cli("collect", self.run_dir))
 
     @unittest.skipUnless(os.environ.get("AI_WALLET_DOCKER") == "1", "requires local Wallet images, JARs and built task CLI")
     def test_matched_reference_grades_task_roles_and_synthetic_acceptance(self):

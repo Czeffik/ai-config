@@ -1,6 +1,7 @@
-"""Eligibility for Wallet skills plan review and authorization."""
+"""Eligibility for Wallet operator decisions, plan review and authorization."""
 
 from dataclasses import dataclass
+import json
 
 from domain.parsing import parse_answer
 
@@ -10,6 +11,28 @@ class Draft:
     state: str
     plan: str = ""
     questions: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Decision:
+    answer: str
+    source: str
+
+    def instruction(self, questions):
+        # Native role inputs retain instructions after the next draft replaces the question plan.
+        text = "Business decision: " + json.dumps({"questions": questions, "answer": self.answer, "source": self.source})
+        return text if len(text) <= 16000 else None
+
+
+def business_decision(reply, ref):
+    if (not isinstance(reply, dict) or set(reply) != {"ref", "kind", "answer", "source"}
+            or reply["ref"] != ref or reply["kind"] != "business"):
+        return None
+    for key, limit in (("answer", 4000), ("source", 512)):
+        text = reply[key]
+        if not isinstance(text, str) or not text.strip() or len(text) > limit or not text.isprintable():
+            return None
+    return Decision(reply["answer"], reply["source"])
 
 
 def valid_questions(questions):

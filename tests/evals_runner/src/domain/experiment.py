@@ -33,6 +33,12 @@ def validate_price(price):
 
 
 def validate_controls(config):
+    if "operator" in config:
+        operator = config["operator"]
+        fields(operator, "responder", "max_revisions")
+        if not isinstance(operator["responder"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", operator["responder"]):
+            raise ValueError("Name the authorized experiment operator")
+        integer(operator["max_revisions"], 1, 48)
     environment = config["environment"]
     fields(environment, "image", "network", "setup", "checks",
            *(["task_image"] if "task_image" in environment else []))
@@ -70,7 +76,7 @@ def validate_settings(request):
 
 def selections(config):
     fields(config, "version", "case", "factor", "variants", "settings", "rounds", "start",
-           "environment", "approval", "budgets", "retry", "price", *(["fixtures"] if "fixtures" in config else []))
+           "environment", "approval", "budgets", "retry", "price", *(k for k in ("fixtures", "operator") if k in config))
     if type(config["version"]) is not int or config["version"] != 2 or config["case"] != "java-wallet":
         raise ValueError("Expected version 2 and trusted case java-wallet")
     validate_controls(config)
@@ -122,7 +128,7 @@ def expand(config):
     for entry in matrix:
         scenario = fixtures.get(entry["id"], "reference")
         adapter = variants[entry["variant"]]["adapter"]
-        allowed = {"reference", "multi-step"} if adapter == "task" else {
+        allowed = {"reference", "multi-step", "question"} if adapter == "task" else {
             "reference", "dirty", "timeout", "starter", "no-output", "tampered", "weak-tests",
             "known-bad", "incomplete", "mismatch", "access-reported", "read-denied",
         }
