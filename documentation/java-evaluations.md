@@ -172,7 +172,15 @@ uv run tests/evals_runner/evaluate.py experiment run "$config" "$private/live" -
 
 Live mode rejects fixture overrides. Task variants use the runner's supported [native client and private file-backed login](project-tasks.md). The evaluator supplies the private task store and delegates approval only for the reviewed scope. The native client receives the approved request and scoped guidance at its unforced tier. The task report records deliveries, exact checks, review receipts and committed candidates. Observed settings remain unknown when the client supplies no evidence.
 
-Standalone sessions receive separate homes and restricted shell permissions. A local helper offers the public and submitted checks without exposing the Docker socket. No setup command is allowed. Only after capture does the external grader see the anonymous source. The [Java isolation limits](#run-one-authorized-trial) apply to all candidates.
+Standalone sessions receive separate homes and restricted shells. On macOS, install Command Line Tools with Git at `/Library/Developer/CommandLineTools/usr/bin/git`. The system Git shim needs developer tool discovery outside the profile. The planner can inspect the primary checkout. The implementation session can stage files and commit to the exercise's local `main` branch. The Git configuration, hooks and external directories remain protected. The runner owns commits for task variants.
+
+On a Mac with the standalone Codex CLI, local Docker and the qualified Java image, verify the generated permissions before spending model tokens. From the checkout root run
+
+```sh
+AI_WALLET_MACOS=1 uv run python -m unittest discover -s tests/evals_runner -p test_wallet_git.py -v
+```
+
+Both tests should pass. The native test uses `codex sandbox` without login or model requests. It checks read-only planning, two commits on a disposable starter and both supplied Wallet commands. Each session has a private temporary directory for the helper. The helper offers the public and submitted checks without exposing the Docker socket or relying on a host JDK. No setup command is allowed. Only after capture does the external grader see the anonymous source. The [Java isolation limits](#run-one-authorized-trial) apply to all candidates.
 
 The skills variant requires a terminal and a human to verify passing independent review and authorize the displayed plan fingerprint. Refusal stops before the second session. Actor and approval rules differ between workflows. All adapters accept `low`, `medium` or `high` effort and a [known model](../tests/evals_runner/src/domain/pricing.py). For standalone variants, `standard` explicitly requests the Codex default service and `priority` requests fast service. The unforced `default` setting omits the tier option, and it is the only supported setting for a task variant. Standalone children receive assignments through their skill prompt and role configuration. Inspect each observed setting and evidence gap before making a comparison.
 

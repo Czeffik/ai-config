@@ -22,6 +22,37 @@ from infrastructure.participant import isolated_home
 SERVICES = {"standard": "default", "priority": "fast"}
 FIXTURES = RUNNER / "tests/fixtures"
 UNREADABLE = (OSError, sqlite3.Error, TypeError, KeyError, ValueError, IndexError, AttributeError)
+APPLE_GIT = "/Library/Developer/CommandLineTools/usr/bin/git"
+
+
+def wallet_shell(project, guidance, scratch, planning):
+    """Grant local Git operations only in the standalone, disposable main checkout."""
+    # TMPDIR is the private scratch path. A second :tmpdir deny would block the check helper.
+    filesystem = {":root": "deny", ":minimal": "read", ":slash_tmp": "deny",
+                  str(project): "read" if planning else "write", str(guidance): "read", str(scratch): "write"}
+    path = "/usr/bin:/bin"
+    if sys.platform == "darwin":
+        # /usr/bin/git uses developer tool discovery, which the restricted shell cannot perform.
+        filesystem[APPLE_GIT] = "read"
+        path = str(Path(APPLE_GIT).parent) + ":" + path
+    metadata = project / ".git"
+    filesystem[str(metadata)] = "read"
+    if not planning:
+        for name in ("index", "index.lock", "COMMIT_EDITMSG", "HEAD.lock", "AUTO_MERGE.lock", "packed-refs.lock",
+                     "refs/heads/main", "refs/heads/main.lock", "objects", "logs/HEAD", "logs/refs/heads/main"):
+            filesystem[str(metadata / name)] = "write"
+        for name in ("objects/info", "objects/pack"):
+            filesystem[str(metadata / name)] = "read"
+    env = {"PATH": path, "TMPDIR": str(scratch), "GIT_AUTHOR_NAME": "Wallet", "GIT_COMMITTER_NAME": "Wallet",
+           "GIT_AUTHOR_EMAIL": "wallet@example.invalid", "GIT_COMMITTER_EMAIL": "wallet@example.invalid",
+           "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+           "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "1",
+           "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": "/dev/null"}
+    return filesystem, env
+
+
+def inline_table(values):
+    return "{" + ", ".join(f"{json.dumps(k)}={json.dumps(v)}" for k, v in values.items()) + "}"
 
 
 def command(directory, project, guidance, requested, skills, scratch, planning):
@@ -30,19 +61,15 @@ def command(directory, project, guidance, requested, skills, scratch, planning):
     base[base.index("--cd") + 1] = str(project)
     # A legacy --sandbox flag would override the named filesystem permissions.
     base[2:4] = ["--ignore-user-config"]
-    filesystem = {":root": "deny", ":minimal": "read", ":slash_tmp": "deny", ":tmpdir": "deny",
-                  str(project): "read" if planning else "write", str(guidance): "read", str(scratch): "write"}
-    paths = ", ".join(f"{json.dumps(k)}={json.dumps(v)}" for k, v in filesystem.items())
+    filesystem, env = wallet_shell(project, guidance, scratch, planning)
     settings = ['default_permissions="wallet"', 'approval_policy="never"', 'forced_login_method="chatgpt"',
                 *([f'service_tier="{SERVICES[requested["service_tier"]]}"']
                   if requested["service_tier"] != "default" else []),
-                "permissions.wallet.filesystem={" + paths + "}", "permissions.wallet.network.enabled=false",
+                "permissions.wallet.filesystem=" + inline_table(filesystem), "permissions.wallet.network.enabled=false",
                 "agents.enabled=" + str(skills).lower(), "skills.bundled.enabled=false", "allow_login_shell=false",
                 'web_search="disabled"', "project_doc_max_bytes=0", "mcp_servers={}",
                 'shell_environment_policy.inherit="none"',
-                'shell_environment_policy.set={PATH="/usr/bin:/bin", GIT_AUTHOR_NAME="Wallet", '
-                'GIT_COMMITTER_NAME="Wallet", GIT_AUTHOR_EMAIL="wallet@example.invalid", '
-                'GIT_COMMITTER_EMAIL="wallet@example.invalid", TMPDIR=' + json.dumps(str(scratch)) + '}']
+                "shell_environment_policy.set=" + inline_table(env)]
     disabled = ("apps", "hooks", "plugins", "memories", "request_permissions_tool", "system_proxy_fallback")
     return [*base[:-1], *(arg for item in settings for arg in ("-c", item)),
             *(arg for flag in disabled for arg in ("--disable", flag)), "-"]
