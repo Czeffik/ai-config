@@ -163,6 +163,8 @@ The current launcher supports version 2 snapshots with a launcher pin and no que
 
 Follow [project task recovery](runner-recovery.md#recover-a-project-task) for an interruption or pending effect. Acceptance requires a ready task with no pending effect and a clean worktree matching the exact verified HEAD and tree.
 
+If the report says `Owned worktree has unsupported file permissions`, check the file creation mask. The runner requires `0644` for regular files and `0755` for executables. With `umask 077`, Git can create them as `0600` and `0700`. Keep the private store owner-only and preserve any pending operation for inspection. Use `umask 022` in a subshell for a fresh task.
+
 ## Scope and limits
 
 Use local SHA-1 repositories with regular files in the approved scope. The [Git adapter](../ai-runner/src/infrastructure/config/project-git.ts) refuses configured Git filters when creating or verifying a task worktree. Planning uses bounded Git object reads (64 MiB batch output) and resolves [scoped guidance](../ai-runner/AGENTS.md#scope-for-a-runner-assignment) from the pinned revision. Each role receives the exact pinned [instructions and references](project-guidance.md#inspect-the-pinned-evidence) separately from candidate evidence.

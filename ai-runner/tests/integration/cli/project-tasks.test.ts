@@ -537,6 +537,40 @@ it("preserves an existing recipe and diagnoses its configured checks", ({
   expect(existsSync(join(f.home, "call-0"))).toBe(false);
 }, 10_000);
 
+it("reports unsupported Git checkout permissions and keeps the branch reservation", ({
+  onTestFinished,
+}) => {
+  // given: the execution process inherits a stricter mask than the planner
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  f.configure();
+  const { task } = projectCheckpoints(f).seed("approved");
+  f.env.NODE_OPTIONS += " --import=data:text/javascript,process.umask(0o077)";
+
+  // when: Git creates the branch but its checkout fails verification
+  const result = f.cli("execute", task, "--live", "--trust-project");
+
+  // then: the CLI and the private journal identify the permission failure
+  const reason = "Owned worktree has unsupported file permissions";
+  expect(result.status).toBe(1);
+  expect(result.error).toContain("[recovery-required]");
+  expect(result.error).toContain(reason);
+  const report = f.ok("report", task);
+  expect(report.pending).toBe("approved");
+  expect(report.history.at(-1)).toMatchObject({
+    event: "unsettled",
+    evidence: { reason },
+  });
+  expect(f.git("rev-parse", report.branch)).toBe(report.base);
+
+  // and: a new process cannot replay the reservation or start a writer
+  expect(f.cli("resume", task, "--live", "--trust-project").error).toContain(
+    "Unsettled task effect",
+  );
+  expect(f.ok("report", task)).toEqual(report);
+  expect(existsSync(join(f.home, "call-0"))).toBe(false);
+}, 10_000);
+
 it("keeps status available while a concurrent writer owns the task", ({
   onTestFinished,
 }) => {

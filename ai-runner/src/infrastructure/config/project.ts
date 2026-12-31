@@ -457,7 +457,7 @@ export async function projectCommand(
     // Report only adapter-owned diagnostics. Raw tool and OS errors may contain secrets.
     const reason =
       error instanceof Error &&
-      /^(?:Project check (?:requires|image identity|could not|stopped|cleanup|execution|create is uncertain)|Could not confirm Codex exec|Candidate changed\.|New task worktree is dirty|Stale or invalid projection)/u.test(
+      /^(?:Project check (?:requires|image identity|could not|stopped|cleanup|execution|create is uncertain)|Could not confirm Codex exec|Candidate changed\.|New task worktree is dirty|Owned worktree has unsupported file permissions$|Stale or invalid projection)/u.test(
         error.message,
       ) &&
       /^[a-zA-Z0-9 .()_-]{1,250}$/u.test(error.message)
