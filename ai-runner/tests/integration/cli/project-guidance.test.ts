@@ -152,6 +152,51 @@ it("shows the standalone Orders obligations without project guidance, login or e
   expect(f.git("status", "--porcelain")).toBe("");
 });
 
+it("previews a runner adapter change with its committed project guidance", () => {
+  // given: a disposable copy of the runner's committed guidance and source
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  f.git("fetch", "-q", "--no-tags", "--depth=1", resolve(".."), "HEAD");
+  f.git("checkout", "-q", "--detach", "FETCH_HEAD");
+  const revision = f.git("rev-parse", "HEAD");
+  const step = {
+    id: "snapshot",
+    title: "Preserve approved guidance in the role snapshot",
+    dependsOn: [],
+    files: ["ai-runner/src/infrastructure/config/project-roles.ts"],
+    approach: "Read the approved revisions before creating a role snapshot.",
+    tests: "Compare submitted guidance with the offline preview.",
+  };
+  const file = join(f.home, "preview.json");
+  writeFileSync(
+    file,
+    JSON.stringify({
+      subjects: ["code", "adapter"],
+      plan: {
+        summary: step.title,
+        criteria: [step.tests],
+        questions: [],
+        steps: [step],
+      },
+      correction: "Keep the source revision tied to the approved plan.",
+    }),
+  );
+  // when: previewing one source file through the built CLI
+  const result: TaskPreview = f.ok("preview", file);
+  // then: the implementer receives the actual pinned policies once each
+  const phase = result.phases.find((p) => p.role === "implementer")!;
+  for (const path of [
+    "documentation/project-tasks.md",
+    "rules/testing.md",
+    "rules/testing-adapters.md",
+  ]) {
+    const source = "project:" + path;
+    const text = readFileSync(join(f.repo, path), "utf8");
+    expect(phase.selected.filter((s) => s.source === source)).toHaveLength(1);
+    expect(result.sources[source]).toMatchObject({ revision, text });
+  }
+});
+
 it("retains nested requirements and conditional sections from the base when a candidate edits both", ({
   onTestFinished,
 }) => {
@@ -279,7 +324,9 @@ it.each([
     writeFileSync(join(f.repo, "src/AGENTS.md"), guide);
     writeFileSync(
       join(f.repo, "src/required.md"),
-      reason === "file-limit" ? "é".repeat(8193) : "# Present\nText",
+      reason === "file-limit"
+        ? "é".repeat(256 * 1024) + "x"
+        : "# Present\nText",
     );
     f.git("add", ".");
     f.git("commit", "-qm", "Require local policy");

@@ -515,12 +515,36 @@ it.for([
   },
 );
 
-it("enforces the source byte limit for multi-byte guidance", () => {
-  // given: a required guide whose text occupies exactly 16 KiB
+it("delivers a long chain of required headings with a final backlink", () => {
+  // given: a single document with more links than a recursive walk can safely follow
+  const sections = Array.from(
+    { length: 1800 },
+    (_, i) => "# " + i + "\nUse [next](#" + ((i + 1) % 1800) + ").",
+  );
+  const { command, reads } = inputs(
+    { "AGENTS.md": "Use [guide](a.md#0).", "a.md": sections.join("\n") },
+    [{ files: ["x"], subjects: ["code"] }],
+  );
+
+  // when: preparing all required instructions for a commit
+  const result = taskInstructions({ ...command, phase: "committing" });
+
+  // then: the cycle ends after delivering each section once from the same file
+  if (result.kind !== "prepared") throw Error(result.reason);
+  expect(reads).toEqual(["AGENTS.md", "a.md"]);
+  expect(result.evidence.bindings).toHaveLength(1801);
+  expect(result.content).toContain(sections.at(-1)!);
+});
+
+it("bounds the complete UTF-8 guide before selecting a linked section", () => {
+  // given: a 512 KiB guide with a short required section after the role budget
   const path = "src/guide.md";
-  const guide = "é".repeat(8192);
+  const section = "# Required\nKeep the approved checks.";
+  const end = "\n\n" + section;
+  const padding = "é".repeat((512 * 1024 - Buffer.byteLength(end)) / 2);
+  const guide = padding + end;
   const documents = {
-    "src/AGENTS.md": "Read [guide](guide.md).",
+    "src/AGENTS.md": "Read [guide](guide.md#required).",
     [path]: guide,
   };
   const exact = inputs(documents).command;
@@ -530,10 +554,11 @@ it("enforces the source byte limit for multi-byte guidance", () => {
   const accepted = resolveGuidance(exact);
   const rejected = resolveGuidance(oversized);
 
-  // then: the full text fits only at the bound
+  // then: the short excerpt is available only when the complete file fits
+  expect(Buffer.byteLength(guide)).toBe(512 * 1024);
   expect(accepted).toMatchObject({
     kind: "resolved",
-    sources: { ["project:" + path]: { text: guide } },
+    sources: { ["project:" + path + "#required"]: { text: section } },
   });
   expect(rejected).toEqual({
     kind: "rejected",
@@ -623,24 +648,42 @@ it("delivers a self-linked section once and keeps scoped guides at their own dep
   ]);
 });
 
-it("counts inspected overrides toward the limit before discarding empty content", () => {
-  // given: a broad proposed scope consisting of individually empty overrides
-  const paths = Array.from(
-    { length: 33 },
-    (_, directory) => "part" + directory,
-  );
-  const { command } = inputs(
-    Object.fromEntries(
-      paths.map((path) => [path + "/AGENTS.override.md", "\n"]),
+it("counts inspected empty overrides and distribution files toward the 64-file limit", () => {
+  // given: committing needs two distribution files, 61 empty overrides and a fallback
+  const directory = "a/".repeat(61);
+  const fallback = directory + "AGENTS.md";
+  const guides = {
+    ...Object.fromEntries(
+      Array.from({ length: 61 }, (_, i) => [
+        "a/".repeat(i + 1) + "AGENTS.override.md",
+        "\n",
+      ]),
     ),
-    [{ files: paths.map((path) => path + "/file.ts"), subjects: ["code"] }],
-  );
+    [fallback]: "Keep the approved checks.",
+  };
+  const scope = [
+    { files: [directory + "file.ts"], subjects: ["code"] },
+  ] satisfies GuidanceCommand["scope"];
+  const exact = inputs(guides, scope);
+  const over = inputs({ ...guides, "AGENTS.override.md": "\n" }, scope);
 
-  // when: preparing the combined scope
-  const result = resolveGuidance(command);
+  // when: inspecting one additional empty override at the root
+  const accepted = resolveGuidance({ ...exact.command, phase: "committing" });
+  const rejected = resolveGuidance({ ...over.command, phase: "committing" });
 
-  // then: optional empty files cannot extend the read budget
-  expect(result).toMatchObject({ kind: "rejected", reason: "source-limit" });
+  // then: the 64th file is read and a 65th file is refused before reading
+  expect(accepted).toMatchObject({
+    kind: "resolved",
+    sources: { ["project:" + fallback]: { text: "Keep the approved checks." } },
+  });
+  expect(exact.reads).toHaveLength(62);
+  expect(rejected).toEqual({
+    kind: "rejected",
+    reason: "source-limit",
+    source: "project:" + fallback,
+  });
+  expect(over.reads).toHaveLength(exact.reads.length);
+  expect(over.reads).not.toContain(fallback);
 });
 
 it("treats a whitespace-only directory guide as absent", () => {

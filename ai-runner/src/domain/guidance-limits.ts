@@ -1,7 +1,7 @@
 export const guidanceLimits = {
-  files: 32,
-  fileBytes: 16 * 1024,
-  instructionBytes: 64 * 1024,
+  files: 64,
+  fileBytes: 512 * 1024,
+  instructionBytes: 256 * 1024,
 } as const;
 
 const encoder = new TextEncoder();

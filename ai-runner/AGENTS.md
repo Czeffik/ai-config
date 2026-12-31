@@ -18,9 +18,9 @@ Keep a rule at the nearest common parent. A child guide explains the problem, ex
 
 ### Scope for a runner assignment
 
-[Role guidance](src/domain/project-guidance-resolver.ts) comes from the approved Git revisions. Each resolution can read up to [32 files of 16 KiB each](src/domain/guidance-limits.ts). The 64 KiB total includes the instruction, bindings, headings and linked rules. Review the combined scope as well as each proposed step.
+[Role guidance](src/domain/project-guidance-resolver.ts) comes from the approved Git revisions. Review the combined scope as well as each proposed step against the [guidance limits](../documentation/project-guidance.md#guidance-limits).
 
-For example, pair a token estimate change with its [unit checks](tests/unit/usage/api-equivalent.test.ts) and [report case](tests/integration/cli/project-tasks.test.ts). Preview the proposed paths before approving the task. When the combined review cannot fit, narrow the assignments with the owner. Never omit required rules or raise limits to make them fit.
+For example, pair a token estimate change with its [unit checks](tests/unit/usage/api-equivalent.test.ts) and [report case](tests/integration/cli/project-tasks.test.ts). Preview the proposed paths before approving the task. When the combined review cannot fit, narrow the assignments with the owner. Never omit required rules or raise limits for a particular assignment.
 
 ## Build and verification
 

@@ -292,6 +292,32 @@ it("ignores a shadowed guidance link in preview and actual planning", ({
   for (const id of [0, 1]) expect(f.prompt(id)).toContain("Use a fresh store.");
 }, 30000);
 
+it("submits large pinned guidance with the same text and digests as preview", ({
+  onTestFinished,
+}) => {
+  // given: one required reference that alone exceeds the former role budget
+  const f = ordersProject(onTestFinished);
+  const reference =
+    "# Store contract\n" +
+    "Preserve results for the supplied cases.\n".repeat(1700) +
+    "Verify the final case.";
+  writeFileSync(join(f.repo, "AGENTS.md"), "Read [contract](contract.md).");
+  writeFileSync(join(f.repo, "contract.md"), reference);
+  f.git("add", "AGENTS.md", "contract.md");
+  f.git("commit", "-qm", "Pin a large guide");
+  // when: preparing a preview and submitting the matching scoped plan
+  const preview = f.ok("preview", ordersExample);
+  const planned = f.ok("plan", "Look up orders", "--live");
+  const report = f.ok("report", planned.id);
+  // then: the submitted instructions include the complete reference and match the pinned preview
+  expect(planned.phase).toBe("reviewed");
+  expect(report.calls).toHaveLength(2);
+  expect(Buffer.byteLength(reference)).toBeGreaterThan(64 * 1024);
+  expect(preview.sources["project:contract.md"].text).toBe(reference);
+  expectSubmission(f, 0, "planning", preview, report.calls[0]);
+  expectSubmission(f, 1, "plan-review", preview, report.calls[1]);
+}, 30000);
+
 it("details only assigned paths before reviewing the complete proposal", ({
   onTestFinished,
 }) => {
@@ -351,7 +377,7 @@ it("stops before plan review on oversized newly discovered guidance", ({
   // given: the input path first becomes known in the root answer
   const f = projectCli();
   onTestFinished(f.dispose);
-  writeFileSync(join(f.repo, "src/AGENTS.md"), "a".repeat(16385));
+  writeFileSync(join(f.repo, "src/AGENTS.md"), "a".repeat(512 * 1024 + 1));
   f.git("commit", "-qam", "Require an oversized nested guide");
   f.configure();
   // when: the runner checks the returned scope

@@ -46,7 +46,15 @@ A task keeps the launcher Git revision and target base it started with. Role pre
 
 Compare a preview phase with `calls[].guidance` in the private task report. Both show selected and skipped sections with reasons, ordered bindings and the projection digest. Look up the text and Git revision in the preview's `sources`. A live call records requested settings, the template digest, the delivered guidance digest and each selected file and excerpt digest. Observed settings and use remain unknown without independent evidence. The plan's `guidanceDigest` covers the reachable deliveries. Approval and resumption check it again. The report's `changes` records commit guidance and the links to checked and reviewed evidence. Keep reports and guidance private.
 
-Each resolution is limited to 32 guidance files of up to 16 KiB each and 64 KiB of instructions, bindings, headings and linked text. Missing or inaccessible required sources, ambiguous links or headings, unsupported active conditions, and exceeded limits stop affected submissions. Inspect the reported phase or source. When a governing file must change, commit the correction and start a new task against it. Narrow overly broad assignments and their review scope if the combined instructions do not fit. [Runner scope limits](../ai-runner/AGENTS.md#scope-for-a-runner-assignment)
+### Guidance limits
+
+Preview and submission apply the same three [limits per resolution](../ai-runner/src/domain/guidance-limits.ts).
+
+- The runner inspects up to 64 pinned files across the launcher and target, including empty overrides. This bounds Git reads for wide assignments.
+- Each complete file can occupy up to 512 KiB of UTF-8. A required link can select a section of a larger guide, and the runner checks the complete file before selecting the section. Together the file limits bound raw guidance to 32 MiB.
+- Both the selected projection and the rendered role instructions can occupy up to 256 KiB of UTF-8. This budget includes bindings, headings and mandatory excerpts, plus the role template when rendered. The separate [512 KiB prompt limit](../ai-runner/src/infrastructure/config/project-roles.ts) leaves room for source context, change and evidence. The [64 KiB preview input limit](../ai-runner/src/infrastructure/config/project-preview.ts) applies to the request JSON.
+
+Missing or inaccessible required sources, ambiguous links or headings, unsupported active conditions, and exceeded limits stop affected submissions. Inspect the reported phase or source. When a governing file must change, commit the correction and start a new task against it. Narrow overly broad assignments and their review scope if the combined instructions do not fit. [Runner scope for an assignment](../ai-runner/AGENTS.md#scope-for-a-runner-assignment)
 
 ## Compare with native discovery
 

@@ -114,8 +114,8 @@ it("refuses an ambiguous standalone excerpt instead of guessing its meaning", ()
 });
 
 it.each([
-  ["source-limit", 33, 1],
-  ["instruction-limit", 5, 15 * 1024],
+  ["source-limit", 65, 1],
+  ["instruction-limit", 5, 52 * 1024],
 ] as const)(
   "refuses %s across individually bounded references",
   (reason, count, size) => {
@@ -227,23 +227,14 @@ it("previews the complete planning template before and after scope discovery", (
   expect(scoped.instructionBytes).toBeGreaterThan(scoped.bytes);
 });
 
-it("charges the role template at the exact 64 KiB preview boundary", () => {
-  // given: four small mandatory guides, with room in each file for padding
+it("charges the role template at the exact 256 KiB preview boundary", () => {
+  // given: a mandatory planning guide with room for padding
   const { command } = previewInputs();
-  const names = ["a.md", "b.md", "c.md", "d.md"];
   function fixture(extra: number) {
     const files = new Map([
-      [
-        "AGENTS.md",
-        names.map((name) => "- Planning → [rule](" + name + ")").join("\n"),
-      ],
+      ["AGENTS.md", "- Planning → [rule](planning.md)"],
+      ["planning.md", ".".repeat(1 + extra)],
     ]);
-    names.forEach((name, index) =>
-      files.set(
-        name,
-        ".".repeat(1 + Math.floor(extra / 4) + Number(index < extra % 4)),
-      ),
-    );
     return {
       ...command,
       project: {
@@ -258,7 +249,7 @@ it("charges the role template at the exact 64 KiB preview boundary", () => {
   }
   const baseline = previewTask(fixture(0));
   if (baseline.kind !== "preview") throw Error(baseline.reason);
-  const limit = 64 * 1024;
+  const limit = 256 * 1024;
   const room =
     limit -
     baseline.phases.find((p) => p.phase === "planning")!.instructionBytes;
@@ -272,7 +263,10 @@ it("charges the role template at the exact 64 KiB preview boundary", () => {
   });
   // then: only the complete rendered instructions exceed the cap
   expect(selected.kind).toBe("resolved");
-  expect(atLimit.kind).toBe("preview");
+  if (atLimit.kind !== "preview") throw Error(atLimit.reason);
+  expect(
+    atLimit.phases.find((p) => p.phase === "planning")!.instructionBytes,
+  ).toBe(limit);
   expect(previewTask(over)).toMatchObject({
     kind: "rejected",
     reason: "instruction-limit",
