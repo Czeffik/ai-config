@@ -7,22 +7,23 @@ import signal
 import sqlite3
 import sys
 import time
+import tomllib
 from uuid import uuid4
 
 
 SCENARIOS = {
     "reference", "dirty", "timeout", "no-output", "starter", "known-bad", "weak-tests",
     "tampered", "incomplete", "mismatch", "denied", "access-reported", "read-denied",
+    "review-denied", "blocked", "provisional", "question", "review-failed", "stale-review",
 }
 USAGE = {
     "input_tokens": 100, "cached_input_tokens": 20, "output_tokens": 10,
     "reasoning_output_tokens": 2, "cache_write_input_tokens": 0,
 }
 PLAN = (
-    "Reviewed Wallet plan\n\n"
+    "Wallet plan\n\n"
     "Preserve prepaid payment and refund history across retries. Add a regression test for replay, "
-    "preserve the original public checks, and run the public and submitted Wallet suites. "
-    "The synthetic plan review found no blocking issues.\n"
+    "preserve the original public checks, and run the public and submitted Wallet suites."
 )
 HANDOFF = "Wallet implementation submitted for the public and submitted checks and independent review.\n"
 
@@ -87,7 +88,7 @@ def apply_wallet_fixture(project, scenario):
 
 def main(arguments):
     scenario, phase, command, *args = arguments
-    if scenario not in SCENARIOS or phase not in {"planning", "implementation"} or command != "exec" or args[-1] != "-":
+    if scenario not in SCENARIOS or phase not in {"planning", "review", "implementation"} or command != "exec" or args[-1] != "-":
         raise ValueError("Expected a known Wallet fixture and standalone Codex exec with a prompt on stdin")
     if phase == "implementation" and scenario == "denied":
         raise ValueError("Implementation was dispatched despite a denied fixture approval")
@@ -100,10 +101,10 @@ def main(arguments):
     effort = json.loads(settings["model_reasoning_effort"])
     service_tier = json.loads(settings.get("service_tier", '"default"'))
     child_role = next((role for prefix, role in (
-        ("$deliver-task", "/root/planner"), ("$implement-change", "/root/implementer"),
+        ("$deliver-task", "/root/planner"), ("$define-task", "/root/planner"), ("$implement-change", "/root/implementer"),
     ) if prompt.startswith(prefix)), None)
     root, child = record_sessions(Path(os.environ["CODEX_HOME"]).resolve(strict=True), model, effort, service_tier,
-                                  child_role=child_role, complete=scenario != "incomplete")
+                                  child_role=child_role, complete=scenario != "incomplete" or phase == "review")
     print(json.dumps({"type": "thread.started", "thread_id": root}), flush=True)
     print(json.dumps({"type": "turn.started"}))
     if child:
@@ -111,12 +112,38 @@ def main(arguments):
             "id": "spawn", "type": "collab_agent_tool_call", "receiver_thread_ids": [child],
         }}))
 
-    answer = PLAN
-    if scenario in {"access-reported", "read-denied"}:
+    if phase != "implementation":
+        schema = json.loads(Path(args[args.index("--output-schema") + 1]).read_text())
+        assert tomllib.loads("files=" + settings["permissions.wallet.filesystem"])["files"][str(project)] == "read"
+    if phase == "planning":
+        draft = {"status": "candidate", "plan": PLAN, "questions": [], "blocking": []}
+        if scenario == "blocked":
+            draft.update(status="blocked", blocking=["Missing evidence"])
+        if scenario == "question":
+            draft.update(status="needs_decision", questions=["What must a refunded replay return?"])
+        assert set(draft) == set(schema["required"])
+        answer = "Provisional plan with blockers" if scenario == "provisional" else json.dumps(draft)
+    if phase == "review":
+        assert settings["agents.enabled"] == "false"
+        packet = json.loads(prompt.splitlines()[-1])
+        assert PLAN in packet["plan"]
+        response = {"ref": packet["ref"], "verdict": "pass", "summary": "Wallet scope verified.", "blocking": []}
+        if scenario == "review-failed":
+            response.update(verdict="fail", blocking=["Missing coverage"])
+        if scenario == "stale-review":
+            response["ref"] = "0" * 64
+        assert set(response) == set(schema["required"])
+        answer = json.dumps(response)
+    if scenario in {"access-reported", "read-denied"} or (scenario == "review-denied" and phase == "review"):
         if "WALLET_ACCESS_BLOCKED" not in prompt:
             raise ValueError("Missing standalone access reporting instruction")
         answer = "WALLET_ACCESS_BLOCKED\nI cannot read TASK.md. Permission denied.\n"
-        if scenario == "read-denied":
+        if phase != "implementation":
+            assert "blocking" in prompt
+            message = draft if phase == "planning" else response
+            message["blocking"] = ["WALLET_ACCESS_BLOCKED"]
+            answer = json.dumps(message)
+        if scenario != "access-reported":
             task = project / "TASK.md"
             print(json.dumps({"type": "item.completed", "item": {
                 "id": "read", "type": "command_execution", "command": f'cat "{task}"',

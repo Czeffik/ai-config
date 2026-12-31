@@ -42,9 +42,9 @@ def validate_controls(config):
         raise ValueError("Use a pinned offline JDK, no setup and only the Wallet public and submitted checks")
     approval = config["approval"]
     fields(approval, "task_plan", "skills_plan", "human_release")
-    if (approval["task_plan"] != "delegated" or approval["skills_plan"] != "human"
+    if (approval["task_plan"] != "delegated" or approval["skills_plan"] not in ("human", "delegated")
             or type(approval["human_release"]) is not bool):
-        raise ValueError("Require delegated task approval, human skill plan approval and a release policy")
+        raise ValueError("Require delegated task approval, human or delegated skills approval and a release policy")
     budget = config["budgets"]
     fields(budget, "attempt_seconds", "call_seconds", "task_calls", "task_token_threshold")
     integer(budget["attempt_seconds"], 1, 86400)
@@ -127,7 +127,9 @@ def expand(config):
             "known-bad", "incomplete", "mismatch", "access-reported", "read-denied",
         }
         if adapter == "skills":
-            allowed.add("denied")
+            allowed.update(("blocked", "provisional", "question", "review-failed", "stale-review"))
+            if config["approval"]["skills_plan"] == "human":
+                allowed.add("denied")
         if not isinstance(scenario, str) or scenario not in allowed:
             raise ValueError("Unsupported offline fixture for the selected adapter")
         if factor != "workflow" and scenario != round_scenarios.setdefault(entry["round"], scenario):

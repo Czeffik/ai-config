@@ -125,14 +125,24 @@ def variant_inputs(directory, variant, shared, *, runtime=None, binding=None):
     prepare_guidance(directory, adapter, variant["requested"])
     capability = ADAPTERS["task-serial" if task else adapter]
     prompt = participant_request(shared)
+    if adapter == "skills" and shared["approval"]["skills_plan"] == "delegated":
+        capability = {**capability, "skills": ["define-task", "implement-change"],
+                      "instructions": "Use $define-task, independent review and delegated plan approval before "
+                                      "$implement-change in a fresh session."}
     if not task:
         prompt += "\n" + capability["instructions"]
-        prompt += ("\nBefore reporting a read restriction, try cat with the required file's absolute path. "
-                   f"If access still blocks the work, put {ACCESS_BLOCKED} alone on the first line of your answer.")
+        prompt += "\nBefore reporting a read restriction, try cat with the required file's absolute path. "
+        if adapter == "skills":
+            prompt += (f"If access still blocks planning or review, put {ACCESS_BLOCKED} in a separate blocking "
+                       f"list entry. If it blocks implementation, put {ACCESS_BLOCKED} alone on the first line.")
+        else:
+            prompt += f"If access still blocks the work, put {ACCESS_BLOCKED} alone on the first line of your answer."
     material = {**variant, "prompt": prompt, "guidance_sha256": tree_hash(directory),
                 "rules": capability["rules"], "skills": capability["skills"],
                 "worktree": "linked" if task else "primary",
                 "recipe": task_recipe(shared, variant) if task else None}
+    if adapter == "skills":
+        material["skills_plan"] = shared["approval"]["skills_plan"]
     if task:
         launcher = task_launcher(runtime)
         material.update(launcher=launcher, task_settings=task_configuration(

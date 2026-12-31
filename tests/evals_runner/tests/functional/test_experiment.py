@@ -225,7 +225,7 @@ else:
         empty, retry, dirty, skills, serial, parallel = result["attempts"]
 
         self.assertEqual("pass", retry["product"]["status"])
-        self.assertEqual(4, skills["usage"]["calls"])
+        self.assertEqual(5, skills["usage"]["calls"])
         for row in (dirty, skills, serial, parallel):
             self.assertEqual(retry["capture"]["snapshot_sha256"], row["capture"]["snapshot_sha256"])
             self.assertEqual(retry["product"], row["product"])

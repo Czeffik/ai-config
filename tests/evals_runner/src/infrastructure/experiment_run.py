@@ -31,7 +31,7 @@ def preflight(plan, live, expected, isolated_host, interactive, destination):
             root = destination.resolve()
             if any(path.exists() and path.samefile("/tmp") for path in (root, *root.parents)):
                 raise ValueError("Use a private live Wallet directory outside /tmp and its aliases, including /private/tmp")
-        if "skills" in adapters and not interactive:
+        if "skills" in adapters and plan["shared"]["approval"]["skills_plan"] == "human" and not interactive:
             raise ValueError("Live standalone plan approval requires an interactive terminal")
         if adapters - {"task"} and (not plan["codex_sha256"] or not os.access(Path.home() / ".local/bin/codex", os.X_OK)):
             raise ValueError("Install the standalone Codex client before live execution")
@@ -102,8 +102,8 @@ def attempt(root, batch, entry, auth, endpoint, approve):
     else:
         fixture = config.get("fixtures", {}).get(entry["id"], "reference") if offline else None
         if offline:
-            def approve(plan_text, until):
-                return {"independent_review": "pass", "approved": fixture != "denied", "handoff_sha256": digest(plan_text)}
+            def approve(plan_text, review, until):
+                return {"approved": fixture != "denied", "handoff_sha256": digest(plan_text)}
         result = run_codex(directory, binding, variant, auth, deadline, budget["call_seconds"], approve, fixture,
                            (config["environment"]["image"], endpoint), plan["codex_sha256"])
     elapsed = time.monotonic() - started

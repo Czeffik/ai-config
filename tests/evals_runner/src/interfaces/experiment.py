@@ -21,14 +21,15 @@ def terminal_text(plan):
                    else ascii(char)[1:-1] for char in plan)
 
 
-def approve(plan, deadline):
+def approve(plan, review, deadline):
     reference = digest(plan)
     print("\nPlanning handoff\n", terminal_text(plan), file=sys.stderr)
+    print("\nIndependent review\n", terminal_text(review), file=sys.stderr)
     print(f"\nAfter verifying passing independent review and no open blockers, authorize this exact plan "
           f"by entering reviewed {reference}\nOtherwise press Enter to stop.", file=sys.stderr, flush=True)
     ready = select.select([sys.stdin], [], [], max(0, deadline - time.monotonic()))[0]
     accepted = bool(ready and sys.stdin.readline().strip() == f"reviewed {reference}")
-    return {"handoff_sha256": reference, "approved": accepted, "independent_review": "pass" if accepted else "unverified"}
+    return {"handoff_sha256": reference, "approved": accepted}
 
 
 def main(argv):

@@ -1,18 +1,21 @@
 """Exercise standalone sessions, exact plan approval and per-child accounting."""
 
+from contextlib import redirect_stderr
+import io
 import json
 from pathlib import Path
 import shlex
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from domain.trials import digest
 from infrastructure.comparison_project import capture, prepare
 from infrastructure.experiment_codex import access_stop, run_codex
 from infrastructure.experiment_plan import preview, variant_inputs
 from infrastructure.artifacts import SUITE
-from interfaces.experiment import terminal_text
+from interfaces.experiment import approve, terminal_text
 
 
 class StandaloneTest(unittest.TestCase):
@@ -24,23 +27,30 @@ class StandaloneTest(unittest.TestCase):
         self.variant = plan["variants"]["skills"]
         variant_inputs(self.root / "guidance", self.variant, plan["shared"])
 
-    def invoke(self, approved, **changes):
-        def decision(plan, deadline):
-            return {"handoff_sha256": digest(plan), "independent_review": "pass", "approved": approved, **changes}
+    def invoke(self, approved, fixture="reference", **changes):
+        def decision(plan, review, deadline):
+            self.assertIsNotNone(approved, "Unexpected human approval prompt")
+            self.assertEqual("Wallet scope verified.", review)
+            return {"handoff_sha256": digest(plan), "approved": approved, **changes}
         return run_codex(self.root, self.binding, self.variant, None, time.monotonic() + 40, 20,
-                         decision, fixture="reference" if approved else "denied")
+                         decision, fixture=fixture)
 
     def test_exact_approved_plan_reaches_a_fresh_implementation_session(self):
         # Given separate planning and implementation clients with one child each.
         # When the operator approves this exact planning handoff.
         result = self.invoke(True)
-        plan = (self.root / "planning/answer.txt").read_text().strip()
+        plan = json.loads((self.root / "planning/answer.txt").read_text())["plan"]
+        review = json.loads((self.root / "review.json").read_text())
         decision = json.loads((self.root / "approval.json").read_text())
-        # Then all four threads count exactly once and only implementation changes the starter.
+        # Then separate review and human approval bind the plan. Only implementation changes the starter.
         self.assertEqual(digest(plan), decision["handoff_sha256"])
+        self.assertEqual("human", decision["actor"])
+        self.assertEqual("ready_for_approval", review["state"])
+        self.assertEqual(digest(plan), review["handoff_sha256"])
+        self.assertEqual(result["sessions"][2]["session"], review["reviewer"])
         self.assertIn(plan, (self.root / "implementation/prompt.txt").read_text())
-        self.assertEqual(4, len({r["session"] for r in result["sessions"]}))
-        self.assertEqual(400, sum(r["input"] for r in result["sessions"]))
+        self.assertEqual(5, len({r["session"] for r in result["sessions"]}))
+        self.assertEqual(500, sum(r["input"] for r in result["sessions"]))
         self.assertTrue(result["usage_complete"])
         observed = {**self.variant["requested"], "service_tier": "standard"}
         self.assertTrue(all(r["observed"] == observed for r in result["sessions"]))
@@ -49,8 +59,8 @@ class StandaloneTest(unittest.TestCase):
     def test_no_implementation_without_a_plan_decision(self):
         # Given the same standalone skill and a withheld decision.
         # When the participant returns a plan.
-        result = self.invoke(False)
-        # Then the second client is never launched.
+        result = self.invoke(False, "denied")
+        # Then the implementation client is never launched.
         self.assertEqual("approval-withheld", result["workflow"]["stop"])
         self.assertFalse((self.root / "implementation").exists())
         self.assertEqual("unchanged", capture(result["binding"], self.root / "snapshot")["state"])
@@ -94,10 +104,60 @@ class StandaloneTest(unittest.TestCase):
         self.assertEqual("reported-access-concern", stop)
         self.assertIn("incomplete", reason)
 
-    def test_unverified_review_stops_before_implementation(self):
-        # Given approval without a passing independent review, when planning finishes, then stop.
-        self.assertEqual("approval-withheld", self.invoke(True, independent_review="unverified")["workflow"]["stop"])
+    def test_human_challenge_requires_the_exact_current_fingerprint(self):
+        # Given a current handoff and independent reviewer summary.
+        plan = "Wallet plan"
+        for reply, accepted in (("reviewed " + digest(plan), True), ("reviewed " + digest("old"), False), ("", False)):
+            with self.subTest(reply=reply), tempfile.TemporaryFile(mode="w+") as stream:
+                stream.write(reply + "\n")
+                stream.seek(0)
+                # When a human responds, then only the exact challenge authorizes that handoff.
+                with patch("sys.stdin", stream), redirect_stderr(io.StringIO()) as display:
+                    result = approve(plan, "Passed", time.monotonic() + 1)
+                self.assertEqual({"handoff_sha256": digest(plan), "approved": accepted}, result)
+                self.assertIn("reviewed " + digest(plan), display.getvalue())
+
+    def check_stop(self, fixture, expected):
+        # When planning or independent review stops, then neither authorization nor execution runs.
+        self.assertEqual(expected, self.invoke(None, fixture)["workflow"]["stop"])
+        self.assertFalse((self.root / "approval.json").exists())
         self.assertFalse((self.root / "implementation").exists())
+
+    def test_review_with_a_denied_read_cannot_authorize_the_plan(self):
+        # Given a nominally passing review with a structured access blocker and a matching failed read.
+        self.check_stop("review-denied", "environment-error")
+
+    def test_provisional_text_never_prompts(self):
+        self.check_stop("provisional", "blocked")
+
+    def test_blocked_plan_never_prompts(self):
+        self.check_stop("blocked", "blocked")
+
+    def test_question_without_an_operator_never_prompts_for_approval(self):
+        self.check_stop("question", "needs_decision")
+
+    def test_failed_review_never_prompts(self):
+        self.check_stop("review-failed", "review_failed")
+
+    def test_partial_author_receipts_cannot_establish_independence(self):
+        self.check_stop("incomplete", "review_failed")
+        self.assertFalse((self.root / "review").exists())
+
+    def test_stale_review_never_prompts(self):
+        self.check_stop("stale-review", "review_failed")
+
+    def test_delegation_has_its_own_planning_procedure_and_never_prompts(self):
+        # Given explicit delegation under a distinct frozen procedure.
+        config = json.loads((SUITE / "experiments/java-wallet.json").read_text())
+        config["approval"]["skills_plan"] = "delegated"
+        plan = preview(dict(config, variants=config["variants"][2:3], rounds=1))
+        self.variant = plan["variants"]["skills"]
+        # When a reviewed handoff is eligible, then the harness can approve without a terminal.
+        result = self.invoke(None)
+        self.assertEqual("completed", result["workflow"]["stop"])
+        self.assertEqual(0, result["approval_seconds"])
+        self.assertTrue((self.root / "planning/prompt.txt").read_text().startswith("$define-task\n"))
+        self.assertEqual("delegated", json.loads((self.root / "approval.json").read_text())["actor"])
 
     def test_review_for_a_different_plan_stops_before_implementation(self):
         # Given an approval bound to an earlier handoff, when the plan changes, then withhold execution.

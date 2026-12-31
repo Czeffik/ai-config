@@ -68,6 +68,8 @@ class ExperimentTest(unittest.TestCase):
                         {"budgets": dict(c["budgets"], tokens=1)}, {"budgets": dict(c["budgets"], calls=4)},
                         {"budgets": dict(c["budgets"], task_calls=49)}, {"retry": {"limit": 1, "on": ["completed"]}},
                         {"approval": dict(c["approval"], human_release=1)},
+                        {"approval": dict(c["approval"], skills_plan="automatic")},
+                        {"approval": dict(c["approval"], skills_plan="delegated"), "fixtures": {"r1-3": "denied"}},
                         {"environment": dict(c["environment"], checks=["hidden"])},
                         {"environment": dict(c["environment"], setup=[["make"]])},
                         {"price": {"date": "yesterday", "rates": {}}}, {"variants": [c["variants"][0]] * 2},
