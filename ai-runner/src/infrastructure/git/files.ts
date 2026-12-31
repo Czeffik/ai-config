@@ -8,6 +8,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmdirSync,
@@ -19,6 +20,8 @@ import { randomUUID } from "node:crypto";
 
 export type Mode = "100644" | "100755";
 export type File = Readonly<{ mode: Mode; bytes: Buffer }>;
+export type WorktreeLink =
+  Readonly<{ mode: "120000"; bytes: Buffer }> | Readonly<{ mode: "160000" }>;
 
 export function requireGit(
   condition: unknown,
@@ -119,7 +122,23 @@ export function safeInventory(
   }
 }
 
-export function readRegular(path: string, linkedFile = false): File {
+export function requireUnlinkedScope(
+  scope: readonly string[],
+  omitted: readonly string[],
+) {
+  const paths = new Set(omitted);
+  requireGit(
+    !scope.some((path) => paths.has(path)),
+    "Symlink, submodule or overlapping path requested as an editable file.",
+  );
+  safeInventory([...scope, ...omitted]);
+}
+
+export function readRegular(
+  path: string,
+  linkedFile = false,
+  size?: number,
+): File {
   const expected = stat(path);
   requireGit(
     expected && expected.isFile() && expected.nlink === 1,
@@ -131,6 +150,7 @@ export function readRegular(path: string, linkedFile = false): File {
     requireGit(
       file.isFile() &&
         file.nlink === 1 &&
+        (size === undefined || file.size === size) &&
         file.ino === expected.ino &&
         file.dev === expected.dev,
       "File identity changed",
@@ -161,15 +181,42 @@ export function parents(paths: Iterable<string>) {
   return result;
 }
 
+function requireWorktreeLink(path: string, link: WorktreeLink) {
+  const entry = stat(path);
+  if (link.mode === "120000") {
+    requireGit(
+      entry?.isSymbolicLink() &&
+        entry.nlink === 1 &&
+        readlinkSync(path, { encoding: "buffer" }).equals(link.bytes),
+      "Tracked symlink type or target changed in the project worktree.",
+    );
+  } else {
+    requireGit(
+      entry?.isDirectory() &&
+        realpathSync(path) === path &&
+        readdirSync(path).length === 0,
+      "Tracked gitlink must be an empty plain directory in the project worktree.",
+    );
+  }
+}
+
+type ExpectedInventory = {
+  files: ReadonlyMap<string, File>;
+  directories: ReadonlySet<string>;
+  links: ReadonlyMap<string, WorktreeLink>;
+};
+
 export function scan(
   root: string,
   linked = false,
   limits?: { bytes: number; entries: number },
+  expected?: ExpectedInventory,
 ) {
   let remaining = limits?.bytes ?? Infinity;
   directory(root);
   const files = new Map<string, File>();
   const directories = new Set<string>();
+  const verifiedLinks = new Set<string>();
   function visit(base: string) {
     for (const name of readdirSync(join(root, base))) {
       requireGit(
@@ -180,8 +227,18 @@ export function scan(
       const path = base ? `${base}/${name}` : name;
       requireGit(safePath(path), "Unsupported worktree path");
       const absolute = join(root, path);
+      const link = expected?.links.get(path);
+      if (link) {
+        requireWorktreeLink(absolute, link);
+        verifiedLinks.add(path);
+        continue;
+      }
       const entry = stat(absolute);
       if (entry?.isDirectory()) {
+        requireGit(
+          !expected || expected.directories.has(path),
+          "Unexpected worktree directory",
+        );
         directory(absolute);
         directories.add(path);
         visit(path);
@@ -190,13 +247,23 @@ export function scan(
           entry && entry.size <= remaining,
           "Worktree exceeds its byte limit",
         );
+        // Check the Git path and length before loading any worktree bytes,
+        // including files ignored by Git status.
+        requireGit(
+          !expected || expected.files.get(path)?.bytes.length === entry.size,
+          "Unexpected worktree file or size",
+        );
         remaining -= entry.size;
-        files.set(path, readRegular(absolute, linked || !!limits));
+        files.set(path, readRegular(absolute, linked || !!limits, entry.size));
       }
     }
   }
   visit("");
-  safeInventory([...files.keys(), ...directories], true);
+  requireGit(
+    verifiedLinks.size === (expected?.links.size ?? 0),
+    "Worktree is missing a tracked symlink or gitlink.",
+  );
+  safeInventory([...files.keys(), ...directories, ...verifiedLinks], true);
   return { files, directories };
 }
 
@@ -219,12 +286,15 @@ export function requireFiles(
   root: string,
   expected: ReadonlyMap<string, File>,
   linked: boolean,
+  links: ReadonlyMap<string, WorktreeLink> = new Map(),
 ) {
-  const inventory = scan(root, linked);
-  const expectedParents = parents(expected.keys());
+  const inventory = scan(root, linked, undefined, {
+    files: expected,
+    directories: parents([...expected.keys(), ...links.keys()]),
+    links,
+  });
   requireGit(
-    changed(expected, inventory.files).length === 0 &&
-      [...inventory.directories].every((path) => expectedParents.has(path)),
+    changed(expected, inventory.files).length === 0,
     "Worktree contains missing, modified, untracked or ignored content",
   );
 }

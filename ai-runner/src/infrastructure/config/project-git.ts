@@ -8,9 +8,15 @@ import {
   readRegular,
   requireFiles,
   requireGit,
+  requireUnlinkedScope,
   stat,
 } from "../git/files.js";
-import { readBlobs, treeEntries, type ObjectReader } from "../git/objects.js";
+import {
+  readBlobs,
+  readWorktreeLinks,
+  treeEntries,
+  type ObjectReader,
+} from "../git/objects.js";
 import { oid, records, text } from "../git/repository.js";
 import { systemGit } from "./system-git.js";
 
@@ -60,6 +66,8 @@ export function projectGit(
       "-c",
       "core.excludesFile=/dev/null",
       "-c",
+      "submodule.recurse=false",
+      "-c",
       "commit.gpgSign=false",
       "-c",
       "gc.auto=0",
@@ -84,11 +92,15 @@ export function projectGit(
   return { bytes: result.stdout, status: result.status };
 }
 
-export function projectFiles(repo: string, tree: string) {
-  const git: ObjectReader = {
+function objectReader(repo: string): ObjectReader {
+  return {
     operate: (args, options) => projectGit(repo, args, [0], options?.input),
   };
-  return readBlobs(git, treeEntries(git, tree));
+}
+
+export function projectFiles(repo: string, tree: string) {
+  const git = objectReader(repo);
+  return readBlobs(git, treeEntries(git, tree).files);
 }
 
 function value(cwd: string, ...args: string[]) {
@@ -192,6 +204,7 @@ export function addProjectWorktree(target: TaskTarget) {
     "The project worktree must be outside any existing Git checkout.",
   );
   refuseGitFilters(original);
+  treeEntries(objectReader(original), target.base);
   projectGit(original, [
     "worktree",
     "add",
@@ -264,7 +277,10 @@ export function readProjectDiff(cwd: string, from: string, to: string) {
   );
 }
 
-export function readProjectCandidate(target: TaskTarget): TaskCandidate {
+export function readProjectCandidate(
+  target: TaskTarget,
+  scope?: readonly string[],
+): TaskCandidate {
   verifyLinkedWorktree(target);
   const { cwd } = target;
   const index = records(
@@ -274,6 +290,22 @@ export function readProjectCandidate(target: TaskTarget): TaskCandidate {
     index.every((entry) => /^H [0-7]{6} [0-9a-f]{40} 0\t/u.test(entry)),
     "Project index has unmerged or hidden entries.",
   );
+  const tree = oid(value(cwd, "write-tree"));
+  const git = objectReader(cwd);
+  const { files, links } = treeEntries(git, tree);
+  const parentLinks = treeEntries(git, target.head).links;
+  requireGit(
+    links.size === parentLinks.size &&
+      [...links].every(([path, link]) => {
+        const parent = parentLinks.get(path);
+        return parent?.mode === link.mode && parent.id === link.id;
+      }),
+    "Staged symlink or gitlink entries changed from the expected parent.",
+  );
+  if (scope) requireUnlinkedScope(scope, [...links.keys()]);
+  // Verify every gitlink is empty before invoking status. Git can skip these
+  // entries now that their index and filesystem identities were checked.
+  requireFiles(cwd, readBlobs(git, files), true, readWorktreeLinks(git, links));
   const status = records(
     projectGit(cwd, [
       "status",
@@ -282,15 +314,13 @@ export function readProjectCandidate(target: TaskTarget): TaskCandidate {
       "--no-renames",
       "--untracked-files=all",
       "--ignored=traditional",
-      "--ignore-submodules=none",
+      "--ignore-submodules=all",
     ]).bytes,
   );
   requireGit(
     status.every((entry) => entry[1] === " " && entry[0] !== "!"),
     "Project worktree has unstaged, untracked or ignored changes.",
   );
-  const tree = oid(value(cwd, "write-tree"));
-  requireFiles(cwd, projectFiles(cwd, tree), true);
   const diff = readProjectDiff(cwd, target.head, tree);
   return {
     tree,

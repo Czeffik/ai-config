@@ -17,13 +17,7 @@ import type {
   TaskCandidate,
   TaskTarget,
 } from "../../domain/project-task.js";
-import {
-  parents,
-  readRegular,
-  requireGit,
-  safeInventory,
-  stat,
-} from "../git/files.js";
+import { parents, readRegular, requireGit, stat } from "../git/files.js";
 import { records, text } from "../git/repository.js";
 import {
   addProjectWorktree,
@@ -195,10 +189,9 @@ export function stageProjection(
 ): TaskCandidate {
   const { cwd } = target;
   requireGit(
-    readProjectCandidate(target).tree === expectedTree,
+    readProjectCandidate(target, scope).tree === expectedTree,
     "Stale projection.",
   );
-  safeInventory(scope);
   const changes = new Map<string, Change>();
   for (const { path, content } of files) {
     requireGit(

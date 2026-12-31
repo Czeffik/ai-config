@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
-import { requireGit, safeInventory, type File, type Mode } from "./files.js";
+import {
+  requireGit,
+  safeInventory,
+  type File,
+  type Mode,
+  type WorktreeLink,
+} from "./files.js";
 import { oid, records, text } from "./repository.js";
 
 export type ObjectReader = {
@@ -9,49 +15,41 @@ export type ObjectReader = {
   ): { bytes: Buffer };
 };
 
-type Entry = Readonly<{ mode: Mode; id: string }>;
-
-function mode(value: string) {
-  requireGit(
-    value === "100644" || value === "100755",
-    "Symlink, submodule or unsupported Git file mode",
-  );
-  return value;
-}
+type Entry<M = Mode> = Readonly<{ mode: M; id: string }>;
+type LinkEntry = Entry<WorktreeLink["mode"]>;
 
 export function treeEntries(git: ObjectReader, tree: string) {
-  return inventory(git, tree);
-}
-
-// Role guidance skips links but still checks their paths for collisions.
-export function roleInventory(git: ObjectReader, tree: string) {
-  const omitted: string[] = [];
-  const files = inventory(git, tree, omitted);
-  safeInventory([...files.keys(), ...omitted]);
-  return { files, omitted };
-}
-
-function inventory(git: ObjectReader, tree: string, omitted?: string[]) {
   const result = git.operate(["ls-tree", "-r", "-z", oid(tree)]);
-  const entries = new Map<string, Entry>();
+  const files = new Map<string, Entry>();
+  const links = new Map<string, LinkEntry>();
   for (const row of records(result.bytes)) {
-    const link =
-      omitted &&
-      /^(?:120000 blob|160000 commit) [0-9a-f]{40}\t(.+)$/su.exec(row);
-    if (omitted && link?.[1]) {
-      omitted.push(link[1]);
-      continue;
-    }
-    const match = /^(\d+) blob ([0-9a-f]{40})\t(.*)$/su.exec(row);
+    const match = /^(\d+) (blob|commit) ([0-9a-f]{40})\t(.+)$/su.exec(row);
     requireGit(
-      match?.[1] && match[2] && match[3],
+      match?.[1] && match[2] && match[3] && match[4],
       "Unsupported Git tree entry",
     );
-    requireGit(!entries.has(match[3]), "Duplicate Git tree path");
-    entries.set(match[3], { mode: mode(match[1]), id: oid(match[2]) });
+    const [, mode, kind, id, path] = match;
+    requireGit(!files.has(path) && !links.has(path), "Duplicate Git tree path");
+    if (
+      (mode === "120000" && kind === "blob") ||
+      (mode === "160000" && kind === "commit")
+    ) {
+      links.set(path, { mode, id });
+    } else {
+      requireGit(
+        kind === "blob" && (mode === "100644" || mode === "100755"),
+        "Unsupported Git file mode",
+      );
+      files.set(path, { mode, id });
+    }
   }
-  safeInventory(entries.keys());
-  return entries;
+  safeInventory([...files.keys(), ...links.keys()]);
+  return { files, links };
+}
+
+export function roleInventory(git: ObjectReader, tree: string) {
+  const { files, links } = treeEntries(git, tree);
+  return { files, omitted: [...links.keys()] };
 }
 
 /** Resolve and verify the exact tree type in one read before accessing its files. */
@@ -69,7 +67,39 @@ export function readBlobs(
   git: ObjectReader,
   entries: ReadonlyMap<string, Entry>,
 ) {
-  const hashes = [...new Set([...entries.values()].map(({ id }) => id))];
+  const blobs = blobBytes(
+    git,
+    [...entries.values()].map(({ id }) => id),
+  );
+  const files = new Map<string, File>();
+  for (const [path, entry] of entries)
+    files.set(path, { mode: entry.mode, bytes: blobs.get(entry.id)! });
+  return files;
+}
+
+export function readWorktreeLinks(
+  git: ObjectReader,
+  entries: ReadonlyMap<string, LinkEntry>,
+) {
+  // A gitlink identifies a commit in a different repository. Read only the
+  // symlink blobs, which belong to this tree.
+  const blobs = blobBytes(
+    git,
+    [...entries.values()].flatMap(({ mode, id }) =>
+      mode === "120000" ? [id] : [],
+    ),
+  );
+  const links = new Map<string, WorktreeLink>();
+  for (const [path, { mode, id }] of entries)
+    links.set(
+      path,
+      mode === "120000" ? { mode, bytes: blobs.get(id)! } : { mode },
+    );
+  return links;
+}
+
+function blobBytes(git: ObjectReader, ids: readonly string[]) {
+  const hashes = [...new Set(ids)];
   const blobs = new Map<string, Buffer>();
   if (hashes.length) {
     const { bytes } = git.operate(["cat-file", "--batch"], {
@@ -101,10 +131,7 @@ export function readBlobs(
     }
     requireGit(cursor === bytes.length, "Unexpected Git batch output");
   }
-  const files = new Map<string, File>();
-  for (const [path, entry] of entries)
-    files.set(path, { mode: entry.mode, bytes: blobs.get(entry.id)! });
-  return files;
+  return blobs;
 }
 
 function blobId(bytes: Buffer) {
