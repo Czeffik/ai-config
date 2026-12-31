@@ -3,6 +3,7 @@ import { containsCredential, freeze } from "./contract-values.js";
 import { resolveTeam } from "./models/selection.js";
 import {
   validateDraft,
+  forbiddenEdits,
   examplePlanSchema,
   validateProject,
   type Project,
@@ -35,6 +36,7 @@ type PreviewCommand = Pick<
     input: unknown;
     overrides: Project["models"];
     planningMode?: Project["planningMode"];
+    editPolicy?: Project["editPolicy"];
     knownScope?: Project["scope"];
   }>;
 
@@ -226,6 +228,8 @@ function preparePreview(command: PreviewCommand, example: Example) {
     subjects,
     correction,
     planningMode,
+    editPolicy: command.editPolicy ?? null,
+    forbiddenEdits: forbiddenEdits(command, plan),
     policy: {
       permission: "read-only except scoped implementer and corrector",
       isolation: "separate role snapshot",

@@ -16,7 +16,7 @@ Orders preserves prior assertions and checks a stored number and a missing numbe
 
 In the offline Orders fixture, the test command runs the examples. A separate probe compares both files against the hashes of the reviewed fixture implementation and tests. Printing the two expected results while omitting the assertions fails that check. These hashes apply only to this fixed example.
 
-The six phases, root planner before scope discovery (`initialPlanning`) and step planner (`detail`) show the selected and skipped sections and reasons. Each projection includes the exact role template and total instruction bytes. The `activity` field identifies the requested model assignment. The example uses `finalReviewer` for its only step. Detailed mode shows `detailPlanner` separately. Single mode reports `detail: null`. See [how guidance is resolved](project-guidance.md) for a conflict example, scope by role, evidence and differences from native Codex discovery. Preview runs offline. Keep the output private.
+The six phases, root planner before scope discovery (`initialPlanning`) and step planner (`detail`) show the selected and skipped sections and reasons. Each projection includes the exact role template and total instruction bytes. The `activity` field identifies the requested model assignment. The example uses `finalReviewer` for its only step. Detailed mode shows `detailPlanner` separately. Single mode reports `detail: null`. Check `editPolicy` and `forbiddenEdits` for any paths that need reassignment before review. See [how guidance is resolved](project-guidance.md) for a conflict example, scope by role, evidence and differences from native Codex discovery. Preview runs offline. Keep the output private.
 
 From another target Git root, use the built launcher by absolute path. Supply a regular JSON file up to 64 KiB with one step, explicit criteria, no questions and hypothetical `correction` feedback. Preview takes top-level `subjects` and omits the live plan’s `steps[].scope`. The title is the proposed commit message.
 
@@ -88,6 +88,23 @@ When you already know affected paths or dependencies, you can supply an optional
 
 The root planner receives these hints. Step planners and the plan reviewer also receive recipe dependencies in `currentFiles`. During execution, `currentFiles` covers the assigned scope and `dependencyFiles` supplies read-only context for writers and reviewers. Assigned files come first in the shared 128 KiB text budget, followed by files from earlier steps and then recipe dependencies. This lets a writer use the actual contracts and tests produced by a predecessor. The proposed paths still determine the step and review guidance.
 
+Use an optional `editPolicy` to restrict the files a planner may assign. For example, the following recipe fragment permits an exact file and TypeScript files below two roots while protecting an existing check.
+
+```json
+{
+  "editPolicy": {
+    "files": ["README.md"],
+    "trees": [
+      { "root": "src", "extension": ".ts" },
+      { "root": "test", "extension": ".ts" }
+    ],
+    "readOnly": ["test/public.test.ts"]
+  }
+}
+```
+
+Include all three arrays. Empty arrays are valid. Exact files, tree roots and suffixes match case sensitively. Tree matches exclude hidden components. A case-insensitive `readOnly` match takes precedence. Omitting the policy keeps the existing project defaults. Neither recipe scope nor a required input grants edit access. The planner receives existing and missing inputs separately. The runner reports forbidden paths and missing inputs together before spending calls on details or review, and checks them again at approval. The recipe and planning mode are part of the approval reference.
+
 The planner partitions each step’s files into subject groups based on the behavior, boundaries and checks involved. Every file must appear exactly once in that step’s scope. The independent reviewer must block incomplete or inapplicable declarations, such as a missing `adapter` subject for an external client. Check the assignments with the displayed plan before approval. A revision changes the plan reference.
 
 | Setting           | Default            | Behavior                                                                                                                                                                                                             |
@@ -154,7 +171,11 @@ Planning reads the current committed Git snapshot. Without an explicit scope, th
 
 On automatic revision, the planner [checks each finding](../rules/review.md#corrections-and-completion) against the requirements, corrects valid issues and explains any rebuttal in `plan.summary`. For example, a state that valid operations cannot produce may still need a test for corrupt stored data. A fresh reviewer checks the revised plan and the evidence. Only unresolved issues that need owner input belong in `questions`.
 
-The runner reuses details only for steps carried over exactly. The full report maps each accepted step to its detail planner session in `detailSessions`. An explicit owner revision clears these receipts. To resume an older plan created before session tracking, use the original launcher or revise it under the current execution policy.
+A detail planner that cannot meet a technical obligation within its assignment returns a structured `guidanceIssue` of kind `assignment` with the obligation, evidence and affected predecessor or path. The runner links it to the reserved step. If all other results are settled and compatible, the root planner receives those findings together with open feedback. This consumes the same revision allowance as a failed review. Repeated conflicts or exhausted limits stop planning. Approval requires a reviewed plan and its current reference.
+
+A detail planner reports an owner decision as kind `owner` with the question. A string identifies unresolved instructions or a legacy issue. Neither authorizes automatic revision. Inspect the private report, resolve the issue and revise the plan. Invalid replies and uncertain effects also prevent automatic revision. See [recovery](runner-recovery.md#recover-a-project-task) before continuing.
+
+The runner reuses details only for unchanged steps with unchanged dependencies. Reassigning a prerequisite invalidates its detail and all dependent details. The full report maps each accepted step to its detail planner session in `detailSessions`. An explicit owner revision clears these receipts. To resume an older plan created before session tracking, use the original launcher or revise it under the current execution policy.
 
 Detail planners should aim for 2,000 characters per field. The runner treats an explicit `INCOMPLETE` field or a field of 3,900–4,000 characters without sentence-ending punctuation as potentially cut off. The runner requests one concise repair of the affected fields within the call and token budgets. It also recognizes an explicit report of incomplete generation, which can require both fields again. Valid sibling details survive. Inspect the failed call and step in the private report if a repair fails or cannot fit. A genuine guidance conflict still stops planning for clarification.
 

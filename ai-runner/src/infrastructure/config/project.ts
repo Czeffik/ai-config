@@ -1,6 +1,6 @@
 import { lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { missingCheckInput } from "../../domain/project-planning.js";
+import { planInputProblems } from "../../domain/project-planning.js";
 import { join, resolve } from "node:path";
 import {
   driveTask,
@@ -159,7 +159,13 @@ function decide(t: ProjectTask, decision: Decision, ports: TaskPorts) {
     const verified = ports.guidance(t);
     if (verified.kind === "rejected")
       throw new CliError("preflight", verified.reason);
-    const missing = missingCheckInput(t, verified.hasBaseFile);
+    const hasBaseFile = ports.baseFiles(t);
+    if (!hasBaseFile)
+      throw new CliError(
+        "preflight",
+        "Cannot read the pinned project inventory.",
+      );
+    const missing = planInputProblems(t, hasBaseFile);
     if (missing) throw new CliError("preflight", missing);
     if (
       t.guidanceDigest !== verified.digest ||

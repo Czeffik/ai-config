@@ -10,9 +10,10 @@ import {
   type ReceivedDetail,
   incompleteFields,
   incompleteMessage,
-  missingCheckInput,
+  planInputProblems,
   revisePlan,
   pendingDetails,
+  validConflict,
   reviewedPlan,
   planningBudgetStop,
 } from "./project-planning.js";
@@ -44,6 +45,7 @@ import {
   subjectDraftSchema,
   validateDraft,
   type TaskCandidate,
+  type AssignmentConflict,
   type TaskOutcome,
   type ProjectTask,
   type TaskTurn,
@@ -61,11 +63,11 @@ export type Assignment = Readonly<{
 export type TaskPorts = Readonly<{
   now(): number;
   digest(value: string): string;
+  baseFiles(task: ProjectTask): ((path: string) => boolean) | null;
   guidance(
     task: ProjectTask,
   ):
-    | { kind: "verified"; digest: string; hasBaseFile(path: string): boolean }
-    | { kind: "rejected"; reason: string };
+    { kind: "verified"; digest: string } | { kind: "rejected"; reason: string };
   save(task: ProjectTask): void;
   ask(
     task: ProjectTask,
@@ -309,6 +311,8 @@ async function observeRoles(
   const answers = [];
   let single;
   const details = new Map<string, ReceivedDetail>();
+  const conflicts = new Map<string, AssignmentConflict>();
+  const guidanceStops: string[] = [];
   let stop: string | null = null;
   let files: readonly MeasuredText[] | undefined;
   let partial: string | undefined;
@@ -347,6 +351,30 @@ async function observeRoles(
       "guidanceIssue" in answer &&
       answer.guidanceIssue
     ) {
+      if ("approach" in answer) {
+        const step = call.step!;
+        const issue = answer.guidanceIssue;
+        if (typeof issue === "string" || issue.kind === "owner") {
+          const label =
+            typeof issue === "string"
+              ? "Unresolved guidance"
+              : "Owner decision";
+          const reason = `${label} for step ${step}. Inspect the private report before continuing.`;
+          guidanceStops.push(reason);
+          calls.push({ ...call, error: reason });
+        } else if (validConflict(t, step, issue)) {
+          conflicts.set(step, issue);
+          calls.push({
+            ...call,
+            error: `Assignment conflict for step ${step}.`,
+          });
+        } else {
+          const reason = `Invalid assignment conflict for step ${step}.`;
+          stop ??= reason;
+          calls.push({ ...call, error: reason });
+        }
+        continue;
+      }
       stop =
         "Unresolved guidance. Inspect the private report before continuing.";
       calls.push({ ...call, error: stop });
@@ -371,7 +399,8 @@ async function observeRoles(
   let patch: Patch;
   if (partial || (stop && files?.length))
     patch = { pending: requests[0]!.role, stop: partial ?? stop };
-  else if (t.phase === "detailing") patch = detailedPlan(t, details, stop);
+  else if (t.phase === "detailing")
+    patch = detailedPlan(t, details, stop, conflicts, guidanceStops);
   else if (
     stop &&
     t.phase === "subject-draft" &&
@@ -726,9 +755,17 @@ async function advance(t: ProjectTask, ports: TaskPorts): Promise<ProjectTask> {
     event ?? pending,
     evidence,
   );
-  return pending === "detailPlanner" && settled.phase === "blocked"
-    ? blockVerification(settled, ports, settled.stop!)
-    : settled;
+  if (pending !== "detailPlanner" || settled.phase !== "blocked")
+    return settled;
+  return recordTask(settled, ports.now(), "stopped", {
+    reason: settled.stop,
+    resource,
+    ref: t.ref,
+    head: t.head,
+    sessions: settled.calls
+      .slice(t.calls.length)
+      .map(({ step, sessionId }) => ({ step, sessionId })),
+  });
 }
 
 /** One foreground owner. A thrown port leaves its durable intent unsettled. */
@@ -759,14 +796,17 @@ export async function driveTask(
       current.phase === "planning" ||
       !current.guidanceDigest
     ) {
-      const verified = ports.guidance(current);
-      if (verified.kind === "rejected") {
-        current = freeze({ ...current, stop: verified.reason });
-        ports.save(current);
-        return changedTask(current);
-      }
       if (current.phase !== "planning") {
-        const missing = missingCheckInput(current, verified.hasBaseFile);
+        const hasBaseFile = ports.baseFiles(current);
+        if (!hasBaseFile) {
+          current = freeze({
+            ...current,
+            stop: "Cannot read the pinned project inventory.",
+          });
+          ports.save(current);
+          return changedTask(current);
+        }
+        const missing = planInputProblems(current, hasBaseFile);
         if (missing) {
           if (!isPlanning(current)) return rejectTask(missing);
           const revised = {
@@ -783,6 +823,14 @@ export async function driveTask(
           ports.save(current);
           continue;
         }
+      }
+      const verified = ports.guidance(current);
+      if (verified.kind === "rejected") {
+        current = freeze({ ...current, stop: verified.reason });
+        ports.save(current);
+        return changedTask(current);
+      }
+      if (current.phase !== "planning") {
         if (current.guidanceDigest === null && isPlanning(current)) {
           const pinned = { ...current, guidanceDigest: verified.digest };
           current = freeze({

@@ -1,6 +1,11 @@
 import type { GuidancePhase } from "./project-guidance-map.js";
 import type { GuidanceCommand } from "./project-guidance-resolver.js";
-import type { Project, ProjectTask, TaskStep } from "./project-task.js";
+import {
+  forbiddenEdits,
+  type Project,
+  type ProjectTask,
+  type TaskStep,
+} from "./project-task.js";
 
 export type GuidanceRequest = Pick<
   GuidanceCommand,
@@ -46,7 +51,11 @@ export function assignmentScope(
   if (phase === "planning")
     return planningScope(
       t.project,
-      t.plan?.steps.flatMap((step) => step.scope),
+      // Resolve a rejected draft from trusted context. The prior assignments
+      // remain in the prompt as evidence, never as new guidance authority.
+      t.plan && !forbiddenEdits(t.project, t.plan).length
+        ? t.plan.steps.flatMap((step) => step.scope)
+        : [],
     );
   const steps = t.plan!.steps;
   if (!step || (phase === "code-review" && step.id === steps.at(-1)!.id))

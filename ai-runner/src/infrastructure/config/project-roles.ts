@@ -208,6 +208,11 @@ function prepareSubmission(
       ? [...t.plan!.steps.slice(0, t.cursor).flatMap((s) => s.files), ...recipe]
       : [],
   );
+  const required = [
+    ...new Set(
+      t.project.environment?.suites.flatMap((s) => s.requiredFiles ?? []),
+    ),
+  ];
   const context = {
     role: a.role,
     omittedLinks: view.omitted,
@@ -226,6 +231,14 @@ function prepareSubmission(
     parent: t.head,
     testDraft: a.role === "implementer" ? t.draft : undefined,
     requiredObservations: t.project.environment?.suites,
+    editPolicy: t.project.editPolicy,
+    requiredInputs:
+      isPlanning(t) && required.length
+        ? {
+            existing: required.filter((path) => files.has(path)),
+            missing: required.filter((path) => !files.has(path)),
+          }
+        : undefined,
     request: t.request,
     knownScope: t.project.scope,
     ownerInput: t.instructions,
@@ -378,7 +391,7 @@ async function projectRole(
 // objects and deliveries are reused. Candidate observations are always fresh.
 export function projectRoles(
   directory: string,
-): Pick<TaskPorts, "ask" | "guidance" | "commitGuidance"> {
+): Pick<TaskPorts, "ask" | "guidance" | "baseFiles" | "commitGuidance"> {
   let sources: ReturnType<typeof guidanceSources> | undefined;
   const deliveries = new Map<string, TaskInstructions>();
   const prepare: Prepare = (t, request) => {
@@ -402,6 +415,14 @@ export function projectRoles(
       prepare(t, { phase: "committing", scope: t.plan!.steps[t.cursor]!.scope })
         .evidence,
     ask: (t, a, resource) => projectRole(t, a, directory, prepare, resource),
+    baseFiles(t) {
+      try {
+        sources ??= guidanceSources(t.repo, t.base, t.launcher.revision);
+        return sources.project.hasBaseFile;
+      } catch {
+        return null;
+      }
+    },
     guidance(t) {
       try {
         const manifest = guidanceRequests(t).map(
@@ -409,7 +430,6 @@ export function projectRoles(
         );
         return {
           kind: "verified",
-          hasBaseFile: sources!.project.hasBaseFile,
           digest: "sha256:" + sources!.digest(JSON.stringify(manifest)),
         };
       } catch (error) {

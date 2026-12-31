@@ -71,7 +71,7 @@ const ambiguity = {
   planning:
     "Check the supplied guidance and evidence first. Use questions only for unresolved issues that require owner input. Pause the affected planning until answered.",
   detailing:
-    "Report unresolved guidance ambiguity or missing evidence in guidanceIssue and stop.",
+    "Use a structured assignment conflict for a correctable scope or prerequisite problem. For an owner decision, report an owner issue with the question. For an unresolved instruction or missing mandatory evidence, report a plain text guidanceIssue and stop.",
   "plan-review":
     "Put decisions only the owner can settle in questions. Use missingEvidence for specific facts the planner must establish before approval.",
   implementing:

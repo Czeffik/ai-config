@@ -544,7 +544,10 @@ it("stops a detail planner's unresolved guidance issue before review", async () 
   // then: no dependent role or effect starts
   expect(out).toMatchObject({
     kind: "changed",
-    task: { phase: "detailing", stop: expect.stringMatching(/guidance/i) },
+    task: {
+      phase: "blocked",
+      stop: expect.stringMatching(/guidance.*step A/i),
+    },
   });
   expect(h.roles).toEqual(["detailPlanner"]);
   expect(h.effects).toEqual([]);

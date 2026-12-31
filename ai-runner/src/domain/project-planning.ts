@@ -1,8 +1,10 @@
 import {
   executionCalls,
+  forbiddenEdits,
   planTextLimit,
   type DetailRepair,
   type TaskDetail,
+  type AssignmentConflict,
   type ProjectTask,
   type TaskPlan,
   passedPlanReview,
@@ -18,20 +20,22 @@ export function pendingDetails(t: ProjectTask) {
 }
 
 export function draftedPlan(t: ProjectTask, plan: TaskPlan): Patch {
-  // A new owner instruction or recipe clears the receipts in decideTask.
   const needsDetails =
     t.project.planningMode !== "single" && plan.steps.length > 1;
-  const detailSessions = needsDetails
-    ? Object.fromEntries(
-        Object.entries(t.detailSessions).filter(([id]) => {
-          const current = plan.steps.find((step) => step.id === id);
-          const previous = t.plan?.steps.find((step) => step.id === id);
-          return (
-            current && JSON.stringify(current) === JSON.stringify(previous)
-          );
-        }),
+  // Steps are in dependency order. A changed or invalidated predecessor
+  // invalidates all its consumers even if their text is unchanged.
+  const reusable = new Map<string, string>();
+  if (needsDetails)
+    for (const step of plan.steps) {
+      const previous = t.plan?.steps.find((s) => s.id === step.id);
+      if (
+        Object.hasOwn(t.detailSessions, step.id) &&
+        step.dependsOn.every((id) => reusable.has(id)) &&
+        JSON.stringify(previous) === JSON.stringify(step)
       )
-    : {};
+        reusable.set(step.id, t.detailSessions[step.id]!);
+    }
+  const detailSessions = Object.fromEntries(reusable);
   const phase = plan.questions.length
     ? "questions"
     : needsDetails && Object.keys(detailSessions).length < plan.steps.length
@@ -53,6 +57,8 @@ export function incompleteFields(
   requested: DetailRepair["fields"] = fields,
 ) {
   // A self-reported generation failure can also leave the other field blocked.
+  if (typeof answer.guidanceIssue === "object" && answer.guidanceIssue)
+    return [];
   if (answer.guidanceIssue)
     return /^(?:the )?generated (?:approach|tests|response|output) (?:is|are|was|were) (?:incomplete|truncated|cut off)\.?$/i.test(
       answer.guidanceIssue,
@@ -77,10 +83,58 @@ export type ReceivedDetail = TaskDetail &
     incomplete: DetailRepair["fields"];
   }>;
 
+export function validConflict(
+  t: ProjectTask,
+  step: string,
+  issue: AssignmentConflict,
+) {
+  if (!issue.path && !issue.predecessor) return false;
+  const steps = t.plan!.steps;
+  const position = steps.findIndex((s) => s.id === step);
+  return (
+    position >= 0 &&
+    (!issue.predecessor ||
+      steps.slice(0, position).some((s) => s.id === issue.predecessor))
+  );
+}
+
+function reviseAssignments(
+  t: ProjectTask,
+  conflicts: ReadonlyMap<string, AssignmentConflict>,
+  sessions: Map<string, string>,
+): Patch {
+  const findings = Array.from(
+    conflicts,
+    ([step, issue]) =>
+      `Assignment conflict for step ${step}: ${JSON.stringify(issue)}`,
+  );
+  const reason = `Assignment conflict for step ${[...conflicts.keys()].join(", ")}. Inspect the private report and revise the plan.`;
+  const feedback = [...new Set([...t.feedback, ...findings])];
+  if (t.planRound && findings.every((f) => t.feedback.includes(f)))
+    return { phase: "blocked", feedback, stop: reason };
+  // The missing prerequisite can belong to a seemingly successful sibling.
+  // Never reuse its detail to settle a new version of this assignment.
+  for (const issue of conflicts.values()) {
+    if (issue.predecessor) sessions.delete(issue.predecessor);
+    if (issue.path)
+      for (const step of t.plan!.steps)
+        if (step.files.includes(issue.path)) sessions.delete(step.id);
+  }
+  for (const step of t.plan!.steps)
+    if (step.dependsOn.some((id) => !sessions.has(id)))
+      sessions.delete(step.id);
+  return {
+    ...revisePlan(t, feedback, reason),
+    detailSessions: Object.fromEntries(sessions),
+  };
+}
+
 export function detailedPlan(
   t: ProjectTask,
   details: ReadonlyMap<string, ReceivedDetail>,
   stop: string | null,
+  conflicts: ReadonlyMap<string, AssignmentConflict>,
+  guidanceStops: readonly string[],
 ): Patch {
   const repairs = t.detailRepairs.filter((r) => !details.has(r.step));
   const sessions = new Map(Object.entries(t.detailSessions));
@@ -103,20 +157,31 @@ export function detailedPlan(
   const exhausted = repairs.find((issue) =>
     t.detailRepairs.some((r) => r.step === issue.step),
   );
-  return {
+  const accepted = {
     detailSessions: Object.fromEntries(sessions),
     detailRepairs: repairs,
     plan: { ...t.plan!, steps },
-    phase: exhausted
-      ? "blocked"
-      : sessions.size === steps.length
-        ? "plan-review"
-        : "detailing",
-    stop: exhausted
-      ? [incompleteMessage(exhausted), stop, "Repair failed. Revise the plan."]
-          .filter(Boolean)
-          .join(" ")
-      : stop,
+  };
+  // An assignment conflict must never suppress a different stop in the batch.
+  if (guidanceStops.length || exhausted || (conflicts.size && repairs.length)) {
+    const reasons = [
+      ...repairs.map(incompleteMessage),
+      ...guidanceStops,
+      stop,
+      exhausted && "Repair failed. Revise the plan.",
+    ];
+    return {
+      ...accepted,
+      phase: "blocked",
+      stop: reasons.filter(Boolean).join(" "),
+    };
+  }
+  if (!stop && conflicts.size)
+    return { ...accepted, ...reviseAssignments(t, conflicts, sessions) };
+  return {
+    ...accepted,
+    phase: sessions.size === steps.length ? "plan-review" : "detailing",
+    stop,
   };
 }
 
@@ -167,21 +232,26 @@ export function revisePlan(
   };
 }
 
-export function missingCheckInput(
+export function planInputProblems(
   t: ProjectTask,
   hasBaseFile: (path: string) => boolean,
 ) {
+  const problems = new Set(forbiddenEdits(t.project, t.plan!));
   const available = new Set<string>();
   for (const step of t.plan!.steps) {
     for (const path of step.files) available.add(path);
     for (const suite of t.project.environment?.suites ?? []) {
       for (const path of suite.requiredFiles ?? []) {
-        if (!available.has(path) && !hasBaseFile(path))
-          return `Step ${step.id} cannot run check ${suite.id}. Include ${path} in this or an earlier step.`;
+        if (!available.has(path) && !hasBaseFile(path)) {
+          problems.add(
+            `Step ${step.id} cannot run check ${suite.id}. Include ${path} in this or an earlier step.`,
+          );
+          available.add(path);
+        }
       }
     }
   }
-  return null;
+  return problems.size ? [...problems].join(" ") : null;
 }
 
 export function planningBudgetStop(t: ProjectTask) {

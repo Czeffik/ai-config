@@ -67,6 +67,62 @@ it("pins the same launcher settings for a task and the offline preview", ({
   expect(plan.team.planner).toEqual({ model: "fixture", effort: "medium" });
 }, 10000);
 
+it("shows proposed edits outside the recipe in an offline preview", ({
+  onTestFinished,
+}) => {
+  // given: an allowed tree with a protected observation
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  const editPolicy = {
+    files: ["src/orders.ts"],
+    trees: [{ root: "test", extension: ".ts" }],
+    readOnly: ["test/orders.test.ts"],
+  };
+  f.configure({ editPolicy });
+  // when: previewing an assignment that includes the observation
+  const preview: TaskPreview = f.ok("preview", orders);
+  // then: the owner sees which path must leave the assignment
+  expect(preview).toMatchObject({
+    editPolicy,
+    forbiddenEdits: [expect.stringContaining("test/orders.test.ts")],
+  });
+});
+
+it("corrects a forbidden assignment before reading that path's inaccessible instructions", ({
+  onTestFinished,
+}) => {
+  // given: a path outside the trusted policy also has unreadable local guidance
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  mkdirSync(join(f.repo, "protected"));
+  symlinkSync("../AGENTS.md", join(f.repo, "protected/AGENTS.override.md"));
+  f.git("add", "protected");
+  f.git("commit", "-qm", "Pin inaccessible protected guidance");
+  const step = f.plan.steps[0]!;
+  const path = "protected/check.ts";
+  f.configure({
+    editPolicy: { files: step.files, trees: [], readOnly: [path] },
+  });
+  const files = [...step.files, path];
+  f.script([
+    {
+      ...f.plan,
+      steps: [{ ...step, files, scope: [{ files, subjects: ["code"] }] }],
+    },
+    f.plan,
+    review,
+  ]);
+  // when: the planner removes the forbidden file on its one revision
+  const task = f.ok("plan", "Change input", "--live");
+  // then: guidance for the corrected assignment is resolved and independently reviewed
+  expect(task).toMatchObject({
+    phase: "reviewed",
+    callCount: 3,
+    approval: null,
+  });
+  expect(f.prompt(1)).toContain("assigns read-only file " + path);
+}, 10_000);
+
 it("previews and dispatches single planning with refinement and newly discovered obligations", ({
   onTestFinished,
 }) => {

@@ -18,7 +18,7 @@ function decodeExample(path: string) {
 export function projectPreview(
   repo: string,
   path: string,
-  project: Pick<Project, "models" | "planningMode" | "scope">,
+  project: Pick<Project, "models" | "planningMode" | "scope" | "editPolicy">,
 ) {
   const input = decodeExample(path);
   try {
@@ -27,6 +27,7 @@ export function projectPreview(
       ...guidanceSources(repo),
       overrides: project.models,
       planningMode: project.planningMode,
+      editPolicy: project.editPolicy,
       knownScope: project.scope,
     });
     return { data, exit: data.kind === "preview" ? 0 : 1 };

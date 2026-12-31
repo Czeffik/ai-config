@@ -418,7 +418,7 @@ it.each([
     expect(h.roles).toHaveLength(3 + tries);
     expect(out.task.history.at(-1)).toMatchObject({
       event: "stopped",
-      evidence: out.task.stop,
+      evidence: tries === 2 ? { reason: out.task.stop } : out.task.stop,
     });
     expect(h.roles).not.toContain("planReviewer");
     expect((await driveTask(out.task, h.ports)).kind).toBe("rejected");
@@ -447,7 +447,7 @@ it("does not override a guidance stop or a partial effect with an automatic repa
     expect(out).toMatchObject({
       kind: "changed",
       task: {
-        phase: "detailing",
+        phase: partial ? "detailing" : "blocked",
         pending: partial ? "detailPlanner" : null,
         stop: partial
           ? "Uncertain effect."
@@ -527,11 +527,7 @@ it("returns a missing submitted check input to the planner before any detail or 
   const h = taskHarness([deferred, feasible, detail, detail, detail, review]);
   const ports = {
     ...h.ports,
-    guidance: () => ({
-      kind: "verified" as const,
-      digest: "instructions",
-      hasBaseFile: (path: string) => path === publicChecks,
-    }),
+    baseFiles: () => (path: string) => path === publicChecks,
   };
   // when: only the revised plan assigns the mandatory launcher from step one
   const out = await driveTask(walletPlan(), ports);
@@ -564,11 +560,7 @@ it("blocks a repeated infeasible plan even when the recipe hints include the fil
   // when: automatic revisions are exhausted
   const out = await driveTask(walletPlan(), {
     ...h.ports,
-    guidance: () => ({
-      kind: "verified",
-      digest: "instructions",
-      hasBaseFile: (path: string) => path === publicChecks,
-    }),
+    baseFiles: () => (path: string) => path === publicChecks,
   });
   // then: no fabricated review, automatic approval or worktree
   expect(out).toMatchObject({
@@ -599,11 +591,7 @@ it("revises after restored guidance exposes a missing input on resume", async ()
     },
     {
       ...h.ports,
-      guidance: () => ({
-        kind: "verified",
-        digest: "instructions",
-        hasBaseFile: (path: string) => path === publicChecks,
-      }),
+      baseFiles: () => (path: string) => path === publicChecks,
     },
   );
   // then: the previous stop no longer prevents revision or review

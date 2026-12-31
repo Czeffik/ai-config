@@ -92,9 +92,32 @@ function validScope(scope: TaskScope, files?: readonly string[]) {
   );
 }
 
+const policyPath = relativePath.refine((path) =>
+  path
+    .split("/")
+    .every((part) => part.toLowerCase() !== ".git" && !part.endsWith(".")),
+);
+const policyPaths = z
+  .array(policyPath)
+  .refine(
+    (paths) =>
+      new Set(paths.map((path) => path.toLowerCase())).size === paths.length,
+  );
+const editPolicy = z.strictObject({
+  files: policyPaths,
+  trees: z.array(
+    z.strictObject({
+      root: policyPath,
+      extension: z.string().regex(/^\.[A-Za-z0-9_-]+$/),
+    }),
+  ),
+  readOnly: policyPaths,
+});
+
 const settings = z
   .strictObject({
     scope: scopeSchema.optional(),
+    editPolicy: editPolicy.optional(),
     planningMode: z.enum(["single", "detailed"]).optional(),
     setup: z.array(commandSchema).max(8).default([]),
     checks: z.array(commandSchema).max(16).default([]),
@@ -167,9 +190,24 @@ export const draftSchema = examplePlanSchema.extend({
 export const detailSchema = z.strictObject({
   approach: text,
   tests: text,
-  guidanceIssue: text.nullable(),
+  guidanceIssue: z.union([
+    z.null(),
+    text,
+    z.strictObject({ kind: z.literal("owner"), question: text }),
+    z.strictObject({
+      kind: z.literal("assignment"),
+      obligation: text,
+      evidence: text,
+      predecessor: stepSchema.shape.id.nullable(),
+      path: policyPath.nullable(),
+    }),
+  ]),
 });
 export type TaskDetail = DeepReadonly<z.infer<typeof detailSchema>>;
+export type AssignmentConflict = Extract<
+  TaskDetail["guidanceIssue"],
+  { kind: "assignment" }
+>;
 export type DetailRepair = Readonly<{
   step: string;
   fields: readonly ("approach" | "tests")[];
@@ -219,6 +257,42 @@ export function passedPlanReview(review: PlanReview | null) {
     !review.blocking.length &&
     !review.questions?.length &&
     !review.missingEvidence?.length
+  );
+}
+
+// Recipe scope supplies context. Only an explicit edit policy restricts the
+// proposed paths in addition to the existing Git and per-step checks.
+export function forbiddenEdits(
+  project: Pick<Project, "editPolicy">,
+  plan: {
+    readonly steps: readonly Pick<TaskStep, "id" | "files">[];
+  },
+) {
+  const policy = project.editPolicy;
+  if (!policy) return [];
+  const protectedPaths = new Set(
+    policy.readOnly.map((path) => path.toLowerCase()),
+  );
+  const exact = new Set(policy.files);
+  return plan.steps.flatMap((step) =>
+    step.files.flatMap((path) => {
+      if (protectedPaths.has(path.toLowerCase()))
+        return [
+          `Step ${step.id} assigns read-only file ${path}. Keep it as context only.`,
+        ];
+      if (exact.has(path)) return [];
+      const allowed =
+        !path.split("/").some((part) => part.startsWith(".")) &&
+        policy.trees.some(
+          (tree) =>
+            path.startsWith(tree.root + "/") && path.endsWith(tree.extension),
+        );
+      return allowed
+        ? []
+        : [
+            `Step ${step.id} cannot edit ${path} under the approved edit policy.`,
+          ];
+    }),
   );
 }
 
@@ -441,6 +515,8 @@ export function decideTask(task: ProjectTask, decision: Decision): TaskOutcome {
       !passedPlanReview(task.review)
     )
       return rejectTask("An independent passing review is required.");
+    const forbidden = forbiddenEdits(task.project, task.plan);
+    if (forbidden.length) return rejectTask(forbidden.join(" "));
     if (!task.project.environment)
       return rejectTask(
         "Pin an offline image and independent suite for every required check, then revise.",

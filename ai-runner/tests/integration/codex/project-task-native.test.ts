@@ -225,6 +225,52 @@ test.skipIf(!executable).for(["implementer", "corrector"])(
 );
 
 test.skipIf(!executable)(
+  "returns a structured assignment conflict through the native detail schema",
+  { timeout: 15_000 },
+  async (context) => {
+    // given: a synthetic service whose calls cannot be counted at the storage port
+    const { home, workspace } = await nativeTaskWorkspace(context);
+    const schema = projectRoleResponseSchema("detailing")!;
+    const answer = {
+      approach: "Blocked.",
+      tests: "Blocked.",
+      guidanceIssue: {
+        kind: "assignment",
+        obligation: "Observe the exact command and call count.",
+        evidence: "Rejected commands never reach storage.",
+        predecessor: "domain",
+        path: null,
+      },
+    };
+    const provider = await responsesFixture([], answer, {
+      requireStrictFormat: true,
+    });
+    context.onTestFinished(() => provider.close());
+    // when: the pinned executable transmits the schema to a local responder
+    const result = await createOfflineTaskTurn(
+      executable!,
+      home,
+      provider.endpoint,
+    )(workspace, choice, "Synthetic detail planning probe.", schema, 10);
+    // then: the full conflict survives a read-only turn
+    expect(provider.requests).toHaveLength(1);
+    expect(provider.requests[0]?.text?.format?.schema).toMatchObject({
+      properties: {
+        guidanceIssue: {
+          anyOf: expect.arrayContaining([
+            expect.objectContaining({
+              required: Object.keys(answer.guidanceIssue),
+            }),
+          ]),
+        },
+      },
+    });
+    expect(result.answer).toEqual(answer);
+    expect(result.files).toBeUndefined();
+  },
+);
+
+test.skipIf(!executable)(
   "reports a strict schema rejection from the pinned native Codex process",
   { timeout: 15_000 },
   async (context) => {

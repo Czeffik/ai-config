@@ -1114,6 +1114,123 @@ it("keeps recipe dependencies readable when a plan leaves production wiring unto
   );
 }, 10_000);
 
+it.for([1, 2])(
+  "corrects a Wallet CLI prerequisite with %i concurrent detail roles",
+  { timeout: 10_000 },
+  (parallel, { onTestFinished }) => {
+    // given: the public input already exists and the first draft lacks a controllable service
+    const f = projectCli();
+    onTestFinished(f.dispose);
+    const fixed = "src/PublicChecks.java";
+    const service = "src/WalletService.java";
+    const tests = "src/SubmissionTests.java";
+    const cli = "src/Cli.java";
+    writeFileSync(join(f.repo, fixed), "class PublicChecks {}");
+    writeFileSync(join(f.repo, service), "final class WalletService {}");
+    f.git("add", "src");
+    f.git("commit", "-qm", "Pin read-only checks and concrete service");
+    const editPolicy = {
+      files: ["README.md"],
+      trees: [{ root: "src", extension: ".java" }],
+      readOnly: [fixed],
+    };
+    const suite = {
+      ...f.recipe.environment.suites[0],
+      requiredFiles: [fixed, tests],
+    };
+    f.configure({
+      ...f.recipe,
+      parallel,
+      editPolicy,
+      maxCalls: 14,
+      scope: [
+        { files: [fixed, service, cli], subjects: ["code", "entry-point"] },
+      ],
+      environment: { ...f.recipe.environment, suites: [suite] },
+    });
+    const steps = [
+      [service, cli, tests],
+      [cli, tests, "README.md"],
+    ].map((files, i) => ({
+      ...f.plan.steps[0]!,
+      id: i ? "integration" : "domain",
+      dependsOn: i ? ["domain"] : [],
+      files,
+      scope: [{ files, subjects: ["code", "entry-point"] }],
+    }));
+    const detail = {
+      approach: "Verify the domain using an in-memory port.",
+      tests: "Count calls to storage.",
+      guidanceIssue: null,
+    };
+    const issue = {
+      kind: "assignment",
+      obligation: "Observe the actual command.",
+      path: service,
+      predecessor: "domain",
+      evidence:
+        parallel === 1
+          ? "Only README seems editable and the predecessor did not provide a recording service."
+          : "The final service cannot be controlled through a storage port.",
+    };
+    const blocked = { ...detail, guidanceIssue: issue };
+    const batch = { byStep: { domain: detail, integration: blocked } };
+    const corrected = {
+      ...detail,
+      approach: "Supply a recording service and verify the CLI mapping.",
+    };
+    const plan = { ...f.plan, steps };
+    f.script([
+      plan,
+      batch,
+      batch,
+      {
+        ...plan,
+        steps: [{ ...steps[0], approach: corrected.approach }, steps[1]],
+      },
+      corrected,
+      corrected,
+      review,
+    ]);
+    // when: both launches settle before a fresh root planner receives the issue
+    const result = f.ok("plan", "Verify the wallet CLI mapping", "--live");
+    const report = f.ok("report", result.id);
+    // then: distinguish protected inputs from missing ones in the actual sealed prompt
+    const input = (i: number) => JSON.parse(f.prompt(i).split("\n").at(-1)!);
+    expect(input(0)).toMatchObject({
+      editPolicy,
+      requiredInputs: { existing: [fixed], missing: [tests] },
+    });
+    expect(f.prompt(1)).toContain("assignment conflict");
+    expect(JSON.stringify(f.submission(1).schema)).toContain("predecessor");
+    expect(input(3)).toMatchObject({
+      role: "planner",
+      detailedSteps: [],
+      feedback: [expect.stringContaining(issue.evidence)],
+    });
+    expect(input(6)).toMatchObject({ role: "planReviewer", plan: report.plan });
+    expect(report).toMatchObject({
+      phase: "reviewed",
+      callCount: 7,
+      reservedCalls: 7,
+      approval: null,
+      pending: null,
+      committedSteps: 0,
+    });
+    const old = report.history.find(
+      (row: { event: string; evidence: { pending: string } }) =>
+        row.event === "reserved" && row.evidence.pending === "detailPlanner",
+    ).evidence.ref;
+    expect(old).not.toBe(report.ref);
+    expect(
+      f.cli("approve", report.id, "--ref", old, "--delegated").status,
+    ).not.toBe(0);
+    expect(
+      f.ok("approve", report.id, "--ref", report.ref, "--delegated").phase,
+    ).toBe("approved");
+  },
+);
+
 it("reports the exact detail sessions that survived automatic revision", ({
   onTestFinished,
 }) => {
