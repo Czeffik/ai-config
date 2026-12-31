@@ -1260,3 +1260,37 @@ it(
     }
   },
 );
+
+it("requests a concise repair for the affected detail field in the built CLI", ({
+  onTestFinished,
+}) => {
+  // given: the tests field ended mid-sentence
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  const a = f.plan.steps[0]!;
+  const plan = { ...f.plan, steps: [a, { ...a, id: "B" }] };
+  const detail = {
+    approach: "Check inputs.",
+    tests: "Test both branches.",
+    guidanceIssue: null,
+  };
+  f.configure({ ...f.recipe, parallel: 1 });
+  f.script([
+    plan,
+    { ...detail, tests: " then compare the".padStart(4000, "x") },
+    detail,
+    detail,
+    review,
+  ]);
+  // when: the same step receives one repair
+  const result = f.ok("plan", "Change old to new", "--live");
+  // then: only the requested field needs replacement and the final review sees the corrected content
+  expect(f.prompt(2)).toContain("2000");
+  expect(JSON.parse(f.prompt(2).split("\n").at(-1)!)).toMatchObject({
+    role: "detailPlanner",
+    assignment: { id: "A" },
+    repairFields: ["tests"],
+  });
+  expect(result.phase).toBe("reviewed");
+  expect(result.plan.steps[0].tests).toBe(detail.tests);
+});

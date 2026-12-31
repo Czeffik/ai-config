@@ -132,7 +132,8 @@ export function validateProject(value: unknown): Project | null {
     ? freeze(result.data)
     : null;
 }
-const text = z.string().trim().min(1).max(4000);
+export const planTextLimit = 4000;
+const text = z.string().trim().min(1).max(planTextLimit);
 const messages = z.array(text).max(20);
 const subjectSchema = z
   .string()
@@ -167,6 +168,11 @@ export const detailSchema = z.strictObject({
   tests: text,
   guidanceIssue: text.nullable(),
 });
+export type TaskDetail = DeepReadonly<z.infer<typeof detailSchema>>;
+export type DetailRepair = Readonly<{
+  step: string;
+  fields: readonly ("approach" | "tests")[];
+}>;
 const reviewSchema = z.strictObject({
   summary: text,
   blocking: messages,
@@ -298,6 +304,7 @@ export type ProjectTask = DeepReadonly<
     guidanceDigest: string | null;
     planRound: number;
     detailSessions: Record<string, string>;
+    detailRepairs: DetailRepair[];
     cursor: number;
     setupDone: number;
     correction: number;
@@ -350,6 +357,7 @@ export function startTask(start: Start): ProjectTask {
     review: null,
     planRound: 0,
     detailSessions: {},
+    detailRepairs: [],
     cursor: 0,
     setupDone: 0,
     correction: 0,
@@ -487,6 +495,7 @@ export function decideTask(task: ProjectTask, decision: Decision): TaskOutcome {
     planDiscussion: [...discussion],
     planRound: 0,
     detailSessions: {},
+    detailRepairs: [],
     stop: null,
     instructions: [...task.instructions, decision.text],
     project: decision.project,

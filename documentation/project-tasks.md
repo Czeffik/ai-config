@@ -149,6 +149,8 @@ On automatic revision, the planner [checks each finding](../rules/review.md#corr
 
 The runner reuses details only for steps carried over exactly. The full report maps each accepted step to its detail planner session in `detailSessions`. An explicit owner revision clears these receipts.
 
+Detail planners should aim for 2,000 characters per field. A field in the last 100 characters of the 4,000-character limit without sentence-ending punctuation may have been cut off. The runner requests one concise repair of the affected fields within the call and token budgets. It also recognizes an explicit report of incomplete generation, which can require both fields again. Valid sibling details survive. Inspect the failed call and step in the private report if a repair fails or cannot fit. A genuine guidance conflict still stops planning for clarification.
+
 Approval binds the repository, base commit, launcher Git revision, model configuration digest, requirements, revision, plan, recipe, requested team and guidance digest. Revisions resolve model defaults against that same committed launcher. Use `--delegated` on approve when explicitly authorized to decide for the operator. Local decisions record intent under the account, without proving who operated the keyboard. Never claim a human decision for an automated run.
 
 ## Resolve review questions

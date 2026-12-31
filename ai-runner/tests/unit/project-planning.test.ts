@@ -237,3 +237,130 @@ it("reserves the required subject and allows an exactly affordable approval", as
   ).toMatchObject({ kind: "changed", task: { phase: "approved" } });
   expect(h.roles).toEqual(["planner", "planReviewer"]);
 });
+
+const complete = "Check valid and invalid input.".padStart(4000, "x");
+const incomplete = {
+  ...detail,
+  approach: " then verify the".padStart(3999, "x"),
+};
+
+it("repairs only the unfinished field and keeps a complete 4000-character sibling", async () => {
+  // given: A ends with a complete sentence and B ends mid-instruction
+  const h = taskHarness([
+    plan,
+    { ...detail, tests: complete },
+    incomplete,
+    detail,
+    {
+      ...detail,
+      approach: "Verify the response.",
+      tests: "Unrelated replacement".padStart(4000, "x"),
+    },
+    review,
+  ]);
+  // when: the complete plan and one repair fit exactly
+  const out = await driveTask(planning({ maxCalls: 12, parallel: 3 }), h.ports);
+  // then: only B needs another session and the independent review sees all results
+  if (out.kind !== "changed") throw Error();
+  expect(out.task.calls.map((c) => c.step ?? c.role)).toEqual([
+    "planner",
+    "A",
+    "B",
+    "C",
+    "B",
+    "planReviewer",
+  ]);
+  expect(out.task.calls[2]!.error).toMatch(/incomplete.*B.*approach/i);
+  expect(out.task).toMatchObject({
+    phase: "reviewed",
+    detailSessions: { A: "2", B: "5", C: "4" },
+    plan: {
+      steps: [
+        { tests: complete },
+        { approach: "Verify the response.", tests: detail.tests },
+        detailedSteps[2],
+      ],
+    },
+  });
+  expect(h.states.find((s) => s.pending === "planReviewer")?.plan).toEqual(
+    out.task.plan,
+  );
+  expect(h.effects).toEqual([]);
+});
+
+it("repairs a self-reported incomplete generation separately from missing instructions", async () => {
+  // given: the model marked its remaining tests blocked by its own cutoff
+  const cut = {
+    ...incomplete,
+    tests: "Blocked: approach field incomplete.",
+    guidanceIssue: "The generated approach is incomplete.",
+  };
+  const h = taskHarness([plan, cut, detail, detail, detail, review]);
+  // when: the other assignments remain usable
+  const out = await driveTask(planning({ parallel: 3 }), h.ports);
+  // then: the response is replaced in full without an owner question
+  expect(out).toMatchObject({
+    kind: "changed",
+    task: { phase: "reviewed", plan: { steps: detailedSteps } },
+  });
+  expect(h.roles).toHaveLength(6);
+});
+
+it.each([
+  { maxCalls: 11, tries: 1 },
+  { maxCalls: 14, tries: 2 },
+])(
+  "blocks an incomplete detail after $tries attempts without touching the execution reserve",
+  async ({ maxCalls, tries }) => {
+    // given: A keeps returning an unfinished test instruction
+    const cut = { ...detail, tests: " and assert that,".padStart(4000, "x") };
+    const h = taskHarness([plan, cut, detail, detail, cut]);
+    // when: either the next call would exceed the reserve or the repair fails
+    const out = await driveTask(planning({ maxCalls, parallel: 3 }), h.ports);
+    // then: keep the successful siblings but never send an incomplete plan for review
+    if (out.kind !== "changed") throw Error();
+    expect(out.task).toMatchObject({
+      phase: "blocked",
+      pending: null,
+      review: null,
+      stop: expect.stringMatching(/incomplete.*A.*tests/i),
+      detailSessions: { B: "3", C: "4" },
+    });
+    expect(h.roles).toHaveLength(3 + tries);
+    expect(h.roles).not.toContain("planReviewer");
+    expect((await driveTask(out.task, h.ports)).kind).toBe("rejected");
+  },
+);
+
+it("does not override a guidance stop or a partial effect with an automatic repair", async () => {
+  // given: an incomplete response accompanies a real instruction conflict
+  const conflict = {
+    ...incomplete,
+    guidanceIssue: "The project guide is incomplete.",
+  };
+  for (const partial of [false, true]) {
+    const h = taskHarness([plan, conflict, incomplete, detail]);
+    // when: a sibling finishes last
+    const out = await driveTask(planning({ parallel: 3 }), {
+      ...h.ports,
+      ask: async (...args) => {
+        const turn = await h.ports.ask(...args);
+        return partial && args[1].step?.id === "A"
+          ? { ...turn, partial: "Uncertain effect." }
+          : turn;
+      },
+    });
+    // then: no automatic retry
+    expect(out).toMatchObject({
+      kind: "changed",
+      task: {
+        phase: "detailing",
+        pending: partial ? "detailPlanner" : null,
+        stop: partial
+          ? "Uncertain effect."
+          : expect.stringMatching(/guidance/i),
+      },
+    });
+    expect(h.roles).toHaveLength(4);
+  }
+});

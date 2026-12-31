@@ -212,6 +212,10 @@ function prepareSubmission(
     base: t.base,
     plan: t.plan,
     assignment: a.step,
+    repairFields:
+      a.role === "detailPlanner"
+        ? t.detailRepairs.find((repair) => repair.step === a.step!.id)?.fields
+        : undefined,
     setup: t.project.setup,
     checks: t.project.checks,
     candidateDiff: a.diff,

@@ -1,5 +1,8 @@
 import {
   executionCalls,
+  planTextLimit,
+  type DetailRepair,
+  type TaskDetail,
   type ProjectTask,
   type TaskPlan,
   passedPlanReview,
@@ -37,40 +40,77 @@ export function draftedPlan(t: ProjectTask, plan: TaskPlan): Patch {
     phase,
     plan,
     detailSessions,
+    detailRepairs: [],
     guidanceDigest: null,
     review: plan.questions.length ? t.review : null,
   };
 }
 
-export type AcceptedDetail = Readonly<{
-  approach: string;
-  tests: string;
-  sessionId: string;
-}>;
+const fields = ["approach", "tests"] as const;
+export function incompleteFields(
+  answer: TaskDetail,
+  requested: DetailRepair["fields"] = fields,
+) {
+  // A self-reported generation failure can also leave the other field blocked.
+  if (answer.guidanceIssue)
+    return /^(?:the )?generated (?:approach|tests|response|output) (?:is|are|was|were) (?:incomplete|truncated|cut off)\.?$/i.test(
+      answer.guidanceIssue,
+    )
+      ? fields
+      : [];
+  return requested.filter(
+    (field) =>
+      answer[field].length >= planTextLimit - 100 &&
+      !/[.!?]["'”’)`\]]*$/u.test(answer[field]),
+  );
+}
+
+export function incompleteMessage({ step, fields }: DetailRepair) {
+  return `Incomplete detail for step ${step} (${fields.join(", ")}).`;
+}
+
+export type ReceivedDetail = TaskDetail &
+  Readonly<{
+    sessionId: string;
+    incomplete: DetailRepair["fields"];
+  }>;
 
 export function detailedPlan(
   t: ProjectTask,
-  details: ReadonlyMap<string, AcceptedDetail>,
+  details: ReadonlyMap<string, ReceivedDetail>,
+  stop: string | null,
 ): Patch {
+  const repairs = t.detailRepairs.filter((r) => !details.has(r.step));
+  const sessions = new Map(Object.entries(t.detailSessions));
+  let exhausted: string | null = null;
   const steps = t.plan!.steps.map((step) => {
     const detail = details.get(step.id);
-    return detail
-      ? { ...step, approach: detail.approach, tests: detail.tests }
-      : step;
+    if (!detail) return step;
+    const repair = t.detailRepairs.find((r) => r.step === step.id);
+    if (detail.incomplete.length) {
+      const issue = { step: step.id, fields: detail.incomplete };
+      repairs.push(issue);
+      if (repair)
+        exhausted =
+          incompleteMessage(issue) + " Repair failed. Revise the plan.";
+    } else sessions.set(step.id, detail.sessionId);
+    const replace = repair?.fields ?? fields;
+    return {
+      ...step,
+      approach: replace.includes("approach") ? detail.approach : step.approach,
+      tests: replace.includes("tests") ? detail.tests : step.tests,
+    };
   });
-  const detailSessions = {
-    ...t.detailSessions,
-    ...Object.fromEntries(
-      [...details].map(([id, detail]) => [id, detail.sessionId]),
-    ),
-  };
   return {
-    detailSessions,
+    detailSessions: Object.fromEntries(sessions),
+    detailRepairs: repairs,
     plan: { ...t.plan!, steps },
-    phase:
-      Object.keys(detailSessions).length === steps.length
+    phase: exhausted
+      ? "blocked"
+      : sessions.size === steps.length
         ? "plan-review"
         : "detailing",
+    stop: stop ?? exhausted,
   };
 }
 
@@ -117,7 +157,7 @@ export function planningBudgetStop(t: ProjectTask) {
   const reserve = t.project.environment ? executionCalls(t.project, steps) : 0;
   const details = t.phase === "detailing" ? pendingDetails(t).length : 0;
   const required = t.calls.length + Number(planner) + details + 1 + reserve;
-  return required > t.project.maxCalls
-    ? `Insufficient call budget. Need at least ${required} starts including ${reserve} for execution. The limit is ${t.project.maxCalls}. Revise the scope or budget.`
-    : null;
+  if (required <= t.project.maxCalls) return null;
+  const reason = `Insufficient call budget. Need at least ${required} starts including ${reserve} for execution. The limit is ${t.project.maxCalls}. Revise the scope or budget.`;
+  return [...t.detailRepairs.map(incompleteMessage), reason].join(" ");
 }

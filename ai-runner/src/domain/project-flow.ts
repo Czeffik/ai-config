@@ -7,7 +7,9 @@ import {
 import {
   draftedPlan,
   detailedPlan,
-  type AcceptedDetail,
+  type ReceivedDetail,
+  incompleteFields,
+  incompleteMessage,
   pendingDetails,
   reviewedPlan,
   planningBudgetStop,
@@ -303,7 +305,7 @@ async function observeRoles(
   const calls = [...t.calls];
   const answers = [];
   let single;
-  const details = new Map<string, AcceptedDetail>();
+  const details = new Map<string, ReceivedDetail>();
   let stop: string | null = null;
   let files: readonly MeasuredText[] | undefined;
   let partial: string | undefined;
@@ -312,34 +314,61 @@ async function observeRoles(
     const { turn, call } = entry.value;
     const answer = decodeAnswer(t, turn.answer);
     files = turn.files;
-    partial = turn.partial;
+    partial ??= turn.partial;
     if (answer && "support" in answer && answer.support && files?.length !== 0)
       partial ??=
         "A rebuttal requires a verified unchanged writer copy. Inspect the reserved copy.";
+    if (answer) answers.push(answer);
     const error =
       call.error ??
-      (answer && "guidanceIssue" in answer && answer.guidanceIssue
-        ? "Unresolved guidance. Inspect the private report before continuing."
-        : null) ??
       (!call.sessionId || sessions.has(call.sessionId)
         ? "Missing or repeated role session."
         : !answer
           ? "Invalid role output. Inspect the scope and response format."
           : null);
     sessions.add(call.sessionId);
-    calls.push({ ...call, error });
-    if (error) stop = error;
-    if (answer) answers.push(answer);
-    if (answer && "approach" in answer) {
-      if (!error)
-        details.set(call.step!, { ...answer, sessionId: call.sessionId! });
+    if (error || !answer) {
+      calls.push({ ...call, error });
+      stop ??= error;
+      continue;
+    }
+    const incomplete =
+      "approach" in answer
+        ? incompleteFields(
+            answer,
+            t.detailRepairs.find((r) => r.step === call.step)?.fields,
+          )
+        : [];
+    if (
+      !incomplete.length &&
+      "guidanceIssue" in answer &&
+      answer.guidanceIssue
+    ) {
+      stop =
+        "Unresolved guidance. Inspect the private report before continuing.";
+      calls.push({ ...call, error: stop });
+      continue;
+    }
+    if ("approach" in answer) {
+      details.set(call.step!, {
+        ...answer,
+        sessionId: call.sessionId!,
+        incomplete,
+      });
     } else single = answer;
+    calls.push(
+      incomplete.length
+        ? {
+            ...call,
+            error: incompleteMessage({ step: call.step!, fields: incomplete }),
+          }
+        : call,
+    );
   }
   let patch: Patch;
   if (partial || (stop && files?.length))
     patch = { pending: requests[0]!.role, stop: partial ?? stop };
-  else if (t.phase === "detailing")
-    patch = { ...detailedPlan(t, details), stop };
+  else if (t.phase === "detailing") patch = detailedPlan(t, details, stop);
   else if (
     stop &&
     t.phase === "subject-draft" &&
