@@ -88,11 +88,26 @@ def main():
             stop = "Codex exec returned invalid output."
             report.update(phase="planning", stop=stop, plan=None, review=None, guidanceDigest=None)
             report["calls"] = [{**call("planner", 1, stop), "sessionId": None, "usage": None}]
+        if mode.startswith("review-question"):
+            report.update(phase="questions")
+            report["review"].update(questions=[QUESTION], blocking=["Test the CLI mapping."])
+            if mode == "review-question-no-receipt":
+                report["calls"].pop()
+        if mode in ("missing-evidence", "unresolved-evidence"):
+            report["review"]["missingEvidence"] = ["Show that the service can be controlled."]
+            if mode == "missing-evidence":
+                report.update(phase="blocked", stop="Supply missing evidence.")
+        if mode == "unresolved-question":
+            report["review"]["questions"] = [QUESTION]
         if mode.startswith(("question", "revision")):
             report.update(phase="questions", guidanceDigest=None, review=None)
             report["plan"].update(questions=[QUESTION], steps=[])
-            if mode == "question-retained-review":
+            if mode.startswith("question-retained-"):
                 report["review"] = {"summary": "Earlier review", "blocking": ["Missing Wallet policy"], "risks": []}
+                if mode == "question-retained-evidence":
+                    report["review"].update(blocking=[], missingEvidence=["Show the CLI test seam."])
+                if mode == "question-retained-no-receipt":
+                    report["calls"].pop()
                 report["calls"].append(call("planner", 3))
             else:
                 report["calls"].pop()

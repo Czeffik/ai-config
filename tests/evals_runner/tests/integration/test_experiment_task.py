@@ -158,9 +158,33 @@ class ExperimentTask(unittest.TestCase):
                 if dialogue is not None:
                     self.assertEqual([("needs_decision", STARTING_REF, {"questions": [QUESTION]})], dialogue.events)
 
+    def test_review_questions_and_retained_evidence_use_the_verified_clarification_path(self):
+        # Given a reviewer who needs a decision or a planner replying to a request for evidence.
+        for mode in ("review-question", "question-retained-evidence"):
+            with self.subTest(mode=mode):
+                dialogue = RecordingDialogue(CLARIFICATION)
+                # When the operator answers the business question.
+                root, _, result = self.invoke(mode, dialogue=dialogue)
+                # Then only the question reaches the operator and only the revised plan is approved.
+                self.assertEqual("completed", result["workflow"]["stop"])
+                self.assertEqual([("needs_decision", STARTING_REF, {"questions": [QUESTION]})],
+                                 [event for event in dialogue.events if event[0] == "needs_decision"])
+                self.assertEqual([REVISED_REF], [row[3] for row in self.commands(root) if row[0] == "approve"])
+
+    def test_missing_evidence_alone_stops_without_an_operator_question(self):
+        # Given a reviewer who still needs evidence after the last automatic revision.
+        dialogue = RecordingDialogue(CLARIFICATION)
+        # When the adapter verifies the stopped review.
+        root, _, result = self.invoke("missing-evidence", dialogue=dialogue)
+        # Then it records a blocker and never requests a business decision.
+        self.assertEqual("blocked", result["workflow"]["stop"])
+        self.assertEqual(["blocked"], [event[0] for event in dialogue.events])
+        self.assertEqual(["plan", "report"], [row[0] for row in self.commands(root)])
+
     def test_unverified_question_is_never_passed_to_the_operator(self):
         # Given an unsettled checkpoint, substituted questions or a missing planner session.
-        for mode in ("question-pending", "question-report", "question-receipt"):
+        for mode in ("question-pending", "question-report", "question-receipt", "review-question-no-receipt",
+                     "unresolved-question", "unresolved-evidence", "question-retained-no-receipt"):
             with self.subTest(mode=mode):
                 dialogue = RecordingDialogue(CLARIFICATION)
 

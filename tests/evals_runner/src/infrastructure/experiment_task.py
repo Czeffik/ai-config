@@ -131,20 +131,26 @@ def _planning_phase(data, binding):
         return None
     phase = data.get("phase")
     plan, review = data.get("plan"), data.get("review")
-    if not isinstance(plan, dict):
+    if not isinstance(plan, dict) or (review is not None and not isinstance(review, dict)):
+        return None
+    # Older task snapshots have only blocking findings and risks.
+    blocking = review.get("blocking") if review is not None else []
+    evidence = (review or {}).get("missingEvidence", [])
+    questions = (review or {}).get("questions", [])
+    if any(items != [] and not valid_questions(items) for items in (blocking, evidence, questions)):
         return None
     if (phase == "questions" and data.get("stop", True) is None and _observed_text(plan.get("summary"))
             and isinstance(plan.get("criteria"), list) and isinstance(plan.get("steps"), list)
             and valid_questions(plan.get("questions"))):
-        # A question from an automatic redraft can retain the prior blocking review.
-        if review is None or (isinstance(review, dict) and valid_questions(review.get("blocking"))):
-            return phase
-    if (phase == "reviewed" and data.get("stop", True) is None and _reviewed(data)
-            and review.get("blocking") == []):
-        return phase
-    if (phase == "blocked" and _reviewed(data) and valid_questions(review.get("blocking"))):
-        return phase
-    return None
+        # An automatic redraft can retain the previous request for changes or evidence.
+        return phase if review is None or (not questions and (blocking or evidence)) else None
+    if not _reviewed(data):
+        return None
+    if questions:
+        return phase if phase == "questions" and data.get("stop", True) is None else None
+    if blocking or evidence:
+        return phase if phase == "blocked" else None
+    return phase if phase == "reviewed" and data.get("stop", True) is None else None
 
 
 def _reviewed(data):
@@ -231,7 +237,10 @@ def _planning_receipts(report, previous):
             return False
         seen.add(session)
     expected = [("planner", None)]
-    if report["phase"] != "questions":
+    if report["plan"]["questions"]:
+        if report["review"] is not None:
+            expected.insert(0, ("planReviewer", None))
+    else:
         steps = report["plan"]["steps"]
         if len(steps) > 1:
             expected.extend(("detailPlanner", step["id"]) for step in steps)
@@ -448,7 +457,8 @@ def _dispatch(invoke, store, recipe_path, binding, variant, gaps, deadline, dial
                                     starts=plan["callCount"])
                 return replace(dispatch, current=replace(dispatch.current, stop="blocked"))
 
-            ref, questions = plan["ref"], plan["plan"]["questions"]
+            ref = plan["ref"]
+            questions = plan["plan"]["questions"] or plan["review"]["questions"]
             if dialogue and (reason := _revision_budget(receipt.data)):
                 dialogue.record("needs_decision", ref, questions=questions, starts=plan["callCount"])
                 return replace(dispatch, current=replace(dispatch.current, stop=reason))
