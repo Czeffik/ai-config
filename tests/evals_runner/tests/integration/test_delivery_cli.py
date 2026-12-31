@@ -205,7 +205,8 @@ class ShuttleComparison(unittest.TestCase):
             form["criteria"][key] = {"status": "pass", "evidence": "Offline stub"}
         write_json(packet / "assessment.json", dict(form, reviewer="test", independent=True))
         report = collect(self.batch)
-        for text in ("Single variant", "12/12 pass", "domain_fields", "workflow", "reported | pass"):
+        for text in ("Single variant", "14/14 pass", "9/9 pass", "handler_route", "storage_route",
+                     "domain_fields", "workflow", "reported | pass"):
             self.assertIn(text, report)
         self.assertNotIn("estimated cost vs A", report)
         for replacement in ("shuttle", None):
