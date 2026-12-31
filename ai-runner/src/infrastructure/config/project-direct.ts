@@ -99,7 +99,7 @@ export function taskPorts(
     branch: (t) => createTaskBranch(taskTarget(t, directory)),
     inspect: (t) => inspectTaskBranch(taskTarget(t, directory)),
     edit(t, step, files) {
-      // A settled writer has already persisted the exact measured texts.
+      // A settled writer has already persisted the exact measured edits.
       const resource = t.frozen!.resource;
       if (!/^[a-f0-9]{64}$/.test(resource))
         throw Error("Invalid writer reservation.");

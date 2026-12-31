@@ -53,6 +53,30 @@ test("derives changed and new text from every path after the writer stops", ({
   expect(() => p.collect([scope[0]!])).toThrow();
 });
 
+test("measures a removed source separately from an empty file and its moved destination", () => {
+  // given: an approved executable source and an empty write at another path
+  const source = "src/old.sh";
+  const p = projection(
+    projectWorkspace({ [source]: { content: "old\n", mode: 0o755 } }),
+  );
+  onTestFinished(p.dispose);
+  unlinkSync(join(p.dir, source));
+  writeFileSync(join(p.dir, scope[0]!), "");
+
+  // when: both the source and destination are authorized
+  const result = p.collect([...scope, source]);
+
+  // then: absence, zero bytes and the new contents remain distinct
+  expect(result).toEqual([
+    { path: scope[0], content: "" },
+    { path: source, content: null },
+    { path: scope[1], content: "test\n" },
+  ]);
+  expect(() => p.collect(scope)).toThrow("Unapproved path");
+  chmodSync(join(p.dir, scope[1]!), 0o755);
+  expect(() => p.collect([...scope, source])).toThrow("mode change");
+});
+
 test("measures edits to an existing empty file while omitting unchanged files", () => {
   // given: an approved empty executable from the committed tree
   const path = "src/empty.sh";
@@ -71,19 +95,23 @@ test("measures edits to an existing empty file while omitting unchanged files", 
   expect(changes).toContainEqual({ path, content: "#!/bin/sh\nexit 0\n" });
 });
 
-test("refuses an edit whose committed source is binary", () => {
-  // given: the writer replaced an approved binary file with valid text
-  const path = "src/binary.dat";
-  const p = projection(projectWorkspace({ [path]: { content: "a\0b" } }));
-  onTestFinished(p.dispose);
-  writeFileSync(join(p.dir, path), "text\n");
+test.each(["replaces", "deletes"])(
+  "refuses a change that %s a committed binary file",
+  (action) => {
+    // given: the writer changed an approved binary file
+    const path = "src/binary.dat";
+    const p = projection(projectWorkspace({ [path]: { content: "a\0b" } }));
+    onTestFinished(p.dispose);
+    if (action === "replaces") writeFileSync(join(p.dir, path), "text\n");
+    else unlinkSync(join(p.dir, path));
 
-  // when: the copy is measured
-  // then: the original bytes still make the edit ineligible
-  expect(() => p.collect([...scope, path])).toThrow(
-    "Expected bounded project text.",
-  );
-});
+    // when: the copy is measured
+    // then: the original bytes still make the edit ineligible
+    expect(() => p.collect([...scope, path])).toThrow(
+      "Expected bounded project text.",
+    );
+  },
+);
 
 test.each([
   ["hidden file", (dir: string) => writeFileSync(join(dir, ".private"), "x")],
@@ -95,7 +123,10 @@ test.each([
     "second link",
     (dir: string) => linkSync(join(dir, "src/file.txt"), join(dir, "alias")),
   ],
-  ["removal", (dir: string) => unlinkSync(join(dir, "src/file.txt"))],
+  [
+    "out-of-scope removal",
+    (dir: string) => unlinkSync(join(dir, "src/repeated.txt")),
+  ],
   ["mode change", (dir: string) => chmodSync(join(dir, "src/file.txt"), 0o755)],
   [
     "permission change",

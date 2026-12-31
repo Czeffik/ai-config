@@ -7,8 +7,18 @@ import {
 import { expectSubmission } from "../../fixtures/project-submission.js";
 import { it, expect } from "vitest";
 import { join } from "node:path";
-import { existsSync, symlinkSync, writeFileSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  symlinkSync,
+  writeFileSync,
+  readFileSync,
+} from "node:fs";
 import { projectCli } from "../../fixtures/project-cli.js";
+import {
+  commitProjectLinks,
+  gitlinkPath,
+} from "../../fixtures/project-links.js";
 import {
   edit,
   environment,
@@ -79,6 +89,85 @@ it("keeps a dirty checkout untouched through correction, independent review and 
     phase: "accepted",
     callCount: ready.callCount,
   });
+}, 90000);
+
+it("checks and reviews both sides of a move and a deletion through correction", ({
+  onTestFinished,
+}) => {
+  // given: an approved move out of a directory and an obsolete empty file
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  const from = "legacy/value.txt";
+  const to = "src/value.txt";
+  const obsolete = "vendor/obsolete.txt";
+  mkdirSync(join(f.repo, "legacy"));
+  mkdirSync(join(f.repo, "vendor"));
+  writeFileSync(join(f.repo, from), "payload\n");
+  writeFileSync(join(f.repo, obsolete), "");
+  f.git("add", from, obsolete);
+  f.git("commit", "-qm", "Track the legacy value and empty stub");
+  commitProjectLinks(f.repo, f.git);
+  const step = f.plan.steps[0]!;
+  const files = [...step.files, from, to, obsolete];
+  const scope = [{ files, subjects: ["code"] }];
+  const test = `const fs = require('node:fs');
+if (fs.existsSync('legacy/value.txt') || fs.existsSync('vendor/obsolete.txt')) throw Error('obsolete file');
+if (fs.readFileSync('src/value.txt', 'utf8') !== 'payload\\n') throw Error('missing value');
+if (fs.readFileSync('src/input.ts', 'utf8') !== 'new') throw Error('expected new');
+process.stdout.write('ok');`;
+  f.configure();
+  f.script([
+    { ...f.plan, steps: [{ ...step, files, scope }] },
+    review,
+    {
+      ...edit,
+      writes: {
+        [from]: null,
+        [to]: "payload\n",
+        [obsolete]: null,
+        "src/input.ts": "bad",
+        "src/input.test.cjs": test,
+      },
+    },
+    { ...edit, writes: { "src/input.ts": "new" } },
+    review,
+  ]);
+
+  // when: the first check requests a correction in the moved tree
+  const plan = f.ok("plan", "Move the value and remove the stub", "--live");
+  f.ok("approve", plan.id, "--ref", plan.ref);
+  const ready = f.ok("execute", plan.id, "--live", "--trust-project");
+
+  // then: correction and final review both receive the complete path changes
+  expect(ready.phase).toBe("ready");
+  for (const id of [3, 4]) {
+    const { candidateDiff, currentFiles } = JSON.parse(
+      f.prompt(id).split("\n").at(-1)!,
+    );
+    expect(candidateDiff).toContain(
+      `diff --git a/${from} b/${from}\ndeleted file mode`,
+    );
+    expect(candidateDiff).toContain(
+      `diff --git a/${obsolete} b/${obsolete}\ndeleted file mode`,
+    );
+    expect(candidateDiff).toContain(
+      `diff --git a/${to} b/${to}\nnew file mode`,
+    );
+    expect(currentFiles[to]).toBe("payload\n");
+    expect(currentFiles[from]).toBeUndefined();
+    expect(currentFiles[obsolete]).toBeUndefined();
+  }
+  // and: Git records one verified child without touching the source checkout
+  expect(f.git("rev-parse", ready.head + "^")).toBe(plan.base);
+  expect(f.git("ls-tree", ready.head, "--", from, obsolete)).toBe("");
+  expect(f.git("rev-parse", ready.head + ":" + gitlinkPath)).toBe(
+    f.git("rev-parse", plan.base + ":" + gitlinkPath),
+  );
+  expect(f.git("rev-parse", ready.head + ":" + to)).toBe(
+    f.git("rev-parse", plan.base + ":" + from),
+  );
+  expect(f.git("status", "--short", "--", from, to, obsolete)).toBe("");
+  expect(f.ok("accept", plan.id, "--ref", ready.head).phase).toBe("accepted");
 }, 90000);
 
 it("asks a question before planning and accepts a later recipe only after fresh review", ({

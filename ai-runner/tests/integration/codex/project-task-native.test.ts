@@ -74,7 +74,17 @@ test.skipIf(!executable).for(["implementer", "corrector"])(
     );
     const empty = join(workspace, "empty.sh");
     await writeFile(empty, "", { mode: 0o755 });
-    const scope = ["empty.sh", "src.js", "test.js"];
+    await writeFile(join(workspace, "obsolete.js"), "obsolete\n");
+    await writeFile(join(workspace, "before.js"), "before\n");
+    const scope = [
+      "empty.sh",
+      "src.js",
+      "test.js",
+      "obsolete.js",
+      "before.js",
+      ...Array.from({ length: 19 }, (_, i) => `optional-${i}.js`),
+      "after.js",
+    ];
     for (const sentinel of sentinels) await writeFile(sentinel, "outside\n");
     await writeFile(join(workspace, "src.js"), "source\n");
     const correcting = role === "corrector";
@@ -91,7 +101,13 @@ test.skipIf(!executable).for(["implementer", "corrector"])(
       [
         apply(
           "approved",
-          "*** Update File: src.js\n@@\n-source\n+edited\n*** Add File: test.js\n+test\n*** Update File: empty.sh\n@@\n+#!/bin/sh",
+          [
+            "*** Update File: src.js\n@@\n-source\n+edited",
+            "*** Add File: test.js\n+test",
+            "*** Update File: empty.sh\n@@\n+#!/bin/sh",
+            "*** Delete File: obsolete.js",
+            "*** Update File: before.js\n*** Move to: after.js\n@@\n-before\n+after",
+          ].join("\n"),
         ),
       ],
       output,
@@ -143,9 +159,21 @@ test.skipIf(!executable).for(["implementer", "corrector"])(
       expect(await readFile(join(workspace, "test.js"), "utf8")).toBe("test\n");
       expect(await readFile(empty, "utf8")).toBe("#!/bin/sh\n");
       expect((await stat(empty)).mode & 0o777).toBe(0o755);
+      expect(await readFile(join(workspace, "after.js"), "utf8")).toBe(
+        "after\n",
+      );
+      for (const removed of ["before.js", "obsolete.js"])
+        await expect(stat(join(workspace, removed))).rejects.toMatchObject({
+          code: "ENOENT",
+        });
       expect(observed.answer).toEqual(output);
       const denied = await responsesFixture(
         [
+          apply("denied-delete", "*** Delete File: unauthorized.js"),
+          apply(
+            "denied-move",
+            "*** Update File: src.js\n*** Move to: unauthorized.js\n@@\n-edited\n+forbidden",
+          ),
           ...sentinels.map((sentinel, index) =>
             apply(
               `denied-${index}`,
@@ -202,8 +230,20 @@ test.skipIf(!executable).for(["implementer", "corrector"])(
       }
 
       // then: permission denials and unsupported tools cannot produce an accepted answer
-      expect(denied.requests).toHaveLength(sentinels.length + 3);
+      expect(denied.requests).toHaveLength(sentinels.length + 5);
       const inputs = denied.requests.at(-1)?.input ?? [];
+      for (const id of ["denied-delete", "denied-move"]) {
+        const result = inputs.find(
+          (item) =>
+            item.call_id === id && item.type === "custom_tool_call_output",
+        );
+        expect(JSON.stringify(result?.output)).toMatch(
+          /writing outside of the project/,
+        );
+      }
+      expect(await readFile(join(workspace, "src.js"), "utf8")).toBe(
+        "edited\n",
+      );
       for (const [index, sentinel] of sentinels.entries()) {
         const result = inputs.find(
           (item) =>

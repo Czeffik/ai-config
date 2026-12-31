@@ -76,10 +76,13 @@ const emit=obj=>console.log(JSON.stringify(obj));
 emit({type:"thread.started",thread_id:"offline-"+id});
 emit({type:"turn.started"});
 if(answer?.writes){
- const changes=Object.keys(answer.writes).map(path=>({path,kind:fs.existsSync(path)?"update":"add"}));
+ const changes=Object.entries(answer.writes).map(([path,content])=>({path,kind:content===null?"delete":fs.existsSync(path)?"update":"add"}));
  const item={type:"file_change",id:"edit",changes};
  emit({type:"item.started",item:{...item,status:"in_progress"}});
- for(const [path,content] of Object.entries(answer.writes))fs.writeFileSync(path,content,{mode:0o644});
+ for(const [path,content] of Object.entries(answer.writes)){
+   if(content===null)fs.unlinkSync(path);
+   else fs.writeFileSync(path,content,{mode:0o644});
+ }
  emit({type:"item.completed",item:{...item,status:"completed"}});
  delete answer.writes;
 }

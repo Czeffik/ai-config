@@ -56,11 +56,10 @@ export function collectProjection(
     requireGit(
       scope.includes(path) &&
         path.toLowerCase() !== ".ai-runner.json" &&
-        file &&
-        file.mode === (before?.mode ?? "100644"),
-      "Unapproved path, deletion or mode change.",
+        (!file || file.mode === (before?.mode ?? "100644")),
+      "Unapproved path or mode change.",
     );
     if (before) editable(before);
-    return { path, content: editable(file) };
+    return { path, content: file ? editable(file) : null };
   });
 }
