@@ -71,7 +71,7 @@ const ambiguity = {
   detailing:
     "Report unresolved guidance ambiguity or missing evidence in guidanceIssue and stop.",
   "plan-review":
-    "Report unresolved guidance ambiguity or missing evidence in blocking findings.",
+    "Put decisions only the owner can settle in questions. Use missingEvidence for specific facts the planner must establish before approval.",
   implementing:
     "Report unresolved guidance ambiguity or missing evidence in guidanceIssue and stop.",
   correcting:

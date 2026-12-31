@@ -263,8 +263,11 @@ it("keeps open review findings and a planner response through an owner clarifica
   for (const index of [3, 4]) {
     const input = JSON.parse(f.prompt(index).split("\n").at(-1)!);
     expect(input.ownerInput).toEqual([clarification]);
-    expect(input.feedback).toEqual(expect.arrayContaining(findings));
-    expect(input.feedback).toContainEqual(expect.stringContaining(response));
+    expect(input.feedback).toEqual(findings);
+    expect(input.planDiscussion).toEqual([
+      expect.stringContaining(response),
+      expect.stringContaining("Which API must stay stable?"),
+    ]);
   }
   expect(JSON.parse(f.prompt(4).split("\n").at(-1)!).plan).toEqual(revised);
   expect(replacement).toMatchObject({

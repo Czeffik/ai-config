@@ -84,6 +84,148 @@ it("details multiple steps separately and re-reviews a corrected plan", async ()
   expect(h.readiness).toEqual([]);
 });
 
+it("keeps optional plan advice visible without spending a revision", async () => {
+  // given: one independently verifiable increment and a preference for two
+  const advice = ["Consider splitting the change into two steps."];
+  const h = taskHarness([{ ...review, advice, risks: ["One larger diff."] }]);
+  // when: the independent review returns only advice and a residual risk
+  const out = await driveTask(plannedTask({ phase: "plan-review" }), h.ports);
+  // then: it needs approval but no further planner or reviewer
+  expect(out).toMatchObject({
+    kind: "changed",
+    task: {
+      phase: "reviewed",
+      review: { advice },
+      feedback: [],
+      approval: null,
+    },
+  });
+  expect(h.roles).toEqual(["planReviewer"]);
+  expect(h.effects).toEqual([]);
+});
+
+it("requests missing plan evidence from the planner before fresh review", async () => {
+  // given: the review needs proof that a test double is feasible
+  const proof = "How can the final service be controlled?";
+  const h = taskHarness([
+    { ...review, missingEvidence: [proof, proof] },
+    {
+      ...draft,
+      summary:
+        "Make the service extensible and record calls in a test subclass.",
+    },
+    review,
+  ]);
+  // when: the planner supplies the evidence within the automatic revision budget
+  const out = await driveTask(plannedTask({ phase: "plan-review" }), h.ports);
+  // then: the independent reviewer sees the same open question once
+  expect(h.roles).toEqual(["planReviewer", "planner", "planReviewer"]);
+  const retry = h.states.find(
+    (s) => s.phase === "plan-review" && s.planRound === 1,
+  )!;
+  expect(retry.feedback).toEqual([expect.stringContaining(proof)]);
+  expect(out).toMatchObject({
+    kind: "changed",
+    task: { phase: "reviewed", feedback: [], planRound: 1 },
+  });
+  expect(h.effects).toEqual([]);
+});
+
+it("keeps the previous decision and its disposition when a second review still needs work", async () => {
+  // given: an owner clarification and a planner rebuttal resolve the earlier objections
+  const question = "Which signature is public?";
+  const finding = "A commit subject is missing.";
+  const proof = "The title supplies the subject.";
+  const disposition =
+    "The handler signature is preserved and the title is valid.";
+  const remaining = "Verify the CLI command and call count.";
+  const h = taskHarness([
+    { ...review, blocking: [finding], questions: [question] },
+    { ...draft, summary: proof },
+    { ...review, summary: disposition, blocking: [remaining] },
+    draft,
+    review,
+  ]);
+  const initial = await driveTask(
+    plannedTask({ phase: "plan-review" }),
+    h.ports,
+  );
+  if (initial.kind !== "changed") throw Error(initial.reason);
+  const clarified = decideTask(initial.task, {
+    action: "revise",
+    ref: initial.task.ref,
+    text: "Keep the handler signature.",
+    project: initial.task.project,
+    team: initial.task.team,
+  });
+  if (clarified.kind !== "changed") throw Error(clarified.reason);
+  // when: a different finding requires a further plan
+  const out = await driveTask(clarified.task, h.ports);
+  // then: fresh review has the prior evidence and the current work
+  const retry = h.states.find(
+    (s) => s.phase === "plan-review" && s.planRound === 1,
+  )!;
+  expect(retry.feedback).toEqual([remaining]);
+  expect(retry.planDiscussion).toEqual([
+    finding,
+    expect.stringContaining(question),
+    expect.stringContaining(proof),
+    expect.stringContaining(disposition),
+  ]);
+  expect(out).toMatchObject({
+    kind: "changed",
+    task: { phase: "reviewed", planDiscussion: [] },
+  });
+});
+
+it("stops on missing plan evidence when no automatic revision remains", async () => {
+  // given: a verification gap with no confirmed defect
+  const missingEvidence = ["Show that a missing suite fails verification."];
+  const h = taskHarness([{ ...review, missingEvidence }]);
+  const task = plannedTask({ phase: "plan-review" });
+  // when: the last review requests evidence
+  const out = await driveTask(
+    { ...task, planRound: task.project.planRevisions },
+    h.ports,
+  );
+  // then: approval remains unavailable and the operator can supply the missing evidence
+  expect(out).toMatchObject({
+    kind: "changed",
+    task: {
+      phase: "blocked",
+      stop: expect.stringMatching(/evidence/),
+      review: { missingEvidence },
+    },
+  });
+  expect(h.roles).toEqual(["planReviewer"]);
+});
+
+it.each(["questions", "missingEvidence", "blocking"])(
+  "refuses approval and execution while a review has unresolved %s",
+  async (field) => {
+    // given: a checkpoint whose phase claims a pass despite an open finding
+    const task = plannedTask({
+      review: { ...review, [field]: ["Unresolved"] },
+    });
+    const h = taskHarness([]);
+    // when: the owner approves or resumes a previously approved checkpoint
+    const approve = decideTask(task, {
+      action: "approve",
+      ref: task.ref,
+      actor: "operator",
+    });
+    const resume = await driveTask(
+      { ...task, phase: "approved", approval: "operator" },
+      h.ports,
+    );
+    // then: neither gate permits the first effect
+    expect(approve.kind).toBe("rejected");
+    expect(resume.kind).toBe("rejected");
+    expect(h.effects).toEqual([]);
+    expect(h.roles).toEqual([]);
+  },
+);
+
 it("checks each correction and reviews the latest candidate before committing", async () => {
   // given: a test fails and a reviewer then requests another fix
   const h = taskHarness(

@@ -9,7 +9,8 @@ import {
   projectCheckpoints,
   replaceTaskSnapshot,
 } from "../../fixtures/project-checkpoint.js";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   renameSync,
@@ -829,6 +830,85 @@ it(
     ).toBe("reviewed");
   },
 );
+
+it("asks the owner only for a decision and carries required review work into the replacement", ({
+  onTestFinished,
+}) => {
+  // given: an independent review with a decision, a defect, missing evidence and advice
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  f.configure();
+  const decision = "Which legacy file format must remain readable?";
+  const defect = "Validate inconsistent stored history.";
+  const proof = "Explain how failed updates preserve the file.";
+  const advice = "Consider a separate test helper.";
+  const answer = "Only the current format is supported.";
+  f.script([
+    f.plan,
+    {
+      ...review,
+      questions: [decision],
+      blocking: [defect],
+      missingEvidence: [proof],
+      advice: [advice],
+    },
+    f.plan,
+    { ...review, advice: [advice] },
+  ]);
+  // when: review stops for owner input
+  const paused = f.ok("plan", "Validate saved history", "--live");
+  // then: only a clarification is requested, and status distinguishes the categories
+  expect(paused).toMatchObject({
+    phase: "questions",
+    callCount: 2,
+    review: { questions: [decision] },
+  });
+  expect(paused.next).toContain("revise");
+  const status = execFileSync(
+    resolve("../bin/ai-runner"),
+    ["task", "status", paused.id],
+    {
+      cwd: f.repo,
+      env: f.env,
+      encoding: "utf8",
+      timeout: 5000,
+    },
+  );
+  expect(status).toContain("? " + decision);
+  expect(status).toContain("Blocking: " + defect);
+  expect(status).toContain("Missing evidence: " + proof);
+  expect(status).toContain("Advice: " + advice);
+  expect(f.cli("approve", paused.id, "--ref", paused.ref).status).not.toBe(0);
+
+  // when: the owner settles the decision
+  const revised = f.ok(
+    "revise",
+    paused.id,
+    answer,
+    "--ref",
+    paused.ref,
+    "--live",
+  );
+  // then: the replacement needs independent review and carries no advisory blocker
+  expect(revised).toMatchObject({
+    phase: "reviewed",
+    callCount: 4,
+    approval: null,
+    review: { advice: [advice] },
+  });
+  for (const index of [2, 3]) {
+    const input = JSON.parse(f.prompt(index).split("\n").at(-1)!);
+    expect(input.ownerInput).toEqual([answer]);
+    expect(input.feedback).toEqual([
+      defect,
+      expect.stringContaining(proof),
+      expect.stringContaining(decision),
+    ]);
+  }
+  expect(f.ok("approve", paused.id, "--ref", revised.ref).phase).toBe(
+    "approved",
+  );
+}, 10_000);
 
 it("supplies bounded committed Markdown to a planner with no known scope", ({
   onTestFinished,

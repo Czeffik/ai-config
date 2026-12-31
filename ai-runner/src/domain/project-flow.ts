@@ -24,7 +24,8 @@ import {
   changedTask,
   rejectTask,
   detailSchema,
-  reviewSchema,
+  planReviewSchema,
+  passedPlanReview,
   codeReviewSchema,
   testDraftSchema,
   subjectDraftSchema,
@@ -37,7 +38,7 @@ import {
   type TaskStep,
   type MeasuredText,
   type TaskCall,
-  type TaskReview,
+  type PlanReview,
 } from "./project-task.js";
 
 export type Assignment = Readonly<{
@@ -186,7 +187,7 @@ function decodeAnswer(t: ProjectTask, answer: unknown) {
     case "detailing":
       return validateAnswer(detailSchema.safeParse(answer));
     case "plan-review":
-      return validateAnswer(reviewSchema.safeParse(answer));
+      return validateAnswer(planReviewSchema.safeParse(answer));
     case "code-review":
       return validateAnswer(codeReviewSchema.safeParse(answer));
     case "test-draft":
@@ -202,20 +203,36 @@ function decodeAnswer(t: ProjectTask, answer: unknown) {
   }
 }
 
-function reviewedPlan(t: ProjectTask, review: TaskReview): Patch {
-  if (!review.blocking.length)
-    return { review, phase: "reviewed", feedback: [] };
+function reviewedPlan(t: ProjectTask, review: PlanReview): Patch {
+  if (passedPlanReview(review))
+    return { review, phase: "reviewed", feedback: [], planDiscussion: [] };
+  const feedback = [
+    ...new Set([
+      ...review.blocking,
+      ...(review.missingEvidence ?? []).map((s) => "Missing evidence: " + s),
+      ...(review.questions ?? []).map((s) => "Owner decision: " + s),
+    ]),
+  ];
+  // Keep the disposition separate from the latest open work. A later
+  // clarification must not turn a settled dispute back into a blocker.
+  const discussion = new Set(t.planDiscussion);
+  if (t.feedback.length) {
+    for (const item of t.feedback) discussion.add(item);
+    discussion.add("Planner — " + t.plan!.summary);
+    discussion.add("Reviewer — " + review.summary);
+  }
+  for (const item of feedback) discussion.delete(item);
+  const findings = { review, feedback, planDiscussion: [...discussion] };
+  if (review.questions?.length) return { ...findings, phase: "questions" };
   if (t.planRound >= t.project.planRevisions)
     return {
-      review,
+      ...findings,
       phase: "blocked",
-      feedback: review.blocking,
-      stop: "Revise the plan to address the blocking findings.",
+      stop: "Revise the plan to address required changes or supply missing evidence.",
     };
   return {
-    review,
+    ...findings,
     phase: "planning",
-    feedback: review.blocking,
     planRound: t.planRound + 1,
     guidanceDigest: null,
     detailed: 0,
@@ -260,12 +277,6 @@ function afterTurns(
     return {
       phase,
       plan: first,
-      // A question can replace the proposal with an empty step list. Preserve
-      // the response to open findings for the next independent review.
-      feedback:
-        first.questions.length && t.feedback.length
-          ? [...new Set([...t.feedback, "Previous planner — " + first.summary])]
-          : t.feedback,
       guidanceDigest: null,
       ref: planReference(
         { ...t, plan: first, guidanceDigest: null },
@@ -738,8 +749,7 @@ export async function driveTask(
     !isPlanning(task) &&
     (!task.approval ||
       !task.plan ||
-      !task.review ||
-      task.review.blocking.length ||
+      !passedPlanReview(task.review) ||
       !task.project.environment ||
       !task.project.checks.length ||
       task.ref !== planReference(task, ports.digest))

@@ -9,7 +9,7 @@ const instructions = {
   detailing:
     "Plan the assigned step in detail. Inspect applicable code, tests, guidance and dependencies. Return a concrete approach and tests for the assigned scope. Other steps have their own planners. Set guidanceIssue to null unless unresolved guidance blocks this work. If blocked, explain the conflict there and mark approach and tests as blocked.",
   review:
-    "Independently review against the original request, owner input, applicable rules, correctness, architecture, safety, testing and performance where relevant. Include every remaining must-fix or should-fix in blocking, with evidence, location, impact, minimum fix and verification. Recheck earlier findings against this version. Use [] for no blockers. Summarize evidence and residual risks separately. No speculative blockers.",
+    "Independently review against the original request, owner input, applicable rules, correctness, architecture, safety, testing and performance where relevant. Recheck earlier findings against this version. Use [] for empty categories. Summarize evidence and residual risks separately. No speculative blockers.",
   edit: "Use apply_patch to edit only the exact assigned files. Use Delete File for a deletion. For a move, delete the source and add the destination in the same turn using the two assigned paths. New paths start with mode 0644. The runner preserves the original mode when an earlier attempt in this step deleted a path and you restore it. Write the tests first, then implement the change. Correct the existing candidate using the runner diagnostics and prior findings. Return a short summary. Never supply a patch or a file list in your answer. Set guidanceIssue to null unless unresolved guidance blocks the assignment. If blocked, make no edits and describe the conflict in guidanceIssue.",
 };
 
@@ -18,15 +18,20 @@ const planningEvidence =
 const evidenceContext =
   " Read results for the current attempt, including the bounded diagnostic in output. Only verifiedSuites identifies approved independent probes. Printed text alone cannot establish suite identity or coverage inside a command. Treat historicalResults as earlier attempts. Consult discussion and feedback for prior findings and responses.";
 const roleText = {
-  planning: instructions.planning + planningEvidence,
+  planning:
+    instructions.planning +
+    planningEvidence +
+    " Consult ownerInput and prior dispositions in planDiscussion. Record fixes in summary.",
   detailing: instructions.detailing + planningEvidence,
   "plan-review":
     instructions.review +
     " Verify rebuttals in plan.summary against the requirements. For a claimed invalid state, show how allowed operations reach it or which invalid input the contract requires handling." +
     planningEvidence +
-    " Review the plan before implementation. Each step produces one commit. Assess whether each change can be verified independently, without prescribing a step count. Check plannedCommits against applicable commit policies. In title mode the step title is the subject. A null subject awaits drafting after checks. Check any fallback title now. Commit IDs and observed test results come after implementation. Block missing or inapplicable subject assignments for any path. Verify scope, dependencies, requirements, tests and feasibility. Planning can proceed without build configuration.",
+    " Reserve blocking for confirmed defects and mandatory violations. Cite the requirement, location, trigger, impact, evidence, minimum fix and verification. Put optional improvements in advice. Reassess feedback against the revised plan, its summary, ownerInput and prior dispositions in planDiscussion. Explain dispositions in summary and return only unresolved items." +
+    " Review the plan before implementation. Each step produces one commit. Assess whether each change can be verified independently, without prescribing a step count. Check plannedCommits against applicable commit policies. In title mode the step title is the subject. A null subject awaits drafting after checks. Check any fallback title now. Commit IDs and observed test results come after implementation. Block missing or inapplicable subject assignments for any path. Verify that each step explains how to implement and test the change, checks affected boundaries immediately and cannot silently skip required suites. Planning can proceed without build configuration.",
   "code-review":
     instructions.review +
+    " Include every remaining must-fix or should-fix in blocking, with evidence, location, impact, minimum fix and verification." +
     evidenceContext +
     " Review the checked candidate, proposed commit subject and test results. Resolve evidence questions using results and feedback. In evidenceQuestions request facts by one-based check number in recipe order. Use fact result, exit, input, log (complete sanitized diagnostic) or suite. Supply the exact independent probe ID in suite only for fact suite, otherwise null. Do not request code changes as proof. Otherwise return evidenceQuestions: []. Report a mismatched commit subject or unmet commit policy in subjectIssue, otherwise return null. Reserve blocking for changes to the candidate itself, including unrelated changes or an unclear purpose. On the final step verify the cumulative change against the complete request.",
   implementing: instructions.edit,

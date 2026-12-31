@@ -147,6 +147,16 @@ Approval binds the repository, base commit, launcher Git revision, model configu
 
 ## Resolve review questions
 
+### Plan review
+
+The plan reviewer separates required changes (`blocking`), facts needed before approval (`missingEvidence`), owner decisions (`questions`) and optional improvements (`advice`). Advice and residual `risks` alone allow the plan to reach `reviewed`.
+
+An owner decision pauses the task at `questions` and preserves any accompanying findings. Check both `plan.questions` and `review.questions` in JSON. Otherwise, required changes and missing evidence return to the planner within `planRevisions`. When that allowance runs out, the task stops at `blocked`. Use [revision](#script-individual-decisions) to clarify the issue.
+
+The planner records fixes and evidence for disputed findings in `summary`. For example, a planner can identify the step title used as the commit subject while still addressing a missing CLI test. A fresh reviewer checks each response against the revised plan and records the outcome in the review summary. If more work remains, the next roles receive the latest open findings in `feedback` and earlier exchanges in `planDiscussion`. Only a passing review of the current plan permits approval.
+
+### Code review
+
 A source defect belongs in `blocking`. A question about verification belongs in `evidenceQuestions`. For example, `{"check":1,"fact":"suite","suite":"PublicChecks"}` asks whether the approved independent probe for the first check was `PublicChecks`. A passing wrapper or two identical `SubmissionTests passed` lines cannot prove that. The runner compares the exact ordered receipts, including the tree, attempt, command, probe and approved digests. The other facts are `result`, `exit`, `input` and `log`. Set `suite` to `null` for those. Each question must name a check and a fact. The runner rejects free text, including pending requests in saved tasks.
 
 The corrector and both reviewers receive the current `results`, earlier `historicalResults`, findings and responses in their read-only input. No shell or host log path is required. Each current log excerpt is limited to 6 KiB. A complete log request requires the full sanitized diagnostic to fit. The runner withholds recognizable credentials. It reserves space for the latest review, writer response and current feedback and counts omitted older entries in `evidenceOmitted`. The JSON report lists the command, outcome, duration, tree, attempt, known exit, verified probe IDs and log status under `verification`.

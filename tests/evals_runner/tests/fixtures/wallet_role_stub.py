@@ -65,7 +65,10 @@ def role_answer(context, scenario):
         return plan(scenario)
     if role == "planReviewer":
         require(context["plan"]["steps"] == steps, "Expected the Wallet step assignments")
-        return {"summary": "The synthetic plan covers the Wallet reference edits.", "blocking": [], "risks": []}
+        require(context["plannedCommits"] == [{"step": s["id"], "subject": s["title"]} for s in steps],
+                "Expected every Wallet step title as its commit subject")
+        return {"summary": "The synthetic plan covers the Wallet reference edits.", "blocking": [], "risks": [],
+                "questions": [], "missingEvidence": [], "advice": []}
 
     require(assignment in steps, "Expected the exact Wallet step assignment")
     if role == "detailPlanner":
@@ -122,6 +125,12 @@ def main(args):
     if context["role"] == "detailPlanner":
         require("complete CI" in context["request"] and "starter_readme" in context["request"]
                 and "starter_port" in context["request"], "Expected read-only starter contracts during detailing")
+    if context["role"] in ("detailPlanner", "planReviewer"):
+        for path in ("TASK.md", "src/main/java/desk/Main.java", "src/main/java/desk/interfaces/Cli.java",
+                     "src/main/java/desk/domain/WalletService.java", "src/main/java/desk/domain/WalletPort.java"):
+            require(context["currentFiles"].get(path) == (CASE / "project" / path).read_text(encoding="utf-8"),
+                    f"Missing pinned Wallet dependency: {path}")
+        require("distribution:rules/commits.md#atomic-commits" in guidance, "Missing commit policy")
     require("distribution:rules/collaboration.md#working-mode" in guidance,
             "Expected resolved current role guidance")
     started = time.monotonic_ns()

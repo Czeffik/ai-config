@@ -18,7 +18,7 @@ import {
   detailSchema,
   testDraftSchema,
   subjectDraftSchema,
-  reviewSchema,
+  planReviewSchema,
   codeReviewSchema,
   type ProjectTask,
   type TaskTurn,
@@ -61,7 +61,7 @@ const maxPromptBytes = 512 * 1024;
 const schemas = {
   planning: draftSchema,
   detailing: detailSchema,
-  "plan-review": reviewSchema,
+  "plan-review": planReviewSchema,
   "code-review": codeReviewSchema,
   "test-draft": testDraftSchema,
   "subject-draft": subjectDraftSchema,
@@ -208,6 +208,7 @@ function prepareSubmission(
     request: t.request,
     knownScope: t.project.scope,
     ownerInput: t.instructions,
+    planDiscussion: isPlanning(t) ? t.planDiscussion : undefined,
     base: t.base,
     plan: t.plan,
     assignment: a.step,
@@ -236,7 +237,11 @@ function prepareSubmission(
   const input = { ...context, ...evidence };
   const prompt = introduction + JSON.stringify(input);
   const tooLarge = Buffer.byteLength(prompt) > maxPromptBytes;
-  if (tooLarge && isPlanning(t) && t.feedback.length)
+  if (
+    tooLarge &&
+    isPlanning(t) &&
+    (t.feedback.length || t.planDiscussion?.length)
+  )
     throw Error(
       "Role guidance and required plan feedback exceed the 512 KiB prompt limit.",
     );

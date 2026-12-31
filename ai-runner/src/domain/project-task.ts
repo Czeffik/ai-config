@@ -167,10 +167,15 @@ export const detailSchema = z.strictObject({
   tests: text,
   guidanceIssue: text.nullable(),
 });
-export const reviewSchema = z.strictObject({
+const reviewSchema = z.strictObject({
   summary: text,
   blocking: messages,
   risks: messages,
+});
+export const planReviewSchema = reviewSchema.extend({
+  questions: messages.default([]),
+  missingEvidence: messages.default([]),
+  advice: messages.default([]),
 });
 export const evidenceQuestion = z
   .strictObject({
@@ -198,6 +203,18 @@ export const subjectDraftSchema = z.strictObject({
 type TaskPlan = DeepReadonly<z.infer<typeof draftSchema>>;
 export type TaskStep = TaskPlan["steps"][number];
 export type TaskReview = DeepReadonly<z.infer<typeof reviewSchema>>;
+// Existing version 2 checkpoints may predate the separate plan categories.
+export type PlanReview = DeepReadonly<z.input<typeof planReviewSchema>>;
+
+export function passedPlanReview(review: PlanReview | null) {
+  return (
+    !!review &&
+    !review.blocking.length &&
+    !review.questions?.length &&
+    !review.missingEvidence?.length
+  );
+}
+
 export function validateDraft(value: unknown): TaskPlan | null {
   const parsed = draftSchema.safeParse(value);
   if (!parsed.success || containsCredential(parsed.data)) return null;
@@ -277,7 +294,7 @@ export type ProjectTask = DeepReadonly<
     head: string;
     instructions: readonly string[];
     plan: TaskPlan | null;
-    review: TaskReview | null;
+    review: PlanReview | null;
     guidanceDigest: string | null;
     planRound: number;
     detailed: number;
@@ -307,6 +324,7 @@ export type ProjectTask = DeepReadonly<
     tree: string | null;
     checks: readonly GateResult[];
     feedback: string[];
+    planDiscussion?: readonly string[];
     evidenceRequests?: readonly EvidenceQuestion[];
     answeredEvidence?: boolean;
     rebutted?: boolean;
@@ -406,8 +424,7 @@ export function decideTask(task: ProjectTask, decision: Decision): TaskOutcome {
       task.phase !== "reviewed" ||
       !task.guidanceDigest ||
       !task.plan ||
-      !task.review ||
-      task.review.blocking.length
+      !passedPlanReview(task.review)
     )
       return rejectTask("An independent passing review is required.");
     if (!task.project.environment)
@@ -450,6 +467,13 @@ export function decideTask(task: ProjectTask, decision: Decision): TaskOutcome {
     return rejectTask("Start a new plan for changes after execution begins.");
   if (!validInstruction(decision.text))
     return rejectTask("Supply a nonempty clarification without credentials.");
+  // The next draft replaces the question and any accompanying rebuttal.
+  const discussion = new Set(task.planDiscussion);
+  if (task.plan?.questions.length) {
+    discussion.add("Planner — " + task.plan.summary);
+    for (const question of task.plan.questions)
+      discussion.add("Owner decision: " + question);
+  }
   return changedTask({
     ...task,
     phase: "planning",
@@ -458,6 +482,7 @@ export function decideTask(task: ProjectTask, decision: Decision): TaskOutcome {
     approval: null,
     ref: "",
     review: null,
+    planDiscussion: [...discussion],
     planRound: 0,
     detailed: 0,
     stop: null,

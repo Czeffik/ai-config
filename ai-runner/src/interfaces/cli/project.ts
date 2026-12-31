@@ -218,6 +218,9 @@ export function taskText(t: ProjectTask, summary: ProjectSummary) {
       "",
       "Plan review: " + t.review.summary,
       ...t.review.blocking.map((s) => "Blocking: " + s),
+      ...(t.review.missingEvidence ?? []).map((s) => "Missing evidence: " + s),
+      ...(t.review.questions ?? []).map((s) => "? " + s),
+      ...(t.review.advice ?? []).map((s) => "Advice: " + s),
       ...t.review.risks.map((s) => "Risk: " + s),
     );
   if (t.phase === "reviewed") {
