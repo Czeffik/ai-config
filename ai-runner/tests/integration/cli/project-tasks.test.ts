@@ -314,6 +314,40 @@ it("keeps recent correction findings when older reviews exceed the prompt budget
   });
 }, 10000);
 
+it.for(["title", "draft", "draft-or-title"] as const)(
+  "shows the plan reviewer which subjects are known under %s",
+  (mode, { onTestFinished }) => {
+    // given: two titled steps and the selected recipe policy
+    const f = projectCli();
+    onTestFinished(f.dispose);
+    const first = f.plan.steps[0]!;
+    const second = { ...first, id: "B", title: "Handle empty input" };
+    const task = roleCheckpoint(f, {
+      phase: "plan-review",
+      plan: { ...f.plan, steps: [first, second] },
+      project: validateProject({ commitSubject: mode })!,
+    });
+    f.script([review]);
+
+    // when: the independent reviewer receives the combined plan
+    const turn = f.turn(task, { role: "planReviewer" });
+    expect(turn.error).toBeUndefined();
+    const prompt = f.prompt(0);
+    const context = JSON.parse(prompt.split("\n").at(-1)!);
+
+    // then: a later draft stays unresolved and only an approved fallback is named
+    expect(context.commitSubjectMode).toBe(mode);
+    expect(context.plannedCommits).toEqual(
+      [first, second].map(({ id, title }) => ({
+        step: id,
+        subject: mode === "title" ? title : null,
+        ...(mode === "draft-or-title" ? { fallback: title } : {}),
+      })),
+    );
+    expect(prompt).toContain("## distribution:rules/commits.md#atomic-commits");
+  },
+);
+
 it("omits check transcripts from the subject drafter", ({ onTestFinished }) => {
   // given: slicing a private diagnostic before screening would reveal the value
   const f = projectCli();

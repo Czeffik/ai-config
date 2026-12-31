@@ -63,6 +63,13 @@ const audiences = {
   review: ["plan-review", "code-review"],
   plan: ["planning", "detailing", "plan-review"],
   planner: ["planning", "detailing"],
+  commitPolicy: [
+    "planning",
+    "detailing",
+    "plan-review",
+    "code-review",
+    "committing",
+  ],
 } satisfies Record<string, readonly GuidancePhase[]>;
 type Audience = keyof typeof audiences | GuidancePhase;
 type Condition = Subject | "integration" | "setup" | "boundaries" | "flow";
@@ -193,7 +200,7 @@ const sections: readonly Selection[] = [
   block("rules/review.md#independence-and-evidence", "review", "inline"),
   ["rules/review.md#findings-and-severity", "review", "inline"],
   block("rules/review.md#corrections-and-completion", "revision", "inline"),
-  ["rules/commits.md#atomic-commits", "committing", "inline"],
+  ["rules/commits.md#atomic-commits", "commitPolicy", "inline"],
   [
     "rules/architecture.md#application-and-component-architecture",
     "work",
@@ -345,11 +352,7 @@ export function projectCondition(
     case "committing":
       // The title is drafted with the plan. Both reviewers need project
       // commit constraints to flag an unresolved mismatch before Git.
-      return (
-        phase === "committing" ||
-        applies("plan", phase) ||
-        applies("review", phase)
-      );
+      return applies("commitPolicy", phase);
     case "git repository changes":
       return true;
     case "before implementing decisions or handing off work, and for requested reviews":

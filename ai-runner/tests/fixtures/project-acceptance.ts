@@ -326,6 +326,7 @@ export const ordersAcceptance = {
     ],
     sources: [
       ...common,
+      commit,
       deliveryPlanning,
       ...rootPlanning,
       ...planningRequirements,
@@ -339,7 +340,6 @@ export const ordersAcceptance = {
       detail.source,
       planCheck.source,
       codeCheck.source,
-      commit.source,
       ...ordersWork.map((expected) => expected.source),
     ],
   },
@@ -361,6 +361,7 @@ export const ordersAcceptance = {
       ],
       sources: [
         ...common,
+        commit,
         deliveryPlanning,
         ...rootPlanning,
         ...planningRequirements,
@@ -375,7 +376,6 @@ export const ordersAcceptance = {
         detail.source,
         planCheck.source,
         codeCheck.source,
-        commit.source,
       ],
     },
     detailing: {
@@ -386,6 +386,7 @@ export const ordersAcceptance = {
       schemaRequired: ["approach", "tests", "guidanceIssue"],
       sources: [
         ...common,
+        commit,
         deliveryPlanning,
         detail,
         ...planningRequirements,
@@ -399,7 +400,6 @@ export const ordersAcceptance = {
         ...rootKeys,
         planCheck.source,
         codeCheck.source,
-        commit.source,
       ],
     },
     "plan-review": {
@@ -410,6 +410,7 @@ export const ordersAcceptance = {
       schemaRequired: ["summary", "blocking", "risks"],
       sources: [
         ...common,
+        commit,
         planCheck,
         ...planningRequirements,
         reviewScope,
@@ -423,7 +424,6 @@ export const ordersAcceptance = {
         deliveryPlanning.source,
         detail.source,
         codeCheck.source,
-        commit.source,
       ],
     },
     implementing: {
@@ -477,6 +477,7 @@ export const ordersAcceptance = {
       ],
       sources: [
         ...common,
+        commit,
         reviewScope,
         ...independentReview,
         codeCheck,
@@ -489,7 +490,6 @@ export const ordersAcceptance = {
         deliveryPlanning.source,
         detail.source,
         planCheck.source,
-        commit.source,
       ],
     },
     committing: {

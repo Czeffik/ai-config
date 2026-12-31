@@ -7,6 +7,7 @@ import { z } from "zod";
 import { join } from "node:path";
 import { mkdirSync, rmSync } from "node:fs";
 import type { Assignment, TaskPorts } from "../../domain/project-flow.js";
+import { plannedCommits } from "../../domain/project-commit.js";
 import { containsCredential } from "../../domain/contract-values.js";
 import {
   draftSchema,
@@ -209,6 +210,11 @@ function prepareSubmission(
     setup: t.project.setup,
     checks: t.project.checks,
     candidateDiff: a.diff,
+    commitSubjectMode:
+      phase === "planning" || phase === "plan-review"
+        ? t.project.commitSubject
+        : undefined,
+    plannedCommits: phase === "plan-review" ? plannedCommits(t) : undefined,
     commitSubject:
       t.phase === "code-review" ? (t.subject ?? a.step!.title) : undefined,
     cumulativeDiff: cumulative,

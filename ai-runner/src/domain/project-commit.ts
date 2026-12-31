@@ -3,6 +3,15 @@ import type { GuidanceEvidence } from "./project-instructions.js";
 
 type Digest = (text: string) => string;
 
+export function plannedCommits(task: ProjectTask) {
+  const mode = task.project.commitSubject;
+  return task.plan!.steps.map(({ id, title }) => ({
+    step: id,
+    subject: mode === "title" ? title : null,
+    ...(mode === "draft-or-title" ? { fallback: title } : {}),
+  }));
+}
+
 export function reviewedChange(
   task: ProjectTask,
   diff: string,

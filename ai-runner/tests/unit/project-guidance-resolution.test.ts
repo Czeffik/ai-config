@@ -837,17 +837,23 @@ it("makes commit conditions available for drafting and both independent checks",
   // when: the scope is available to the assignment
   for (const phase of [
     "planning",
+    "detailing",
     "plan-review",
     "implementing",
+    "correcting",
     "code-review",
     "committing",
   ] as const) {
     const result = resolveGuidance({ ...command, phase });
     if (result.kind !== "resolved") throw Error(result.reason);
     // then: reviewers can block a mismatch without granting the author Git duties
+    const checksSubject = phase !== "implementing" && phase !== "correcting";
     expect(Boolean(result.sources["project:src/message.md"])).toBe(
-      phase !== "implementing",
+      checksSubject,
     );
+    expect(
+      Boolean(result.sources["distribution:rules/commits.md#atomic-commits"]),
+    ).toBe(checksSubject);
   }
 });
 

@@ -24,7 +24,7 @@ const roleText = {
     instructions.review +
     " Verify rebuttals in plan.summary against the requirements. For a claimed invalid state, show how allowed operations reach it or which invalid input the contract requires handling." +
     planningEvidence +
-    " Review the plan before implementation. Block any proposed title incompatible with applicable project commit policies. Block missing or inapplicable subject assignments for any path. Verify scope, dependencies, requirements, tests and feasibility. Planning can proceed without build configuration.",
+    " Review the plan before implementation. Each step produces one commit. Assess whether each change can be verified independently, without prescribing a step count. Check plannedCommits against applicable commit policies. In title mode the step title is the subject. A null subject awaits drafting after checks. Check any fallback title now. Commit IDs and observed test results come after implementation. Block missing or inapplicable subject assignments for any path. Verify scope, dependencies, requirements, tests and feasibility. Planning can proceed without build configuration.",
   "code-review":
     instructions.review +
     evidenceContext +
