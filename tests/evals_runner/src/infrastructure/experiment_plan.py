@@ -46,11 +46,30 @@ def prepare_guidance(directory, adapter, requested):
             shutil.copyfile(fixture_file(REPO / "documentation", name), directory / "documentation" / name)
 
 
+def planning_scope(files):
+    """Declare the known Wallet boundaries without granting edit access to any file."""
+    groups = {}
+    for path in files:
+        if path.endswith(".md"):
+            subjects = ("documents",)
+        elif path.startswith("src/test/"):
+            subjects = ("code", "complete-flow")
+        elif "/desk/domain/" in path:
+            subjects = ("code", "domain")
+        elif "/desk/infrastructure/" in path:
+            subjects = ("code", "adapter")
+        else:
+            subjects = ("code", "entry-point")
+        groups.setdefault(subjects, []).append(path)
+    return [{"subjects": list(subjects), "files": paths} for subjects, paths in groups.items()]
+
+
 def task_recipe(shared, variant):
     budget = shared["budgets"]
     model = {k: variant["requested"][k] for k in ("model", "effort")}
     commands, environment = recipe_checks(shared["environment"]["task_image"])
     return {"setup": [], "checks": commands, "environment": environment, "models": dict.fromkeys(ROLES, model),
+            "scope": planning_scope(shared["files"]),
             "checkInitiation": "writer", "commitSubject": "title", "testDraft": False,
             "maxCalls": budget["task_calls"], "timeoutSeconds": budget["call_seconds"],
             "parallel": variant["parallelism"], "planRevisions": 1, "corrections": 2,
@@ -58,7 +77,7 @@ def task_recipe(shared, variant):
 
 
 def participant_request(shared):
-    packet = {key: shared[key] for key in ("scope", "participant_checks", "submission", "rubric")}
+    packet = {key: shared[key] for key in ("scope", "participant_checks", "submission", "rubric", "planning_context")}
     return (shared["request"] + "\nUse only the supplied project. No external services. "
             "Commands and release requirements follow. Only public and submitted checks are available to you.\n"
             + json.dumps(packet, sort_keys=True))
@@ -122,6 +141,17 @@ def case_inputs(binding, config):
     case = shared_case(binding, config["environment"]["image"])
     del case["requested"]
     case["environment"].update(config["environment"])
+    case["planning_context"] = {
+        "verification": "The two supplied offline commands are the complete CI for this fixture. "
+                        "There is no other pipeline to configure. Run maintained architecture checks from SubmissionTests.",
+        "planning": "The request starts with the complete TASK.md. Use the starter contract below even when "
+                    "a step has only a subset of files. Describe dependencies as planned contracts. "
+                    "Implementation and verification of prior steps happen after planning and approval. "
+                    "Independent review is a separate phase.",
+        "starter_readme": (binding.project / "README.md").read_text(),
+        "starter_port": "WalletPort loads an optional Wallet with load() and persists a Wallet with save(Wallet). "
+                        "The port belongs to the domain. The current assigned files supersede the starter after edits.",
+    }
     case["budgets"] = {**config["budgets"], **{k: v for k, v in case["budgets"].items() if k.startswith("suite_")}}
     return {**case, "approval": config["approval"], "retry": config["retry"], "price": config["price"]}
 

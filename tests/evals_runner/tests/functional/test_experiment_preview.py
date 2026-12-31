@@ -59,10 +59,21 @@ class ExperimentPreview(unittest.TestCase):
         recipe = serial["recipe"]
         self.assertEqual(dict(recipe, parallel=2), plan["variants"]["parallel"]["recipe"])
         self.assertEqual(9, len(recipe["models"]))
+        scope = {path: group["subjects"] for group in recipe["scope"] for path in group["files"]}
+        self.assertEqual(set(plan["shared"]["files"]), set(scope))
+        self.assertIn("domain", scope["src/main/java/desk/domain/WalletService.java"])
+        self.assertIn("entry-point", scope["src/main/java/desk/interfaces/Cli.java"])
+        self.assertIn("adapter", scope["src/main/java/desk/infrastructure/FileWallet.java"])
+        self.assertIn("documents", scope["README.md"])
+        self.assertIn("complete-flow", scope["src/test/java/PublicChecks.java"])
+        context = plan["shared"]["planning_context"]
+        self.assertIn("complete CI", context["verification"])
+        self.assertEqual(plan["shared"]["files"]["README.md"], hashlib.sha256(context["starter_readme"].encode()).hexdigest())
         self.assertEqual(["public", "submitted"], [s["id"] for s in recipe["environment"]["suites"]])
         self.assertEqual(["public", "submitted"], [argv[-1] for argv in recipe["checks"]])
         self.assertEqual(5, len({v["variant_sha256"] for v in plan["variants"].values()}))
         for variant in plan["variants"].values():
+            self.assertIn(json.dumps(context, sort_keys=True), variant["prompt"])
             self.assertIn(plan["shared"]["request"], variant["prompt"])
             self.assertIn("PublicChecks", variant["prompt"])
             self.assertNotIn("HiddenChecks", variant["prompt"])

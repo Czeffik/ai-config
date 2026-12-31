@@ -107,6 +107,15 @@ def main(args):
     context = json.loads(raw)
     task = (CASE / "project/TASK.md").read_text(encoding="utf-8")
     require(context["request"].startswith(task), "Expected the full Wallet request")
+    if context["role"] == "planner":
+        require("distribution:rules/testing.md#testing" in guidance
+                and "distribution:rules/documentation.md#documentation" in guidance,
+                "Expected testing and documentation guidance at the first planning call")
+        require(set(context["currentFiles"]) == set(context["inventory"]),
+                "Expected the complete small Wallet starter at initial planning")
+    if context["role"] == "detailPlanner":
+        require("complete CI" in context["request"] and "starter_readme" in context["request"]
+                and "starter_port" in context["request"], "Expected read-only starter contracts during detailing")
     require("distribution:rules/collaboration.md#working-mode" in guidance,
             "Expected resolved current role guidance")
     started = time.monotonic_ns()
