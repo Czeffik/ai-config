@@ -1,9 +1,9 @@
 """Verify the standalone profile on a disposable primary Wallet checkout."""
 
+import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 import tempfile
 import time
@@ -11,10 +11,12 @@ import tomllib
 import unittest
 
 from infrastructure import java_delivery as java
-from infrastructure.artifacts import copy_fixture
+from infrastructure.artifacts import copy_fixture, file_digest
 from infrastructure.comparison_project import capture, prepare
 from infrastructure.experiment_checks import participant_checks
-from infrastructure.experiment_codex import command
+from infrastructure.experiment_codex import check_reads, command, sandbox
+from infrastructure.experiment_run import qualify_codex
+from infrastructure.participant import isolated_home
 from infrastructure.wallet_comparison import IMAGE, SETTINGS
 
 
@@ -23,11 +25,10 @@ class WalletGit(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.binding = prepare(self.root, linked=False)
         self.project = self.binding.project
-        self.home = self.root / "private"
-        self.scratch = self.root / "scratch"
+        self.env = self.enterContext(isolated_home(None))
+        self.scratch = Path(self.env["TMPDIR"])
         self.guidance = self.root / "guidance"
-        for folder in (self.home, self.scratch, self.guidance):
-            folder.mkdir()
+        self.guidance.mkdir()
 
     def settings(self, planning):
         args = command(self.root, self.project, self.guidance, SETTINGS, True, self.scratch, planning)
@@ -60,17 +61,37 @@ class WalletGit(unittest.TestCase):
                 self.assertTrue({git / "config", git / "hooks", git / "HEAD", git / "refs"}.isdisjoint(writes))
 
     def sandbox(self, script, *, planning=False):
-        # Apply the generated filesystem profile and the exact allowlisted shell environment.
-        settings = self.settings(planning)
-        (self.home / "config.toml").write_text(settings)
-        shell = tomllib.loads(settings)["shell_environment_policy"]["set"]
-        return subprocess.run(
-            [Path.home() / ".local/bin/codex", "sandbox", "-P", "wallet", "--",
-             "/usr/bin/env", "-i", *(f"{k}={v}" for k, v in shell.items()), "/bin/sh", "-ec", script],
-            cwd=self.project, env={"PATH": "/usr/bin:/bin", "CODEX_HOME": str(self.home),
-                                   "HOME": str(self.home), "TMPDIR": str(self.scratch)},
-            capture_output=True, text=True, timeout=180,
-        )
+        return sandbox(self.project, self.guidance, self.env, planning, script, timeout=180)
+
+    @unittest.skipUnless(sys.platform == "darwin" and os.environ.get("AI_WALLET_MACOS") == "1",
+                         "requires standalone macOS Codex sandbox and Command Line Tools")
+    def test_native_reads_use_the_selected_location_and_each_standalone_profile(self):
+        # Given private roots both inside and outside the broad temporary-directory deny.
+        plan = {"codex_sha256": file_digest(Path.home() / ".local/bin/codex"),
+                "variants": {name: {"adapter": name, "requested": SETTINGS} for name in ("plain", "rules", "skills")}}
+        for parent in (Path("/tmp"), Path.home()):
+            with self.subTest(parent=parent), tempfile.TemporaryDirectory(dir=parent, prefix="wallet probe ") as temp:
+                root = Path(temp).resolve()
+                # When exercising just the credential-free control, without live dispatch.
+                qualify_codex(root, plan)
+                # Then only the verified profiles remain, even where an operator would avoid a live run.
+                receipt = root / "codex-preflight.json"
+                self.assertEqual([receipt], list(root.iterdir()))
+                self.assertEqual({"plain": ["implementation"], "rules": ["implementation"],
+                                  "skills": ["planning", "implementation"]},
+                                 json.loads(receipt.read_text())["verified_reads"])
+
+    @unittest.skipUnless(sys.platform == "darwin" and os.environ.get("AI_WALLET_MACOS") == "1",
+                         "requires standalone macOS Codex sandbox and Command Line Tools")
+    def test_native_read_failure_names_the_required_input_without_exposing_the_private_path(self):
+        # Given a genuine permission failure in the rules profile.
+        rules = self.guidance / "rules"
+        rules.mkdir()
+        (rules / "collaboration.md").touch(mode=0)
+        # When probing the prepared checkout, then report the failing phase and file.
+        expected = "^Wallet rules implementation sandbox preflight failed to read guidance/rules/collaboration.md$"
+        with self.assertRaisesRegex(ValueError, expected):
+            check_reads(self.binding, self.guidance, "rules", "implementation")
 
     @unittest.skipUnless(sys.platform == "darwin" and os.environ.get("AI_WALLET_MACOS") == "1",
                          "requires standalone macOS Codex sandbox, Command Line Tools and local Docker")

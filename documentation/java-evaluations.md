@@ -83,7 +83,7 @@ The baseline must pass. The grader needs evidence that the submitted test exerci
 Use the [wallet-experiment skill](../skills/wallet-experiment/SKILL.md) or run its [preparation command](../tests/evals_runner/src/infrastructure/wallet_recipe.py) from a built checkout.
 
 ```sh
-wallet_series=$(mktemp -d)/wallet
+wallet_series=$(mktemp -d "$HOME/.wallet.XXXXXXXX")/wallet
 uv run tests/evals_runner/evaluate.py experiment prepare "$wallet_series"
 ```
 
@@ -139,7 +139,7 @@ The offline protocol uses the runner's test transport and synthetic Codex respon
 
 ```sh
 config=tests/evals/experiments/java-wallet.json
-private=$(mktemp -d)
+private=$(mktemp -d "$HOME/.wallet.XXXXXXXX")
 uv run tests/evals_runner/evaluate.py experiment preview "$config" > "$private/preview.json"
 plan=$(uv run python -c 'import json,sys; print(json.load(open(sys.argv[1]))["plan_sha256"])' "$private/preview.json")
 uv run tests/evals_runner/evaluate.py experiment run "$config" "$private/run" --offline --expect "$plan" > "$private/first.json"
@@ -185,13 +185,15 @@ Live mode rejects fixture overrides. Task variants use the runner's supported [n
 
 Standalone sessions receive separate homes and restricted shells. On macOS, install Command Line Tools with Git at `/Library/Developer/CommandLineTools/usr/bin/git`. The system Git shim needs developer tool discovery outside the profile. The planner can inspect the primary checkout. The implementation session can stage files and commit to the exercise's local `main` branch. The Git configuration, hooks and external directories remain protected. The runner owns commits for task variants.
 
+Use an owner-only destination outside Git and the system temporary tree. Live runs with standalone variants reject `/tmp` and its aliases, including `/private/tmp` on macOS. The broad deny there can make the specific project grants ambiguous even when reads succeed. Before the first attempt, the evaluator runs `codex sandbox` without login on disposable starters under the chosen destination. It verifies HEAD and reads `TASK.md`, `README.md`, the collaboration rules and skill instructions as applicable. A failed probe stops dispatch. The private `codex-preflight.json` lists the profiles that passed. These checks establish what the shell can read. They cannot establish what a participant read.
+
 On a Mac with the standalone Codex CLI, local Docker and the qualified Java image, verify the generated permissions before spending model tokens. From the checkout root run
 
 ```sh
 AI_WALLET_MACOS=1 uv run python -m unittest discover -s tests/evals_runner -p test_wallet_git.py -v
 ```
 
-Both tests should pass. The native test uses `codex sandbox` without login or model requests. It checks read-only planning, two commits on a disposable starter and both supplied Wallet commands. Each session has a private temporary directory for the helper. The helper offers the public and submitted checks without exposing the Docker socket or relying on a host JDK. No setup command is allowed. Only after capture does the external grader see the anonymous source. The [Java isolation limits](#run-one-authorized-trial) apply to all candidates.
+All tests should pass. These controls use `codex sandbox` without login or model requests. They exercise reads inside and outside `/tmp`, a denied read, read-only planning, two commits on a disposable starter and both supplied Wallet commands. Each session has a private temporary directory for the helper. The helper offers the public and submitted checks without exposing the Docker socket or relying on a host JDK. No setup command is allowed. Only after capture does the external grader see the anonymous source. The [Java isolation limits](#run-one-authorized-trial) apply to all candidates.
 
 The skills variant requires a terminal and a human to verify passing independent review and authorize the displayed plan fingerprint. Refusal stops before the second session. Actor and approval rules differ between workflows. All adapters accept `low`, `medium` or `high` effort and a [known model](../tests/evals_runner/src/domain/pricing.py). For standalone variants, `standard` explicitly requests the Codex default service and `priority` requests fast service. The unforced `default` setting omits the tier option, and it is the only supported setting for a task variant. Standalone children receive assignments through their skill prompt and role configuration. Inspect each observed setting and evidence gap before making a comparison.
 

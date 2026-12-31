@@ -16,6 +16,7 @@ from infrastructure.clients import codex_command
 from infrastructure.delivery import run_client
 from infrastructure.delivery_project import git, tree_hash, write_json
 from infrastructure.experiment_checks import participant_checks
+from infrastructure.java_delivery import STARTER_FILES
 from infrastructure.participant import isolated_home
 
 
@@ -23,6 +24,15 @@ SERVICES = {"standard": "default", "priority": "fast"}
 FIXTURES = RUNNER / "tests/fixtures"
 UNREADABLE = (OSError, sqlite3.Error, TypeError, KeyError, ValueError, IndexError, AttributeError)
 APPLE_GIT = "/Library/Developer/CommandLineTools/usr/bin/git"
+
+
+def phases(adapter):
+    return ("planning", "implementation") if adapter == "skills" else ("implementation",)
+
+
+def check_client(expected):
+    if file_digest(Path.home() / ".local/bin/codex") != expected:
+        raise ValueError("Codex executable changed since preview")
 
 
 def wallet_shell(project, guidance, scratch, planning):
@@ -48,11 +58,49 @@ def wallet_shell(project, guidance, scratch, planning):
            "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
            "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "1",
            "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": "/dev/null"}
-    return filesystem, env
+    settings = ["permissions.wallet.filesystem=" + inline_table(filesystem), "permissions.wallet.network.enabled=false",
+                'shell_environment_policy.inherit="none"', "shell_environment_policy.set=" + inline_table(env)]
+    return settings, env
 
 
 def inline_table(values):
     return "{" + ", ".join(f"{json.dumps(k)}={json.dumps(v)}" for k, v in values.items()) + "}"
+
+
+def sandbox(project, guidance, env, planning, script, *paths, timeout=30):
+    """Run a local control with the same permissions and shell environment as Codex exec."""
+    settings, shell = wallet_shell(project, guidance, env["TMPDIR"], planning)
+    (Path(env["CODEX_HOME"]) / "config.toml").write_text("\n".join(settings))
+    return subprocess.run(
+        [Path.home() / ".local/bin/codex", "sandbox", "-P", "wallet", "--",
+         "/usr/bin/env", "-i", *(f"{k}={v}" for k, v in shell.items()), "/bin/sh", "-ec", script, "wallet", *paths],
+        cwd=project, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout,
+    )
+
+
+def check_reads(binding, guidance, adapter, phase):
+    """Check the starter and supplied guidance without a login or a participant session."""
+    paths = [binding.project / name for name in STARTER_FILES]
+    if adapter != "plain":
+        paths.append(guidance / "rules/collaboration.md")
+    if adapter == "skills":
+        paths.extend(guidance / "skills" / skill / "SKILL.md"
+                     for skill in ("deliver-task", "define-task", "implement-change"))
+    script = """git rev-parse --verify HEAD
+for file do
+    /bin/cat "$file" >/dev/null || { echo "$file"; exit 1; }
+done"""
+    label = f"Wallet {adapter} {phase} sandbox preflight"
+    with isolated_home(None) as env:
+        try:
+            result = sandbox(binding.project, guidance, env, phase == "planning", script, *paths)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError(f"{label} could not complete the read probe") from exc
+    if result.returncode or result.stdout.strip() != binding.base:
+        for path in paths:
+            if result.stdout == f"{binding.base}\n{path}\n":
+                raise ValueError(f"{label} failed to read {path.relative_to(binding.project.parent)}")
+        raise ValueError(f"{label} failed to verify the starter or run the read probe (exit {result.returncode})")
 
 
 def command(directory, project, guidance, requested, skills, scratch, planning):
@@ -61,15 +109,13 @@ def command(directory, project, guidance, requested, skills, scratch, planning):
     base[base.index("--cd") + 1] = str(project)
     # A legacy --sandbox flag would override the named filesystem permissions.
     base[2:4] = ["--ignore-user-config"]
-    filesystem, env = wallet_shell(project, guidance, scratch, planning)
+    profile, _ = wallet_shell(project, guidance, scratch, planning)
     settings = ['default_permissions="wallet"', 'approval_policy="never"', 'forced_login_method="chatgpt"',
                 *([f'service_tier="{SERVICES[requested["service_tier"]]}"']
                   if requested["service_tier"] != "default" else []),
-                "permissions.wallet.filesystem=" + inline_table(filesystem), "permissions.wallet.network.enabled=false",
+                *profile,
                 "agents.enabled=" + str(skills).lower(), "skills.bundled.enabled=false", "allow_login_shell=false",
-                'web_search="disabled"', "project_doc_max_bytes=0", "mcp_servers={}",
-                'shell_environment_policy.inherit="none"',
-                "shell_environment_policy.set=" + inline_table(env)]
+                'web_search="disabled"', "project_doc_max_bytes=0", "mcp_servers={}"]
     disabled = ("apps", "hooks", "plugins", "memories", "request_permissions_tool", "system_proxy_fallback")
     return [*base[:-1], *(arg for item in settings for arg in ("-c", item)),
             *(arg for flag in disabled for arg in ("--disable", flag)), "-"]
@@ -143,8 +189,8 @@ def session(root, binding, variant, auth, deadline, phase, prompt, fixture, chec
                        env["TMPDIR"], phase == "planning")
         if fixture is not None:
             args[:1] = [sys.executable, "-I", "-B", str(FIXTURES / "wallet_codex_stub.py"), fixture, phase]
-        elif file_digest(Path(args[0])) != client_sha256:
-            raise ValueError("Codex executable changed since preview")
+        else:
+            check_client(client_sha256)
         started = time.monotonic()
         if started >= deadline:
             return "timeout", [], False, None, False
@@ -172,10 +218,9 @@ def run_codex(root, binding, variant, auth, deadline, call_seconds, approve, fix
     skills = variant["adapter"] == "skills"
     if variant["rules"]:
         request += f"\nFollow {guidance}/rules/collaboration.md and its reading map."
-    phases = ("planning", "implementation") if skills else ("implementation",)
     rows, gaps, handoff, plan = [], [], None, None
     wait, complete = 0.0, True
-    for phase in phases:
+    for phase in phases(variant["adapter"]):
         planning = phase == "planning"
         prompt = request
         if skills:

@@ -10,7 +10,7 @@ Run from the ai-config source checkout. In installed Codex, read the absolute so
 
 ## Prepare both blocks
 
-Use the [evaluation tools](../../documentation/evaluations.md#run-evaluations) and the [Wallet experiment guide](../../documentation/java-evaluations.md#repeat-the-seven-wallet-configurations). Set `wallet_series` to a new directory outside Git with an existing parent under the operator's control. The helper creates an owner-only directory and writes `workflows.json`, `models.json` and a private `*.preview.json` for each block.
+Use the [evaluation tools](../../documentation/evaluations.md#run-evaluations) and the [Wallet experiment guide](../../documentation/java-evaluations.md#repeat-the-seven-wallet-configurations). Set `wallet_series` to a new directory outside Git and the system temporary tree with an existing parent under the operator's control. Keep live destinations there too. The helper creates an owner-only directory and writes `workflows.json`, `models.json` and a private `*.preview.json` for each block.
 
 ```bash
 uv run tests/evals_runner/evaluate.py experiment prepare "$wallet_series"

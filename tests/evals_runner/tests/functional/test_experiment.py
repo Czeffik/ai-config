@@ -116,6 +116,23 @@ else:
                 self.cli("run", self.path, self.run_dir, *flags, status=None)
                 self.assertFalse(self.run_dir.exists())
 
+    def test_live_standalone_rejects_temporary_locations_before_starting_any_client(self):
+        # Given a fresh preview and an alternate path to the temporary directory.
+        self.config["variants"] = self.config["variants"][1:2]
+        plan = self.cli("preview", self.path)
+        alias = self.home / "alias"
+        alias.symlink_to("/tmp")
+        for parent in (Path("/tmp"), Path("/tmp").resolve(), alias, Path("/PRIVATE/TMP")):
+            if not parent.exists() or not parent.samefile("/tmp"):
+                continue
+            with self.subTest(parent=parent):
+                # When requesting that location, then reject the overlap before creating evidence or dispatching.
+                destination = parent / self.home.name / "live"
+                error = self.cli("run", self.path, destination, "--live", "--isolated-host",
+                                 "--expect", plan["plan_sha256"], status=None)
+                self.assertIn("outside /tmp", error)
+                self.assertFalse(destination.exists())
+
     def test_originals_retries_and_unavailable_grades_replay_without_any_client(self):
         # Given one stopped attempt, a clean retry and a dirty delivery with missing accounting.
         self.docker_failure()

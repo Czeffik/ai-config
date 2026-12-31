@@ -8,22 +8,29 @@ import time
 from domain.trials import digest
 from infrastructure import delivery_checks, java_delivery
 from infrastructure.comparison_project import prepare
-from infrastructure.delivery_project import git, tree_hash
-from infrastructure.experiment_codex import run_codex
+from infrastructure.delivery_project import git, tree_hash, write_json
+from infrastructure.experiment_codex import check_client, check_reads, phases, run_codex
 from infrastructure.experiment_launcher import launch_task
-from infrastructure.experiment_plan import case_inputs, preview, runtime_inputs, task_configuration, variant_inputs
+from infrastructure.experiment_plan import (
+    case_inputs, prepare_guidance, preview, runtime_inputs, task_configuration, variant_inputs,
+)
 from infrastructure.experiment_store import begin, checkpoint, freeze, grade, private_root, start, writer
 from infrastructure.experiment_task_runtime import resolve_task_image
 from infrastructure.participant import login
 
 
-def preflight(plan, live, expected, isolated_host, interactive):
+def preflight(plan, live, expected, isolated_host, interactive, destination):
     if expected is not None and expected != plan["plan_sha256"]:
         raise ValueError("Experiment drifted from the inspected plan")
     adapters = {v["adapter"] for v in plan["variants"].values()}
     if live:
         if not expected or not isolated_host or "fixtures" in plan["config"]:
             raise ValueError("Live dispatch requires --expect, --isolated-host and no offline fixture overrides")
+        if adapters - {"task"}:
+            # Avoid overlapping the explicit project grant with the broad :slash_tmp deny.
+            root = destination.resolve()
+            if any(path.exists() and path.samefile("/tmp") for path in (root, *root.parents)):
+                raise ValueError("Use a private live Wallet directory outside /tmp and its aliases, including /private/tmp")
         if "skills" in adapters and not interactive:
             raise ValueError("Live standalone plan approval requires an interactive terminal")
         if adapters - {"task"} and (not plan["codex_sha256"] or not os.access(Path.home() / ".local/bin/codex", os.X_OK)):
@@ -46,6 +53,24 @@ def preflight(plan, live, expected, isolated_host, interactive):
         java_delivery.preflight(environment["image"])
     return login() if live and adapters - {"task"} else None, delivery_checks._local_docker(os.devnull)[-1]
 
+
+def qualify_codex(root, plan):
+    """Exercise each distinct standalone profile at the chosen location before the first attempt."""
+    checked = {}
+    for variant in plan["variants"].values():
+        adapter = variant["adapter"]
+        if adapter == "task" or adapter in checked:
+            continue
+        check_client(plan["codex_sha256"])
+        with tempfile.TemporaryDirectory(dir=root) as temp:
+            binding = prepare(Path(temp), linked=False)
+            guidance = Path(temp) / "guidance"
+            prepare_guidance(guidance, adapter, variant["requested"])
+            checked[adapter] = phases(adapter)
+            for phase in checked[adapter]:
+                check_reads(binding, guidance, adapter, phase)
+    if checked:
+        write_json(root / "codex-preflight.json", {"verified_reads": checked})
 
 
 def attempt(root, batch, entry, auth, endpoint, approve):
@@ -91,10 +116,12 @@ def attempt(root, batch, entry, auth, endpoint, approve):
 
 def run(config, destination, *, live, expected, isolated_host, interactive, approve):
     plan = preview(config)
-    auth, endpoint = preflight(plan, live, expected, isolated_host, interactive)
+    auth, endpoint = preflight(plan, live, expected, isolated_host, interactive, destination)
     root = private_root(destination, create=True)
     policy = config["retry"]
     with writer(root):
+        if live:
+            qualify_codex(root, plan)
         batch = start(root, plan, "live" if live else "offline")
         for original in plan["matrix"]:
             entry = original
