@@ -285,16 +285,33 @@ const sections: readonly Selection[] = [
   ),
 ];
 
+export function guidancePhases(
+  phase: GuidancePhase,
+  completePlan?: boolean,
+): GuidancePhase[] {
+  if (completePlan && phase === "plan-review")
+    return [phase, "planning", "detailing"];
+  return completePlan && phase === "planning" ? [phase, "detailing"] : [phase];
+}
+
 export function selectSections(
   phase: GuidancePhase,
   scope: ReturnType<typeof guidanceScope>,
+  completePlan?: boolean,
 ) {
+  const stages = guidancePhases(phase, completePlan);
   return sections.map(([source, audience, delivery, condition]) => {
-    if (!applies(audience, phase))
+    if (!stages.some((stage) => applies(audience, stage)))
       return { source, reason: "outside phase: " + audience };
     if (condition && !scope.has(condition))
       return { source, reason: "outside scope: " + condition };
-    return { source, delivery, reason: condition ?? audience };
+    const reviewReference =
+      phase === "plan-review" && !applies(audience, phase);
+    return {
+      source,
+      delivery: reviewReference ? ("reference" as const) : delivery,
+      reason: condition ?? audience,
+    };
   });
 }
 

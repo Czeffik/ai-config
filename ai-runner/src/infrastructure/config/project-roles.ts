@@ -41,7 +41,7 @@ import {
 } from "../git/objects.js";
 import { text } from "../git/repository.js";
 import {
-  assignmentScope,
+  assignmentGuidance,
   guidanceRequests,
   type GuidanceRequest,
 } from "../../domain/project-scope.js";
@@ -182,12 +182,11 @@ function prepareSubmission(
       : a.role;
   if (!schema || (draft ?? phases[phase][0]) !== role)
     throw Error("Unexpected role phase.");
-  const groups = assignmentScope(t, phase, a.step);
-  const scope = groups.flatMap((group) => group.files);
+  const guidance = assignmentGuidance(t, phase, a.step);
+  const scope = guidance.scope.flatMap((group) => group.files);
   requireUnlinkedScope(scope, view.omitted);
   const prepared = prepare(t, {
-    phase,
-    scope: groups,
+    ...guidance,
     ...(draft ? { draft } : {}),
   });
   const cumulative =
@@ -218,7 +217,9 @@ function prepareSubmission(
       ? {
           remainingCalls: t.project.maxCalls - t.calls.length - 1,
           executionCallsPerStep: executionCalls(t.project, 1),
-          detailedSteps: Object.keys(t.detailSessions),
+          ...(guidance.completePlan
+            ? { planningMode: "single", detailCallsPerStep: 0 }
+            : { detailedSteps: Object.keys(t.detailSessions) }),
         }
       : {}),
     tree: t.tree,

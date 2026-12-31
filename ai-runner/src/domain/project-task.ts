@@ -95,6 +95,7 @@ function validScope(scope: TaskScope, files?: readonly string[]) {
 const settings = z
   .strictObject({
     scope: scopeSchema.optional(),
+    planningMode: z.enum(["single", "detailed"]).optional(),
     setup: z.array(commandSchema).max(8).default([]),
     checks: z.array(commandSchema).max(16).default([]),
     models: roles.partial().default({}),

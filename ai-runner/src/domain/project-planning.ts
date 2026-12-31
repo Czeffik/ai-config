@@ -19,21 +19,22 @@ export function pendingDetails(t: ProjectTask) {
 
 export function draftedPlan(t: ProjectTask, plan: TaskPlan): Patch {
   // A new owner instruction or recipe clears the receipts in decideTask.
-  const detailSessions = Object.fromEntries(
-    Object.entries(t.detailSessions).filter(([id]) => {
-      const current = plan.steps.find((step) => step.id === id);
-      const previous = t.plan?.steps.find((step) => step.id === id);
-      return (
-        plan.steps.length > 1 &&
-        current &&
-        JSON.stringify(current) === JSON.stringify(previous)
-      );
-    }),
-  );
+  const needsDetails =
+    t.project.planningMode !== "single" && plan.steps.length > 1;
+  const detailSessions = needsDetails
+    ? Object.fromEntries(
+        Object.entries(t.detailSessions).filter(([id]) => {
+          const current = plan.steps.find((step) => step.id === id);
+          const previous = t.plan?.steps.find((step) => step.id === id);
+          return (
+            current && JSON.stringify(current) === JSON.stringify(previous)
+          );
+        }),
+      )
+    : {};
   const phase = plan.questions.length
     ? "questions"
-    : plan.steps.length > 1 &&
-        Object.keys(detailSessions).length < plan.steps.length
+    : needsDetails && Object.keys(detailSessions).length < plan.steps.length
       ? "detailing"
       : "plan-review";
   return {
@@ -189,7 +190,10 @@ export function planningBudgetStop(t: ProjectTask) {
   const planner = t.phase === "planning";
   const steps = planner && !t.planRound ? 1 : t.plan!.steps.length;
   const reserve = executionCalls(t.project, steps);
-  const details = t.phase === "detailing" ? pendingDetails(t).length : 0;
+  const details =
+    t.phase === "detailing" && t.project.planningMode !== "single"
+      ? pendingDetails(t).length
+      : 0;
   const required = t.calls.length + Number(planner) + details + 1 + reserve;
   if (required <= t.project.maxCalls) return null;
   const reason = `Insufficient call budget. Need at least ${required} starts including ${reserve} for execution. The limit is ${t.project.maxCalls}. Revise the scope or budget.`;

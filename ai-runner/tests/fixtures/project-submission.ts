@@ -28,6 +28,8 @@ export function expectSubmission(
       : phase === "detailing"
         ? preview.detail
         : preview.phases.find((p) => p.phase === phase)!;
+  if (!projection)
+    throw Error("The requested phase is absent from the preview.");
   const { argv, cwd, schema, prompt } = fixture.submission(id);
   const context = JSON.parse(prompt.trimEnd().split("\n").at(-1)!);
   const { role } = expected;

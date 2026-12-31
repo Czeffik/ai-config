@@ -23,6 +23,8 @@ const planningSkill = "skills/define-task/SKILL.md";
 const planningHeading = "## Choose the scope and depth";
 const planningBlock = "choose-the-scope-and-depth";
 const planningSource = `distribution:${planningSkill}#${planningBlock}`;
+const refinementSource =
+  "distribution:skills/define-task/references/plan-one-service.md#draft-one-service-refinement";
 const sha = (text: string) =>
   "sha256:" + createHash("sha256").update(text).digest("hex");
 
@@ -64,6 +66,117 @@ it("pins the same launcher settings for a task and the offline preview", ({
       expect(phase.requested).toMatchObject(plan.team[phase.role]);
   expect(plan.team.planner).toEqual({ model: "fixture", effort: "medium" });
 }, 10000);
+
+it("previews and dispatches single planning with refinement and newly discovered obligations", ({
+  onTestFinished,
+}) => {
+  // given: the recipe starts with code scope and the plan discovers entry-point obligations
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  const initial = [{ files: ["src/input.ts"], subjects: ["code"] }];
+  const extra = "manual/CHANGE.md";
+  const guide = "Check that the operator example names the output.";
+  const planning = "Reserve an operator check for each public command.";
+  mkdirSync(join(f.repo, "manual"));
+  writeFileSync(
+    join(f.repo, "manual/AGENTS.md"),
+    "- Planning → [obligations](obligations.md)\n- Detailing → [operator checks](checks.md)\n",
+  );
+  writeFileSync(join(f.repo, "manual/checks.md"), guide);
+  writeFileSync(join(f.repo, "manual/obligations.md"), planning);
+  f.git("add", "manual");
+  f.git("commit", "-qm", "Pin documentation checks");
+  f.configure({ planningMode: "single", scope: initial, maxCalls: 4 });
+  const assignment = {
+    ...f.plan.steps[0]!,
+    files: initial[0]!.files,
+    scope: [{ ...initial[0]!, subjects: ["code", "entry-point"] }],
+  };
+  const plan = {
+    ...f.plan,
+    steps: [
+      assignment,
+      {
+        ...assignment,
+        id: "manual",
+        title: "Describe the expected command output",
+        dependsOn: [assignment.id],
+        files: [extra],
+        scope: [{ files: [extra], subjects: ["documents"] }],
+      },
+    ],
+  };
+  const blocking = [
+    "manual/CHANGE.md must show the expected output per manual/checks.md.",
+  ];
+  const revised = {
+    ...plan,
+    steps: [
+      assignment,
+      { ...plan.steps[1]!, tests: "Check that the example names the output." },
+    ],
+  };
+  f.script([plan, { ...review, blocking }, revised, review]);
+
+  // when: the offline preview and actual planner use the same recipe
+  const preview: TaskPreview = f.ok("preview", orders);
+  const result = f.ok(
+    "plan",
+    "Change input and document the expected output.",
+    "--live",
+  );
+  const report = f.ok("report", result.id);
+  const planner = f.prompt(0);
+  const reviewer = f.prompt(1);
+  const revision = f.prompt(2);
+
+  // then: the complete planner gets refinement guidance and reserves zero detail calls
+  expect(preview.detail).toBeNull();
+  expect(preview.initialPlanning.selected).toContainEqual(
+    expect.objectContaining({ source: refinementSource }),
+  );
+  expect(planner).toContain(preview.initialPlanning.template);
+  expect(planner).toContain("budget zero detail calls");
+  expect(planner).toContain(preview.sources[refinementSource]!.text);
+  expect(JSON.parse(planner.split("\n").at(-1)!)).toMatchObject({
+    role: "planner",
+    planningMode: "single",
+    remainingCalls: 3,
+    executionCallsPerStep: 0,
+    detailCallsPerStep: 0,
+  });
+  expect(report.calls[0].guidance).toMatchObject({
+    completePlan: true,
+    scope: initial,
+    digest: preview.initialPlanning.digest,
+    templateDigest: preview.initialPlanning.templateDigest,
+    deliveredDigest: preview.initialPlanning.deliveredDigest,
+  });
+  // and: the reviewer and revised planner both get guidance discovered by the draft
+  for (const call of report.calls)
+    expect(call.guidance.completePlan).toBe(true);
+  for (const prompt of [reviewer, revision]) {
+    expect(prompt).toContain(guide);
+    expect(prompt).toContain(planning);
+    expect(prompt).toContain(
+      "distribution:rules/testing-adapters.md#interfaces-integration-tests",
+    );
+  }
+  expect(JSON.parse(revision.split("\n").at(-1)!).feedback).toEqual(blocking);
+  expect(report.calls.map((call: { role: string }) => call.role)).toEqual([
+    "planner",
+    "planReviewer",
+    "planner",
+    "planReviewer",
+  ]);
+  expect(report).toMatchObject({
+    phase: "reviewed",
+    project: { planningMode: "single" },
+    plan: revised,
+    approval: null,
+  });
+  expect(report.detailSessions).toStrictEqual({});
+}, 10_000);
 
 it("returns a Wallet overflow rebuttal and a separate corruption check to plan review", ({
   onTestFinished,

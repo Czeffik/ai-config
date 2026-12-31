@@ -10,7 +10,11 @@ import {
 // changed or removed the corresponding path in the role's repository view.
 export function taskInstructions(
   command: GuidanceCommand,
-  roleInstruction = roleTemplate(command.phase, command.draft),
+  roleInstruction = roleTemplate(
+    command.phase,
+    command.draft,
+    command.completePlan,
+  ),
 ) {
   const resolved = resolveGuidance(command);
   if (resolved.kind === "rejected") return resolved;
@@ -51,6 +55,7 @@ export function taskInstructions(
     });
   const evidence = {
     ...metadata,
+    ...(command.completePlan ? { completePlan: true } : {}),
     scope: command.scope,
     projectedBytes,
     instructionBytes,

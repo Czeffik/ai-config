@@ -738,6 +738,10 @@ export async function driveTask(
 ): Promise<TaskOutcome> {
   if (task.pending || terminal.includes(task.phase))
     return rejectTask("This checkpoint does not allow automatic work.");
+  if (task.phase === "detailing" && task.project.planningMode === "single")
+    return rejectTask(
+      "This detailing checkpoint conflicts with the pinned planning mode.",
+    );
   if (
     !isPlanning(task) &&
     (!task.approval ||

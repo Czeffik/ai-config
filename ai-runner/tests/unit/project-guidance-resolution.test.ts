@@ -244,8 +244,8 @@ it("supplies the same detail projection through preview and the shared resolver"
   if (live.kind !== "resolved") throw Error(live.reason);
   expect(preview.phases).toHaveLength(6);
   expect(preview.detail).toMatchObject(live.projection);
-  expect(preview.detail.instruction).not.toBe(preview.phases[0]!.instruction);
-  expect(preview.detail.selected.map(({ source }) => source)).toContain(
+  expect(preview.detail?.instruction).not.toBe(preview.phases[0]!.instruction);
+  expect(preview.detail?.selected.map(({ source }) => source)).toContain(
     "distribution:skills/define-task/references/plan-one-service.md#draft-one-service-refinement",
   );
 });

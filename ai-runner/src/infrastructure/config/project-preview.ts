@@ -18,11 +18,17 @@ function decodeExample(path: string) {
 export function projectPreview(
   repo: string,
   path: string,
-  overrides: Project["models"],
+  project: Pick<Project, "models" | "planningMode" | "scope">,
 ) {
   const input = decodeExample(path);
   try {
-    const data = previewTask({ input, ...guidanceSources(repo), overrides });
+    const data = previewTask({
+      input,
+      ...guidanceSources(repo),
+      overrides: project.models,
+      planningMode: project.planningMode,
+      knownScope: project.scope,
+    });
     return { data, exit: data.kind === "preview" ? 0 : 1 };
   } catch {
     throw new CliError(

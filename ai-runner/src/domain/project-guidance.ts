@@ -15,6 +15,7 @@ import {
   type GuidancePhase,
 } from "./project-guidance-map.js";
 import { taskInstructions } from "./project-instructions.js";
+import { planningScope } from "./project-scope.js";
 import type {
   Document,
   GuidanceCommand,
@@ -30,7 +31,12 @@ type PreviewCommand = Pick<
   GuidanceCommand,
   "distribution" | "project" | "digest"
 > &
-  Readonly<{ input: unknown; overrides: Project["models"] }>;
+  Readonly<{
+    input: unknown;
+    overrides: Project["models"];
+    planningMode?: Project["planningMode"];
+    knownScope?: Project["scope"];
+  }>;
 
 const modelsPath = "config/models.json";
 const inheritance: Partial<Record<TaskRole, TaskRole>> = {
@@ -160,12 +166,15 @@ function preparePreview(command: PreviewCommand, example: Example) {
   );
 
   const sources: Record<string, GuidanceSource> = {};
+  const planningMode = command.planningMode ?? "detailed";
+  const completePlan = planningMode === "single";
   function projection(phase: GuidancePhase, scope: GuidanceCommand["scope"]) {
     const result = taskInstructions({
       ...command,
       distribution,
       scope,
       phase,
+      completePlan,
     });
     if (result.kind === "rejected")
       throw new GuidanceError(result.reason, result.source);
@@ -189,10 +198,23 @@ function preparePreview(command: PreviewCommand, example: Example) {
       observedUse: null,
     };
   }
-  const projections = (Object.keys(phases) as GuidancePhase[]).map((phase) =>
-    projection(phase, [{ files: step.files, subjects }]),
+  const phasesToPreview = (Object.keys(phases) as GuidancePhase[]).filter(
+    (phase) => !completePlan || phase !== "detailing",
   );
-  const initialPlanning = projection("planning", []);
+  const proposedScope = [{ files: step.files, subjects }];
+  const planningProject = { planningMode, scope: command.knownScope };
+  const projections = phasesToPreview.map((phase) =>
+    projection(
+      phase,
+      completePlan && phase === "planning"
+        ? planningScope(planningProject, proposedScope)
+        : proposedScope,
+    ),
+  );
+  const initialPlanning = projection(
+    "planning",
+    completePlan ? planningScope(planningProject) : [],
+  );
   return freeze({
     initialPlanning,
     kind: "preview" as const,
@@ -203,6 +225,7 @@ function preparePreview(command: PreviewCommand, example: Example) {
     plan,
     subjects,
     correction,
+    planningMode,
     policy: {
       permission: "read-only except scoped implementer and corrector",
       isolation: "separate role snapshot",
@@ -214,7 +237,7 @@ function preparePreview(command: PreviewCommand, example: Example) {
     },
     settingsSource: settings.source,
     phases: projections.filter(({ phase }) => phase !== "detailing"),
-    detail: projections.find(({ phase }) => phase === "detailing")!,
+    detail: projections.find(({ phase }) => phase === "detailing") ?? null,
     commitPreparation: {
       paths: step.files,
       message: step.title,

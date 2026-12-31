@@ -269,7 +269,7 @@ it("previews the single step's final reviewer and inherits detail settings", () 
   });
   if (preview.kind !== "preview") throw Error(preview.reason);
   // then: the projected requests agree with the activities that can be dispatched
-  expect(preview.detail.requested).toMatchObject(planner);
+  expect(preview.detail?.requested).toMatchObject(planner);
   expect(
     preview.phases.find((p) => p.phase === "code-review")!.requested,
   ).toMatchObject(finalReviewer);

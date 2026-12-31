@@ -102,6 +102,25 @@ it("binds the launcher commit and model source digest into the reviewed referenc
   }
 });
 
+it("pins explicit planning modes while keeping legacy recipe objects unchanged", () => {
+  // given: a recipe with no planning mode and two supported explicit modes
+  const legacy = validateProject({});
+  const single = validateProject({ planningMode: "single" });
+  const detailed = validateProject({ planningMode: "detailed" });
+  // then: only configured modes appear in the recipe snapshot
+  expect(legacy).not.toHaveProperty("planningMode");
+  expect(single).toMatchObject({ planningMode: "single" });
+  expect(detailed).toMatchObject({ planningMode: "detailed" });
+  expect(validateProject({ planningMode: "automatic" })).toBeNull();
+  // and: a different planning mode changes the exact plan reference
+  if (!single || !detailed) throw Error("Missing validated recipe");
+  const task = plannedTask();
+  const ref = planReference({ ...task, project: single }, (text) => text);
+  expect(
+    planReference({ ...task, project: detailed }, (text) => text),
+  ).not.toBe(ref);
+});
+
 it("binds subjects to exactly the planned paths, independently of filenames", () => {
   // given: two identically named files with different obligations
   const files = ["api/input", "manual/input"];

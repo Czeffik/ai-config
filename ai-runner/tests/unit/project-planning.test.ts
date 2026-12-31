@@ -34,6 +34,83 @@ function planning(settings: Partial<Project>) {
   return { ...task, project: { ...task.project, ...settings } };
 }
 
+it("fits an end-to-end single-planner plan and preserves review and owner approval", async () => {
+  // given: six calls cover two writers and two code reviews after planning
+  const twoSteps = { ...plan, steps: plan.steps.slice(0, 2) };
+  const h = taskHarness([twoSteps, review, edit, review, edit, review]);
+  // when: the single planner drafts the two complete assignments
+  const out = await driveTask(
+    planning({ planningMode: "single", maxCalls: 6 }),
+    h.ports,
+  );
+  // then: review sees the complete draft and there are no detail receipts or effects
+  if (out.kind !== "changed") throw Error(out.reason);
+  expect(out.task).toMatchObject({
+    phase: "reviewed",
+    approval: null,
+    plan: twoSteps,
+  });
+  expect(out.task.detailSessions).toStrictEqual({});
+  expect(h.roles).toEqual(["planner", "planReviewer"]);
+  expect(h.effects).toEqual([]);
+  expect(await driveTask(out.task, h.ports)).toMatchObject({
+    kind: "rejected",
+  });
+  // when: the owner approves the exact reviewed plan
+  const approval = decideTask(out.task, {
+    action: "approve",
+    actor: "operator",
+    ref: out.task.ref,
+  });
+  if (approval.kind !== "changed") throw Error(approval.reason);
+  const result = await driveTask(approval.task, h.ports);
+  // then: the approved plan uses the preserved reserve
+  expect(result).toMatchObject({
+    kind: "changed",
+    task: { phase: "ready", cursor: 2, detailSessions: {} },
+  });
+  expect(h.roles).toEqual([
+    "planner",
+    "planReviewer",
+    "implementer",
+    "codeReviewer",
+    "implementer",
+    "finalReviewer",
+  ]);
+});
+
+it("will not dispatch a detail planner from an unexpected single-mode checkpoint", async () => {
+  // given: a single-mode snapshot in a phase reserved for detailed planning
+  const task = plannedTask({ phase: "detailing", plan, review: null });
+  const h = taskHarness([]);
+  // when: the operator resumes that snapshot
+  const result = await driveTask(
+    { ...task, project: { ...task.project, planningMode: "single" } },
+    h.ports,
+  );
+  // then: the runner refuses automatic work before any launch or mutation
+  expect(result).toMatchObject({ kind: "rejected", reason: /planning mode/ });
+  expect(h.roles).toEqual([]);
+  expect(h.states).toEqual([]);
+});
+
+it("blocks single planning before independent review if execution would exceed the budget", async () => {
+  // given: two assignments with only four calls left after the planner
+  const h = taskHarness([{ ...plan, steps: plan.steps.slice(0, 2) }]);
+  // when: four calls must remain after the review
+  const result = await driveTask(
+    planning({ planningMode: "single", maxCalls: 5 }),
+    h.ports,
+  );
+  // then: review and execution have not started
+  expect(result).toMatchObject({
+    kind: "changed",
+    task: { phase: "blocked", stop: expect.stringMatching(/budget.*6.*5/) },
+  });
+  expect(h.roles).toEqual(["planner"]);
+  expect(h.effects).toEqual([]);
+});
+
 it("reuses unchanged details and fits a middle-step revision plus six execution roles in fourteen calls", async () => {
   // given: only the second assignment needs a new test plan
   const revised = {
@@ -134,14 +211,26 @@ it("reviews a summary-only revision without spending another detail call", async
 
 it.each([
   { maxCalls: 10, commitSubject: "title", reserve: 6 },
-  { maxCalls: 13, commitSubject: "draft", reserve: 9 },
+  {
+    maxCalls: 13,
+    commitSubject: "draft",
+    reserve: 9,
+    planningMode: "detailed",
+  },
 ] as const)(
   "blocks before the first detail batch when $maxCalls calls cannot cover the plan",
-  async ({ maxCalls, commitSubject, reserve }) => {
+  async ({ maxCalls, commitSubject, reserve, planningMode }) => {
     // given: the first two details would fit but the full plan would not
     const h = taskHarness([plan]);
     // when: the planner returns three steps
-    const out = await driveTask(planning({ maxCalls, commitSubject }), h.ports);
+    const out = await driveTask(
+      planning({
+        maxCalls,
+        commitSubject,
+        ...(planningMode ? { planningMode } : {}),
+      }),
+      h.ports,
+    );
     // then: a revision is needed, with no paid detail or review attempted
     expect(out).toMatchObject({
       kind: "changed",

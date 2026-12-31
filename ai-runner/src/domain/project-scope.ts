@@ -1,24 +1,38 @@
 import type { GuidancePhase } from "./project-guidance-map.js";
 import type { GuidanceCommand } from "./project-guidance-resolver.js";
-import type { ProjectTask, TaskStep } from "./project-task.js";
+import type { Project, ProjectTask, TaskStep } from "./project-task.js";
 
 export type GuidanceRequest = Pick<
   GuidanceCommand,
-  "phase" | "scope" | "draft"
+  "phase" | "scope" | "draft" | "completePlan"
 >;
 
 // On revision the explicit recipe supplies the current known scope. Keep
-// discovered paths not covered by it until the planner replaces the draft.
-function planningScope(task: ProjectTask) {
-  const known = task.project.scope ?? [];
-  const declared = new Set(known.flatMap((group) => group.files));
-  const previous = task.plan?.steps.flatMap((step) => step.scope) ?? [];
+// discovered paths until the planner replaces the draft. The complete planner
+// also needs newly discovered subjects for paths already in the recipe.
+export function planningScope(
+  project: Pick<Project, "scope" | "planningMode">,
+  proposed: GuidanceRequest["scope"] = [],
+) {
+  const known = project.scope ?? [];
+  const declared = new Map(
+    known.flatMap(({ files, subjects }) =>
+      files.map((file) => [file, subjects]),
+    ),
+  );
   return [
     ...known,
-    ...previous
+    ...proposed
       .map((group) => ({
         ...group,
-        files: group.files.filter((file) => !declared.has(file)),
+        files: group.files.filter((file) => {
+          const subjects = declared.get(file);
+          return (
+            !subjects ||
+            (project.planningMode === "single" &&
+              group.subjects.some((subject) => !subjects.includes(subject)))
+          );
+        }),
       }))
       .filter((group) => group.files.length),
   ];
@@ -29,26 +43,46 @@ export function assignmentScope(
   phase: GuidancePhase,
   step?: TaskStep,
 ) {
-  if (phase === "planning") return planningScope(t);
+  if (phase === "planning")
+    return planningScope(
+      t.project,
+      t.plan?.steps.flatMap((step) => step.scope),
+    );
   const steps = t.plan!.steps;
   if (!step || (phase === "code-review" && step.id === steps.at(-1)!.id))
     return steps.flatMap((s) => s.scope);
   return step.scope;
 }
 
+export function assignmentGuidance(
+  t: ProjectTask,
+  phase: GuidancePhase,
+  step?: TaskStep,
+): GuidanceRequest {
+  const completePlan =
+    t.project.planningMode === "single" &&
+    (phase === "planning" || phase === "plan-review");
+  return {
+    phase,
+    scope: assignmentScope(t, phase, step),
+    ...(completePlan ? { completePlan } : {}),
+  };
+}
+
 // Resolve newly known planning obligations and every dependent delivery
 // before any detail, independent plan review or approval.
 export function guidanceRequests(t: ProjectTask): GuidanceRequest[] {
-  if (t.phase === "planning")
-    return [{ phase: "planning", scope: planningScope(t) }];
+  if (t.phase === "planning") return [assignmentGuidance(t, "planning")];
   const steps = t.plan!.steps;
   const scope = steps.flatMap((step) => step.scope);
   const requests: GuidanceRequest[] = [
-    { phase: "planning", scope },
-    { phase: "plan-review", scope },
+    t.project.planningMode === "single"
+      ? assignmentGuidance(t, "planning")
+      : { phase: "planning", scope },
+    assignmentGuidance(t, "plan-review"),
   ];
   for (const step of steps) {
-    if (steps.length > 1)
+    if (steps.length > 1 && t.project.planningMode !== "single")
       requests.push({ phase: "detailing", scope: step.scope });
     if (t.project.testDraft)
       requests.push({

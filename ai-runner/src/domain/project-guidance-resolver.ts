@@ -4,6 +4,7 @@ import { relativePath } from "./contracts.js";
 import { guidanceLimits, utf8Bytes } from "./guidance-limits.js";
 import {
   GuidanceError,
+  guidancePhases,
   guidanceScope,
   blockImports,
   mappedSource,
@@ -38,6 +39,7 @@ export type GuidanceCommand = Readonly<{
   };
   digest: (text: string) => string;
   phase: GuidancePhase;
+  completePlan?: boolean;
   draft?: "testDrafter" | "subjectDrafter";
   scope: Scope;
 }>;
@@ -316,14 +318,16 @@ type Catalog = ReturnType<typeof sourceCatalog>;
 function* activeLinks(
   path: string,
   value: ReturnType<Catalog["resolve"]>,
-  phase: GuidancePhase,
+  phases: readonly GuidancePhase[],
   group: ScopeGroup,
   skip: (source: string, reason: string) => void,
 ) {
   const scope = guidanceScope(group.subjects);
   try {
     const active = (condition: string) =>
-      projectCondition(condition, phase, scope, group.files);
+      phases.some((phase) =>
+        projectCondition(condition, phase, scope, group.files),
+      );
     for (const link of value.imports(active)) {
       if (link.condition && !active(link.condition))
         skip(link.source, "inactive condition: " + link.condition);
@@ -351,9 +355,10 @@ function followGuideLinks(guide: GuideVisit) {
 function distributionRules(
   command: GuidanceCommand,
   projection: Projection,
+  stages: readonly GuidancePhase[],
   rules: ReturnType<typeof selectSections>,
 ) {
-  const { phase, scope } = command;
+  const { scope } = command;
   const group = {
     files: scope.flatMap((group) => group.files),
     subjects: scope.flatMap((group) => group.subjects),
@@ -376,7 +381,7 @@ function distributionRules(
     for (const { source: link, condition } of activeLinks(
       path,
       value,
-      phase,
+      stages,
       group,
       skip,
     )) {
@@ -418,8 +423,9 @@ function projectRules(
   command: GuidanceCommand,
   catalog: Catalog,
   projection: Projection,
+  stages: readonly GuidancePhase[],
 ) {
-  const { phase, scope } = command;
+  const { scope } = command;
   const paths = new Set(command.project.paths);
   const directories = directoryScopes(scope);
   const guides = new Map<string, string>();
@@ -502,7 +508,7 @@ function projectRules(
       for (const { source: target, condition } of activeLinks(
         path,
         value,
-        phase,
+        stages,
         affected,
         skip,
       )) {
@@ -577,7 +583,8 @@ function prepareGuidance(command: GuidanceCommand) {
   const scope = guidanceScope(
     command.scope.flatMap(({ subjects }) => subjects),
   );
-  const rules = selectSections(command.phase, scope);
+  const stages = guidancePhases(command.phase, command.completePlan);
+  const rules = selectSections(command.phase, scope, command.completePlan);
   const paths = [
     ...new Set(
       rules.flatMap((rule) =>
@@ -604,8 +611,8 @@ function prepareGuidance(command: GuidanceCommand) {
   };
   const catalog = sourceCatalog(pinned);
   const projection = recordProjection(command, catalog);
-  distributionRules(command, projection, rules);
-  projectRules(command, catalog, projection);
+  distributionRules(command, projection, stages, rules);
+  projectRules(command, catalog, projection, stages);
   return freeze({
     kind: "resolved" as const,
     projection: projection.projection(),

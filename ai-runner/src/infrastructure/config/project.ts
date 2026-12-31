@@ -325,7 +325,7 @@ export async function projectCommand(
     return projectPreview(
       repo,
       command.text,
-      recipe(repo, command.config).project.models,
+      recipe(repo, command.config).project,
     );
   }
   if (
