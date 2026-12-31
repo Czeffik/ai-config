@@ -109,7 +109,9 @@ export function projectReport(
     codeReviews: t.history
       .filter((h) => h.event === "codeReviewer" || h.event === "finalReviewer")
       .flatMap((h) => h.evidence),
-    ...(full ? { calls, history: t.history } : {}),
+    ...(full
+      ? { calls, history: t.history, detailSessions: t.detailSessions }
+      : {}),
     next: nextCommand(t, home),
   };
   return full ? { data } : { data, text: taskText(t, data) };

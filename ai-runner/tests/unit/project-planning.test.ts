@@ -6,7 +6,13 @@ import {
   type Project,
 } from "../../src/domain/project-task.js";
 import { taskHarness } from "../fixtures/project-flow.js";
-import { draft, plannedTask, review, step } from "../fixtures/project-task.js";
+import {
+  draft,
+  edit,
+  plannedTask,
+  review,
+  step,
+} from "../fixtures/project-task.js";
 
 const plan = {
   ...draft,
@@ -18,10 +24,113 @@ const detail = {
   guidanceIssue: null,
 };
 const blocked = { ...review, blocking: ["Exercise empty input."] };
+const detailedSteps = plan.steps.map((s) => ({
+  ...s,
+  approach: detail.approach,
+  tests: detail.tests,
+}));
 function planning(settings: Partial<Project>) {
   const task = plannedTask({ phase: "planning", plan: null, review: null });
   return { ...task, project: { ...task.project, ...settings } };
 }
+
+it("reuses unchanged details and fits a middle-step revision plus six execution roles in fourteen calls", async () => {
+  // given: only the second assignment needs a new test plan
+  const revised = {
+    ...plan,
+    steps: detailedSteps.map((s) =>
+      s.id === "B" ? { ...s, tests: "Cover empty input." } : s,
+    ),
+  };
+  const replacement = { ...detail, tests: "Reject empty input." };
+  const h = taskHarness([
+    plan,
+    detail,
+    detail,
+    detail,
+    blocked,
+    revised,
+    replacement,
+    review,
+    edit,
+    review,
+    edit,
+    review,
+    edit,
+    review,
+  ]);
+  // when: the independent reviewer clears the revised plan
+  const out = await driveTask(planning({ maxCalls: 14 }), h.ports);
+  // then: only B is detailed again and all three steps are reviewed together
+  if (out.kind !== "changed") throw Error();
+  expect(out.task).toMatchObject({
+    phase: "reviewed",
+    review,
+    approval: null,
+    detailSessions: { A: "2", B: "7", C: "4" },
+    plan: {
+      steps: [
+        detailedSteps[0],
+        { ...detailedSteps[1], tests: replacement.tests },
+        detailedSteps[2],
+      ],
+    },
+  });
+  expect(out.task.calls.map((c) => c.step ?? c.role)).toEqual([
+    "planner",
+    "A",
+    "B",
+    "C",
+    "planReviewer",
+    "planner",
+    "B",
+    "planReviewer",
+  ]);
+  const approval = decideTask(out.task, {
+    action: "approve",
+    actor: "operator",
+    ref: out.task.ref,
+  });
+  expect(h.effects).toEqual([]);
+  // when: the owner approves, all three commits finish at the limit
+  if (approval.kind !== "changed") throw Error();
+  const result = await driveTask(approval.task, h.ports);
+  expect(result).toMatchObject({
+    kind: "changed",
+    task: { phase: "ready", cursor: 3 },
+  });
+  expect(h.roles).toHaveLength(14);
+});
+
+it("reviews a summary-only revision without spending another detail call", async () => {
+  // given: all accepted steps remain identical
+  const revised = {
+    ...plan,
+    summary: "Explain the input constraints.",
+    steps: detailedSteps,
+  };
+  const h = taskHarness([
+    plan,
+    detail,
+    detail,
+    detail,
+    blocked,
+    revised,
+    review,
+  ]);
+  // when: the planner revises only the summary
+  const out = await driveTask(planning({ maxCalls: 13 }), h.ports);
+  // then: the independent review is still mandatory
+  expect(out).toMatchObject({
+    kind: "changed",
+    task: {
+      phase: "reviewed",
+      plan: revised,
+      detailSessions: { A: "2", B: "3", C: "4" },
+    },
+  });
+  expect(h.roles.slice(4)).toEqual(["planReviewer", "planner", "planReviewer"]);
+});
 
 it.each([
   { maxCalls: 10, commitSubject: "title", reserve: 6 },

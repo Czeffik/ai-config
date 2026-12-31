@@ -157,6 +157,8 @@ The example pins the locally qualified checker ID. A fresh build can have a diff
 
 The offline protocol uses the runner's test transport and synthetic Codex responses in fresh credential-free homes. The reference fixture gives both task arms the same one-step plan. The optional `multi-step` fixture gives both a common two-step plan and measures overlap among detail calls, with the same final reference patch.
 
+Before delegated approval the evaluator checks the last planner and the final independent review. For a multi-step plan it matches the [accepted detail sessions](project-tasks.md) to their step IDs, scopes and pinned guidance. This permits unchanged steps to retain their earlier details across automatic revisions. All launches still count toward usage.
+
 ```sh
 config=tests/evals/experiments/java-wallet.json
 private=$(mktemp -d "$HOME/.wallet.XXXXXXXX")

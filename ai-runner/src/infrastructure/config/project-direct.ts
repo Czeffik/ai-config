@@ -46,6 +46,7 @@ export function executionPolicy() {
       "../git/objects.js",
       "../../domain/project-task.js",
       "../../domain/project-flow.js",
+      "../../domain/project-planning.js",
       "../../domain/project-policy.js",
       "../../domain/project-gates.js",
       "../../domain/project-verification.js",

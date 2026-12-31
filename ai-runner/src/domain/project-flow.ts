@@ -4,6 +4,14 @@ import {
   carriedAnswers,
   reconsiderFinding,
 } from "./project-review.js";
+import {
+  draftedPlan,
+  detailedPlan,
+  type AcceptedDetail,
+  pendingDetails,
+  reviewedPlan,
+  planningBudgetStop,
+} from "./project-planning.js";
 import { checkSummary } from "./project-evidence.js";
 import { verificationStop } from "./project-verification.js";
 import { prepareTaskCommit, reviewedChange } from "./project-commit.js";
@@ -39,7 +47,6 @@ import {
   type TaskStep,
   type MeasuredText,
   type TaskCall,
-  type PlanReview,
 } from "./project-task.js";
 
 export type Assignment = Readonly<{
@@ -139,8 +146,8 @@ function assignments(
     case "planning":
       return [{ role: "planner" }];
     case "detailing":
-      return steps
-        .slice(t.detailed, t.detailed + t.project.parallel)
+      return pendingDetails(t)
+        .slice(0, t.project.parallel)
         .map((step) => ({ role: "detailPlanner", step }));
     case "plan-review":
       return [{ role: "planReviewer" }];
@@ -204,42 +211,6 @@ function decodeAnswer(t: ProjectTask, answer: unknown) {
   }
 }
 
-function reviewedPlan(t: ProjectTask, review: PlanReview): Patch {
-  if (passedPlanReview(review))
-    return { review, phase: "reviewed", feedback: [], planDiscussion: [] };
-  const feedback = [
-    ...new Set([
-      ...review.blocking,
-      ...(review.missingEvidence ?? []).map((s) => "Missing evidence: " + s),
-      ...(review.questions ?? []).map((s) => "Owner decision: " + s),
-    ]),
-  ];
-  // Keep the disposition separate from the latest open work. A later
-  // clarification must not turn a settled dispute back into a blocker.
-  const discussion = new Set(t.planDiscussion);
-  if (t.feedback.length) {
-    for (const item of t.feedback) discussion.add(item);
-    discussion.add("Planner — " + t.plan!.summary);
-    discussion.add("Reviewer — " + review.summary);
-  }
-  for (const item of feedback) discussion.delete(item);
-  const findings = { review, feedback, planDiscussion: [...discussion] };
-  if (review.questions?.length) return { ...findings, phase: "questions" };
-  if (t.planRound >= t.project.planRevisions)
-    return {
-      ...findings,
-      phase: "blocked",
-      stop: "Revise the plan to address required changes or supply missing evidence.",
-    };
-  return {
-    ...findings,
-    phase: "planning",
-    planRound: t.planRound + 1,
-    guidanceDigest: null,
-    detailed: 0,
-  };
-}
-
 function binding(t: ProjectTask, ports: TaskPorts) {
   return ports.digest(
     JSON.stringify([t.id, t.ref, t.head, t.cursor, t.attempt, t.tree]),
@@ -260,52 +231,21 @@ function nextWriter(t: ProjectTask) {
     : ("implementing" as const);
 }
 
-function afterTurns(
+function afterTurn(
   t: ProjectTask,
   diff: string | undefined,
-  results: readonly NonNullable<ReturnType<typeof decodeAnswer>>[],
+  answer: Exclude<
+    NonNullable<ReturnType<typeof decodeAnswer>>,
+    { approach: string }
+  >,
   ports: TaskPorts,
   files: readonly MeasuredText[] | undefined,
   resource: string,
 ): Patch {
-  const first = results[0]!;
-  if ("steps" in first) {
-    const phase = first.questions.length
-      ? "questions"
-      : first.steps.length > 1
-        ? "detailing"
-        : "plan-review";
-    return {
-      phase,
-      plan: first,
-      guidanceDigest: null,
-      ref: planReference(
-        { ...t, plan: first, guidanceDigest: null },
-        ports.digest,
-      ),
-    };
-  }
-  if ("approach" in first) {
-    const steps = t.plan!.steps.map((step, index) => {
-      const detail = results[index - t.detailed];
-      if (!detail || !("approach" in detail)) return step;
-      return { ...step, approach: detail.approach, tests: detail.tests };
-    });
-    const plan = { ...t.plan!, steps };
-    const detailed = t.detailed + results.length;
-    return {
-      plan,
-      detailed,
-      phase: detailed === steps.length ? "plan-review" : "detailing",
-      ref: planReference({ ...t, plan }, ports.digest),
-    };
-  }
-  if ("blocking" in first) {
-    if (t.phase === "plan-review") {
-      const patch = reviewedPlan(t, first);
-      return { ...patch, ref: planReference({ ...t, ...patch }, ports.digest) };
-    }
-    const patch = reviewedCode(t, first);
+  if ("steps" in answer) return draftedPlan(t, answer);
+  if ("blocking" in answer) {
+    if (t.phase === "plan-review") return reviewedPlan(t, answer);
+    const patch = reviewedCode(t, answer);
     return patch.phase === "committing"
       ? {
           ...patch,
@@ -314,11 +254,11 @@ function afterTurns(
         }
       : patch;
   }
-  if ("draft" in first) return { phase: "implementing", draft: first.draft };
-  if ("subject" in first)
-    return { phase: "code-review", subject: first.subject };
-  if ("support" in first && typeof first.support === "string")
-    return reconsiderFinding(t, first.summary, first.support, diff);
+  if ("draft" in answer) return { phase: "implementing", draft: answer.draft };
+  if ("subject" in answer)
+    return { phase: "code-review", subject: answer.subject };
+  if ("support" in answer && typeof answer.support === "string")
+    return reconsiderFinding(t, answer.summary, answer.support, diff);
   if (!files?.length)
     return { stop: "No measured change. Inspect the writer turn." };
   const attempt = t.attempt + 1;
@@ -330,7 +270,7 @@ function afterTurns(
       resource,
       files,
       binding: projectionBinding({ ...t, attempt }, ports, files),
-      summary: first.summary,
+      summary: answer.summary,
     },
   };
 }
@@ -362,6 +302,8 @@ async function observeRoles(
   const sessions = new Set(t.calls.map((c) => c.sessionId));
   const calls = [...t.calls];
   const answers = [];
+  let single;
+  const details = new Map<string, AcceptedDetail>();
   let stop: string | null = null;
   let files: readonly MeasuredText[] | undefined;
   let partial: string | undefined;
@@ -388,10 +330,16 @@ async function observeRoles(
     calls.push({ ...call, error });
     if (error) stop = error;
     if (answer) answers.push(answer);
+    if (answer && "approach" in answer) {
+      if (!error)
+        details.set(call.step!, { ...answer, sessionId: call.sessionId! });
+    } else single = answer;
   }
   let patch: Patch;
   if (partial || (stop && files?.length))
     patch = { pending: requests[0]!.role, stop: partial ?? stop };
+  else if (t.phase === "detailing")
+    patch = { ...detailedPlan(t, details), stop };
   else if (
     stop &&
     t.phase === "subject-draft" &&
@@ -402,14 +350,16 @@ async function observeRoles(
   else
     patch = stop
       ? { stop }
-      : afterTurns(
+      : afterTurn(
           { ...t, calls },
           requests[0]?.diff,
-          answers,
+          single!,
           ports,
           files,
           resource,
         );
+  if (isPlanning(t) && patch.phase)
+    patch = { ...patch, ref: planReference({ ...t, ...patch }, ports.digest) };
   const evidence =
     t.phase === "implementing" || t.phase === "correcting"
       ? answers.map((a) => ({ ...a, attempt: patch.attempt }))
@@ -563,19 +513,6 @@ function inspectCandidate(task: ProjectTask, ports: TaskPorts) {
   const candidate = ports.inspect(task);
   if (candidate.tree !== task.tree) throw Error("Candidate changed.");
   return candidate;
-}
-
-function planningBudgetStop(t: ProjectTask) {
-  // An owner revision can replace the whole plan. Automatic revisions must
-  // preserve capacity for the current steps until the revised draft arrives.
-  const planner = t.phase === "planning";
-  const steps = planner && !t.planRound ? 1 : t.plan!.steps.length;
-  const reserve = t.project.environment ? executionCalls(t.project, steps) : 0;
-  const details = t.phase === "detailing" ? steps - t.detailed : 0;
-  const required = t.calls.length + Number(planner) + details + 1 + reserve;
-  return required > t.project.maxCalls
-    ? `Insufficient call budget. Need at least ${required} starts including ${reserve} for execution. The limit is ${t.project.maxCalls}. Revise the scope or budget.`
-    : null;
 }
 
 function stopReason(t: ProjectTask, requests: Assignment[]) {

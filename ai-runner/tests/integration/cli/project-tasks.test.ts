@@ -1028,6 +1028,46 @@ it("keeps recipe dependencies readable when a plan leaves production wiring unto
   );
 }, 10_000);
 
+it("reports the exact detail sessions that survived automatic revision", ({
+  onTestFinished,
+}) => {
+  // given: the reviewer only asks for a change to the second step
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  f.configure({ ...f.recipe, parallel: 1 });
+  const first = f.plan.steps[0]!;
+  const second = { ...first, id: "B" };
+  const plan = { ...f.plan, steps: [first, second] };
+  const detail = {
+    approach: first.approach,
+    tests: first.tests,
+    guidanceIssue: null,
+  };
+  const changed = { ...second, tests: "Reject empty input." };
+  f.script([
+    plan,
+    detail,
+    detail,
+    { ...review, blocking: ["Check empty input."] },
+    { ...plan, steps: [first, changed] },
+    { ...detail, tests: changed.tests },
+    review,
+  ]);
+  // when: a fresh process inspects the final review
+  const result = f.ok("plan", "Change old to new", "--live");
+  const report = f.ok("report", result.id);
+  // then: only the changed step has a new detail receipt
+  expect(report).toMatchObject({
+    phase: "reviewed",
+    callCount: 7,
+    detailSessions: { A: "offline-1", B: "offline-5" },
+  });
+  expect(JSON.parse(f.prompt(6).split("\n").at(-1)!)).toMatchObject({
+    role: "planReviewer",
+    plan: report.plan,
+  });
+});
+
 it("supplies the pinned sibling guide and scoped source in the first review", ({
   onTestFinished,
 }) => {

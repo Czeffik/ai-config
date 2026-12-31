@@ -200,7 +200,7 @@ export const subjectDraftSchema = z.strictObject({
   tree: z.string(),
   parent: z.string(),
 });
-type TaskPlan = DeepReadonly<z.infer<typeof draftSchema>>;
+export type TaskPlan = DeepReadonly<z.infer<typeof draftSchema>>;
 export type TaskStep = TaskPlan["steps"][number];
 export type TaskReview = DeepReadonly<z.infer<typeof reviewSchema>>;
 // Existing version 2 checkpoints may predate the separate plan categories.
@@ -297,7 +297,7 @@ export type ProjectTask = DeepReadonly<
     review: PlanReview | null;
     guidanceDigest: string | null;
     planRound: number;
-    detailed: number;
+    detailSessions: Record<string, string>;
     cursor: number;
     setupDone: number;
     correction: number;
@@ -349,7 +349,7 @@ export function startTask(start: Start): ProjectTask {
     plan: null,
     review: null,
     planRound: 0,
-    detailed: 0,
+    detailSessions: {},
     cursor: 0,
     setupDone: 0,
     correction: 0,
@@ -486,7 +486,7 @@ export function decideTask(task: ProjectTask, decision: Decision): TaskOutcome {
     review: null,
     planDiscussion: [...discussion],
     planRound: 0,
-    detailed: 0,
+    detailSessions: {},
     stop: null,
     instructions: [...task.instructions, decision.text],
     project: decision.project,

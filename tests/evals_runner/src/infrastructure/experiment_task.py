@@ -237,30 +237,60 @@ def _planning_receipts(report, previous):
         if session is None or session in seen or call.get("role") not in ("planner", "detailPlanner", "planReviewer"):
             return False
         seen.add(session)
-    expected = [("planner", None)]
-    if report["plan"]["questions"]:
-        if report["review"] is not None:
-            expected.insert(0, ("planReviewer", None))
-    else:
-        steps = report["plan"]["steps"]
-        if len(steps) > 1:
-            expected.extend(("detailPlanner", step["id"]) for step in steps)
-        expected.append(("planReviewer", None))
+    # Only automatic revisions within one owner instruction can reuse details.
+    if previous is not None:
+        calls = calls[len(previous["calls"]):]
+    if not calls:
+        return False
+
+    def successful(call, role, step=None):
+        return (isinstance(call, dict) and call.get("role") == role and call.get("step") == step
+                and call.get("error", True) is None and _observed_text(call.get("sessionId"))
+                and call.get("requested") == report["team"][role]
+                and _guidance(call, report["launcher"], report["base"]))
+
     # A session receipt identifies the role. Its settled answer must match the checkpoint.
     history = report.get("history")
     if not isinstance(history, list) or not history or not isinstance(history[-1], dict):
         return False
-    role = expected[-1][0]
+    role = "planner" if report["plan"]["questions"] else "planReviewer"
     answer = report["plan"] if role == "planner" else report["review"]
     if history[-1].get("event") != role or history[-1].get("evidence") != [answer]:
         return False
-    earlier = 0 if previous is None else len(previous["calls"])
-    return (len(calls) - earlier >= len(expected)
-            and all((call.get("role"), call.get("step")) == pair
-                    and call.get("error", True) is None and _observed_text(call.get("sessionId"))
-                    and call.get("requested") == report["team"][pair[0]]
-                    and _guidance(call, report["launcher"], report["base"])
-                    for call, pair in zip(calls[-len(expected):], expected)))
+    if role == "planner":
+        return successful(calls[-1], "planner") and (
+            report["review"] is None or (len(calls) >= 2 and successful(calls[-2], "planReviewer"))
+        )
+    steps = report["plan"]["steps"]
+    detailed_steps = steps if len(steps) > 1 else []
+    if "detailSessions" not in report:
+        expected = [("planner", None), *(("detailPlanner", step["id"]) for step in detailed_steps),
+                    ("planReviewer", None)]
+        last = calls[-len(expected):]
+        return len(last) == len(expected) and all(successful(call, *pair) for call, pair in zip(last, expected))
+
+    detail_sessions = report["detailSessions"]
+    if (not isinstance(detail_sessions, dict) or detail_sessions.keys() != {step["id"] for step in detailed_steps}
+            or any(not _observed_text(session) for session in detail_sessions.values())):
+        return False
+
+    # Only detail attempts can separate the latest planner from the final review.
+    planner = next((call for call in reversed(calls[:-1]) if call.get("role") != "detailPlanner"), None)
+    if not successful(planner, "planner") or not successful(calls[-1], "planReviewer"):
+        return False
+
+    # The latest attempt for each step must be the one accepted by the runner.
+    receipts = {_observed_text(call.get("step")): call for call in calls if call.get("role") == "detailPlanner"}
+    for step in detailed_steps:
+        receipt = receipts.get(step["id"])
+        if (not successful(receipt, "detailPlanner", step["id"])
+                or receipt["sessionId"] != detail_sessions[step["id"]]):
+            return False
+        guidance = receipt["guidance"]
+        if (guidance.get("role") != "planner" or guidance.get("phase") != "detailing"
+                or guidance.get("scope") != step["scope"]):
+            return False
+    return True
 
 
 def _delivery_receipts(report):

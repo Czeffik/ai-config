@@ -147,6 +147,8 @@ Planning reads the current committed Git snapshot. Without an explicit scope, th
 
 On automatic revision, the planner [checks each finding](../rules/review.md#corrections-and-completion) against the requirements, corrects valid issues and explains any rebuttal in `plan.summary`. For example, a state that valid operations cannot produce may still need a test for corrupt stored data. A fresh reviewer checks the revised plan and the evidence. Only unresolved issues that need owner input belong in `questions`.
 
+The runner reuses details only for steps carried over exactly. The full report maps each accepted step to its detail planner session in `detailSessions`. An explicit owner revision clears these receipts.
+
 Approval binds the repository, base commit, launcher Git revision, model configuration digest, requirements, revision, plan, recipe, requested team and guidance digest. Revisions resolve model defaults against that same committed launcher. Use `--delegated` on approve when explicitly authorized to decide for the operator. Local decisions record intent under the account, without proving who operated the keyboard. Never claim a human decision for an automated run.
 
 ## Resolve review questions
