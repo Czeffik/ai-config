@@ -395,3 +395,123 @@ it.each([{}, { ...detail, tests: "INCOMPLETE" }])(
     ]);
   },
 );
+
+const launcher = "src/test/java/SubmissionTests.java";
+const publicChecks = "src/test/java/PublicChecks.java";
+const withLauncher = {
+  ...step,
+  files: [launcher],
+  scope: [{ files: [launcher], subjects: ["code" as const] }],
+};
+const deferred = {
+  ...plan,
+  steps: [step, plan.steps[1]!, { ...withLauncher, id: "C" }],
+};
+const feasible = { ...plan, steps: [withLauncher, ...plan.steps.slice(1)] };
+
+function walletPlan() {
+  const environment = plannedTask().project.environment!;
+  const suite = environment.suites[0]!;
+  return planning({
+    maxCalls: 14,
+    scope: withLauncher.scope,
+    checks: [
+      ["check.sh", "public"],
+      ["check.sh", "submitted"],
+    ],
+    environment: {
+      ...environment,
+      suites: [
+        { ...suite, id: "public", requiredFiles: [publicChecks] },
+        { ...suite, id: "submitted", requiredFiles: [launcher] },
+      ],
+    },
+  });
+}
+
+it("returns a missing submitted check input to the planner before any detail or review", async () => {
+  // given: the pinned starter provides only the public probe input
+  const h = taskHarness([deferred, feasible, detail, detail, detail, review]);
+  const ports = {
+    ...h.ports,
+    guidance: () => ({
+      kind: "verified" as const,
+      digest: "instructions",
+      hasBaseFile: (path: string) => path === publicChecks,
+    }),
+  };
+  // when: only the revised plan assigns the mandatory launcher from step one
+  const out = await driveTask(walletPlan(), ports);
+  // then: only the feasible plan was detailed and reviewed
+  expect(h.roles).toEqual([
+    "planner",
+    "planner",
+    "detailPlanner",
+    "detailPlanner",
+    "detailPlanner",
+    "planReviewer",
+  ]);
+  expect(h.states.filter((t) => t.pending === "planner")[1]?.feedback).toEqual([
+    expect.stringMatching(/step A.*submitted.*SubmissionTests.java/i),
+  ]);
+  expect(out).toMatchObject({
+    kind: "changed",
+    task: {
+      phase: "reviewed",
+      planRound: 1,
+      plan: { steps: [{ files: [launcher] }, { id: "B" }, { id: "C" }] },
+    },
+  });
+  expect(h.effects).toEqual([]);
+});
+
+it("blocks a repeated infeasible plan even when the recipe hints include the file", async () => {
+  // given: neither draft grants edit authority soon enough
+  const h = taskHarness([deferred, deferred]);
+  // when: automatic revisions are exhausted
+  const out = await driveTask(walletPlan(), {
+    ...h.ports,
+    guidance: () => ({
+      kind: "verified",
+      digest: "instructions",
+      hasBaseFile: (path: string) => path === publicChecks,
+    }),
+  });
+  // then: no fabricated review, automatic approval or worktree
+  expect(out).toMatchObject({
+    kind: "changed",
+    task: {
+      phase: "blocked",
+      review: null,
+      approval: null,
+      stop: expect.stringMatching(/step A.*submitted.*SubmissionTests.java/i),
+    },
+  });
+  expect(h.roles).toEqual(["planner", "planner"]);
+  expect(h.effects).toEqual([]);
+});
+
+it("accepts a pinned input without requiring edit authority and rejects nonliteral paths", () => {
+  // given: a suite names exact candidate paths
+  const { environment, checks } = walletPlan().project;
+  // when: the recipe is loaded
+  expect(validateProject({ environment, checks })?.environment).toEqual(
+    environment,
+  );
+  // then: unsafe and ambiguous paths cannot enter the reference
+  for (const requiredFiles of [
+    ["../launcher"],
+    ["/abs"],
+    ["*.java"],
+    [".git/index"],
+    [launcher, launcher],
+  ]) {
+    const suite = { ...environment!.suites[0], requiredFiles };
+    expect(
+      validateProject({
+        checks: [["test"]],
+        environment: { ...environment, suites: [suite] },
+      }),
+    ).toBeNull();
+  }
+});

@@ -370,6 +370,7 @@ export function projectRoles(
         );
         return {
           kind: "verified",
+          hasBaseFile: sources!.project.hasBaseFile,
           digest: "sha256:" + sources!.digest(JSON.stringify(manifest)),
         };
       } catch (error) {

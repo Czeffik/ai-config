@@ -140,18 +140,46 @@ export function reviewedPlan(t: ProjectTask, review: PlanReview): Patch {
   for (const item of feedback) discussion.delete(item);
   const findings = { review, feedback, planDiscussion: [...discussion] };
   if (review.questions?.length) return { ...findings, phase: "questions" };
-  if (t.planRound >= t.project.planRevisions)
-    return {
-      ...findings,
-      phase: "blocked",
-      stop: "Revise the plan to address required changes or supply missing evidence.",
-    };
   return {
     ...findings,
+    ...revisePlan(
+      t,
+      feedback,
+      "Revise the plan to address required changes or supply missing evidence.",
+    ),
+  };
+}
+
+export function revisePlan(
+  t: ProjectTask,
+  feedback: readonly string[],
+  stop: string,
+): Patch {
+  if (t.planRound >= t.project.planRevisions)
+    return { phase: "blocked", feedback, stop };
+  return {
     phase: "planning",
+    feedback,
     planRound: t.planRound + 1,
     guidanceDigest: null,
   };
+}
+
+export function missingCheckInput(
+  t: ProjectTask,
+  hasBaseFile: (path: string) => boolean,
+) {
+  const available = new Set<string>();
+  for (const step of t.plan!.steps) {
+    for (const path of step.files) available.add(path);
+    for (const suite of t.project.environment?.suites ?? []) {
+      for (const path of suite.requiredFiles ?? []) {
+        if (!available.has(path) && !hasBaseFile(path))
+          return `Step ${step.id} cannot run check ${suite.id}. Include ${path} in this or an earlier step.`;
+      }
+    }
+  }
+  return null;
 }
 
 export function planningBudgetStop(t: ProjectTask) {

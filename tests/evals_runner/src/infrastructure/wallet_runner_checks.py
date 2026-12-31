@@ -36,12 +36,13 @@ def recipe_checks(image):
         raise ValueError('Use a pinned local Wallet task checker image ID')
     checks = [['/bin/sh', '/opt/wallet/check.sh', suite] for suite in ('public', 'submitted')]
     suites = []
-    for name, probe, observation in (
-        ('public', PUBLIC_PROBE, 'wallet public source preserved\n'),
-        ('submitted', SUBMITTED_PROBE, 'wallet submitted source present\n'),
+    for name, source, probe, observation in (
+        ('public', 'PublicChecks.java', PUBLIC_PROBE, 'wallet public source preserved\n'),
+        ('submitted', 'SubmissionTests.java', SUBMITTED_PROBE, 'wallet submitted source present\n'),
     ):
         suites.append({
             'id': name,
+            'requiredFiles': [f'src/test/java/{source}'],
             'probe': ['/usr/local/bin/node', '-e', probe],
             'input': '',
             'commandDigest': _digest(f'wallet {name} command passed\n'),

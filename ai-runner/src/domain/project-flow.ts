@@ -10,6 +10,8 @@ import {
   type ReceivedDetail,
   incompleteFields,
   incompleteMessage,
+  missingCheckInput,
+  revisePlan,
   pendingDetails,
   reviewedPlan,
   planningBudgetStop,
@@ -62,7 +64,8 @@ export type TaskPorts = Readonly<{
   guidance(
     task: ProjectTask,
   ):
-    { kind: "verified"; digest: string } | { kind: "rejected"; reason: string };
+    | { kind: "verified"; digest: string; hasBaseFile(path: string): boolean }
+    | { kind: "rejected"; reason: string };
   save(task: ProjectTask): void;
   ask(
     task: ProjectTask,
@@ -756,6 +759,23 @@ export async function driveTask(
         return changedTask(current);
       }
       if (current.phase !== "planning") {
+        const missing = missingCheckInput(current, verified.hasBaseFile);
+        if (missing) {
+          if (!isPlanning(current)) return rejectTask(missing);
+          const revised = {
+            ...current,
+            ...revisePlan(current, [...current.feedback, missing], missing),
+            review: null,
+          };
+          current = recordTask(
+            { ...revised, ref: planReference(revised, ports.digest) },
+            ports.now(),
+            "infeasible",
+            missing,
+          );
+          ports.save(current);
+          continue;
+        }
         if (current.guidanceDigest === null && isPlanning(current)) {
           const pinned = { ...current, guidanceDigest: verified.digest };
           current = freeze({

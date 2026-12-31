@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { missingCheckInput } from "../../domain/project-planning.js";
 import { join, resolve } from "node:path";
 import {
   driveTask,
@@ -158,6 +159,8 @@ function decide(t: ProjectTask, decision: Decision, ports: TaskPorts) {
     const verified = ports.guidance(t);
     if (verified.kind === "rejected")
       throw new CliError("preflight", verified.reason);
+    const missing = missingCheckInput(t, verified.hasBaseFile);
+    if (missing) throw new CliError("preflight", missing);
     if (
       t.guidanceDigest !== verified.digest ||
       t.ref !== planReference(t, ports.digest)

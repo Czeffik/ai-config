@@ -17,6 +17,17 @@ IMAGE = os.environ.get('AI_WALLET_TASK_CHECK_IMAGE')
 CHECKER = REPO / 'ai-runner/dist/infrastructure/checks/project.js'
 
 
+class WalletRecipe(unittest.TestCase):
+    def test_both_checks_declare_their_required_candidate_sources(self):
+        # Given the two approved commands, when the recipe is created without Docker
+        commands, environment = recipe_checks("sha256:" + "a" * 64)
+        # Then the primary command and its probe have their exact candidate inputs.
+        self.assertEqual([
+            ("public", ["src/test/java/PublicChecks.java"]),
+            ("submitted", ["src/test/java/SubmissionTests.java"]),
+        ], [(command[-1], suite["requiredFiles"]) for command, suite in zip(commands, environment["suites"])])
+
+
 @unittest.skipUnless(IMAGE, 'Set AI_WALLET_TASK_CHECK_IMAGE to qualify a local dual-runtime image')
 class WalletTaskChecks(unittest.TestCase):
     def setUp(self):

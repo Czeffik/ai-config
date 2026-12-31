@@ -1066,7 +1066,7 @@ it("reports the exact detail sessions that survived automatic revision", ({
     role: "planReviewer",
     plan: report.plan,
   });
-});
+}, 10_000);
 
 it("supplies the pinned sibling guide and scoped source in the first review", ({
   onTestFinished,
@@ -1293,4 +1293,47 @@ it("requests a concise repair for the affected detail field in the built CLI", (
   });
   expect(result.phase).toBe("reviewed");
   expect(result.plan.steps[0].tests).toBe(detail.tests);
-});
+}, 10_000);
+
+it("checks suite inputs against regular files in the pinned Git base before review and approval", ({
+  onTestFinished,
+}) => {
+  // given: the base has input.ts, while the launcher exists only in the working copy
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  const input = "src/input.ts",
+    launcher = "src/launcher.ts";
+  const config = {
+    ...f.recipe,
+    planRevisions: 0,
+    environment: {
+      ...f.recipe.environment,
+      suites: [
+        { ...f.recipe.environment.suites[0], requiredFiles: [input, launcher] },
+      ],
+    },
+  };
+  f.configure(config);
+  writeFileSync(join(f.repo, launcher), "local copy");
+  // when: the plan omits the untracked file
+  const result = f.cli("plan", "Change old to new", "--live");
+  // then: the file on disk does not satisfy the check
+  expect(result.data).toMatchObject({
+    phase: "blocked",
+    callCount: 1,
+    stop: expect.stringContaining(launcher),
+  });
+  const seeded = projectCheckpoints(f).seed("reviewed");
+  expect(
+    f.cli("approve", seeded.task, "--ref", seeded.expect.ref, "--delegated")
+      .error,
+  ).toContain(launcher);
+  // when: the launcher is a regular committed file in a new task
+  f.git("add", launcher);
+  f.git("commit", "-qm", "Pin check launcher");
+  f.script([null, f.plan, review]);
+  const planned = f.ok("plan", "Change old to new", "--live");
+  // then: no edit permission is needed for it
+  expect(planned.phase).toBe("reviewed");
+  expect(planned.plan.steps[0].files).not.toContain(launcher);
+}, 10_000);

@@ -101,6 +101,7 @@ function snapshot(repo: string, revision: string) {
   return {
     revision,
     paths,
+    hasBaseFile: (path: string) => files.has(path),
     validatePaths,
     read,
     readDistribution,

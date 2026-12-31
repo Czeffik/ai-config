@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { relativePath } from "./contracts.js";
 import {
   freeze,
   containsCredential,
@@ -23,6 +24,15 @@ export const commandSchema = z
   .refine((args) => !!args[0]?.trim());
 const suite = z.strictObject({
   id,
+  requiredFiles: z
+    .array(
+      relativePath.refine(
+        (path) => !path.toLowerCase().split("/").includes(".git"),
+      ),
+    )
+    .min(1)
+    .refine((paths) => new Set(paths).size === paths.length)
+    .optional(),
   probe: commandSchema.refine(
     (args) =>
       args.length === 3 &&
