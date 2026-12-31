@@ -121,6 +121,8 @@ Before starting another attempt, the runner verifies the observed model and reas
 
 The [implementation team results](../tests/evals/README.md) and [skill results](../tests/evals/skills.md) cover the canonical series. The local experiments below have separate protocols and reports.
 
+The [31 December Wallet comparison](../tests/evals/wallet-workflows-2026-12-31.md) records two rounds across seven configurations on `9d5b237d`. Four patches passed the common checks. All four accepted impossible refund histories, and no release passed. The report separates eight operator continuations and states what the prescribed layout can tell us about code organization.
+
 The 29 December 2026 [Orders](../tests/evals/orders-workflows-2026-12-29.md) and [Wallet](../tests/evals/wallet-workflows-2026-12-29.md) comparisons add the project task runner to the four earlier P1 workflows. On revision `faa0bfa0`, the project task reached `ready` for Orders but failed the independent product grade (80/100). On Wallet, it timed out during correction and left usage incomplete. Each comparison had one attempt per workflow. Neither measured final human acceptance.
 
 The [Wallet reviewer comparison](../tests/evals/wallet-reviewers-2026-12-28.md) varies both local reviewer roles across five new attempts and three earlier controls. It reports review time, cost, code outcomes and separate file-damage diagnostics.
