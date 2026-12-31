@@ -24,7 +24,6 @@ it("plans, corrects, checks and accepts a task beside unrelated committed links"
   writeFileSync(join(f.home, "omitted-gate-paths.json"), JSON.stringify(links));
   const writer = {
     summary: "Edit the regular source",
-    checks: ["test"],
     guidanceIssue: null,
   };
   f.script([
@@ -41,7 +40,7 @@ if (fs.readFileSync('src/input.ts', 'utf8') !== 'new') throw Error("expected new
 process.stdout.write('ok');`,
       },
     },
-    { ...writer, writes: { "src/input.ts": "new" } },
+    { ...writer, support: null, writes: { "src/input.ts": "new" } },
     review,
   ]);
 

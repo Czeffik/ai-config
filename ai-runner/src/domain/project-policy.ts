@@ -46,39 +46,27 @@ export type Environment = DeepReadonly<z.infer<typeof environmentSchema>>;
 export const writerResponseSchema = z.strictObject({
   guidanceIssue: z.string().trim().min(1).max(4000).nullable(),
   summary: z.string().trim().min(1).max(4000),
-  checks: z.array(id).max(16),
 });
 export const correctionResponseSchema = writerResponseSchema.extend({
   support: z.string().trim().min(1).max(4000).nullable(),
 });
 
 // Keep omitted fields compatible when validating a writer answer locally.
-export const writerSchema = writerResponseSchema.partial({
+const writerSchema = writerResponseSchema.partial({
   guidanceIssue: true,
 });
-export const correctionSchema = writerSchema.extend({
+const correctionSchema = writerSchema.extend({
   support: correctionResponseSchema.shape.support.default(null),
 });
-export function validateWriter(
-  raw: unknown,
-  environment: Environment,
-  initiation: "writer" | "runner",
-  correcting = false,
-) {
+export function validateWriter(raw: unknown, correcting = false) {
   const parsed = correcting
     ? correctionSchema.safeParse(raw)
     : writerSchema.safeParse(raw);
   if (!parsed.success || containsCredential(parsed.data)) return null;
-  const { checks } = parsed.data;
-  if ("support" in parsed.data && parsed.data.support)
-    return checks.length || parsed.data.guidanceIssue
-      ? null
-      : freeze(parsed.data);
-  // A turn requests an ordered prefix. The runner always finishes the sequence.
   if (
-    (!parsed.data.guidanceIssue &&
-      (initiation === "writer") !== !!checks.length) ||
-    checks.some((name, i) => name !== environment.suites[i]?.id)
+    "support" in parsed.data &&
+    parsed.data.support &&
+    parsed.data.guidanceIssue
   )
     return null;
   return freeze(parsed.data);

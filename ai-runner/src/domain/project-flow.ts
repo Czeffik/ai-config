@@ -192,12 +192,7 @@ function decodeAnswer(t: ProjectTask, answer: unknown) {
         : null;
     }
     default:
-      return validateWriter(
-        answer,
-        t.project.environment!,
-        t.project.checkInitiation,
-        t.phase === "correcting",
-      );
+      return validateWriter(answer, t.phase === "correcting");
   }
 }
 

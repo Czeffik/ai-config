@@ -6,21 +6,86 @@ import {
 } from "../../src/domain/project-task.js";
 import { draft, plannedTask, step } from "../fixtures/project-task.js";
 import { planReference } from "../../src/domain/project-flow.js";
-import { validateWriter } from "../../src/domain/project-policy.js";
+import {
+  correctionResponseSchema,
+  validateWriter,
+  writerResponseSchema,
+} from "../../src/domain/project-policy.js";
 
 it("keeps local writer validation compatible with omitted nullable fields", () => {
   // given: a writer response without explicit guidance or support
-  const { environment } = plannedTask().project;
-  const answer = { summary: "Updated the input.", checks: [] };
+  const answer = { summary: "Updated the input." };
 
   // when: both local writer roles validate the response
-  const written = validateWriter(answer, environment!, "runner");
-  const corrected = validateWriter(answer, environment!, "runner", true);
+  const written = validateWriter(answer);
+  const corrected = validateWriter(answer, true);
 
   // then: a missing guidance issue stays absent and the support default applies
   expect(written).toStrictEqual(answer);
   expect(corrected).toStrictEqual({ ...answer, support: null });
 });
+
+it("requires explicit nullable guidance and support in native writer responses", () => {
+  // given: a writer response with explicit nulls for its nullable fields
+  const edit = { summary: "Updated the input.", guidanceIssue: null };
+  const correction = { ...edit, support: null };
+
+  // when: the native schemas validate the responses
+  // then: each role accepts its full response and requires its nullable fields
+  expect(writerResponseSchema.safeParse(edit).success).toBe(true);
+  expect(correctionResponseSchema.safeParse(correction).success).toBe(true);
+  expect(
+    writerResponseSchema.safeParse({ summary: edit.summary }).success,
+  ).toBe(false);
+  expect(
+    correctionResponseSchema.safeParse({ summary: edit.summary, support: null })
+      .success,
+  ).toBe(false);
+  expect(correctionResponseSchema.safeParse(edit).success).toBe(false);
+});
+
+it.each([
+  {
+    role: "implementer",
+    correcting: false,
+    schema: writerResponseSchema,
+    fields: {},
+  },
+  {
+    role: "corrector",
+    correcting: true,
+    schema: correctionResponseSchema,
+    fields: { support: null },
+  },
+])(
+  "rejects extra $role response fields and credentials",
+  ({ correcting, schema, fields }) => {
+    // given: the fields required for the role
+    const answer = {
+      summary: "Updated the input.",
+      guidanceIssue: null,
+      ...fields,
+    };
+
+    // when: the worker adds an unsupported field or a credential
+    // then: neither validator accepts the unsupported field, and local validation rejects credentials
+    for (const extra of [
+      { checks: [] },
+      { checks: ["test"] },
+      { passed: true },
+      { edits: [] },
+    ]) {
+      expect(schema.safeParse({ ...answer, ...extra }).success).toBe(false);
+      expect(validateWriter({ ...answer, ...extra }, correcting)).toBeNull();
+    }
+    expect(
+      validateWriter(
+        { ...answer, summary: "api_key=synthetic-fixture" },
+        correcting,
+      ),
+    ).toBeNull();
+  },
+);
 
 it("binds the launcher commit and model source digest into the reviewed reference", () => {
   // given: the same plan, project and requested settings

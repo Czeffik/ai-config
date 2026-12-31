@@ -30,7 +30,6 @@ export const review = {
 export const edit = {
   guidanceIssue: null,
   summary: "Changed input",
-  checks: ["test"],
 };
 export const choice = { model: "test", effort: "high" } as const;
 export const team = {

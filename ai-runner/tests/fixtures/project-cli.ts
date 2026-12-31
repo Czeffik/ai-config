@@ -49,7 +49,7 @@ export function projectCli() {
           "if(require('node:fs').readFileSync('src/input.ts','utf8')!=='new'){ console.error('expected new');process.exit(1) }process.stdout.write('ok')",
       },
     };
-    const fix = { ...edit, writes: { [path]: "new" } };
+    const fix = { ...edit, support: null, writes: { [path]: "new" } };
     const executable = join(bin, "codex");
     writeFileSync(
       executable,

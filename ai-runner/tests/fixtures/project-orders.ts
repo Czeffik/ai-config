@@ -92,12 +92,13 @@ export function ordersChanges(f: ReturnType<typeof ordersProject>) {
   const wrong = source.replace("?? null", "?? orders[0] ?? null");
   const proposal = {
     summary: "Add order lookup and examples",
-    checks: ["orders"],
+    guidanceIssue: null,
     writes: { [paths[1]]: tests, [paths[0]]: wrong },
   };
   const fix = {
     summary: ordersAcceptance.correction,
-    checks: ["orders"],
+    guidanceIssue: null,
+    support: null,
     writes: { [paths[0]]: source },
   };
   f.script([ordersPlan, review, proposal, fix, review]);

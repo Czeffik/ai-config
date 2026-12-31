@@ -129,7 +129,7 @@ process.stdout.write('ok');`;
         "src/input.test.cjs": test,
       },
     },
-    { ...edit, writes: { "src/input.ts": "new" } },
+    { ...edit, support: null, writes: { "src/input.ts": "new" } },
     review,
   ]);
 
@@ -248,7 +248,7 @@ it(
       byStep: {
         A: {
           summary: "Changed old input",
-          checks: ["test"],
+          guidanceIssue: null,
           writes: {
             "src/input.ts": "bad",
             "src/input.test.cjs": `${largeLine}\n${inputCheck}\n`,
@@ -256,7 +256,7 @@ it(
         },
         B: {
           summary: "Added notes",
-          checks: ["test"],
+          guidanceIssue: null,
           writes: { "notes.txt": "written" },
         },
       },
@@ -269,7 +269,8 @@ it(
       authors,
       {
         summary: "Corrected the input",
-        checks: ["test"],
+        support: null,
+        guidanceIssue: null,
         writes: { "src/input.ts": "new" },
       },
       review,
@@ -338,7 +339,7 @@ it.for([
       review,
       {
         summary: "Changed input and its check",
-        checks: ["test"],
+        guidanceIssue: null,
         writes: {
           "src/input.ts": input,
           "src/input.test.cjs": `// ${"\\".repeat(260 * 1024)}\n${inputCheck}\n`,
@@ -474,7 +475,7 @@ it("reviews an edited mandatory guide against its original instructions", ({
     review,
     {
       summary: "Document format",
-      checks: ["test"],
+      guidanceIssue: null,
       writes: { [path]: "Check the new format." },
     },
     review,
@@ -680,7 +681,6 @@ it.for(["test", "PublicChecks"])(
     const test = "src/input.test.cjs";
     const writer = {
       summary: "Update input",
-      checks: ["test"],
       guidanceIssue: null,
     };
     f.script([
@@ -694,6 +694,7 @@ it.for(["test", "PublicChecks"])(
       {
         ...writer,
         summary: "Test the updated value",
+        support: null,
         writes: {
           [test]:
             "require('node:assert').equal(require('node:fs').readFileSync('src/input.ts','utf8'),'new');process.stdout.write('ok')",
@@ -778,7 +779,6 @@ it("passes an unchanged measured writer rebuttal to a fresh final reviewer", ({
   const response = {
     summary: "The candidate already has the requested value",
     support: "+new",
-    checks: [],
     guidanceIssue: null,
   };
   f.script([
@@ -786,7 +786,6 @@ it("passes an unchanged measured writer rebuttal to a fresh final reviewer", ({
     review,
     {
       summary: "Change the value",
-      checks: ["test"],
       guidanceIssue: null,
       writes: {
         "src/input.ts": "new",
@@ -813,7 +812,7 @@ it("passes an unchanged measured writer rebuttal to a fresh final reviewer", ({
     },
   ]);
   expect(f.submission(4).schema).toMatchObject({
-    required: ["guidanceIssue", "summary", "checks", "support"],
+    required: ["guidanceIssue", "summary", "support"],
   });
   const fresh = JSON.parse(f.prompt(5).split("\n").at(-1)!);
   expect(fresh.feedback).toEqual([

@@ -496,7 +496,7 @@ it("does not require a disabled corrector or an unused detail planner", () => {
 });
 
 it("reserves each direct effect, keeps the writer alone and records no polling call", async () => {
-  // given: a writer asks only for the first of two mandatory commands
+  // given: two mandatory commands and an edit response with a summary
   const task = plannedTask({ phase: "approved", approval: "operator" });
   const env = task.project.environment!;
   const project = {
@@ -1120,23 +1120,14 @@ it("returns the independently observed Wallet probe for fresh review at the corr
     project: {
       ...h.task.project,
       corrections: 1,
-      checkInitiation: "runner" as const,
       environment: {
         ...env,
         suites: [{ ...env.suites[0]!, id: "PublicChecks" }],
       },
     },
   };
-  // when: both writes request runner-owned checks
-  const out = await driveTask(task, {
-    ...h.ports,
-    ask: async (...args) => {
-      const turn = await h.ports.ask(...args);
-      return turn.files
-        ? { ...turn, answer: { ...(turn.answer as object), checks: [] } }
-        : turn;
-    },
-  });
+  // when: the runner checks both edits and the reviewer asks for proof
+  const out = await driveTask(task, h.ports);
   // then: the same corrected tree and exact recorded proof are reconsidered independently
   expect(h.roles).toEqual([
     "implementer",
@@ -1306,7 +1297,6 @@ const disputed = {
 };
 const rebuttal = {
   summary: "The update preserves the old value on failure.",
-  checks: [],
   guidanceIssue: null,
   support: "+keepOldValue()",
 };
@@ -1330,55 +1320,52 @@ function disputedRun(answers: unknown[], passes: boolean[] = []) {
   };
   return { ...h, ports };
 }
-it.each(["writer", "runner"] as const)(
-  "returns a supported rebuttal under %s initiation for review of the unchanged draft",
-  async (checkInitiation) => {
-    // given: an independently checked attempt with a disputed source finding
-    const task = plannedTask({ phase: "approved", approval: "operator" });
-    const subject = "Keep the existing value";
-    const h = disputedRun([
-      { ...edit, checks: checkInitiation === "writer" ? ["test"] : [] },
-      { subject, tree: "basex", parent: task.head },
-      disputed,
-      rebuttal,
-      review,
-    ]);
-    // when: the corrector cites the measured diff and returns no changed files
-    const out = await driveTask(
-      {
-        ...task,
-        project: { ...task.project, checkInitiation, commitSubject: "draft" },
-      },
-      h.ports,
-    );
-    // then: only the new independent reviewer can authorize the original checked subject
-    expect(h.roles).toEqual([
-      "implementer",
-      "subjectDrafter",
-      "finalReviewer",
-      "corrector",
-      "finalReviewer",
-    ]);
-    expect(h.effects).toEqual(["branch", "edit", "check", "commit"]);
-    const fresh = h.states.filter((t) => t.pending === "finalReviewer").at(-1)!;
-    expect(fresh).toMatchObject({
-      attempt: 1,
-      correction: 0,
-      subject,
-      feedback: [...disputed.blocking, rebuttal.summary, rebuttal.support],
-    });
-    expect(out).toMatchObject({ kind: "changed", task: { phase: "ready" } });
-    expect(h.states.at(-1)?.history.at(-1)?.evidence).toMatchObject({
-      reviewSession: "5",
-      subject,
-      attempt: 1,
-    });
-  },
-);
+it("returns a supported rebuttal for review of the unchanged draft", async () => {
+  // given: an independently checked attempt with a disputed source finding
+  const task = plannedTask({ phase: "approved", approval: "operator" });
+  const subject = "Keep the existing value";
+  const h = disputedRun([
+    edit,
+    { subject, tree: "basex", parent: task.head },
+    disputed,
+    rebuttal,
+    review,
+  ]);
+  // when: the corrector cites the measured diff and returns no changed files
+  const out = await driveTask(
+    {
+      ...task,
+      project: { ...task.project, commitSubject: "draft" },
+    },
+    h.ports,
+  );
+  // then: only the new independent reviewer can authorize the original checked subject
+  expect(h.roles).toEqual([
+    "implementer",
+    "subjectDrafter",
+    "finalReviewer",
+    "corrector",
+    "finalReviewer",
+  ]);
+  expect(h.effects).toEqual(["branch", "edit", "check", "commit"]);
+  const fresh = h.states.filter((t) => t.pending === "finalReviewer").at(-1)!;
+  expect(fresh).toMatchObject({
+    attempt: 1,
+    correction: 0,
+    subject,
+    feedback: [...disputed.blocking, rebuttal.summary, rebuttal.support],
+  });
+  expect(out).toMatchObject({ kind: "changed", task: { phase: "ready" } });
+  expect(h.states.at(-1)?.history.at(-1)?.evidence).toMatchObject({
+    reviewSession: "5",
+    subject,
+    attempt: 1,
+  });
+});
 it.each([
   "missing quote",
   "failed check",
-  "new check",
+  "obsolete check list",
   "guidance conflict",
   "contradictory rebuttal",
   "changed files",
@@ -1393,7 +1380,7 @@ it.each([
       ? { guidanceIssue: "Conflicting rules" }
       : {}),
     ...(problem === "missing quote" ? { support: "keepNewValue()" } : {}),
-    ...(problem === "new check" ? { checks: ["test"] } : {}),
+    ...(problem === "obsolete check list" ? { checks: ["test"] } : {}),
     ...(problem === "guidance conflict"
       ? { guidanceIssue: "Conflicting rules", support: null }
       : {}),
@@ -1425,7 +1412,7 @@ it.each([
   expect(h.roles.filter((r) => r === "corrector")).toHaveLength(1);
   expect(h.effects).toEqual(["branch", "edit", "check"]);
   if (problem === "repeated dispute") expect(out.task.phase).toBe("blocked");
-  if (problem === "contradictory rebuttal")
+  if (["contradictory rebuttal", "obsolete check list"].includes(problem))
     expect(out.task.stop).toMatch(/invalid role output/i);
   if (problem === "guidance conflict")
     expect(out.task.stop).toMatch(/guidance/i);

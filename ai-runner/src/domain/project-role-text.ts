@@ -8,7 +8,7 @@ const instructions = {
     "Plan the assigned step in detail. Inspect applicable code, tests, guidance and dependencies. Return a concrete approach and tests for the assigned scope. Other steps have their own planners. Set guidanceIssue to null unless unresolved guidance blocks this work. If blocked, explain the conflict there and mark approach and tests as blocked.",
   review:
     "Independently review against the original request, owner input, applicable rules, correctness, architecture, safety, testing and performance where relevant. Include every remaining must-fix or should-fix in blocking, with evidence, location, impact, minimum fix and verification. Recheck earlier findings against this version. Use [] for no blockers. Summarize evidence and residual risks separately. No speculative blockers.",
-  edit: "Use apply_patch to edit only the exact assigned files. Use Delete File for a deletion. For a move, delete the source and add the destination in the same turn using the two assigned paths. New paths start with mode 0644. The runner preserves the original mode when an earlier attempt in this step deleted a path and you restore it. Write the tests first, then implement the change. Correct the existing candidate using the runner diagnostics and prior findings. Return a short summary and an ordered prefix of approved check IDs. In runner mode return checks: []. Never supply a patch or a file list in your answer. Set guidanceIssue to null unless unresolved guidance blocks the assignment. If blocked, make no edits, request no checks and describe the conflict in guidanceIssue.",
+  edit: "Use apply_patch to edit only the exact assigned files. Use Delete File for a deletion. For a move, delete the source and add the destination in the same turn using the two assigned paths. New paths start with mode 0644. The runner preserves the original mode when an earlier attempt in this step deleted a path and you restore it. Write the tests first, then implement the change. Correct the existing candidate using the runner diagnostics and prior findings. Return a short summary. Never supply a patch or a file list in your answer. Set guidanceIssue to null unless unresolved guidance blocks the assignment. If blocked, make no edits and describe the conflict in guidanceIssue.",
 };
 
 const evidenceContext =
@@ -27,7 +27,7 @@ const roleText = {
   correcting:
     instructions.edit +
     evidenceContext +
-    " For a code change return support: null. If a source finding is mistaken and every check passed, you may rebut it once. Make no changes, return checks: [] and guidanceIssue: null, explain why in summary and quote one complete changed line from candidateDiff including its + or - in support. Failed checks require a correction.",
+    " For a code change return support: null. If a source finding is mistaken and every check passed, you may rebut it once. Make no changes, return guidanceIssue: null, explain why in summary and quote one complete changed line from candidateDiff including its + or - in support. Failed checks require a correction.",
 };
 
 const drafts = {

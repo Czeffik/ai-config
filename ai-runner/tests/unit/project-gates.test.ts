@@ -1,8 +1,4 @@
-import {
-  environmentSchema,
-  writerSchema,
-  validateWriter,
-} from "../../src/domain/project-policy.js";
+import { environmentSchema } from "../../src/domain/project-policy.js";
 import { it, expect } from "vitest";
 import {
   gateRequest,
@@ -29,25 +25,13 @@ const evidence = {
   observation: { exit: 0, digest: digit, commandDigest: digit },
 };
 
-it("accepts only approved check IDs and never accepts a claimed pass or file list", () => {
-  // given: an approved test
-  const answer = { summary: "Updated", checks: ["test"] };
-  // when: a writer asks to run it
-  // then: only a structured request is accepted
-  expect(validateWriter(answer, environment, "writer")).toEqual(answer);
-  expect(validateWriter(answer, environment, "runner")).toBeNull();
-  for (const checks of [["unknown"], ["test", "test"], [], ["test", "build"]])
-    expect(
-      validateWriter({ ...answer, checks }, environment, "writer"),
-    ).toBeNull();
-  expect(writerSchema.safeParse({ ...answer, passed: true }).success).toBe(
-    false,
-  );
-  expect(writerSchema.safeParse({ ...answer, edits: [] }).success).toBe(false);
-  expect(
-    environmentSchema.safeParse({ ...environment, suites: [suite, suite] })
-      .success,
-  ).toBe(false);
+it("rejects duplicate probe IDs in the approved environment", () => {
+  // given: the same probe ID assigned to two suites
+  const duplicate = { ...environment, suites: [suite, suite] };
+  // when: the environment is validated
+  const result = environmentSchema.safeParse(duplicate);
+  // then: the approved probe ID would be ambiguous
+  expect(result.success).toBe(false);
 });
 
 it("requires the same suite, observed exit, digest, candidate, attempt, approval and environment", () => {

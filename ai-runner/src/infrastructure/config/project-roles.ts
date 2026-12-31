@@ -195,8 +195,6 @@ function prepareSubmission(
     tree: t.tree,
     parent: t.head,
     testDraft: a.role === "implementer" ? t.draft : undefined,
-    checkInitiation: t.project.checkInitiation,
-    checkIds: t.project.environment?.suites.map((s) => s.id),
     requiredObservations: t.project.environment?.suites,
     request: t.request,
     knownScope: t.project.scope,

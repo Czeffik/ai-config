@@ -29,7 +29,6 @@ function writerResponse(role: string) {
   const output = {
     guidanceIssue: null,
     summary: "Updated source and added coverage.",
-    checks: [],
     ...(correcting ? { support: null } : {}),
   };
 
@@ -234,7 +233,7 @@ test.skipIf(!executable)(
     const { home, workspace } = await nativeTaskWorkspace(context);
     const schema = {
       ...projectRoleResponseSchema("implementing"),
-      required: ["summary", "checks"],
+      required: ["summary"],
     };
     const provider = await responsesFixture(
       [],

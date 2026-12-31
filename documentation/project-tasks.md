@@ -70,10 +70,11 @@ The following synthetic recipe mirrors the [disposable correction fixture](../ai
         "expectedDigest": "sha256:2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df"
       }
     ]
-  },
-  "checkInitiation": "writer"
+  }
 }
 ```
+
+The runner starts the approved checks in recipe order after each edit. Older recipes can still set `checkInitiation` to `writer` or `runner`. Both values have no effect on execution. Other values are invalid.
 
 Each suite probe is `/usr/local/bin/node -e` with one approved JavaScript literal. The runner injects Node permission mode and read access to `/candidate`. A probe reads candidate data without importing or executing it. Use synthetic stdin and assert meaningful behavior that can be observed through data. Pin the SHA-256 of both nonempty raw stdout streams. In this example the project test and the separate assertion must each emit `ok` with no newline. Use deterministic output for the command, and send variable diagnostics to stderr. A missing, different or unsuccessful observation fails the gate.
 
@@ -85,7 +86,6 @@ The planner partitions each step’s files into subject groups based on the beha
 
 | Setting           | Default            | Behavior                                                                                                                                                                                                             |
 | ----------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `checkInitiation` | `writer`           | Edits require a nonempty ordered prefix of suite IDs in writer mode. In `runner` mode the writer returns an empty list. The runner finishes the mandatory sequence in either mode.                                   |
 | `models`          | Shared assignments | Per-activity `model` and `effort` overrides. Use `low`, `medium` or `high`. The preview records the resolved source.                                                                                                 |
 | `testDraft`       | `false`            | A read-only test draft can advise the implementer when budget permits. The implementer owns integrated edits.                                                                                                        |
 | `commitSubject`   | `title`            | Use the approved step title without a call. `draft` requires a valid read-only draft bound to the checked tree and parent. `draft-or-title` allows the preapproved title when drafting fails or budget prevents it. |
@@ -123,7 +123,11 @@ Only approve after reviewing the committed base, requirements, exact paths, role
 
 For an interactive owner workflow, `task run 'Describe your change' --live --trust-project` handles questions and displays a full plan reference plus a 12-character approval challenge. Enter saves the reviewed plan for inspection. Entering the exact challenge approves the plan and proceeds. Run it from a terminal with the same launcher and private store.
 
-The runner checks each frozen attempt once in mandatory recipe order. A check failure sends the corrector the exact candidate diff, command ID, tree, approved suite, observed exit, bounded diagnostic and reproduction argv. The corrector starts from that candidate. A changed attempt runs fresh gates and independent review. Subject drafting, when enabled, precedes code review. The reviewer checks the exact proposed subject against the pinned policy. A subject-only rejection (`subjectIssue`) never sends the candidate back for code edits. In `draft-or-title` mode the runner can send the approved step title for fresh review on the same checked tree. If there is no distinct approved fallback or the reviewer rejects that title, the runner stops for inspection. The final review also checks the cumulative result. See [review questions](#resolve-review-questions) for evidence requests and disputes. A passing step creates one verified direct-child commit on `ai-runner/task-ID`.
+The implementer returns `summary` and `guidanceIssue`. The corrector also returns `support`. Both roles set `guidanceIssue` to `null` unless conflicting instructions prevent the edit. Neither role selects checks.
+
+The first failed check stops the attempt. The corrector receives the exact candidate diff, command ID, tree, approved suite, observed exit, bounded diagnostic and reproduction argv. After a correction, the runner starts again with the first check. The entire sequence must pass on the corrected tree before review.
+
+Subject drafting, when enabled, precedes code review. The reviewer checks the exact proposed subject against the pinned policy. A subject-only rejection (`subjectIssue`) never sends the candidate back for code edits. In `draft-or-title` mode the runner can send the approved step title for fresh review on the same checked tree. If there is no distinct approved fallback or the reviewer rejects that title, the runner stops for inspection. The final review also checks the cumulative result. See [review questions](#resolve-review-questions) for evidence requests and disputes. A passing step creates one verified direct-child commit on `ai-runner/task-ID`.
 
 At `ready`, inspect the report and the branch. Replace `HEAD` with the exact verified `head` from the report. Acceptance is a separate local decision.
 
@@ -141,7 +145,9 @@ A source defect belongs in `blocking`. A question about verification belongs in 
 
 The corrector and both reviewers receive the current `results`, earlier `historicalResults`, findings and responses in their read-only input. No shell or host log path is required. Each current log excerpt is limited to 6 KiB. A complete log request requires the full sanitized diagnostic to fit. The runner withholds recognizable credentials. It reserves space for the latest review, writer response and current feedback and counts omitted older entries in `evidenceOmitted`. The JSON report lists the command, outcome, duration, tree, attempt, known exit, verified probe IDs and log status under `verification`.
 
-An answer goes to a fresh independent reviewer on the same candidate. Each attempt allows one evidence follow-up and one rebuttal. A reviewer who accepts the rebuttal can still ask a first evidence question. A question accompanying a real defect follows the correction to the next checked tree. A corrector can dispute a source finding on a passing candidate by explaining it in `summary` and quoting a complete changed line, including its sign, in `support`. This requires an unchanged writer copy, `checks: []` and `guidanceIssue: null`. An edit uses `support: null`. Answering a question or reviewing a rebuttal uses the ordinary call and token budgets without consuming a code correction.
+An answer goes to a fresh independent reviewer on the same candidate. Each attempt allows one evidence follow-up and one rebuttal. A reviewer who accepts the rebuttal can still ask a first evidence question. A question accompanying a real defect follows the correction to the next checked tree.
+
+A corrector can dispute a source finding on a passing candidate by explaining it in `summary` and quoting a complete changed line, including its sign, in `support`. The corrector must leave the writer copy unchanged and set `guidanceIssue` to `null`. The fresh reviewer receives the existing passing results for that tree. A code correction uses `support: null` and triggers the full check sequence. Answering a question or reviewing a rebuttal uses the ordinary call and token budgets without consuming a code correction.
 
 A missing observation, repeated question or unresolved rebuttal can leave the task `blocked` after execution starts. Inspect `stop`, the private report and the preserved worktree. The check adapter owner must provide missing proof through a reviewed recipe. The operator must settle an unresolved dispute. Start a newly reviewed task after resolution. An existing task branch cannot restart planning or automatically retry these effects.
 
@@ -149,7 +155,7 @@ A missing observation, repeated question or unresolved rebuttal can leave the ta
 
 Use `task list`, `task status ID` and `task report ID` with the original project and store. The default store is `~/.ai-runner-projects/project-tasks/ID`. Status and report are inspection paths available while a writer is active. The full JSON report includes reservations, model calls, history, check observations, reviews and committed revisions. Treat it and the referenced private files as sensitive.
 
-The current launcher supports version 2 snapshots with a launcher pin and no queue field. The CLI lists unsupported snapshots as `unavailable`. The scoped helper list omits them. Both leave those records intact. Use the [original launcher](runner-recovery.md#preserve-earlier-runs) for an unsupported record.
+The current launcher supports version 2 snapshots with a launcher pin and no queue field. The CLI lists unsupported snapshots as `unavailable`. The scoped helper list omits them. Both leave those records intact. Use the [original launcher](runner-recovery.md#preserve-earlier-runs) for an unsupported record or to continue an approved task bound to an earlier execution policy.
 
 Follow [project task recovery](runner-recovery.md#recover-a-project-task) for an interruption or pending effect. Acceptance requires a ready task with no pending effect and a clean worktree matching the exact verified HEAD and tree.
 

@@ -70,7 +70,7 @@ it(
       review,
       {
         summary: "Change input",
-        checks: ["test"],
+        guidanceIssue: null,
         writes: { "src/input.ts": "unavailable" },
       },
     ]);

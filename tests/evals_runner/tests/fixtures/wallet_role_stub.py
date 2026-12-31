@@ -78,8 +78,7 @@ def role_answer(context, scenario):
             require(current.get(name, "") == before, "Expected the prior Wallet files in role context")
             if before != after:
                 Path(name).write_text(after, encoding="utf-8")
-        return {"summary": "Applied the trusted Wallet reference fixture.", "checks": ["public", "submitted"],
-                "guidanceIssue": None}
+        return {"summary": "Applied the trusted Wallet reference fixture.", "guidanceIssue": None}
     if role in ("codeReviewer", "finalReviewer"):
         if role == "finalReviewer" and scenario == "multi-step":
             replacement = {name: reference(name, False) for step in steps for name in step["files"]}
