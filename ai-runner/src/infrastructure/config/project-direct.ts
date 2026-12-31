@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { Project, ProjectTask } from "../../domain/project-task.js";
 import type { TaskPorts } from "../../domain/project-flow.js";
-import { runProjectGate } from "../checks/project.js";
+import { checkProjectReadiness, runProjectGate } from "../checks/project.js";
 import { applyFiles, requireFiles } from "../git/files.js";
 import { hash } from "./repository.js";
 import { projectFiles } from "./project-projection.js";
@@ -112,6 +112,7 @@ export function taskPorts(
       rmSync(join(directory, "view-" + resource + "-0"), { recursive: true });
       return result;
     },
+    checkReadiness: checkProjectReadiness,
     async check(t, gate, resource) {
       const source = join(directory, "source-" + resource);
       const files = projectFiles(t.repo, gate.tree);

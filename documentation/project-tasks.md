@@ -123,6 +123,8 @@ Only approve after reviewing the committed base, requirements, exact paths, role
 
 For an interactive owner workflow, `task run 'Describe your change' --live --trust-project` handles questions and displays a full plan reference plus a 12-character approval challenge. Enter saves the reviewed plan for inspection. Entering the exact challenge approves the plan and proceeds. Run it from a terminal with the same launcher and private store.
 
+Planning can use credits without Docker. After approval and project trust, the runner checks the local Docker connection, daemon limits and approved image before each test drafter, implementer or corrector starts. This inspection runs no project command, creates no container and pulls no image. If a prerequisite is missing, the runner saves the reason and keeps the approval without reserving that model call. [Resume the same task](runner-recovery.md#recover-a-project-task) after restoring the environment. Setup and checks still verify the environment at launch because it can change during an edit.
+
 The implementer returns `summary` and `guidanceIssue`. The corrector also returns `support`. Both roles set `guidanceIssue` to `null` unless conflicting instructions prevent the edit. Neither role selects checks.
 
 The first failed check stops the attempt. The corrector receives the exact candidate diff, command ID, tree, approved suite, observed exit, bounded diagnostic and reproduction argv. After a correction, the runner starts again with the first check. The entire sequence must pass on the corrected tree before review.

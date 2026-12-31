@@ -9,6 +9,7 @@ export function taskHarness(
 ) {
   const roles: string[] = [],
     effects: string[] = [],
+    readiness: Parameters<TaskPorts["checkReadiness"]>[0][] = [],
     states: ProjectTask[] = [];
   let now = 1,
     tree = "base",
@@ -51,6 +52,10 @@ export function taskHarness(
       tree += "x";
       return { tree, diff: "diff", paths: step.files };
     },
+    checkReadiness: async (request) => {
+      readiness.push(request);
+      return { kind: "ready" };
+    },
     check: async (_t, gate) => {
       effects.push("check");
       return {
@@ -84,5 +89,5 @@ export function taskHarness(
       return "verified";
     },
   };
-  return { ports, roles, effects, states, peak: () => peak };
+  return { ports, roles, effects, readiness, states, peak: () => peak };
 }

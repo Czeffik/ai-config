@@ -65,6 +65,9 @@ export type TaskPorts = Readonly<{
     step: TaskStep,
     files: readonly MeasuredText[],
   ): TaskCandidate;
+  checkReadiness(
+    settings: Readonly<{ image: string; timeoutSeconds: number }>,
+  ): Promise<Readonly<{ kind: "ready" } | { kind: "refused"; reason: string }>>;
   check(
     task: ProjectTask,
     gate: GateRequest,
@@ -582,6 +585,21 @@ function blockVerification(t: ProjectTask, ports: TaskPorts, stop: string) {
   );
 }
 
+function readinessStop(
+  result: Awaited<ReturnType<TaskPorts["checkReadiness"]>>,
+) {
+  if (result?.kind === "ready" && Object.keys(result).length === 1) return null;
+  if (
+    result?.kind === "refused" &&
+    typeof result.reason === "string" &&
+    result.reason.trim() &&
+    !containsCredential(result.reason) &&
+    /^[a-zA-Z0-9 .()_-]{1,250}$/u.test(result.reason)
+  )
+    return result.reason;
+  return "Project check readiness could not be verified.";
+}
+
 async function advance(t: ProjectTask, ports: TaskPorts): Promise<ProjectTask> {
   const candidate = inspectCandidate(t, ports);
   if (
@@ -627,6 +645,22 @@ async function advance(t: ProjectTask, ports: TaskPorts): Promise<ProjectTask> {
         { role: t.phase, reason: stop },
       );
     return recordTask({ ...t, stop }, ports.now(), "stopped", stop);
+  }
+  if (
+    t.phase === "test-draft" ||
+    t.phase === "implementing" ||
+    t.phase === "correcting"
+  ) {
+    const reason = readinessStop(
+      await ports.checkReadiness({
+        image: t.project.environment!.image,
+        timeoutSeconds: t.project.timeoutSeconds,
+      }),
+    );
+    if (reason)
+      return recordTask({ ...t, stop: reason }, ports.now(), "stopped", reason);
+    // Readiness can yield while the worktree is edited outside this workflow.
+    inspectCandidate(t, ports);
   }
   const commit =
     t.phase === "committing"

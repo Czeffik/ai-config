@@ -16,6 +16,13 @@ A project task `blocked` after execution began is terminal even with `pending: n
 
 If `pending` is null, inspect the saved phase, stop reason, exact reference and remaining limits. When the interrupted effect is accounted for, an authorized owner may use `task resume ID --live` for a confirmed stop in a resumable phase. Add `--trust-project` for execution. A failed setup can be retried only through an explicit resume after inspecting its report. Resume can use credits and consumes further reserved call slots when it starts roles.
 
+If Docker readiness stopped `test-draft`, `implementing` or `correcting` with `pending: null`, restore the reported prerequisite, including the exact approved local image. Keep the same launcher, project, store and task worktree. Resume from the saved phase and check the report for the next role and its results. The existing approval and completed work carry over.
+
+```sh
+"$runner" --home "$store" task resume "$task" --live --trust-project
+"$runner" --home "$store" --json task report "$task"
+```
+
 For a nonempty `pending` effect, find its `reserved` event in the full report. It identifies the resource, expected head and tree, step, attempt and reference. Preserve the private database and artifacts under that task directory. Preserve the task branch, worktree, index, reflog and Git objects. Compare the saved intent to the actual worktree and process state before deciding what to recover.
 
 - For a writer, locate the `view-<resource>-<index>` projection and its `-codex` sibling if present. Keep the candidate private and verify the writer and its process group have stopped. The saved plan has the exact editable paths and pinned governing revision.

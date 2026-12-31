@@ -7,6 +7,15 @@ plain files, records the deterministic container name before launch and keeps
 the reservation if execution is uncertain. Use separate projections and check
 allocations for each effect. Only the trusted runner invokes this adapter.
 
+Before dispatching a test drafter, implementer or corrector, the workflow uses
+readiness to verify the local Docker prerequisites. The adapter limits both
+Docker inspections by the approved timeout and uses a private client directory
+that it removes before returning. Readiness issues a daemon information request
+and an inspection of the pinned local image. It needs no projection, pulls no
+image and creates no container. If a prerequisite cannot be verified, the
+adapter returns a fixed reason for the stop. Each gate rechecks the same
+prerequisites before creating its first container.
+
 The adapter uses the fixed local Docker executable and a local Unix socket.
 The operating-system account locates the Desktop socket even when `HOME` points
 to a test directory. Project inputs cannot select a daemon. The image must be

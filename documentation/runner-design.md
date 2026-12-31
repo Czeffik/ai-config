@@ -82,6 +82,11 @@ sequenceDiagram
     participant Reviewer
     participant Git
     Owner->>App: Authorize execution with project trust
+    App->>Gate: Inspect local prerequisites and approved image
+    break Prerequisite unavailable
+        App->>Store: Save stop before reserving the role
+        App-->>Owner: Restore environment and resume
+    end
     App->>Store: Reserve writer
     App->>Writer: Approved scope and isolated copy
     Writer-->>App: Measured candidate after confirmed exit

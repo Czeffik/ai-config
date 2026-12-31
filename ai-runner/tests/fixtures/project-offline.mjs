@@ -35,10 +35,10 @@ registerHooks({
         throw Error("Offline Codex fixture is unavailable");
       return { format: "module", shortCircuit: true, source };
     }
+    const failure = process.env.HOME + "/docker-failure";
     if (
       url.endsWith("/checks/project.js") &&
-      (process.env.AI_RUNNER_CHECKS_DOCKER !== "1" ||
-        existsSync(process.env.HOME + "/refuse-check"))
+      (process.env.AI_RUNNER_CHECKS_DOCKER !== "1" || existsSync(failure))
     ) {
       // Synthetic observations exercise the workflow without executing any
       // host command. The opted-in Docker run exercises the actual boundary.
@@ -48,13 +48,19 @@ registerHooks({
         source: `
         import {existsSync, lstatSync, readFileSync} from "node:fs";
         import {join} from "node:path";
+        const failure = ${JSON.stringify(existsSync(failure) ? readFileSync(failure, "utf8") : null)};
+        export async function checkProjectReadiness(){
+          return failure==="unavailable"
+            ? {kind:"refused",reason:"Project check requires a trusted local Docker CLI and Unix socket."}
+            : {kind:"ready"};
+        }
         export async function runProjectGate({source,suite}){
           const omitted=join(process.env.HOME,"omitted-gate-paths.json");
           if(existsSync(omitted)){
             for(const path of JSON.parse(readFileSync(omitted,"utf8")))
               if(lstatSync(join(source,path),{throwIfNoEntry:false})) throw Error("Project gate copy contains an omitted path.");
           }
-          if(readFileSync(source+"/src/input.ts","utf8")==="unavailable") throw Error("Project check requires a trusted local Docker CLI and Unix socket.");
+          if(failure==="lost-create") throw Error("Project check create is uncertain (timeout).");
           if(suite?.id==="orders"){
             const failed=readFileSync(source+"/src/orders.ts","utf8").includes("?? orders[0]");
             return {exit:failed?1:0,output:failed?"ok 1 - found\\nnot ok 2 - absent\\n17":"ok 1 - found\\nok 2 - absent",durationMs:1,

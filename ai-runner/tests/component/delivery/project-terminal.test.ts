@@ -14,6 +14,34 @@ import {
 } from "../../fixtures/project-submission.js";
 import { approveProjectRun } from "../../fixtures/project-terminal.js";
 
+it("keeps terminal approval without starting an implementer when Docker is unavailable", async (context) => {
+  // given: an interactive plan with no setup commands or optional test draft
+  const f = ordersProject(context.onTestFinished);
+  using _cleanup = joinCleanup(context);
+  writeFileSync(join(f.home, "docker-failure"), "unavailable");
+
+  // when: the owner approves in the same terminal that planned the task
+  const terminal = await approveProjectRun(f, "Look up orders", context.signal);
+
+  // then: only the planning calls were reserved and the same approval can resume
+  expect(terminal.status, terminal.output).toBe(1);
+  const id = /^Task ([a-f0-9]{12}) · implementing · revision /m.exec(
+    terminal.output,
+  )?.[1];
+  expect(id, terminal.output).toBeDefined();
+  expect(terminal.output).toContain(
+    `ai-runner task resume ${id} --live --trust-project`,
+  );
+  expect(f.ok("status", id!)).toMatchObject({
+    approval: "operator",
+    pending: null,
+    stop: expect.stringMatching(/Docker CLI/),
+    reservedCalls: 2,
+    callCount: 2,
+    verification: [],
+  });
+}, 90000);
+
 it("corrects failed Orders checks after terminal approval and leaves exact acceptance pending", async (context) => {
   const { onTestFinished, signal } = context;
   // given: a trusted, disposable project whose first candidate fails its check

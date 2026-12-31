@@ -1,6 +1,6 @@
 import { it, expect } from "vitest";
 import { join } from "node:path";
-import { existsSync, writeFileSync, readFileSync } from "node:fs";
+import { existsSync, writeFileSync, readFileSync, unlinkSync } from "node:fs";
 import { projectCli } from "../../fixtures/project-cli.js";
 import { projectLauncher } from "../../fixtures/project-launcher.js";
 import { review } from "../../fixtures/project-task.js";
@@ -58,36 +58,96 @@ function interruptedProject(effect: string) {
 }
 
 it(
-  "distinguishes a refused Docker preflight from an unknown stop without replay",
+  "plans without Docker and resumes before the first paid draft after repair",
   { timeout: 90000 },
   ({ onTestFinished }) => {
-    // given: an approved test whose local daemon prerequisite is missing
+    // given: no setup commands and no local Docker connection even during planning
     const f = projectCli();
     onTestFinished(f.dispose);
-    f.configure();
+    const failure = join(f.home, "docker-failure");
+    writeFileSync(failure, "unavailable");
+    f.configure({ ...f.recipe, testDraft: true });
     f.script([
       f.plan,
       review,
+      { draft: "Check the changed input." },
       {
         summary: "Change input",
         guidanceIssue: null,
-        writes: { "src/input.ts": "unavailable" },
+        writes: {
+          "src/input.ts": "new",
+          "src/input.test.cjs": "process.stdout.write('ok')",
+        },
       },
+      review,
     ]);
-    writeFileSync(join(f.home, "refuse-check"), "");
     const plan = f.ok("plan", "Change input", "--live");
     f.ok("approve", plan.id, "--ref", plan.ref);
-    // when: the check cannot launch
+    // when: the owner authorizes execution
     const failed = f.cli("execute", plan.id, "--live", "--trust-project");
-    // then: the owner has a safe diagnostic and an intact reservation
-    expect(failed.status).not.toBe(0);
-    expect(f.ok("report", plan.id)).toMatchObject({
-      pending: "checking",
+    // then: the reviewed plan remains approved with no draft, writer or check
+    expect(failed.status).toBe(1);
+    expect(failed.data).toMatchObject({
+      phase: "test-draft",
+      approval: "operator",
+      ref: plan.ref,
+      pending: null,
       stop: expect.stringMatching(/Docker CLI/),
+      callCount: 2,
+      reservedCalls: 2,
+      verification: [],
+      next: `ai-runner task resume ${plan.id} --live --trust-project`,
+    });
+    expect(existsSync(join(f.home, "call-2"))).toBe(false);
+    // when: Docker is restored and a fresh process resumes the same task
+    unlinkSync(failure);
+    const resumed = f.ok("resume", plan.id, "--live", "--trust-project");
+    // then: the first new call drafts the tests and the writer runs once
+    expect(resumed).toMatchObject({
+      phase: "ready",
+      ref: plan.ref,
+      verification: [{ passed: true }],
     });
     expect(
-      f.cli("resume", plan.id, "--live", "--trust-project").status,
+      f.ok("report", plan.id).calls.map((c: { role: string }) => c.role),
+    ).toEqual([
+      "planner",
+      "planReviewer",
+      "testDrafter",
+      "implementer",
+      "finalReviewer",
+    ]);
+  },
+);
+
+it(
+  "keeps the check pending after a lost container create reply",
+  { timeout: 90000 },
+  ({ onTestFinished }) => {
+    // given: the daemon is ready before dispatch
+    const f = projectCli();
+    onTestFinished(f.dispose);
+    f.configure();
+    const failure = join(f.home, "docker-failure");
+    writeFileSync(failure, "lost-create");
+    const plan = f.ok("plan", "Change input", "--live");
+    f.ok("approve", plan.id, "--ref", plan.ref);
+    // when: Docker may have accepted the create request
+    expect(
+      f.cli("execute", plan.id, "--live", "--trust-project").status,
     ).not.toBe(0);
+    // then: even a healthy daemon cannot make that check safe to repeat
+    const report = f.ok("report", plan.id);
+    expect(report).toMatchObject({
+      pending: "checking",
+      stop: expect.stringMatching(/create is uncertain/),
+      verification: [],
+    });
+    unlinkSync(failure);
+    const retry = f.cli("resume", plan.id, "--live", "--trust-project");
+    expect(retry.status).not.toBe(0);
+    expect(retry.error).toContain("Unsettled task effect");
+    expect(f.ok("report", plan.id)).toEqual(report);
   },
 );
 

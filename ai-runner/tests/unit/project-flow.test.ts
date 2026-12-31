@@ -81,7 +81,9 @@ it("details multiple steps separately and re-reviews a corrected plan", async ()
   ]);
   expect(h.peak()).toBe(2);
   expect(h.effects).toEqual([]);
+  expect(h.readiness).toEqual([]);
 });
+
 it("checks each correction and reviews the latest candidate before committing", async () => {
   // given: a test fails and a reviewer then requests another fix
   const h = taskHarness(
@@ -238,6 +240,7 @@ it("never repeats unresolved effects", async () => {
   );
   // then: the reservation blocks all actions
   expect(out.kind).toBe("rejected");
+  expect(h.readiness).toEqual([]);
   expect(h.effects).toEqual([]);
   expect(h.roles).toEqual([]);
 });
@@ -382,6 +385,7 @@ it("stops corrections at the configured ceiling and never commits a failing tree
   });
   expect(h.effects).toEqual(["branch", "edit", "check"]);
   expect(h.roles).toEqual(["implementer"]);
+  expect(h.readiness).toHaveLength(1);
 });
 
 it("stops a detail planner's unresolved guidance issue before review", async () => {
@@ -623,7 +627,9 @@ it.each(["implementer", "staging", "checking", "committing"])(
       ref: task.ref,
       head: task.head,
     });
+    const readinessCalls = h.readiness.length;
     expect((await driveTask(pending, h.ports)).kind).toBe("rejected");
+    expect(h.readiness).toHaveLength(readinessCalls);
   },
 );
 
@@ -646,6 +652,7 @@ it("protects the reviewer from optional drafts and uses only the approved fallba
   );
   // then: review and the preapproved title survive
   expect(h.roles).toEqual(["implementer", "finalReviewer"]);
+  expect(h.readiness).toHaveLength(1);
   expect(result).toMatchObject({ kind: "changed", task: { phase: "ready" } });
 });
 
@@ -673,6 +680,7 @@ it("binds a test draft and subject suggestion to the reviewed candidate", async 
     "subjectDrafter",
     "finalReviewer",
   ]);
+  expect(h.readiness).toHaveLength(2);
   expect(result).toMatchObject({ kind: "changed", task: { phase: "ready" } });
   expect(h.states.at(-1)?.history.at(-1)?.evidence).toMatchObject({
     subject: "Reject invalid input",
