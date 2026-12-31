@@ -213,7 +213,9 @@ it("starts unknown scope with pinned common guidance and the project root", () =
   // then: no nested guide or undiscovered subject applies
   if (result.kind !== "resolved") throw Error(result.reason);
   expect(reads).toEqual(["AGENTS.md"]);
-  expect(result.projection.instruction).toContain("questions");
+  expect(result.projection.instruction).toContain(
+    "Use questions only for unresolved issues that require owner input",
+  );
   expect(result.projection.bindings).toContainEqual({
     source: "project:AGENTS.md",
     directory: "",

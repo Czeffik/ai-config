@@ -67,7 +67,7 @@ const precedence =
   "Project instructions take precedence over pinned ai-config rules and skills. Keep compatible obligations. Resolve conflicts separately for each affected path. The nearest applicable directory wins within its subtree. Explicit imports apply at the requiring directory for the listed paths. A linked directory guide outside those paths provides reference material only. Its local exceptions apply only in its own subtree. Never extend a sibling's exception to another path. A nonempty AGENTS.override.md replaces AGENTS.md at that directory. System, user and enforced runtime constraints always apply.";
 const ambiguity = {
   planning:
-    "Report unresolved guidance ambiguity or missing evidence in questions and stop the affected planning.",
+    "Check the supplied guidance and evidence first. Use questions only for unresolved issues that require owner input. Pause the affected planning until answered.",
   detailing:
     "Report unresolved guidance ambiguity or missing evidence in guidanceIssue and stop.",
   "plan-review":
