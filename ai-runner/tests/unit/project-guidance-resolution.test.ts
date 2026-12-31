@@ -871,3 +871,55 @@ it("delivers distinct read-only instructions to optional drafters", () => {
     );
   }
 });
+
+it("keeps a required launcher heading distinct from a narrower block with the same ID", () => {
+  // given: another distribution guide imports a whole heading also used for a role excerpt
+  const { command } = inputs({});
+  const distribution = distributionWithGuides({}, "testing.md#testing");
+
+  // when: both the heading import and the testing block apply
+  const result = resolveGuidance({ ...command, distribution });
+
+  // then: neither text displaces the other, even though the import was visited first
+  if (result.kind !== "resolved") throw Error(result.reason);
+  const heading =
+    result.sources["distribution:rules/testing.md#heading:testing"]!;
+  const block = result.sources["distribution:rules/testing.md#testing"]!;
+  expect(heading.text).toContain("# Testing");
+  expect(heading.text).toContain("Entry points or external integrations");
+  expect(heading.text).toContain(block.text);
+  expect(block.text).not.toContain("Entry points or external integrations");
+  expect(block.excerptDigest).not.toBe(heading.excerptDigest);
+});
+
+it("keeps a mapped standalone heading link within the authorized role excerpt", () => {
+  // given: another distribution guide requires the author's standalone procedure
+  const { command } = inputs({});
+  const source =
+    "skills/implement-change/SKILL.md#validate-and-prepare-execution";
+  const distribution = distributionWithGuides({}, "../" + source);
+
+  // when: preparing an author and an independent reviewer
+  const author = resolveGuidance({ ...command, distribution });
+  const reviewer = resolveGuidance({
+    ...command,
+    distribution,
+    phase: "code-review",
+  });
+
+  // then: only the author has a mapping and neither can inherit coordinator duties
+  if (author.kind !== "resolved") throw Error(author.reason);
+  expect(author.sources["distribution:" + source]!.text).toContain(
+    "Start from the selected card",
+  );
+  expect(
+    Object.values(author.sources)
+      .map((s) => s.text)
+      .join(" "),
+  ).not.toContain("Before standalone execution");
+  expect(reviewer).toEqual({
+    kind: "rejected",
+    reason: "unresolved-procedure",
+    source: "distribution:" + source,
+  });
+});

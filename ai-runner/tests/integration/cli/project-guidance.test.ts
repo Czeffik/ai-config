@@ -7,15 +7,20 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { projectCli } from "../../fixtures/project-cli.js";
+import { projectLauncher } from "../../fixtures/project-launcher.js";
 import type { TaskPreview } from "../../../src/domain/project-guidance.js";
 
 const orders = resolve("examples/orders.json");
 const input = JSON.parse(readFileSync(orders, "utf8"));
 const assignment =
   "skills/implement-change/references/implement-one-assignment.md";
+const planningSkill = "skills/define-task/SKILL.md";
+const planningHeading = "## Choose the scope and depth";
+const planningBlock = "choose-the-scope-and-depth";
+const planningSource = `distribution:${planningSkill}#${planningBlock}`;
 const sha = (text: string) =>
   "sha256:" + createHash("sha256").update(text).digest("hex");
 
@@ -57,6 +62,115 @@ it("pins the same launcher settings for a task and the offline preview", ({
       expect(phase.requested).toMatchObject(plan.team[phase.role]);
   expect(plan.team.planner).toEqual({ model: "fixture", effort: "medium" });
 }, 10000);
+
+it("rejects a missing planning block even when the heading remains", ({
+  onTestFinished,
+}) => {
+  // given: the launcher retains the heading and prose with both block markers removed
+  const f = projectLauncher(onTestFinished);
+  const path = join(f.launcher, planningSkill);
+  const text = readFileSync(path, "utf8")
+    .replace(`<!-- runner:start ${planningBlock} -->\n`, "")
+    .replace(`<!-- runner:end ${planningBlock} -->`, "");
+  expect(text).toContain(planningHeading);
+  writeFileSync(path, text);
+  f.gitLauncher("commit", "-qam", "Remove required planning markers");
+
+  // when: preview and planning load the broken launcher commit
+  const preview = f.cli("preview", orders);
+  const plan = f.cli("plan", "Change input", "--live");
+
+  // then: both report the same source and reason before the planner receives a call
+  expect(preview.status).toBe(1);
+  expect(preview.data).toMatchObject({
+    kind: "rejected",
+    reason: "missing-block",
+    source: planningSource,
+  });
+  expect(plan.status).toBe(1);
+  expect(plan.data.stop).toContain("missing-block");
+  expect(plan.data.stop).toContain(planningSource);
+  expect(existsSync(join(f.home, "call-0"))).toBe(false);
+}, 10_000);
+
+it("submits edited planning block prose under the same ID after a heading rename", ({
+  onTestFinished,
+}) => {
+  // given: the launcher changes a planning heading and the opening words of its block
+  const f = projectLauncher(onTestFinished);
+  const before: TaskPreview = f.ok("preview", orders);
+  const path = join(f.launcher, planningSkill);
+  const previous = "Inspect project instructions";
+  const changed = "Review the project's governing instructions";
+  const text = readFileSync(path, "utf8")
+    .replace(planningHeading, "## Establish planning boundaries")
+    .replace(previous, changed);
+  writeFileSync(path, text);
+  f.gitLauncher("commit", "-qam", "Rephrase planning guidance");
+
+  // when: preview and the offline planner resolve the new launcher commit
+  const preview: TaskPreview = f.ok("preview", orders);
+  const task = f.ok("plan", "Change input", "--live");
+  const report = f.ok("report", task.id);
+  const { prompt } = f.submission(0);
+
+  // then: the stable ID delivers the new text and the report agrees with the preview
+  const source = preview.sources[planningSource]!;
+  expect(source.text).toContain(changed);
+  expect(source.text).not.toContain(previous);
+  expect(source.digest).toBe(sha(text));
+  expect(source.excerptDigest).toBe(sha(source.text));
+  expect(source.excerptDigest).not.toBe(
+    before.sources[planningSource]!.excerptDigest,
+  );
+  expect(prompt).toContain(`## ${planningSource}\n\n${source.text}`);
+  expect(report.calls[0]).toMatchObject({
+    role: "planner",
+    guidance: {
+      digest: preview.initialPlanning.digest,
+      selected: expect.arrayContaining([
+        expect.objectContaining({
+          source: planningSource,
+          revision: source.revision,
+          digest: source.digest,
+          excerptDigest: source.excerptDigest,
+        }),
+      ]),
+    },
+  });
+}, 10_000);
+
+it("rejects an older standalone planning procedure with the same heading", ({
+  onTestFinished,
+}) => {
+  // given: the project imports a local copy with the same heading and pre-marker bytes
+  const f = projectLauncher(onTestFinished);
+  const path = join(f.repo, planningSkill);
+  mkdirSync(dirname(path), { recursive: true });
+  const canonical = readFileSync(join(f.launcher, planningSkill), "utf8");
+  const older = canonical.replace(
+    /^<!-- runner:(?:start|end) [a-z0-9-]+ -->\n|<!-- runner:(?:start|end) [a-z0-9-]+ -->/gm,
+    "",
+  );
+  expect(older).toContain(planningHeading);
+  expect(older).not.toBe(canonical);
+  const imported = `${planningSkill}#${planningBlock}`;
+  writeFileSync(path, older);
+  writeFileSync(join(f.repo, "AGENTS.md"), `Read [planning](${imported}).`);
+  f.git("add", "AGENTS.md", planningSkill);
+  f.git("commit", "-qm", "Import the older planning procedure");
+
+  // when: preview resolves the project's required procedure
+  const preview = f.cli("preview", orders);
+
+  // then: matching the heading alone cannot supply the standalone procedure
+  expect(preview.status).toBe(1);
+  expect(preview.data).toMatchObject({
+    kind: "rejected",
+    reason: "unresolved-procedure",
+    source: `project:${imported}`,
+  });
+}, 10_000);
 
 it("shows the standalone Orders obligations without project guidance, login or execution", ({
   onTestFinished,

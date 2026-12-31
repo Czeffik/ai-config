@@ -1,3 +1,5 @@
+import { markdownLines } from "../../domain/guidance-blocks.js";
+
 type ScannedLine = {
   line: string;
   followsText: boolean;
@@ -12,22 +14,12 @@ export function guidanceMarkdown(
   inspectLine?: (active: ScannedLine) => void,
 ) {
   const headings: { id: string; start: number }[] = [];
-  let fence: string | undefined;
   let followsText = false;
-  for (const match of text.matchAll(/[^\n]*(?:\n|$)/gu)) {
-    const line = match[0].trimEnd();
-    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
-    if (fence) {
-      if (marker && marker[1]!.startsWith(fence) && !marker[2]!.trim())
-        fence = undefined;
-      continue;
-    }
-    if (marker && (!marker[1]!.startsWith("`") || !marker[2]!.includes("`"))) {
-      fence = marker[1];
+  for (const { line, offset } of markdownLines(text)) {
+    if (line === undefined) {
       followsText = false;
       continue;
     }
-    if (/^(?: {4}| {0,3}\t)/u.test(line)) continue;
     const heading = /^ {0,3}#{1,6}(?:[ \t]+(.*)|$)/u.exec(line);
     if (heading) {
       const id = (heading[1] ?? "")
@@ -36,7 +28,7 @@ export function guidanceMarkdown(
         .replace(/[^a-z0-9 _-]/gu, "")
         .trim()
         .replaceAll(" ", "-");
-      headings.push({ id, start: match.index });
+      headings.push({ id, start: offset });
     }
     inspectLine?.({ line, followsText, section: headings.at(-1)?.id });
     followsText = !heading && Boolean(line);

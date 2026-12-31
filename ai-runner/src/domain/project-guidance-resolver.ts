@@ -1,9 +1,11 @@
 import { containsCredential, freeze } from "./contract-values.js";
+import { guidanceBlock } from "./guidance-blocks.js";
 import { relativePath } from "./contracts.js";
 import { guidanceLimits, utf8Bytes } from "./guidance-limits.js";
 import {
   GuidanceError,
   guidanceScope,
+  isBlock,
   mappedSource,
   phases,
   projectCondition,
@@ -92,7 +94,6 @@ function excerpt(
   document: Document,
   source: string,
   anchor: string | undefined,
-  slice?: readonly [string, string],
 ) {
   if (!anchor) return document.text;
   const sections = document.sections.filter((s) => s.id === anchor);
@@ -103,18 +104,7 @@ function excerpt(
     !document.text.includes(body)
   )
     throw new GuidanceError("missing-section", source);
-  if (!slice) return body;
-  const [from, through] = slice;
-  const start = body.indexOf(from),
-    end = body.indexOf(through, start);
-  if (
-    start < 0 ||
-    end < 0 ||
-    body.lastIndexOf(from) !== start ||
-    body.lastIndexOf(through) !== end
-  )
-    throw new GuidanceError("missing-excerpt", source);
-  return body.slice(start, end + through.length);
+  return body;
 }
 
 function sourceCatalog(command: PinnedSources) {
@@ -147,17 +137,16 @@ function sourceCatalog(command: PinnedSources) {
     files.set(key, record);
     return record;
   }
-  function resolve(
-    root: Root,
-    source: string,
-    slice?: readonly [string, string],
-  ) {
+  function resolve(root: Root, source: string) {
     const key = root + ":" + source;
     if (sources[key]) return sources[key];
     const [path, anchor] = source.split("#");
     const { file, digest, revision } = checkedFile(root, path!);
     if (!file.text.trim()) throw new GuidanceError("missing-source", key);
-    const text = excerpt(file, key, anchor, slice);
+    const text =
+      root === "distribution" && isBlock(source)
+        ? guidanceBlock(file.text, anchor!, key)
+        : excerpt(file, key, anchor?.replace(/^heading:/, ""));
     const record = {
       revision,
       digest,
@@ -265,11 +254,10 @@ function recordProjection(
     source: string,
     reason: string,
     delivery: Selection["delivery"],
-    slice?: readonly [string, string],
   ) {
     const key = root + ":" + source;
     if (included.has(key)) return catalog.sources[key]!;
-    const value = catalog.resolve(root, source, slice);
+    const value = catalog.resolve(root, source);
     addBytes("\n\n## " + key + "\n\n" + value.text, key);
     selected.push({ source: key, reason, delivery });
     included.add(key);
@@ -364,27 +352,26 @@ function distributionRules(
     source: string,
     reason: string,
     delivery: Selection["delivery"],
-    slice?: readonly [string, string],
   ): GuideVisit {
     if (visiting.has(source))
       throw new GuidanceError("source-cycle", "distribution:" + source);
     if (completed.has(source)) return;
     visiting.add(source);
-    const value = projection.include(
-      "distribution",
-      source,
-      reason,
-      delivery,
-      slice,
-    );
+    const value = projection.include("distribution", source, reason, delivery);
     const path = source.split("#")[0]!;
-    for (const { source: target, condition } of activeLinks(
+    for (const { source: link, condition } of activeLinks(
       path,
       value.text,
       phase,
       group,
       skip,
     )) {
+      // A Markdown link requests the whole heading. Keep it separate from
+      // the narrower role block in traversal, delivered sources and evidence.
+      // Standalone procedures can only supply their active role mapping.
+      const procedure = standaloneProcedure(link.split("#")[0]!);
+      const target =
+        !procedure && isBlock(link) ? link.replace("#", "#heading:") : link;
       if (
         mappedSource(target) &&
         rules.some(
@@ -394,7 +381,7 @@ function distributionRules(
         )
       )
         continue;
-      if (standaloneProcedure(target.split("#")[0]!))
+      if (procedure)
         throw new GuidanceError(
           "unresolved-procedure",
           "distribution:" + target,
@@ -406,9 +393,7 @@ function distributionRules(
   }
   for (const rule of rules) {
     if (rule.delivery)
-      followGuideLinks(
-        visit(rule.source, rule.reason, rule.delivery, rule.slice),
-      );
+      followGuideLinks(visit(rule.source, rule.reason, rule.delivery));
     else skip(rule.source, rule.reason);
   }
 }

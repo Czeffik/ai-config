@@ -89,15 +89,23 @@ function applies(audience: Audience, phase: GuidancePhase): boolean {
   return members.includes(phase);
 }
 
-// A bounded slice has two unique anchors in the named section. The selection
-// contains the original intervening text, including Markdown and links.
 type Selection = readonly [
   source: string,
   audience: Audience,
   delivery: "inline" | "reference",
   condition?: Condition | undefined,
-  slice?: readonly [string, string],
+  selector?: "block",
 ];
+
+function block(
+  source: string,
+  audience: Audience,
+  delivery: Selection[2],
+  condition?: Condition,
+): Selection {
+  return [source, audience, delivery, condition, "block"];
+}
+
 function details(
   rule: string,
   condition: Condition,
@@ -113,106 +121,64 @@ function details(
 const sections: readonly Selection[] = [
   ["rules/collaboration.md#working-mode", "all", "inline"],
   ["rules/collaboration.md#decisions-and-delivery", "all", "inline"],
-  [
-    "rules/collaboration.md#rules-for-the-task",
-    "all",
-    "inline",
-    undefined,
-    ["With or without skills", "before dependent work."],
-  ],
-  [
-    "skills/deliver-task/SKILL.md#plan-or-resume",
-    "planner",
-    "inline",
-    undefined,
-    ["Present requirements", "advancing dependent work."],
-  ],
-  [
+  block("rules/collaboration.md#rules-for-the-task", "all", "inline"),
+  block("skills/deliver-task/SKILL.md#plan-or-resume", "planner", "inline"),
+  block(
     "skills/define-task/SKILL.md#choose-the-scope-and-depth",
     "planning",
     "inline",
-    undefined,
-    ["Inspect project instructions", "later roadmap items."],
-  ],
-  [
+  ),
+  block(
     "skills/define-task/SKILL.md#resolve-decisions-that-affect-the-plan",
     "planning",
     "reference",
-    undefined,
-    [
-      "1. Establish agreed behavior",
-      "Keep proposals and open questions separate.",
-    ],
-  ],
-  [
+  ),
+  block(
     "skills/define-task/references/plan-one-service.md#draft-one-service-refinement",
     "detailing",
     "inline",
-    undefined,
-    ["Work from the supplied parent card", "before integration."],
-  ],
+  ),
   [
     "skills/define-task/SKILL.md#order-tasks-within-each-agreed-stage",
     "planning",
     "reference",
   ],
   ["skills/define-task/references/task-plan.md#task-card", "plan", "reference"],
-  [
+  block(
     "skills/define-task/references/task-plan.md#check-the-plan",
     "plan-review",
     "inline",
-    undefined,
-    ["Can each task", "as prerequisites."],
-  ],
+  ),
   ["rules/requirements.md#intent-and-constraints", "plan", "reference"],
   ["rules/requirements.md#clear-verifiable-descriptions", "plan", "inline"],
   ["rules/requirements.md#readiness-for-implementation", "plan", "reference"],
   ["rules/requirements.md#shared-requirements", "planning", "reference"],
-  [
+  block(
     "skills/implement-change/SKILL.md#validate-and-prepare-execution",
     "author",
     "inline",
-    undefined,
-    ["Start from the selected card", "against the agreement."],
-  ],
-  [
+  ),
+  block(
     "skills/implement-change/references/implement-one-assignment.md#implement-one-assignment",
     "author",
     "inline",
-    undefined,
-    ["Inspect the target code", "Never weaken a scenario to make it pass."],
-  ],
-  [
+  ),
+  block(
     "skills/implement-change/SKILL.md#dispatch-ready-assignments",
     "author",
     "reference",
     "integration",
-    ["Before connecting any real integration", "block that integration."],
-  ],
-  [
+  ),
+  block(
     "skills/implement-change/SKILL.md#review-verify-and-commit",
     "code-review",
     "inline",
-    undefined,
-    ["Inspect every returned diff", "maintainability."],
-  ],
+  ),
   ["rules/review-scope.md#review-scope-and-timing", "work", "reference"],
   ["rules/review.md#one-reviewer-applicable-criteria", "review", "reference"],
-  [
-    "rules/review.md#independence-and-evidence",
-    "review",
-    "inline",
-    undefined,
-    ["Reviewers may inspect", "Zero findings is valid."],
-  ],
+  block("rules/review.md#independence-and-evidence", "review", "inline"),
   ["rules/review.md#findings-and-severity", "review", "inline"],
-  [
-    "rules/review.md#corrections-and-completion",
-    "correcting",
-    "inline",
-    undefined,
-    ["The author checks", "evidence for rejections."],
-  ],
+  block("rules/review.md#corrections-and-completion", "correcting", "inline"),
   ["rules/commits.md#atomic-commits", "committing", "inline"],
   [
     "rules/architecture.md#application-and-component-architecture",
@@ -253,13 +219,7 @@ const sections: readonly Selection[] = [
     "state-and-side-effects",
     "abstractions-and-patterns",
   ),
-  [
-    "rules/testing.md#testing",
-    "work",
-    "inline",
-    "code",
-    ["For new or changed code", "checks as limitations."],
-  ],
+  block("rules/testing.md#testing", "work", "inline", "code"),
   ...details("testing", "code", "scenario-structure", "architecture-tests"),
   ...details("testing", "domain", "domain-unit-tests"),
   ...details("testing-adapters", "integration", "adapter-integration-tests"),
@@ -301,13 +261,21 @@ export function selectSections(
   phase: GuidancePhase,
   scope: ReturnType<typeof guidanceScope>,
 ) {
-  return sections.map(([source, audience, delivery, condition, slice]) => {
+  return sections.map(([source, audience, delivery, condition]) => {
     if (!applies(audience, phase))
       return { source, reason: "outside phase: " + audience };
     if (condition && !scope.has(condition))
       return { source, reason: "outside scope: " + condition };
-    return { source, delivery, slice, reason: condition ?? audience };
+    return { source, delivery, reason: condition ?? audience };
   });
+}
+
+const blocks = new Set(
+  sections.filter((row) => row[4] === "block").map(([source]) => source),
+);
+
+export function isBlock(source: string) {
+  return blocks.has(source);
 }
 
 export function mappedSource(source: string) {

@@ -23,6 +23,22 @@ Target directory guides named `AGENTS.md` or `AGENTS.override.md` under `skills/
 
 Project guides can require each other. The resolver follows each required source or heading once per importing guide, subject group and affected path list, then continues checking the remaining required links. A cycle in distribution guidance stops resolution.
 
+## Edit a launcher excerpt
+
+The [section map](../ai-runner/src/domain/project-guidance-map.ts) selects a marked excerpt with `block(path#id, audience, delivery, condition?)`. Keep the ID unique within its file. Changing the heading or rewording the instruction leaves its selection and position intact. For example, an author block applies during implementation and correction.
+
+```markdown
+<!-- runner:start implementation-scope -->
+Stay within the assigned paths and contract.
+<!-- runner:end implementation-scope -->
+```
+
+Put each delimiter on its own line or use inline comments for a boundary inside a paragraph. The resolver preserves the original text between them, excluding the adjacent line breaks on delimiter lines. For a list item starting with `- <!-- runner:start … -->`, indent the first line of content by two spaces. These two continuation spaces stay outside the excerpt. Code spans, fenced examples and indented code cannot supply delimiters. Keep blocks separate. A missing, empty, duplicated or unpaired required block stops delivery with its source ID even if the old heading remains.
+
+Other rows still select headings. Imports of standalone procedures remain restricted to their active role mapping. For other guides, an explicit Markdown heading link requests the heading’s text. If a launcher heading and a narrower block share an ID, the heading appears as `#heading:id` in the evidence and the block keeps `#id`. Project heading links retain their usual form.
+
+Adding comments changes the pinned file digest. A project that imports a local copy of a standalone procedure must update the copy and launcher together or continue with the matching earlier launcher. Compare the [offline preview](project-tasks.md#preview-guidance-offline) with the actual role submissions using `npm --prefix ai-runner run test:project` from the repository root.
+
 ## Guidance and authority by phase
 
 | Phase                         | Path scope                                                                                             | Standalone guidance reused                                                                                                                                                                               |

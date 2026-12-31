@@ -35,6 +35,7 @@ export function executionPolicy() {
       "./project-sources.js",
       "./guidance-markdown.js",
       "../../domain/guidance-limits.js",
+      "../../domain/guidance-blocks.js",
       "../../domain/project-guidance-resolver.js",
       "../../domain/project-instructions.js",
       "../../domain/project-role-text.js",

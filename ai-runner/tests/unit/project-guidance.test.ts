@@ -96,23 +96,6 @@ it.each([
   expect(result).not.toHaveProperty("phases");
 });
 
-it("refuses an ambiguous standalone excerpt instead of guessing its meaning", () => {
-  // given: an edited assignment now has two matching instructions
-  const { command, documents } = previewInputs();
-  const path = "skills/implement-change/references/implement-one-assignment.md";
-  const file = documents.get(path)!;
-  const text = file.text + "Never weaken a scenario to make it pass.";
-  documents.set(path, {
-    path,
-    text,
-    sections: [{ id: "implement-one-assignment", text }],
-  });
-  // when: preparing author guidance
-  const result = previewTask(command);
-  // then: a changed section needs an explicit mapping
-  expect(result).toMatchObject({ kind: "rejected", reason: "missing-excerpt" });
-});
-
 it.each([
   ["source-limit", 65, 1],
   ["instruction-limit", 5, 52 * 1024],
