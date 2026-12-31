@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 
-from domain.experiment import expand
+from domain.experiment import ACCESS_BLOCKED, expand
 from domain.parsing import parse_answer
 from domain.trials import digest
 from infrastructure.artifacts import REPO, RUNNER, file_digest, fixture_file
@@ -125,6 +125,8 @@ def variant_inputs(directory, variant, shared, *, runtime=None, binding=None):
     prompt = participant_request(shared)
     if not task:
         prompt += "\n" + capability["instructions"]
+        prompt += ("\nBefore reporting a read restriction, try cat on the required file in the supplied shell. "
+                   f"If access still blocks the work, put {ACCESS_BLOCKED} alone on the first line of your answer.")
     material = {**variant, "prompt": prompt, "guidance_sha256": tree_hash(directory),
                 "rules": capability["rules"], "skills": capability["skills"],
                 "worktree": "linked" if task else "primary",

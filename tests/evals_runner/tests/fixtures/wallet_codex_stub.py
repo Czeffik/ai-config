@@ -12,7 +12,7 @@ from uuid import uuid4
 
 SCENARIOS = {
     "reference", "dirty", "timeout", "no-output", "starter", "known-bad", "weak-tests",
-    "tampered", "incomplete", "mismatch", "denied",
+    "tampered", "incomplete", "mismatch", "denied", "access-reported", "read-denied",
 }
 USAGE = {
     "input_tokens": 100, "cached_input_tokens": 20, "output_tokens": 10,
@@ -112,7 +112,16 @@ def main(arguments):
         }}))
 
     answer = PLAN
-    if phase == "implementation":
+    if scenario in {"access-reported", "read-denied"}:
+        if "WALLET_ACCESS_BLOCKED" not in prompt:
+            raise ValueError("Missing standalone access reporting instruction")
+        answer = "WALLET_ACCESS_BLOCKED\nI cannot read TASK.md. Permission denied.\n"
+        if scenario == "read-denied":
+            print(json.dumps({"type": "item.completed", "item": {
+                "id": "read", "type": "command_execution", "command": '/bin/sh -c "cat TASK.md"',
+                "exit_code": 1, "status": "failed", "aggregated_output": "cat: TASK.md: Permission denied\n",
+            }}))
+    elif phase == "implementation":
         apply_wallet_fixture(project, scenario)
         answer = None if scenario in {"no-output", "timeout"} else HANDOFF
     if answer is not None:

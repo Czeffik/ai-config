@@ -2,13 +2,17 @@
 
 from contextlib import ExitStack
 import json
+import os
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 import sys
 import time
 
+from domain.experiment import ACCESS_BLOCKED
 from domain.parsing import parse_answer
+from domain.source_evidence import reads_record
 from domain.trials import digest
 from infrastructure.account_usage import completed_trace_usage, count_responses, read_team
 from infrastructure.artifacts import RUNNER, file_digest
@@ -139,11 +143,52 @@ def observed(thread):
     return result
 
 
+def root_trace(directory):
+    return [parse_answer(line) for line in (directory / "trace.jsonl").read_text().splitlines()]
+
+
+def denied_read(item, project, inputs):
+    """Require a failed read and an OS diagnostic naming the same supplied input."""
+    code = item.get("exit_code")
+    if item.get("status") != "failed" or type(code) is not int or code <= 0:
+        return False
+    command, output = item.get("command"), item.get("aggregated_output")
+    if not isinstance(command, str) or not isinstance(output, str):
+        return False
+    for line in output.splitlines():
+        match = re.fullmatch(r"(?:cat|head|tail|sed|grep|rg): (.+): "
+                             r"(?:Permission denied|Operation not permitted)(?: \(os error \d+\))?", line)
+        if not match or not reads_record(command, match[1]):
+            continue
+        if Path(os.path.normpath(project / match[1])) in inputs:
+            return True
+    return False
+
+
+def access_stop(directory, project, guidance):
+    try:
+        events = root_trace(directory)
+        if (events[0]["type"] != "thread.started" or not events[0]["thread_id"]
+                or events[-1]["type"] != "turn.completed"):
+            raise ValueError("Incomplete root trace")
+        commands = [event for event in events if event["type"] in ("item.started", "item.completed")
+                    and event["item"]["type"] == "command_execution"]
+    except UNREADABLE:
+        return "reported-access-concern", "The root trace is incomplete. The reported restriction is unverified."
+    if not commands:
+        return "reported-access-concern", "The participant reported a restriction without a recorded root shell command."
+    inputs = {project / name for name in STARTER_FILES}
+    inputs.update(path for path in guidance.rglob("*") if path.is_file())
+    if any(denied_read(event["item"], project, inputs) for event in commands if event["type"] == "item.completed"):
+        return "environment-error", "The root shell recorded a denied read of a supplied input."
+    return "reported-access-concern", "The root trace does not confirm a denied read of a supplied input."
+
+
 def sessions(directory, home, phase, seconds):
     """Reconcile the CLI root with per-response counts and linked children before home cleanup."""
     rows, seen = [], set()
     try:
-        events = [parse_answer(line) for line in (directory / "trace.jsonl").read_text().splitlines()]
+        events = root_trace(directory)
         root = events[0]["thread_id"]
         database = home / "state_5.sqlite"
         if events[0]["type"] != "thread.started" or not root or database.is_symlink():
@@ -234,20 +279,25 @@ def run_codex(root, binding, variant, auth, deadline, call_seconds, approve, fix
             else:
                 prompt += "\nApproved planning handoff\n" + plan
         until = min(deadline, time.monotonic() + call_seconds)
-        stop, records, reliable, answer, uncertain = session(
+        client_stop, records, reliable, answer, uncertain = session(
             root, binding, variant, auth, until, phase, prompt, fixture, checks, client_sha256)
+        stop = client_stop
         rows.extend(records)
         complete &= reliable
         if tree_hash(guidance) != variant["guidance_sha256"]:
             raise ValueError("Experiment guidance changed")
         if stop != "completed":
             break
+        if planning and (git(binding.project, "rev-parse", "HEAD").decode().strip() != binding.base
+                         or git(binding.project, "status", "--porcelain", "--untracked-files=all")):
+            raise ValueError("Planning changed the clean starter")
+        if answer.splitlines()[0].strip() == ACCESS_BLOCKED:
+            stop, reason = access_stop(root / phase, binding.project, guidance)
+            gaps.append(reason)
+            break
         if not planning:
             handoff = answer
             break
-        if (git(binding.project, "rev-parse", "HEAD").decode().strip() != binding.base
-                or git(binding.project, "status", "--porcelain", "--untracked-files=all")):
-            raise ValueError("Planning changed the clean starter")
         phase, plan = "approval", answer
         before = time.monotonic()
         review = approve(plan, deadline)
@@ -259,7 +309,7 @@ def run_codex(root, binding, variant, auth, deadline, call_seconds, approve, fix
             stop = "timeout" if time.monotonic() >= deadline else "approval-withheld"
             gaps.append("No timely approval of the reviewed planning handoff")
             break
-    return {"workflow": {"stop": stop, "stage": phase, "handoff_present": bool(handoff),
+    return {"workflow": {"stop": stop, "client_stop": client_stop, "stage": phase, "handoff_present": bool(handoff),
                          "corrections": None, "internal_ready": False},
             "handoff": handoff, "sessions": rows, "usage_complete": complete and not uncertain,
             "approval_seconds": wait, "binding": binding, "gaps": gaps, "uncertain": uncertain}

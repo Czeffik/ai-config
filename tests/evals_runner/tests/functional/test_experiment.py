@@ -133,6 +133,30 @@ else:
                 self.assertIn("outside /tmp", error)
                 self.assertFalse(destination.exists())
 
+    def test_access_reports_require_a_failed_read_and_never_advance_to_approval_or_retry(self):
+        # Given identical claims from a rules participant without a shell call and a skills planner with a denial.
+        self.docker_failure()
+        self.config.update(variants=self.config["variants"][1:3], retry={"limit": 1, "on": ["error"]},
+                           fixtures={"r1-1": "access-reported", "r1-2": "read-denied"})
+        # When both clients exit successfully.
+        report = self.offline()
+        reported, denied = report["attempts"]
+        # Then only the failed read establishes an environment error. Neither answer is a handoff.
+        self.assertEqual("reported-access-concern", reported["workflow"]["stop"])
+        self.assertIn("without a recorded root shell command", reported["gaps"][0])
+        self.assertEqual("environment-error", denied["workflow"]["stop"])
+        self.assertEqual("planning", denied["workflow"]["stage"])
+        self.assertFalse((self.run_dir / "r1-2/approval.json").exists())
+        self.assertFalse((self.run_dir / "r1-2/implementation").exists())
+        for row in (reported, denied):
+            self.assertEqual("completed", row["workflow"]["client_stop"])
+            self.assertFalse(row["workflow"]["handoff_present"])
+            self.assertTrue(row["usage_complete"])
+            self.assertEqual("unchanged", row["capture"]["state"])
+            self.assertIsNone(row["product"])
+            self.assertEqual("fail", row["release"]["gates"]["workflow"])
+        self.assertEqual(report, self.cli("collect", self.run_dir))
+
     def test_originals_retries_and_unavailable_grades_replay_without_any_client(self):
         # Given one stopped attempt, a clean retry and a dirty delivery with missing accounting.
         self.docker_failure()

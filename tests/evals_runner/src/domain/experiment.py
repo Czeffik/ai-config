@@ -7,6 +7,7 @@ from domain.pricing import RATES, TOKEN_TYPES
 
 
 PROTOCOL = "wallet-task-v2"
+ACCESS_BLOCKED = "WALLET_ACCESS_BLOCKED"
 
 
 def fields(obj, *names):
@@ -123,7 +124,7 @@ def expand(config):
         adapter = variants[entry["variant"]]["adapter"]
         allowed = {"reference", "multi-step"} if adapter == "task" else {
             "reference", "dirty", "timeout", "starter", "no-output", "tampered", "weak-tests",
-            "known-bad", "incomplete", "mismatch",
+            "known-bad", "incomplete", "mismatch", "access-reported", "read-denied",
         }
         if adapter == "skills":
             allowed.add("denied")
