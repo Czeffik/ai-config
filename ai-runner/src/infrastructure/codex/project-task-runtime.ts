@@ -7,17 +7,26 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
-const binaryDigest =
-  "80203a1d83c9e8ec14ae4089f33adc3cd0d9df1007498cb129f14b2fe811316c";
-const nativeExecutable = fileURLToPath(
-  new URL(
-    "../../../node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex",
-    import.meta.url,
-  ),
-);
+const darwinBinaries = {
+  arm64: {
+    path: "../../../node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex",
+    sha256: "80203a1d83c9e8ec14ae4089f33adc3cd0d9df1007498cb129f14b2fe811316c",
+  },
+  x64: {
+    path: "../../../node_modules/@openai/codex-darwin-x64/vendor/x86_64-apple-darwin/bin/codex",
+    sha256: "7ce6b3eb5897d4606b5640a6ebafd35ff8dc991108843feff05ce29abb081eaa",
+  },
+} as const;
 
 export async function pinnedTaskCodex(): Promise<string | null> {
-  if (process.platform !== "darwin" || process.arch !== "arm64") return null;
+  const architecture = process.arch;
+  if (
+    process.platform !== "darwin" ||
+    (architecture !== "arm64" && architecture !== "x64")
+  )
+    return null;
+  const { path, sha256 } = darwinBinaries[architecture];
+  const nativeExecutable = fileURLToPath(new URL(path, import.meta.url));
   try {
     if ((await realpath(nativeExecutable)) !== nativeExecutable) return null;
     const uid = process.getuid?.();
@@ -43,7 +52,7 @@ export async function pinnedTaskCodex(): Promise<string | null> {
     const digest = createHash("sha256");
     for await (const chunk of createReadStream(nativeExecutable))
       digest.update(chunk);
-    return digest.digest("hex") === binaryDigest ? nativeExecutable : null;
+    return digest.digest("hex") === sha256 ? nativeExecutable : null;
   } catch {
     return null;
   }
