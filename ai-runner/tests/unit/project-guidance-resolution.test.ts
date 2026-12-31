@@ -319,16 +319,14 @@ it.each([
     "Read [cycle](AGENTS.md#loop).",
     "missing-section",
   ],
-  ["Read [first](guide.md).", "Read [second](loop.md).", "source-cycle"],
   ["- Unrecognized → [first](guide.md)", "", "unknown-condition"],
   ["Read [first](guide.md#same).", "", "missing-section"],
   ["Read [first](/guide.md).", "", "invalid-link"],
 ])("blocks unusable mandatory guidance in %s", (root, guide, reason) => {
-  // given: a mandatory reference with an invalid section, target, condition or cycle
+  // given: a mandatory reference with an invalid section, target or condition
   const { command } = inputs({
     "AGENTS.md": root,
     "guide.md": guide || "No headings.",
-    "loop.md": "Read [cycle](guide.md).",
   });
 
   // when: preparing the affected worker
@@ -343,16 +341,137 @@ it.each([
   expect(result).not.toHaveProperty("projection");
 });
 
+it("reads and selects reciprocal project testing rules once", () => {
+  // given: two project rules require the complete text of each other
+  const { command, reads } = inputs({
+    "AGENTS.md": "Read [testing](rules/testing.md).",
+    "rules/testing.md": "Read [adapters](testing-adapters.md).",
+    "rules/testing-adapters.md": "Read [testing](testing.md).",
+  });
+
+  // when: resolving the applicable guidance
+  const result = resolveGuidance(command);
+
+  // then: each rule is read and bound once in the order required
+  if (result.kind !== "resolved") throw Error(result.reason);
+  expect(reads).toEqual([
+    "AGENTS.md",
+    "rules/testing.md",
+    "rules/testing-adapters.md",
+  ]);
+  expect(
+    result.projection.selected
+      .map(({ source }) => source)
+      .filter((source) => source.startsWith("project:")),
+  ).toEqual(reads.map((path) => "project:" + path));
+  expect(result.projection.bindings.map(({ source }) => source)).toEqual(
+    reads.map((path) => "project:" + path),
+  );
+});
+
+it("keeps distinct project sections, file bindings and group conditions through backlinks", () => {
+  // given: a section imports a scoped guide that refers back with fewer affected files
+  const script = "ai-runner/scripts/check.ts";
+  const item = "src/item.ts";
+  const { command, reads } = inputs(
+    {
+      "AGENTS.md": "Read [first](guide.md#first).",
+      "guide.md": [
+        "# First",
+        "Read [scoped](ai-runner/scripts/AGENTS.md).",
+        "Read [second](#second).",
+        "- Dependency checks → [script](script.md)",
+        "- Adapter → [fixture](fixture.md)",
+        "# Second",
+        "Read [first](#first).",
+      ].join("\n"),
+      "ai-runner/scripts/AGENTS.md": "Read [first](../../guide.md#first).",
+      "script.md": "Verify the dependency checks.",
+      "fixture.md": "Verify the recorded responses.",
+    },
+    [
+      { files: [script, item], subjects: ["domain"] },
+      { files: [item], subjects: ["adapter"] },
+    ],
+  );
+
+  // when: resolving instructions for both groups
+  const result = resolveGuidance(command);
+
+  // then: each excerpt is selected once and each applicable binding appears in traversal order
+  if (result.kind !== "resolved") throw Error(result.reason);
+  expect(result.sources["project:guide.md#second"]?.text).toBe(
+    "# Second\nRead [first](#first).",
+  );
+  expect(reads.filter((path) => path === "guide.md")).toEqual(["guide.md"]);
+  const bindings = (path: string) =>
+    result.projection.bindings
+      .filter(({ source }) => source === "project:" + path)
+      .map(({ directory, files, subjects }) => ({
+        directory,
+        files,
+        subjects,
+      }));
+  const domain = { directory: "", subjects: ["domain"] };
+  const adapter = { directory: "", subjects: ["adapter"], files: [item] };
+  const child = { ...domain, directory: "ai-runner/scripts", files: [script] };
+  expect(bindings("guide.md#first")).toEqual([
+    { ...domain, files: [script, item] },
+    { ...domain, files: [item] },
+    adapter,
+    child,
+  ]);
+  expect(bindings("guide.md#second")).toEqual([
+    { ...domain, files: [item] },
+    { ...domain, files: [script, item] },
+    adapter,
+    child,
+  ]);
+  expect(bindings("script.md")).toEqual([
+    { ...domain, files: [script, item] },
+    child,
+  ]);
+  expect(bindings("fixture.md")).toEqual([adapter]);
+});
+
+it.each([
+  ["Read [missing](missing.md).", "missing-source", "project:missing.md"],
+  [
+    "Read [missing](first.md#missing).",
+    "missing-section",
+    "project:first.md#missing",
+  ],
+  ["- Unrecognized → [guide](first.md)", "unknown-condition", "second.md"],
+  ["- Code → [unsafe](unsafe.md)", "unsafe-source", "project:unsafe.md"],
+  [
+    "Read [procedure](skills/demo/SKILL.md).",
+    "unresolved-procedure",
+    "project:skills/demo/SKILL.md",
+  ],
+])("validates %s after a project backlink", (sibling, reason, source) => {
+  // given: the second guide links back, then needs another source before traversal returns to the first guide
+  const { command, reads } = inputs({
+    "AGENTS.md": "Read [first](first.md).",
+    "first.md": "Read [second](second.md). Read [later](later.md).",
+    "second.md": "Read [first](first.md).\n" + sibling,
+    "unsafe.md": "End\u0000of guidance",
+    "skills/demo/SKILL.md": "Use the local standalone procedure.",
+  });
+
+  // when: resolving the applicable project guidance
+  const result = resolveGuidance(command);
+
+  // then: the next mandatory obligation can reject the entire delivery
+  expect(result).toEqual({
+    kind: "rejected",
+    reason,
+    source,
+  });
+  expect(reads).not.toContain("later.md");
+});
+
 it.for([
   ["a missing guide", {}, "missing-source"],
-  [
-    "a cyclic guide",
-    {
-      "src/guide.md": "Read [policy](policy.md).",
-      "src/policy.md": "Read [guide](guide.md).",
-    },
-    "source-cycle",
-  ],
   [
     "a guide with a credential",
     { "src/guide.md": "password=synthetic-fixture" },

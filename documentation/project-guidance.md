@@ -21,6 +21,8 @@ Use a direct Markdown instruction such as `Read [maintenance checks](checks.md#m
 
 Target directory guides named `AGENTS.md` or `AGENTS.override.md` under `skills/` follow the same discovery, override and import rules. This gives roles the applicable maintainer instructions when they work on a skill or its supporting files. An imported standalone procedure, including `skills/<name>/SKILL.md` and procedure references under `skills/`, must match the pinned canonical source and its role mapping.
 
+Project guides can require each other. The resolver follows each required source or heading once per importing guide, subject group and affected path list, then continues checking the remaining required links. A cycle in distribution guidance stops resolution.
+
 ## Guidance and authority by phase
 
 | Phase                         | Path scope                                                                                             | Standalone guidance reused                                                                                                                                                                               |

@@ -483,8 +483,7 @@ function projectRules(
   }
 
   function followGuide(directory: string, group: ScopeGroup, guide: string) {
-    const visiting = new Set<string>();
-    const completed = new Set<string>();
+    const visited = new Set<string>();
     function* visit(
       source: string,
       reason: string,
@@ -492,11 +491,10 @@ function projectRules(
       affected = group,
     ): GuideVisit {
       const key = "project:" + source;
-      if (visiting.has(source)) throw new GuidanceError("source-cycle", key);
       const bindingKey = JSON.stringify([source, affected.files]);
-      if (completed.has(bindingKey)) return;
+      if (visited.has(bindingKey)) return;
       if (usesCanonicalProcedure(source, catalog, skip)) return;
-      visiting.add(source);
+      visited.add(bindingKey);
       const value = projection.include("project", source, reason, delivery);
       projection.bind({ source: key, directory, ...affected });
       const path = source.split("#")[0]!;
@@ -516,8 +514,6 @@ function projectRules(
             imported,
           );
       }
-      visiting.delete(source);
-      completed.add(bindingKey);
     }
     followGuideLinks(visit(guide, "directory scope", "inline"));
   }
