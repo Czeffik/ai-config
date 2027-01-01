@@ -11,6 +11,7 @@ import sys
 TASK_ID = "a0123456789b"
 REFERENCE = "1" * 64
 BRANCH = f"ai-runner/task-{TASK_ID}"
+EXECUTION_RESERVE = "Reserved call budget required for remaining mandatory roles."
 QUESTION = "May an opening Wallet balance be zero?"
 REFINEMENT = "distribution:skills/define-task/references/plan-one-service.md#draft-one-service-refinement"
 
@@ -99,6 +100,110 @@ def terra_details(report, mode, parallel):
         report["generation"] = len(history)
 
 
+def budget_call(report, role, step, answer=None, error=None):
+    entry = {**call(role, len(report["calls"]) + 1, error), "step": step,
+             "requested": report["team"][role]}
+    report["calls"].append(entry)
+    reservation = {"roles": [{key: entry[key] for key in ("role", "step", "requested")}],
+                   "pending": role, "step": report["committedSteps"], "head": report["head"], "ref": report["ref"]}
+    report["history"] += [
+        {"event": "reserved", "evidence": reservation},
+        {"event": role, "evidence": [] if answer is None else [answer], "sessionId": entry["sessionId"]},
+    ]
+
+
+def budget_plan(report):
+    path = "src/main/java/desk/interfaces/Cli.java"
+    report["plan"]["steps"].append(
+        {"id": "integration", "files": [path], "scope": [{"files": [path], "subjects": ["code"]}]})
+    report.update(calls=[], history=[])
+    for role, step in (("planner", None), ("detailPlanner", "wallet"), ("planReviewer", None),
+                       ("planner", None), ("detailPlanner", "wallet"), ("detailPlanner", "integration")):
+        budget_call(report, role, step)
+    # The main stub adds the final plan review settlement.
+    budget_call(report, "planReviewer", None)
+    report["history"].pop()
+
+
+def budget_execution(report, mode, target):
+    git("commit", "-qm", "Deliver Wallet domain", cwd=target)
+    integration_file = report["plan"]["steps"][1]["files"][0]
+    path = target / integration_file
+    path.write_text(path.read_text() + "\n// Wallet integration draft\n")
+    git("add", integration_file, cwd=target)
+    report["history"].append({"event": "approve", "evidence": {
+        "action": "approve", "actor": "delegated", "ref": report["ref"],
+    }})
+    blocked = {"summary": "Review the omitted case", "blocking": ["Missing regression case"]}
+    passing = {"summary": "Review complete", "blocking": [], "evidenceQuestions": [],
+               "risks": [], "subjectIssue": None}
+    optional_error = mode == "budget-optional-draft-error"
+    if optional_error:
+        budget_call(report, "testDrafter", "wallet", error="Model unavailable.")
+    for role, answer in (("implementer", None), ("codeReviewer", blocked),
+                         ("corrector", None), ("codeReviewer", passing)):
+        budget_call(report, role, "wallet", answer)
+    head = git("rev-parse", "HEAD", cwd=target)
+    tree = git("rev-parse", "HEAD^{tree}", cwd=target)
+    report["history"][-2]["evidence"].update(tree=tree, attempt=2)
+    step = report["plan"]["steps"][0]
+    commit = {"step": "wallet", "parent": report["base"], "tree": tree, "attempt": 2,
+              "reviewSession": report["calls"][-1]["sessionId"],
+              "guidance": {**GUIDANCE, "role": "runner", "scope": step["scope"]}}
+    change = {**commit, "head": head}
+    report.update(head=head, committedSteps=1, phase="correcting", changes=[change])
+    report["verification"] = [{"argv": argv, "passed": True, "exitCode": 0, "tree": tree, "attempt": 2,
+                               "verifiedSuites": [argv[-1]], "durationMs": 1}
+                              for argv in report["project"]["checks"]]
+    report["history"].append({"event": "reserved", "evidence": {
+        "pending": "committing", "step": 0, "head": change["parent"], "ref": report["ref"],
+        "tree": tree, "attempt": 2, "roles": [], "commit": commit,
+    }})
+    if mode != "budget-missing-commit":
+        report["history"].append({"event": "committing", "evidence": change})
+    if optional_error:
+        budget_call(report, "testDrafter", "integration", error="Model unavailable.")
+    budget_call(report, "implementer", "integration")
+    candidate = git("write-tree", cwd=target)
+    for index, argv in enumerate(report["project"]["checks"]):
+        gate = {"attempt": 3, "tree": candidate, "argv": argv, "suite": {"id": argv[-1]}}
+        report["history"].append({"event": "reserved", "evidence": {
+            "pending": "checking", "step": 1, "head": head, "ref": report["ref"],
+            "attempt": 3, "tree": candidate, "roles": [], "gate": gate,
+        }})
+        if index == 0 and mode == "budget-unsettled-check":
+            continue
+        event = "setup" if index == 0 and mode == "budget-unrelated-check-settlement" else "checking"
+        request = {**gate, "attempt": 2} if index == 0 and mode == "budget-unrelated-check-receipt" else gate
+        report["history"].append({"event": event, "evidence": {
+            "request": request, "argv": argv, "passed": True, "exit": 0, "durationMs": 1,
+        }})
+    role_stop = {"budget-model-error": "Model unavailable.", "budget-model-timeout": "Codex exec timed out.",
+                 "budget-model-output": "Invalid role output. Inspect the scope and response format."}.get(mode)
+    last_role = "planReviewer" if mode == "budget-wrong-role" else "finalReviewer"
+    last_step = "wallet" if mode == "budget-wrong-step" else "integration"
+    call_error = "Model unavailable." if mode == "budget-mislabeled-model-error" else role_stop
+    budget_call(report, last_role, last_step, blocked if call_error is None else None, call_error)
+    report["stop"] = role_stop or EXECUTION_RESERVE
+    if role_stop is not None:
+        report["phase"] = "code-review"
+    elif mode != "budget-text-only":
+        diagnosis = {"kind": "execution-call-budget", "reason": EXECUTION_RESERVE, "step": "integration",
+                     "phase": "correcting", "limit": report["project"]["maxCalls"], "used": len(report["calls"]),
+                     "minimumRemaining": 2, "shortfall": 1}
+        if mode == "budget-arithmetic":
+            diagnosis.update(minimumRemaining=3, shortfall=2)
+        if mode == "budget-wrong-cursor":
+            report["committedSteps"] = 0
+            diagnosis.update(step="wallet", minimumRemaining=4, shortfall=3)
+        report.update(executionBudgetStop=diagnosis)
+        if mode != "budget-evidence-only":
+            report["history"].append({"event": "stopped", "evidence": {
+                **diagnosis, "ref": report["ref"], "head": report["head"],
+            }})
+    report["generation"] = len(report["history"])
+
+
 def main():
     home_flag, home, json_flag, task, action, *operands = sys.argv[1:]
     assert (home_flag, json_flag, task) == ("--home", "--json", "task")
@@ -134,6 +239,8 @@ def main():
             "branch": BRANCH, "worktree": str(target), "committedSteps": 0, "verification": [], "codeReviews": [],
             "calls": [call("planner", 1), call("planReviewer", 2)],
         }
+        if mode.startswith("budget-") and mode != "budget-block":
+            budget_plan(report)
         if mode.startswith(("single-", "terra-")):
             path = "src/main/java/desk/interfaces/Cli.java"
             report["plan"]["steps"].append(
@@ -280,7 +387,10 @@ def main():
             stop = "Codex exec timed out." if mode == "settled-timeout" else None
             index = len(report["calls"]) + 1
             report["calls"] += [call("implementer", index, stop)]
-            if mode == "settled-timeout":
+            if mode.startswith("budget-"):
+                report["calls"].pop()
+                budget_execution(report, mode, target)
+            elif mode == "settled-timeout":
                 report.update(phase="correcting", stop=stop)
                 report["calls"] += [{**call("corrector", index + 1, stop), "usage": None}]
             else:
@@ -312,6 +422,20 @@ def main():
             if mode == "repeated-session":
                 report["calls"][-1]["sessionId"] = report["calls"][0]["sessionId"]
         elif action == "report":
+            if report["phase"] == "correcting":
+                if mode == "budget-missing-report":
+                    return 1
+                if mode == "budget-generation":
+                    report["generation"] -= 1
+                if mode == "budget-count":
+                    report["history"][-3]["evidence"]["roles"].clear()
+                if mode == "budget-wrong-team":
+                    requested = {"model": "unexpected", "effort": "low"}
+                    report["calls"][-1]["requested"] = requested
+                    report["history"][-3]["evidence"]["roles"][0]["requested"] = requested
+                if mode == "budget-stop-conflict":
+                    report["stop"] = "Model unavailable."
+
             assert operands == [TASK_ID]
             if mode in ("review-question-conflict", "review-verdict-conflict"):
                 report["history"][-1]["evidence"][0]["questions"] = ["A different question."]

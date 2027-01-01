@@ -177,6 +177,8 @@ Before delegated approval the evaluator matches planner and review session IDs t
 
 If the runner blocks planning before review, the evaluator verifies the stop against the private task journal. A detail stop must match the reservation, original role answers and participating sessions. The attempt records `blocked` with the reason and any affected detail steps. This covers exhausted assignment revisions, unresolved guidance, owner decisions raised during detailing, failed detail repairs, insufficient execution budget and infeasible changes. Client failures and conflicting evidence are classified separately. Use the synthetic `terra-guidance-stop` and `terra-assignment-stop` fixtures to inspect the two CLI verification constraints under detailed planning.
 
+If execution stalls because the approved limit cannot cover the remaining mandatory roles, the evaluator records `budget-exhausted` with the step, phase, call usage, limit, minimum remaining calls and shortfall. The execute response and private report must agree with the frozen approval and cumulative journal. Missing or conflicting budget evidence gives `budget-unverified`. A role failure keeps its own stop category. A verified budget stop remains an incomplete execution even if the preserved patch passes product checks.
+
 Use `terra-recovery` with both detail schedules to check the full correction path offline. After receiving the assignment conflict and invalidating the affected detail, the scripted planner substitutes the two-step reference fixture. The test verifies independent review, approval of the revised reference and delivery through the Docker checks. It measures the protocol only. The reference patch and all role answers are supplied.
 
 ```sh

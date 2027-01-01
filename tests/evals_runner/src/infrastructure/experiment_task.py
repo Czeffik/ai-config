@@ -30,6 +30,8 @@ PLANNING_BINDING = ("ref", "guidanceDigest", "plan", "review")
 ROLE_ACTIONS = {"plan", "revise", "execute"}
 SETTLED_PLANNING_STOPS = {"needs_decision", "blocked", "budget-exhausted", "budget-unverified"}
 DETAIL_STOPS = {"assignment": "Assignment conflict", "guidance": "Unresolved guidance", "owner": "Owner decision"}
+EXECUTION_BUDGET_REASON = "Reserved call budget required for remaining mandatory roles."
+EXECUTION_STOP_FIELDS = (*PLANNING_FIELDS, "generation", "committedSteps", "changes", "executionBudgetStop")
 COMPLETE_PLAN_REFINEMENT = "distribution:skills/define-task/references/plan-one-service.md#draft-one-service-refinement"
 
 
@@ -465,16 +467,18 @@ def _planning_receipts(report, previous, *, runner_stop=False):
     return True
 
 
-def _delivery_receipts(report):
+def _delivery_receipts(report, *, partial=False):
     steps = report["plan"]["steps"]
+    count = _counter(report.get("committedSteps"))
     changes = report.get("changes")
-    if (report.get("committedSteps") != len(steps) or not isinstance(changes, list)
-            or len(changes) != len(steps) or not isinstance(report.get("calls"), list)
+    if (count is None or count > len(steps) or (not partial and count != len(steps))
+            or not isinstance(changes, list) or len(changes) != count or not isinstance(report.get("calls"), list)
             or not isinstance(report.get("verification"), list)):
         return False
     suites = report["project"]["environment"]["suites"]
     commands = report["project"]["checks"]
-    calls = {call.get("sessionId"): call for call in report["calls"] if isinstance(call, dict)}
+    calls = {call["sessionId"]: call for call in report["calls"]
+             if isinstance(call, dict) and _observed_text(call.get("sessionId"))}
     parent = report["base"]
     for index, (step, change) in enumerate(zip(steps, changes)):
         if not isinstance(change, dict) or change.get("step") != step["id"] or change.get("parent") != parent:
@@ -484,7 +488,7 @@ def _delivery_receipts(report):
                 or _counter(attempt) is None or not _guidance(change, report["launcher"], report["base"])
                 or change["guidance"].get("role") != "runner" or change["guidance"].get("scope") != step["scope"]):
             return False
-        review = calls.get(change.get("reviewSession"), {})
+        review = calls.get(_observed_text(change.get("reviewSession")), {})
         role = "finalReviewer" if index == len(steps) - 1 else "codeReviewer"
         if (review.get("role") != role or review.get("step") != step["id"] or review.get("error", True) is not None
                 or review.get("requested") != report["team"][role]
@@ -618,6 +622,184 @@ def _stop(invocation, checkpoint):
     if invocation.data is None and invocation.code == 0:
         return "no-output"
     return "error"
+
+
+def _execution_shortfall(report, used):
+    project = report["project"]
+    steps = report["plan"]["steps"]
+    cursor = _counter(report.get("committedSteps"))
+    limit = _counter(project.get("maxCalls"))
+    if cursor is None or cursor >= len(steps) or limit is None or used > limit:
+        return None
+    subject = project.get("commitSubject", "title")
+    phase = report["phase"]
+    if phase == "code-review":
+        current = 1
+    elif phase == "subject-draft" and subject == "draft":
+        current = 2
+    elif phase in ("implementing", "correcting"):
+        current = 2 + (subject == "draft")
+    else:
+        return None
+    minimum = current + (len(steps) - cursor - 1) * (2 + (subject == "draft"))
+    shortfall = used + minimum - limit
+    step = steps[cursor]["id"]
+    if shortfall <= 0 or not STEP_ID.fullmatch(step):
+        return None
+    return {"kind": "execution-call-budget", "reason": EXECUTION_BUDGET_REASON, "step": step,
+            "phase": phase, "limit": limit, "used": used, "minimumRemaining": minimum, "shortfall": shortfall}
+
+
+def _execution_starts(report, planning):
+    history, calls = report.get("history"), report.get("calls")
+    earlier = planning["history"]
+    if (not isinstance(history, list) or not all(isinstance(row, dict) for row in history)
+            or history[:len(earlier)] != earlier or _counter(report.get("generation")) != len(history)
+            or not isinstance(calls, list) or not _extends_calls(report, planning)
+            or _counter(report.get("callCount")) != len(calls) or _counter(report.get("reservedCalls")) != len(calls)):
+        return None
+    roles = []
+    for row in history:
+        if row.get("event") == "reserved":
+            evidence = row.get("evidence")
+            requests = evidence.get("roles") if isinstance(evidence, dict) else None
+            if not isinstance(requests, list):
+                return None
+            roles.extend(requests)
+    if (len(roles) != len(calls)
+            or any(not isinstance(call, dict) or _observed_text(call.get("role")) not in PHASES or
+                   {key: call.get(key) for key in ("role", "step", "requested")} != role
+                   for call, role in zip(calls, roles))):
+        return None
+    return len(calls)
+
+
+def _execution_role_matches(role, step, reviewer, report):
+    name = _observed_text(role.get("role"))
+    allowed = {"implementer", "corrector", reviewer}
+    if report["project"].get("testDraft") is True:
+        allowed.add("testDrafter")
+    if report["project"].get("commitSubject") in ("draft", "draft-or-title"):
+        allowed.add("subjectDrafter")
+    return name in allowed and role.get("step") == step and role.get("requested") == report["team"][name]
+
+
+def _execution_journal_matches(report, planning):
+    rows = report["history"][len(planning["history"]):-1]
+    ref = report["ref"]
+    if (not rows or rows[0].get("event") != "approve"
+            or rows[0].get("evidence") != {"action": "approve", "actor": "delegated", "ref": ref}):
+        return False
+    steps, changes = report["plan"]["steps"], report["changes"]
+    head, cursor, call_index = report["base"], 0, len(planning["calls"])
+    last_review = None
+    for index, row in enumerate(rows[1:], start=1):
+        if row.get("event") == "reserved":
+            evidence = row["evidence"]
+            if (_counter(evidence.get("step")) != cursor or evidence.get("head") != head or evidence.get("ref") != ref
+                    or cursor >= len(steps) or index + 1 == len(rows)):
+                return False
+            pending, settled = evidence.get("pending"), rows[index + 1]
+            if settled.get("event") != pending:
+                return False
+            roles = evidence["roles"]
+            if not roles:
+                if pending not in ("approved", "setup", "staging", "checking", "committing"):
+                    return False
+                if pending in ("setup", "checking"):
+                    gate, receipt = evidence.get("gate"), settled.get("evidence")
+                    if not isinstance(gate, dict) or not isinstance(receipt, dict) or receipt.get("request") != gate:
+                        return False
+                continue
+            reviewer = "finalReviewer" if cursor + 1 == len(steps) else "codeReviewer"
+            name = roles[0]["role"]
+            if (len(roles) != 1 or pending != name
+                    or not _execution_role_matches(roles[0], steps[cursor]["id"], reviewer, report)):
+                return False
+            call = report["calls"][call_index]
+            # The runner continues after failed optional drafts via the approved fallback.
+            optional = name == "testDrafter" or (
+                name == "subjectDrafter" and report["project"].get("commitSubject") == "draft-or-title"
+            )
+            error = call.get("error")
+            if "error" not in call or (error is not None and (not optional or not _observed_text(error))):
+                return False
+            last_review = None
+            verdicts = settled.get("evidence")
+            if (name == reviewer and isinstance(verdicts, list) and len(verdicts) == 1
+                    and isinstance(verdicts[0], dict) and verdicts[0].get("blocking") == []
+                    and verdicts[0].get("evidenceQuestions", []) == [] and verdicts[0].get("subjectIssue") is None):
+                last_review = (call.get("sessionId"), evidence.get("tree"), _counter(evidence.get("attempt")))
+            call_index += 1
+        elif row.get("event") == "committing":
+            if cursor >= len(changes) or rows[index - 1].get("event") != "reserved":
+                return False
+            change, reservation = changes[cursor], rows[index - 1]["evidence"]
+            commit = {key: value for key, value in change.items() if key != "head"}
+            if (row.get("evidence") != change or reservation.get("pending") != "committing"
+                    or reservation.get("commit") != commit or reservation.get("roles") != []
+                    or last_review != (change["reviewSession"], change["tree"], change["attempt"])):
+                return False
+            head, cursor = change["head"], cursor + 1
+            last_review = None
+    return cursor == len(changes) and head == report["head"] and call_index == len(report["calls"])
+
+
+def _committed_execution_prefix(report, target):
+    if not _delivery_receipts(report, partial=True):
+        return False
+    expected = [f"{change['head']} {change['parent']} {change['tree']}" for change in report["changes"]]
+    try:
+        observed = git(target.project, "log", "--reverse", "--format=%H %P %T",
+                       f"{report['base']}..{report['head']}").decode().splitlines()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return observed == expected
+
+
+def _same_execution_budget(actual, expected):
+    return actual == expected and all(type(actual[field]) is int for field in (
+        "limit", "used", "minimumRemaining", "shortfall",
+    ))
+
+
+def _confirmed_execution_budget(dispatch, report, target):
+    execution = dispatch.current.data
+    if (dispatch.current.code != 1 or execution is None or report.get("stop") != EXECUTION_BUDGET_REASON
+            or report.get("approval") != "delegated" or report.get("pending", True) is not None
+            or not all(key in execution and key in report and execution[key] == report[key]
+                       for key in EXECUTION_STOP_FIELDS)
+            or any(_counter(execution[key]) is None for key in ("generation", "committedSteps", "callCount", "reservedCalls"))):
+        return None
+    used = _execution_starts(report, dispatch.planning_report)
+    if used is None:
+        return None
+    expected = _execution_shortfall(report, used)
+    if (expected is None or not _same_execution_budget(execution["executionBudgetStop"], expected)
+            or not _same_execution_budget(report["executionBudgetStop"], expected)
+            or not _committed_execution_prefix(report, target)
+            or not _execution_journal_matches(report, dispatch.planning_report)):
+        return None
+    last = report["history"][-1]
+    evidence = {**expected, "ref": report["ref"], "head": report["head"]}
+    return expected if last.get("event") == "stopped" and _same_execution_budget(last.get("evidence"), evidence) else None
+
+
+def _classify_execution_stop(dispatch, report, target, gaps):
+    if not dispatch.executed or dispatch.current.stop:
+        return dispatch
+    execution = dispatch.current.data or {}
+    cause = _stop(dispatch.current, execution)
+    if cause in ("timeout", "no-output"):
+        return replace(dispatch, current=replace(dispatch.current, stop=cause))
+    if not any(snapshot.get("stop") == EXECUTION_BUDGET_REASON or snapshot.get("executionBudgetStop") is not None
+               for snapshot in (execution, report or {})):
+        return dispatch
+    diagnosis = _confirmed_execution_budget(dispatch, report, target) if target is not None else None
+    if diagnosis is None:
+        gaps.append("The execution call budget stop could not be verified against the stopped checkpoint and role receipts")
+    stop = "budget-exhausted" if diagnosis is not None else "budget-unverified"
+    return replace(dispatch, current=replace(dispatch.current, stop=stop), diagnosis=diagnosis)
 
 
 def _prepare_recipe(path, root, binding, variant):
@@ -833,6 +1015,7 @@ def run_task(root: Path, binding: Binding, variant: dict, env: dict, deadline: f
     target = None
     if dispatch.executed and report is not None and not uncertain and not conflicting:
         target = _candidate_binding(report, dispatch, binding, store, gaps)
+    dispatch = _classify_execution_stop(dispatch, report, target, gaps)
     accounting = dispatch.planning_report if report is None and dispatch.instructions else report
     return _outcome(dispatch, accounting, checkpoint, target, uncertain,
                     variant["task_settings"]["team"], gaps)

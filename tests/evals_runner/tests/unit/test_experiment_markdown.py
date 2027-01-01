@@ -22,6 +22,18 @@ class ExperimentMarkdownTests(unittest.TestCase):
         self.assertIn("| detailing | 1 | 0 | $0.00015 |", markdown)
         self.assertIn("Planning stop (assignment). Assignment conflict for step integration.", markdown)
 
+    def test_execution_budget_stop_reports_the_shortfall_in_its_own_phase(self):
+        original = attempt()
+        original["workflow"].update(stop="budget-exhausted", stage="correcting", diagnosis={
+            "kind": "execution-call-budget", "step": "integration", "phase": "correcting",
+            "used": 13, "limit": 14, "minimumRemaining": 2, "shortfall": 1,
+        })
+
+        markdown = render(report(plan(), [original]))
+
+        self.assertIn("Execution call budget stopped step integration in correcting. "
+                      "Used 13/14 calls, with 2 mandatory calls remaining and a shortfall of 1.", markdown)
+
     def test_organization_is_visible_when_business_rules_fail_and_build_failures_have_no_structural_evidence(self):
         # Given a good dependency graph and a bad refund alongside a noncompiling patch.
         original = attempt(product={"status": "fail", "behavior": "fail", "architecture": "pass",

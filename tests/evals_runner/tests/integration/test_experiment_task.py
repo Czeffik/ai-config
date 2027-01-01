@@ -437,6 +437,65 @@ class ExperimentTask(unittest.TestCase):
         self.assertIsNone(result["binding"])
         self.assertEqual("error", result["workflow"]["stop"])
 
+    def test_execution_reserve_stop_preserves_the_staged_candidate_and_diagnoses_the_shortfall(self):
+        # Given two approved steps with seven planning starts and six execution starts.
+        root, starter, result = self.invoke("budget-stopped")
+        # Then the second correction and fresh review need two calls, with one left under the cap.
+        self.assertEqual("budget-exhausted", result["workflow"]["stop"], result["gaps"])
+        self.assertEqual("correcting", result["workflow"]["stage"])
+        self.assertEqual(1, result["workflow"]["corrections"])
+        diagnosis = result["workflow"]["diagnosis"]
+        self.assertEqual(("integration", "correcting", 13, 14, 2, 1), tuple(diagnosis[key] for key in (
+            "step", "phase", "used", "limit", "minimumRemaining", "shortfall")))
+        self.assertEqual(13, len(result["sessions"]))
+        self.assertEqual(["plan", "report", "approve", "execute", "report"], [row[0] for row in self.commands(root)])
+        captured = capture(result["binding"], root / "candidate")
+        self.assertFalse(captured["clean"])
+        self.assertEqual(1, captured["commits"])
+        self.assertNotEqual(starter.base, captured["revision"])
+        path = root / "candidate" / "src/main/java/desk/interfaces/Cli.java"
+        self.assertTrue(path.read_text().endswith("// Wallet integration draft\n"))
+
+    def test_execution_reserve_claim_with_unverified_evidence_stays_unverified(self):
+        for mode in ("budget-text-only", "budget-evidence-only", "budget-arithmetic", "budget-generation",
+                     "budget-count", "budget-stop-conflict", "budget-missing-report"):
+            with self.subTest(mode=mode):
+                _, _, result = self.invoke(mode)
+                self.assertEqual("budget-unverified", result["workflow"]["stop"])
+                self.assertNotIn("diagnosis", result["workflow"])
+                self.assertTrue(any("execution call budget" in gap for gap in result["gaps"]))
+
+    def test_execution_reserve_requires_the_approved_step_roles_and_committed_prefix(self):
+        for mode in ("budget-wrong-cursor", "budget-missing-commit", "budget-wrong-role", "budget-wrong-step",
+                     "budget-wrong-team"):
+            with self.subTest(mode=mode):
+                _, _, result = self.invoke(mode)
+                self.assertEqual("budget-unverified", result["workflow"]["stop"])
+                self.assertNotIn("diagnosis", result["workflow"])
+
+    def test_execution_reserve_requires_settled_checks_and_successful_mandatory_roles(self):
+        for mode in ("budget-unsettled-check", "budget-unrelated-check-settlement", "budget-unrelated-check-receipt",
+                     "budget-mislabeled-model-error"):
+            with self.subTest(mode=mode):
+                _, _, result = self.invoke(mode)
+                self.assertEqual("budget-unverified", result["workflow"]["stop"])
+                self.assertNotIn("diagnosis", result["workflow"])
+
+    def test_execution_reserve_accepts_recoverable_optional_draft_failures(self):
+        _, _, result = self.invoke("budget-optional-draft-error", budget={"maxCalls": 16, "testDraft": True})
+        self.assertEqual("budget-exhausted", result["workflow"]["stop"])
+        failed = [session for session in result["sessions"] if session["error"]]
+        self.assertEqual(["testDrafter", "testDrafter"], [session["role"] for session in failed])
+
+    def test_failed_model_call_at_the_same_usage_keeps_its_own_stop_category(self):
+        for mode, expected in (("budget-model-error", "error"), ("budget-model-timeout", "timeout"),
+                               ("budget-model-output", "no-output")):
+            with self.subTest(mode=mode):
+                _, _, result = self.invoke(mode)
+                self.assertEqual(13, len(result["sessions"]))
+                self.assertEqual(expected, result["workflow"]["stop"])
+                self.assertNotIn("diagnosis", result["workflow"])
+
     def test_reported_role_timeout_can_preserve_a_stopped_dirty_patch(self):
         # Given a model-call timeout with a settled reservation and a dirty linked worktree.
         # When accounting and capturing from the stopped task.

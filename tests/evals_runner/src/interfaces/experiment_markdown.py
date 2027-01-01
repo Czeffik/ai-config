@@ -213,7 +213,11 @@ def _attempt(row):
     lines = [f"### {_text(row['id'])} · {_text(row['variant'])}", "",
              f"Requested settings {_text(_settings(row['requested']))}.", ""]
     diagnosis = row["workflow"].get("diagnosis")
-    if diagnosis:
+    if diagnosis and diagnosis["kind"] == "execution-call-budget":
+        lines += [f"Execution call budget stopped step {_text(diagnosis['step'])} in {_text(diagnosis['phase'])}. "
+                  f"Used {diagnosis['used']}/{diagnosis['limit']} calls, with {diagnosis['minimumRemaining']} "
+                  f"mandatory calls remaining and a shortfall of {diagnosis['shortfall']}.", ""]
+    elif diagnosis:
         lines += [f"Planning stop ({_text(diagnosis['kind'])}). {_text(diagnosis['reason'])}", ""]
     lines += _table(("Capture", "Candidate revision", "Snapshot SHA-256"),
                     [(capture["state"], capture["revision"], capture["snapshot_sha256"])])
