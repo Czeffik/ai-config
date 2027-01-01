@@ -113,6 +113,12 @@ class WalletExperimentRecipe(unittest.TestCase):
             self.assertIn("deny updates to an existing regular wallet", variant["prompt"])
             self.assertIn("retry and replay the same command", variant["prompt"])
             self.assertIn("skipped or unenforced denial is unverified", variant["prompt"])
+            replay = shared["planning_context"]["replay"]
+            self.assertIn(json.dumps(replay), variant["prompt"])
+            self.assertIn('java on PATH with -cp System.getProperty("product") and desk.Main', replay)
+            self.assertIn("An absolute Java path bypasses observation", replay)
+            self.assertIn("replay the original pay after refund", replay)
+            self.assertIn("exit 0, refunded on stdout, empty stderr and unchanged bytes", replay)
         self.assertIn("first increment", workflows["variants"]["serial"]["prompt"])
         self.assertIn("who owns", workflows["variants"]["serial"]["prompt"])
 

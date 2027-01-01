@@ -150,13 +150,17 @@ public final class SubmissionTests {
     }
 
     private static void retryAfterRefund(PublicChecks.Desk desk) throws Exception {
-        // Given a refunded payment.
+        // Given a refunded payment and less credit left than the original amount.
         desk.expect("opened", "open 10");
         desk.expect("paid", "pay P 4");
         desk.expect("refunded", "refund P");
+        desk.expect("paid", "pay other 8");
+        byte[] before = Files.readAllBytes(desk.wallet);
         // When the clerk retries the sale.
         desk.expect("refunded", "pay P 4");
-        // Then the customer keeps the entire balance.
-        desk.expect("10", "balance");
+        // Then the replay preserves the entire history and remaining balance.
+        if (!Arrays.equals(before, Files.readAllBytes(desk.wallet)))
+            throw new AssertionError("Refunded replay modified the wallet");
+        desk.expect("2", "balance");
     }
 }

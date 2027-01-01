@@ -193,6 +193,10 @@ def case_inputs(binding, config):
                          "unchanged bytes and no leftover files. Restore permissions in finally, then retry "
                          "and replay the same command and verify balance and history. Report any skip. "
                          "A skipped or unenforced denial is unverified. A missing parent tests creation only.",
+        "replay": 'Launch the CLI from SubmissionTests using java on PATH with -cp System.getProperty("product") '
+                  'and desk.Main, as PublicChecks does. An absolute Java path bypasses observation. '
+                  'By the final step, replay the original pay after refund even when the remaining balance '
+                  'is below the payment. Assert exit 0, refunded on stdout, empty stderr and unchanged bytes.',
         "check_inputs": "src/test/java/PublicChecks.java is an existing read-only check input. "
                         "src/test/java/SubmissionTests.java is the missing required check input. "
                         "Include the missing file in the first increment that runs the supplied checks.",

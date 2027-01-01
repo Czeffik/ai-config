@@ -80,6 +80,8 @@ Launch the CLI through `java` on `PATH` with the supplied product directory as i
 
 The baseline must pass. The grader needs evidence that the submitted test exercised a refunded payment replay and failed after the response changed. A witnessed CLI run without the required replay or a surviving mutation fails coverage. If no CLI invocation is visible through `-Dproduct`, the grader records unverified coverage. A failed initial suite, unavailable wrapper evidence or an invalid control receipt leaves coverage unverified. The shell reports invocation and mutation counts separately from submitted output. This proves sensitivity to one changed CLI response under cooperative execution. Tests and witnesses still share a container user. No test can establish full coverage from a single mutation.
 
+The common participant request includes this launch convention. The reference pays for another purchase after the refund, then retries the original payment with too little credit for a new purchase. It checks the response and unchanged wallet bytes. If the baseline observes zero CLI calls, the report shows zero and omits the unattempted mutation.
+
 ## Verify submitted write-failure coverage
 
 The [reference suite](../tests/evals/cases/projects/java/reference/src/test/java/SubmissionTests.java) removes write permission from the private directory of an existing wallet with a paid purchase. It checks the storage error, unchanged bytes and directory contents, restores permissions in a finally block and checks both old and new payments after retry and replay. A missing parent tests creation only.

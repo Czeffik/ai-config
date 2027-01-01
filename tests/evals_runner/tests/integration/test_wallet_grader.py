@@ -6,6 +6,7 @@ import re
 import tempfile
 import unittest
 
+from fixtures.wallet_replay import ABSOLUTE_JAVA, CHECK_IMAGE, PATH_JAVA, write_suite
 from infrastructure import java_delivery as java
 from infrastructure.artifacts import copy_fixture
 from infrastructure.delivery_project import tree_hash
@@ -44,7 +45,7 @@ class FrozenGraderInputs(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("AI_WALLET_DOCKER") == "1", "requires local Wallet image")
 class MatchedReplayControls(unittest.TestCase):
-    IMAGE = "sha256:5be2de72020e933ab2be18918bcfaaa644d162dd370ea556dc2270c235c5ed77"
+    IMAGE = CHECK_IMAGE
 
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
@@ -63,12 +64,35 @@ class MatchedReplayControls(unittest.TestCase):
         self.assertEqual(0, result["baseline"]["invocations"])
         self.assertNotIn("refunded_replay", result)
 
-    def grade_replay(self):
+    def test_same_replay_via_path_passes_and_absolute_java_is_unverified(self):
+        # Given equivalent CLI suites that differ only in how they select Java.
+        for launcher, label in ((PATH_JAVA, "PATH"), (ABSOLUTE_JAVA, "absolute")):
+            with self.subTest(launcher=label):
+                write_suite(self.source, launcher)
+                # When the original suite passes and the independent replay controls run.
+                result = self.grade_replay(self.root / label)
+                # Then only the PATH replay is observed and detects the changed response.
+                self.assertEqual("reported", result["baseline"]["status"])
+                self.assertEqual(0, result["baseline"]["mutations"])
+                if launcher == PATH_JAVA:
+                    self.assertEqual("pass", result["status"])
+                    self.assertEqual(5, result["baseline"]["invocations"])
+                    self.assertEqual(1, result["baseline"]["replays"])
+                    self.assertEqual("fail", result["refunded_replay"]["status"])
+                    self.assertEqual(1, result["refunded_replay"]["mutations"])
+                else:
+                    self.assertEqual("unverified", result["status"])
+                    self.assertEqual(0, result["baseline"]["invocations"])
+                    self.assertEqual(0, result["baseline"]["replays"])
+                    self.assertNotIn("refunded_replay", result)
+
+    def grade_replay(self, work=None):
+        work = self.root if work is None else work
         inputs = grader_inputs()
         fingerprint = tree_hash(self.source)
-        submitted = run_suites(self.source, self.IMAGE, self.root / "checks", inputs, {"submitted": 1})["submitted"]
+        submitted = run_suites(self.source, self.IMAGE, work / "checks", inputs, {"submitted": 1})["submitted"]
         self.assertEqual("reported", submitted["status"])
-        result = regression(self.source, self.IMAGE, self.root, submitted, inputs)
+        result = regression(self.source, self.IMAGE, work, submitted, inputs)
         self.assertEqual(fingerprint, tree_hash(self.source))
         return result
 

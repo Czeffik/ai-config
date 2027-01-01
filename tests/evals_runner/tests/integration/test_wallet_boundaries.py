@@ -93,6 +93,27 @@ class WalletBoundaries(unittest.TestCase):
                 self.assertEqual("fail", result["status"], log)
                 self.assertIn("AssertionError: Unexpected CLI result", log)
 
+    def test_refunded_replay_precedes_funds_checks_and_preserves_history(self):
+        # Given two regressions which ordinary balance checks would miss.
+        service = self.desk / "domain/WalletService.java"
+        original = service.read_text()
+        marker = "if (previous != null) {"
+        self.assertIn(marker, original)
+        for defect, change, reason in (
+            ("funds", "if (request.cents() > wallet.cents()) return new Event.Insufficient();",
+             "Unexpected CLI result on pay P 4"),
+            ("history", "if (previous.status() == Payment.Status.REFUNDED) wallets.save(new Wallet(wallet.cents()));",
+             "Refunded replay modified the wallet"),
+        ):
+            with self.subTest(defect=defect):
+                service.write_text(original.replace(marker, marker + change))
+                # When replaying a refunded payment, then reject the wrong result or changed file.
+                logs = self.root / defect
+                result = java.run_checks(self.source, IMAGE, logs, {"submitted": 1})["submitted"]
+                log = (logs / result["log"]).read_text()
+                self.assertEqual("fail", result["status"], log)
+                self.assertIn("AssertionError: " + reason, log)
+
     def test_handler_call_in_a_disconnected_adapter_cannot_stand_in_for_the_live_cli(self):
         # Given the existing handler call remains in an unreferenced CLI.
         (self.desk / "interfaces/Disconnected.java").write_text("""

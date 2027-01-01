@@ -8,6 +8,18 @@ from tests.unit.test_experiment_report import attempt, plan, session
 
 
 class ExperimentMarkdownTests(unittest.TestCase):
+    def test_invisible_cli_still_reports_zero_baseline_invocations(self):
+        # Given a normal exit through an absolute Java path, with no mutation attempted.
+        original = attempt(product={"status": "unverified", "regression": {
+            "status": "unverified", "skipped": "No CLI invocation observed through -Dproduct",
+            "baseline": {"status": "reported", "invocations": 0, "replays": 0, "mutations": 0},
+        }})
+        # When rendering, then show the observed zero without inventing a second run.
+        markdown = render(report(plan(), [original]))
+        self.assertIn("| Baseline | 0 | 0 | 0 |", markdown)
+        self.assertNotIn("Fault injected", markdown)
+        self.assertIn("No CLI invocation observed through -Dproduct", markdown)
+
     def test_write_evidence_reports_denial_retry_and_replay_separately_from_product_status(self):
         # Given a passing product with a submitted suite that skipped write denial.
         proof = {"status": "unverified", "reason": "No enforced update denial",

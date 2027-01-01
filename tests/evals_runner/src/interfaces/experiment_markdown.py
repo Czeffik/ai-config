@@ -165,11 +165,13 @@ def _product(product):
         details = checks.get(suite, {}).get(key, {})
         if details:
             lines += ["", *_table((heading, "Status"), details.items())]
-    if "mutations" in regression.get("refunded_replay", {}):
-        controls = [regression["baseline"], regression["refunded_replay"]]
-        lines += ["", *_table(("Replay probe", "CLI calls", "Refunded replays", "Changed responses"),
-                              [(label, row["invocations"], row["replays"], row["mutations"])
-                               for label, row in zip(("Baseline", "Fault injected"), controls)])]
+    controls = []
+    for key, label in (("baseline", "Baseline"), ("refunded_replay", "Fault injected")):
+        row = regression.get(key, {})
+        if "mutations" in row:
+            controls.append((label, row["invocations"], row["replays"], row["mutations"]))
+    if controls:
+        lines += ["", *_table(("Replay probe", "CLI calls", "Refunded replays", "Changed responses"), controls)]
     if regression.get("skipped"):
         lines += ["", _text(regression["skipped"])]
     if proof := regression.get("write_failure"):
