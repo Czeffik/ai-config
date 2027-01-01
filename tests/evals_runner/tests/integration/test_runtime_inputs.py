@@ -1,132 +1,116 @@
-"""Verify the runtime inventory in each participant workspace."""
+"""Verify the guidance inventory and fingerprints used by experiment profiles."""
 
+import json
 from pathlib import Path
 import shutil
 import tempfile
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from infrastructure.artifacts import REPO, fixture_sha256
-import infrastructure.delivery_project as delivery_project
-import infrastructure.fixtures as fixtures
-from infrastructure import participant
+from infrastructure.artifacts import REPO
+from infrastructure.delivery_project import tree_hash
+from infrastructure import experiment_plan
+from infrastructure.runtime_inputs import copy_skill_inputs
 
 
+REQUESTED = {"model": "gpt-6-luna", "effort": "low"}
 SHARED = {"config/agent-tiers.md", "config/models.json", "rules/collaboration.md"}
-DELIVERY = {
-    "skills/deliver-task/SKILL.md",
-    "skills/deliver-task/agents/openai.yaml",
-    "skills/deliver-task/references/use.md",
-    "skills/deliver-task/references/empty.md",
+SKILL_FILES = {
+    "skills/deliver-task/SKILL.md", "skills/deliver-task/agents/openai.yaml",
+    "skills/deliver-task/references/use.md", "skills/deliver-task/references/empty.md",
+    "skills/define-task/SKILL.md", "skills/implement-change/SKILL.md",
 }
-IMPLEMENTATION = {
-    "skills/implement-change/SKILL.md",
-    "skills/implement-change/agents/openai.yaml",
-    "skills/implement-change/references/worker.md",
-}
-RESEARCH = {"skills/research-topic/SKILL.md"}
-EXCLUDED_FILES = (
-    "skills/deliver-task/run.sh", "skills/deliver-task/state.py",
-    "skills/deliver-task/execution.py", "skills/deliver-task/loop.py",
-    "rules/AGENTS.md", "rules/README.md",
-    "config/AGENTS.md", "config/README.md", "config/models.schema.json",
-    "skills/AGENTS.md", "skills/deliver-task/AGENTS.md", "skills/implement-change/AGENTS.md",
-    "skills/research-topic/AGENTS.md", "skills/deliver-task/agents/AGENTS.md",
-    "skills/retired/SKILL.md", "skills/retired/agents/openai.yaml",
-    "skills/deliver-task/references/AGENTS.md", "skills/implement-change/references/AGENTS.md",
-    "skills/deliver-task/references/nested/use.md", "skills/deliver-task/__pycache__/state.pyc",
-    "skills/deliver-task/notes.md", "skills/implement-change/run.sh",
-)
+DOCS = {f"documentation/{name}.md" for name in ("delivery", "runner-recovery", "ai-runner")}
+MAINTAINERS = ("ai-runner", "define-experiment", "wallet-experiment")
+PROFILES = {"plain": set(), "rules": SHARED, "skills": SHARED | SKILL_FILES | DOCS, "task": set()}
 
 
 class RuntimeInputs(unittest.TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name).resolve()
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.checkout = self.root / "source checkout"
-        for name in SHARED | DELIVERY | IMPLEMENTATION | RESEARCH:
+        for name in SHARED | SKILL_FILES | DOCS:
             self.write_source(name, "runtime content\n")
         shutil.copyfile(REPO / "config/models.json", self.checkout / "config/models.json")
         self.write_source("skills/deliver-task/SKILL.md", "[rule](../../rules/collaboration.md)\n")
-        self.write_source("skills/implement-change/references/worker.md", "[rule](../../../rules/collaboration.md)\n")
         self.write_source("skills/deliver-task/references/empty.md", "")
-        for module in (delivery_project, fixtures, participant):
-            source = patch.object(module, "REPO", self.checkout)
-            source.start()
-            self.addCleanup(source.stop)
+        self.enterContext(patch.object(experiment_plan, "REPO", self.checkout))
 
     def write_source(self, name, text):
         path = self.checkout / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
 
-    def prepare(self, fixture, name):
-        run = self.root / name
-        run.mkdir()
-        if fixture == "decision":
-            case = SimpleNamespace(suite="deliver-task", prompt="Decide from the evidence.",
-                                   conditions=("plain", "rules", "skill"), sources={"source.txt": "evidence"})
-            digest = participant.prepare(run, case, "skill")
-        elif fixture == "delivery":
-            team = {"coordinator": "root", "implementer": "worker", "reviewer": "standard"}
-            digest = delivery_project.prepare(run, "C", team, "high")["tree"]
-        else:
-            args = SimpleNamespace(case="cost", client=fixture)
-            config_text = (self.checkout / "config/models.json").read_text()
-            _, evidence = fixtures.save_participant_inputs(args, run, config_text, child_effort="default")
-            digest = evidence["fixture_sha256"]
-        return run / "project", digest
+    def prepare(self, profile, label, requested=REQUESTED):
+        guidance = self.root / f"{profile}-{label}"
+        experiment_plan.prepare_guidance(guidance, profile, requested)
+        return guidance, tree_hash(guidance)
 
-    def test_participants_exclude_maintainer_files_and_retired_scripts(self):
-        all_skills = ("deliver-task", "implement-change", "research-topic")
-        profiles = (
-            ("decision", ".agents", ("deliver-task",), DELIVERY, "SKILL.md"),
-            ("delivery", ".agents", ("implement-change",), IMPLEMENTATION, "references/worker.md"),
-            ("codex", ".agents", all_skills, DELIVERY | IMPLEMENTATION | RESEARCH, "SKILL.md"),
-            ("claude", ".claude", all_skills, DELIVERY | IMPLEMENTATION | RESEARCH, "SKILL.md"),
-        )
-        # Given equivalent participant fixtures without unrelated files.
-        originals = {fixture: self.prepare(fixture, fixture + " baseline")[1]
-                     for fixture, *_ in profiles}
-        for name in EXCLUDED_FILES:
-            self.write_source(name, "maintainer guidance\n")
+    def test_exact_profile_inventory_and_fingerprint_ignore_maintainer_files(self):
+        # Given ordinary guidance and a second source inventory with excluded files.
+        baselines = {profile: self.prepare(profile, "original")[1] for profile in PROFILES}
+        for name in (
+            "rules/AGENTS.md", "rules/README.md", "config/AGENTS.md", "config/README.md",
+            "config/models.schema.json", "skills/AGENTS.md", "skills/deliver-task/AGENTS.md",
+            "skills/deliver-task/run.sh", "skills/deliver-task/agents/extra.yaml",
+            "skills/deliver-task/references/AGENTS.md", "skills/deliver-task/references/.hidden.md",
+            "skills/deliver-task/references/nested/use.md", "skills/retired/agents/openai.yaml",
+            *(f"skills/{name}/SKILL.md" for name in MAINTAINERS),
+        ):
+            self.write_source(name, "maintainer or inactive material\n")
+        self.write_source("rules/retired.md", " \n")
         self.write_source("skills/retired/SKILL.md", " \n")
-        self.write_source("skills/ai-runner/SKILL.md", "Operator access only.")
-        self.write_source("skills/wallet-experiment/SKILL.md", "Operator access only.")
-        references = self.checkout / "skills/deliver-task/references"
-        (references / "linked.md").symlink_to("AGENTS.md")
+        (self.checkout / "skills/deliver-task/references/linked.md").symlink_to("use.md")
 
-        for fixture, catalog, skills, skill_files, reference in profiles:
-            with self.subTest(fixture=fixture):
-                # When the same inputs are prepared from a checkout containing retired scripts.
-                project, digest = self.prepare(fixture, fixture + " with guidance")
+        for profile, expected in PROFILES.items():
+            with self.subTest(profile=profile):
+                # When preparing each experiment profile, then only its frozen inputs are present.
+                guidance, fingerprint = self.prepare(profile, "with-exclusions")
+                actual = {path.relative_to(guidance).as_posix() for path in guidance.rglob("*") if path.is_file()}
+                self.assertEqual(expected, actual)
+                self.assertEqual(baselines[profile], fingerprint)
+                moved = guidance.rename(self.root / f"{profile}-moved")
+                self.assertEqual(fingerprint, tree_hash(moved))
+                if profile == "skills":
+                    manifest = moved / "skills/deliver-task/SKILL.md"
+                    link = "../../rules/collaboration.md"
+                    self.assertIn(f"]({link})", manifest.read_text())
+                    self.assertEqual(moved / "rules/collaboration.md", (manifest.parent / link).resolve())
 
-                # Then only runtime files are visible and the measured input is identical.
-                actual = {path.relative_to(project).as_posix()
-                          for folder in ("config", "rules", "skills")
-                          for path in (project / folder).rglob("*") if path.is_file() or path.is_symlink()}
-                self.assertEqual(SHARED | skill_files, actual)
-                self.assertEqual(originals[fixture], digest)
-                for skill in skills:
-                    discovered = project / catalog / "skills" / skill
-                    self.assertEqual(Path("../../skills") / skill, discovered.readlink())
-                    self.assertEqual(project / "skills" / skill, discovered.resolve())
-                if fixture in ("decision", "delivery"):
-                    self.assertEqual(Path("rules/collaboration.md"), (project / "AGENTS.md").readlink())
-                    self.assertEqual("runtime content\n", (project / "AGENTS.md").read_text())
-                document = (project / catalog / "skills" / skills[0] / reference).resolve()
-                link = "../../../rules/collaboration.md" if fixture == "delivery" else "../../rules/collaboration.md"
-                self.assertIn(f"]({link})", document.read_text())
-                self.assertEqual(project / "rules/collaboration.md", (document.parent / link).resolve())
-                if fixture != "delivery":
-                    moved = project.parent.rename(self.root / (fixture + " moved"))
-                    self.assertEqual(digest, fixture_sha256(moved))
+    def test_inactive_linked_and_maintainer_skills_are_unavailable_for_discovery(self):
+        # Given an inactive manifest, a linked skill, a linked manifest, and active maintainer skills.
+        self.write_source("skills/retired/SKILL.md", " \n")
+        self.write_source("skills/redirected/README.md", "Linked manifest below\n")
+        (self.checkout / "skills/redirected/SKILL.md").symlink_to("../deliver-task/SKILL.md")
+        (self.checkout / "skills/linked").symlink_to("deliver-task", target_is_directory=True)
+        for name in MAINTAINERS:
+            self.write_source(f"skills/{name}/SKILL.md", "Maintainer skill\n")
 
-        # When a runtime rule changes, then each fixture's digest changes.
-        self.write_source("rules/collaboration.md", "updated runtime content\n")
-        for fixture, original in originals.items():
-            with self.subTest(fixture=fixture):
-                _, updated = self.prepare(fixture, fixture + " runtime update")
-                self.assertNotEqual(original, updated)
+        # When asking to prepare each skill directly, then the catalog exposes none of them.
+        target = self.root / "guidance"
+        for name in (*MAINTAINERS, "linked", "redirected", "retired"):
+            with self.subTest(name=name):
+                self.assertFalse(copy_skill_inputs(self.checkout, target, name))
+        self.assertFalse(target.exists())
+
+    def test_effective_rules_skills_and_model_settings_change_the_appropriate_fingerprint(self):
+        # Given baseline profiles and a changed rule, then only guidance users see new fingerprints.
+        baseline = {profile: self.prepare(profile, "baseline")[1] for profile in PROFILES}
+        self.write_source("rules/collaboration.md", "A changed participant rule\n")
+        after_rule = {profile: self.prepare(profile, "changed-rule")[1] for profile in PROFILES}
+        for profile in PROFILES:
+            self.assertEqual(profile in {"rules", "skills"}, after_rule[profile] != baseline[profile])
+
+        # When skill instructions change, then only skills guidance changes.
+        self.write_source("skills/implement-change/SKILL.md", "A changed implementation skill\n")
+        self.assertEqual(after_rule["rules"], self.prepare("rules", "changed-skill")[1])
+        self.assertNotEqual(after_rule["skills"], self.prepare("skills", "changed-skill")[1])
+
+        # When applying another model and effort, then that assignment is frozen in configuration.
+        requested = {"model": "gpt-6.1-terra", "effort": "high"}
+        guidance, fingerprint = self.prepare("rules", "changed-settings", requested)
+        config = json.loads((guidance / "config/models.json").read_text())
+        self.assertEqual({"experiment": "gpt-6.1-terra"}, config["providers"]["openai"])
+        self.assertEqual({"tier": "experiment", "effort": "high"}, config["defaults"]["worker"])
+        self.assertNotIn("openai", config["provider_overrides"])
+        self.assertNotEqual(after_rule["rules"], fingerprint)
