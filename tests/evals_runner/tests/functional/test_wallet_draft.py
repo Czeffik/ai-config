@@ -1,4 +1,4 @@
-"""Draft both views from synthetic experiment checkpoints. No participant is launched."""
+"""Draft the page and charts from synthetic experiment checkpoints. No participant is launched."""
 
 import json
 from pathlib import Path
@@ -56,10 +56,11 @@ class WalletDraft(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual("", result.stdout)
         self.assertEqual(0, self.output.stat().st_mode & 0o077)
-        self.assertEqual({"readme.md", "history.json", "scores.svg", "usd.svg"},
+        self.assertEqual({"readme.md", "history.json", "scores.svg", "usd.svg", "tokens.svg"},
                          {path.name for path in self.output.iterdir()})
         data = json.loads((self.output / "history.json").read_text())
         self.assertIsNone(data["rounds"][-1]["usd"]["plain"])
+        self.assertIsNone(data["rounds"][-1]["tokens"]["plain"])
         self.assertIsNone(data["rounds"][-1]["scores"]["plain"])
         for path in self.output.iterdir():
             self.assertNotIn("PRIVATE_", path.read_text())
@@ -121,7 +122,7 @@ class WalletDraft(unittest.TestCase):
 
 
 class PublishedWallet(unittest.TestCase):
-    def test_latest_revision_and_both_charts_follow_the_committed_history(self):
+    def test_latest_revision_and_all_charts_follow_the_committed_history(self):
         # Given the compact series of original rounds.
         folder = SUITE / "report"
         history = json.loads((folder / "history.json").read_text())
@@ -138,6 +139,9 @@ class PublishedWallet(unittest.TestCase):
             self.assertEqual("—" if score is None else f"{score}/9", cells[2])
             cost = cells[-1].removesuffix(" |")
             self.assertEqual(latest["usd"][name], None if cost == "—" or cost.endswith("*") else cost)
-        for metric in ("scores", "usd"):
+            tokens = cells[-2]
+            self.assertEqual(latest["tokens"][name], None if tokens == "—" or tokens.endswith("*")
+                             else int(tokens.replace(",", "")))
+        for metric in ("scores", "usd", "tokens"):
             self.assertIn(f"](report/{metric}.svg)", page)
             self.assertEqual(chart(history, metric), (folder / f"{metric}.svg").read_text())

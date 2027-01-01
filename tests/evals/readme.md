@@ -24,7 +24,7 @@ A dash means unavailable. An asterisk marks a partial count or cost. **Score** c
 
 ## Trends by configuration
 
-Open either chart. Each column represents one round, in measurement order. Missing grades and incomplete prices break the line. The charts show up to six rounds from the [full series](report/history.json).
+Each chart compares all seven configurations on the same linear scale. Price and token axes start at zero. The score axis focuses on the observed range. Read up to six rounds from left to right in [measurement order](report/history.json). Missing grades and incomplete totals break the line. The table below each plot shows ties and small differences.
 
 <details>
 <summary><strong>Score · hidden checks passed out of nine</strong></summary>
@@ -36,7 +36,14 @@ Open either chart. Each column represents one round, in measurement order. Missi
 <details>
 <summary><strong>Price · estimated USD per original</strong></summary>
 
-![Participant cost by configuration and revision, with a separate scale per row](report/usd.svg)
+![Estimated participant costs in USD on a shared scale across all configurations](report/usd.svg)
+
+</details>
+
+<details>
+<summary><strong>Tokens · total input and output per original</strong></summary>
+
+![Total tokens by configuration and round on a shared scale, excluding partial totals](report/tokens.svg)
 
 </details>
 

@@ -1,4 +1,4 @@
-"""One observed Wallet behavior score and participant price per original and round."""
+"""Wallet behavior scores, participant prices and token totals per original round."""
 
 from datetime import date
 from decimal import Decimal
@@ -89,6 +89,8 @@ def extend_history(history, workflows, models, measured):
             **({"remaining_plan": workflows["remaining_plan"]} if "remaining_plan" in workflows else {}),
             "scores": {name: behavior_score(a) for name, a in arms.items()},
             "usd": {name: a["usage"]["cost_usd"] for name, a in arms.items()},
+            "tokens": {name: a["usage"]["tokens"] if "tokens" not in a["usage"]["partial_fields"] else None
+                       for name, a in arms.items()},
         })
     existing = history["rounds"]
     if existing[-rounds:] == points:
@@ -107,6 +109,8 @@ def chart_values(rounds, name, metric):
         if value is not None:
             if metric == "scores" and (type(value) is not int or not 0 <= value <= len(SCENARIOS)):
                 raise ValueError("Expected a complete Wallet score or null")
+            if metric == "tokens" and (type(value) is not int or value < 0):
+                raise ValueError("Expected a nonnegative token count or null")
             if metric == "usd" and not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", str(value)):
                 raise ValueError("Expected a nonnegative decimal price or null")
             value = Decimal(value)

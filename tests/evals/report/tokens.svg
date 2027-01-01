@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="682" viewBox="0 0 1000 682" font-family="Arial, Helvetica, sans-serif">
+<title>Total tokens · input + output</title>
+<rect width="1000" height="682" rx="12" fill="#fff"/>
+<text x="24" y="35" text-anchor="start" fill="#183047" font-size="23" font-weight="600">Total tokens · input + output</text>
+<text x="24" y="59" text-anchor="start" fill="#435770" font-size="15" font-weight="400">Original rounds in measurement order. Split markers show ties. A dash means no complete reading.</text>
+<rect x="857" y="73" width="122" height="589" rx="8" fill="#eff5fb"/>
+<line id="baseline" x1="142" y1="360" x2="982" y2="360" stroke="#8b9aaa"/>
+<text x="126" y="365.0" text-anchor="end" fill="#435770" font-size="14" font-weight="400">0</text>
+<path d="M142 306H982" stroke="#dce4ec"/>
+<text x="126" y="311.0" text-anchor="end" fill="#435770" font-size="14" font-weight="400">1,000,000</text>
+<path d="M142 252H982" stroke="#dce4ec"/>
+<text x="126" y="257.0" text-anchor="end" fill="#435770" font-size="14" font-weight="400">2,000,000</text>
+<path d="M142 198H982" stroke="#dce4ec"/>
+<text x="126" y="203.0" text-anchor="end" fill="#435770" font-size="14" font-weight="400">3,000,000</text>
+<path d="M142 144H982" stroke="#dce4ec"/>
+<text x="126" y="149.0" text-anchor="end" fill="#435770" font-size="14" font-weight="400">4,000,000</text>
+<path d="M142 90H982" stroke="#dce4ec"/>
+<text x="126" y="95.0" text-anchor="end" fill="#435770" font-size="14" font-weight="400">5,000,000</text>
+<path d="M257 90V360" stroke="#cdd8e4" stroke-dasharray="3 4"/>
+<text x="257" y="391" text-anchor="middle" fill="#425672" font-size="14" font-weight="400">31 Dec · R1</text>
+<text x="257" y="413" text-anchor="middle" fill="#183047" font-size="15" font-weight="600">7bfcb01f</text>
+<path d="M422 90V360" stroke="#cdd8e4" stroke-dasharray="3 4"/>
+<text x="422" y="391" text-anchor="middle" fill="#425672" font-size="14" font-weight="400">31 Dec · R1</text>
+<text x="422" y="413" text-anchor="middle" fill="#183047" font-size="15" font-weight="600">2138dde8</text>
+<path d="M588 90V360" stroke="#cdd8e4" stroke-dasharray="3 4"/>
+<text x="588" y="391" text-anchor="middle" fill="#425672" font-size="14" font-weight="400">31 Dec · R1</text>
+<text x="588" y="413" text-anchor="middle" fill="#183047" font-size="15" font-weight="600">fe8c807a</text>
+<path d="M753 90V360" stroke="#cdd8e4" stroke-dasharray="3 4"/>
+<text x="753" y="391" text-anchor="middle" fill="#425672" font-size="14" font-weight="400">31 Dec · R1</text>
+<text x="753" y="413" text-anchor="middle" fill="#183047" font-size="15" font-weight="600">9d861cde</text>
+<path d="M918 90V360" stroke="#cdd8e4" stroke-dasharray="3 4"/>
+<text x="918" y="391" text-anchor="middle" fill="#425672" font-size="14" font-weight="400">01 Jan · R1</text>
+<text x="918" y="413" text-anchor="middle" fill="#183047" font-size="15" font-weight="600">be08c68e</text>
+<text x="24" y="413" text-anchor="start" fill="#183047" font-size="15" font-weight="600">Configuration</text>
+<path d="M22 428H982" stroke="#b6c4d2"/>
+<line data-arm="plain" x1="257" y1="344.312" x2="422" y2="348.530" stroke="#1165c4" stroke-width="2.8"/>
+<line data-arm="plain" x1="422" y1="348.530" x2="588" y2="349.612" stroke="#1165c4" stroke-width="2.8"/>
+<line data-arm="plain" x1="588" y1="349.612" x2="753" y2="351.918" stroke="#1165c4" stroke-width="2.8"/>
+<line data-arm="plain" x1="753" y1="351.918" x2="918" y2="344.847" stroke="#1165c4" stroke-width="2.8"/>
+<line data-arm="rules" x1="257" y1="359.378" x2="422" y2="343.173" stroke="#00836b" stroke-width="2.8"/>
+<line data-arm="rules" x1="422" y1="343.173" x2="588" y2="347.046" stroke="#00836b" stroke-width="2.8"/>
+<line data-arm="rules" x1="588" y1="347.046" x2="753" y2="339.221" stroke="#00836b" stroke-width="2.8"/>
+<line data-arm="rules" x1="753" y1="339.221" x2="918" y2="327.999" stroke="#00836b" stroke-width="2.8"/>
+<line data-arm="skills" x1="257" y1="355.978" x2="422" y2="349.428" stroke="#b73770" stroke-width="2.8"/>
+<line data-arm="skills" x1="422" y1="349.428" x2="588" y2="350.773" stroke="#b73770" stroke-width="2.8"/>
+<line data-arm="skills" x1="588" y1="350.773" x2="753" y2="353.002" stroke="#b73770" stroke-width="2.8"/>
+<line data-arm="skills" x1="753" y1="353.002" x2="918" y2="130.169" stroke="#b73770" stroke-width="2.8"/>
+<line data-arm="serial" x1="257" y1="356.912" x2="422" y2="356.602" stroke="#52637a" stroke-width="2.8"/>
+<line data-arm="serial" x1="422" y1="356.602" x2="588" y2="357.501" stroke="#52637a" stroke-width="2.8"/>
+<line data-arm="serial" x1="588" y1="357.501" x2="753" y2="355.663" stroke="#52637a" stroke-width="2.8"/>
+<line data-arm="parallel" x1="257" y1="357.680" x2="422" y2="355.775" stroke="#a26100" stroke-width="2.8"/>
+<line data-arm="parallel" x1="422" y1="355.775" x2="588" y2="357.494" stroke="#a26100" stroke-width="2.8"/>
+<line data-arm="parallel" x1="588" y1="357.494" x2="753" y2="340.024" stroke="#a26100" stroke-width="2.8"/>
+<line data-arm="parallel" x1="753" y1="340.024" x2="918" y2="353.695" stroke="#a26100" stroke-width="2.8"/>
+<line data-arm="sol" x1="257" y1="354.894" x2="422" y2="356.301" stroke="#7743ce" stroke-width="2.8"/>
+<line data-arm="sol" x1="422" y1="356.301" x2="588" y2="352.475" stroke="#7743ce" stroke-width="2.8"/>
+<line data-arm="sol" x1="588" y1="352.475" x2="753" y2="333.737" stroke="#7743ce" stroke-width="2.8"/>
+<line data-arm="sol" x1="753" y1="333.737" x2="918" y2="316.061" stroke="#7743ce" stroke-width="2.8"/>
+<line data-arm="astra" x1="257" y1="352.680" x2="422" y2="354.214" stroke="#d34a1c" stroke-width="2.8"/>
+<line data-arm="astra" x1="422" y1="354.214" x2="588" y2="339.360" stroke="#d34a1c" stroke-width="2.8"/>
+<line data-arm="astra" x1="588" y1="339.360" x2="753" y2="345.036" stroke="#d34a1c" stroke-width="2.8"/>
+<line data-arm="astra" x1="753" y1="345.036" x2="918" y2="333.323" stroke="#d34a1c" stroke-width="2.8"/>
+<path d="M-5 0a5 5 0 1 0 10 0a5 5 0 1 0 -10 0" transform="translate(257 344.312)" fill="#1165c4" stroke="#fff" stroke-width="1.2"/>
+<path d="M-5 0a5 5 0 1 0 10 0a5 5 0 1 0 -10 0" transform="translate(422 348.530)" fill="#1165c4" stroke="#fff" stroke-width="1.2"/>
+<path d="M-5 0a5 5 0 1 0 10 0a5 5 0 1 0 -10 0" transform="translate(588 349.612)" fill="#1165c4" stroke="#fff" stroke-width="1.2"/>
+<path d="M-5 0a5 5 0 1 0 10 0a5 5 0 1 0 -10 0" transform="translate(753 351.918)" fill="#1165c4" stroke="#fff" stroke-width="1.2"/>
+<path d="M-5 0a5 5 0 1 0 10 0a5 5 0 1 0 -10 0" transform="translate(918 344.847)" fill="#1165c4" stroke="#fff" stroke-width="1.2"/>
+<path d="M-5 -5H5V5H-5Z" transform="translate(257 359.378)" fill="#00836b" stroke="#fff" stroke-width="1.2"/>
+<path d="M-5 -5H5V5H-5Z" transform="translate(422 343.173)" fill="#00836b" stroke="#fff" stroke-width="1.2"/>
+<path d="M-5 -5H5V5H-5Z" transform="translate(588 347.046)" fill="#00836b" stroke="#fff" stroke-width="1.2"/>
+<path d="M-5 -5H5V5H-5Z" transform="translate(753 339.221)" fill="#00836b" stroke="#fff" stroke-width="1.2"/>
+<path d="M-5 -5H5V5H-5Z" transform="translate(918 327.999)" fill="#00836b" stroke="#fff" stroke-width="1.2"/>
+<path d="M0 -7L7 0 0 7 -7 0Z" transform="translate(257 355.978)" fill="#b73770" stroke="#fff" stroke-width="1.2"/>
+<path d="M0 -7L7 0 0 7 -7 0Z" transform="translate(422 349.428)" fill="#b73770" stroke="#fff" stroke-width="1.2"/>
+<path d="M0 -7L7 0 0 7 -7 0Z" transform="translate(588 350.773)" fill="#b73770" stroke="#fff" stroke-width="1.2"/>
+<path d="M0 -7L7 0 0 7 -7 0Z" transform="translate(753 353.002)" fill="#b73770" stroke="#fff" stroke-width="1.2"/>
+<path d="M0 -7L7 0 0 7 -7 0Z" transform="translate(918 130.169)" fill="#b73770" stroke="#fff" stroke-width="1.2"/>
+<path d="M-6 -4H6L0 6Z" transform="translate(257 356.912)" fill="#52637a" stroke="#fff" stroke-width="1.2"/>
+<path d="M-6 -4H6L0 6Z" transform="translate(422 356.602)" fill="#52637a" stroke="#fff" stroke-width="1.2"/>
+<path d="M-6 -4H6L0 6Z" transform="translate(588 357.501)" fill="#52637a" stroke="#fff" stroke-width="1.2"/>
+<path d="M-6 -4H6L0 6Z" transform="translate(753 355.663)" fill="#52637a" stroke="#fff" stroke-width="1.2"/>
+<path d="M0 -6L6 5H-6Z" transform="translate(257 357.680)" fill="#a26100" stroke="#fff" stroke-width="1.2"/>
+<path d="M0 -6L6 5H-6Z" transform="translate(422 355.775)" fill="#a26100" stroke="#fff" stroke-width="1.2"/>
+<path d="M0 -6L6 5H-6Z" transform="translate(588 357.494)" fill="#a26100" stroke="#fff" stroke-width="1.2"/>
+<path d="M0 -6L6 5H-6Z" transform="translate(753 340.024)" fill="#a26100" stroke="#fff" stroke-width="1.2"/>
+<path d="M0 -6L6 5H-6Z" transform="translate(918 353.695)" fill="#a26100" stroke="#fff" stroke-width="1.2"/>
+<path d="M-6 0L-3 -5H3L6 0 3 5H-3Z" transform="translate(257 354.894)" fill="#7743ce" stroke="#fff" stroke-width="1.2"/>
+<path d="M-6 0L-3 -5H3L6 0 3 5H-3Z" transform="translate(422 356.301)" fill="#7743ce" stroke="#fff" stroke-width="1.2"/>
+<path d="M-6 0L-3 -5H3L6 0 3 5H-3Z" transform="translate(588 352.475)" fill="#7743ce" stroke="#fff" stroke-width="1.2"/>
+<path d="M-6 0L-3 -5H3L6 0 3 5H-3Z" transform="translate(753 333.737)" fill="#7743ce" stroke="#fff" stroke-width="1.2"/>
+<path d="M-6 0L-3 -5H3L6 0 3 5H-3Z" transform="translate(918 316.061)" fill="#7743ce" stroke="#fff" stroke-width="1.2"/>
+<path d="M-2 -6H2V-2H6V2H2V6H-2V2H-6V-2H-2Z" transform="translate(257 352.680)" fill="#d34a1c" stroke="#fff" stroke-width="1.2"/>
+<path d="M-2 -6H2V-2H6V2H2V6H-2V2H-6V-2H-2Z" transform="translate(422 354.214)" fill="#d34a1c" stroke="#fff" stroke-width="1.2"/>
+<path d="M-2 -6H2V-2H6V2H2V6H-2V2H-6V-2H-2Z" transform="translate(588 339.360)" fill="#d34a1c" stroke="#fff" stroke-width="1.2"/>
+<path d="M-2 -6H2V-2H6V2H2V6H-2V2H-6V-2H-2Z" transform="translate(753 345.036)" fill="#d34a1c" stroke="#fff" stroke-width="1.2"/>
+<path d="M-2 -6H2V-2H6V2H2V6H-2V2H-6V-2H-2Z" transform="translate(918 333.323)" fill="#d34a1c" stroke="#fff" stroke-width="1.2"/>
+<path d="M24 449h30" stroke="#1165c4" stroke-width="2.8"/>
+<path d="M-5 0a5 5 0 1 0 10 0a5 5 0 1 0 -10 0" transform="translate(39 449)" fill="#1165c4" stroke="#fff" stroke-width="1.2"/>
+<text x="64" y="454" text-anchor="start" fill="#183047" font-size="15" font-weight="400">Plain Terra</text>
+<text x="257" y="454" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">290,520</text>
+<text x="422" y="454" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">212,406</text>
+<text x="588" y="454" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">192,371</text>
+<text x="753" y="454" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">149,674</text>
+<text x="918" y="454" text-anchor="middle" fill="#183047" font-size="15" font-weight="600">280,612</text>
+<path d="M24 481h30" stroke="#00836b" stroke-width="2.8"/>
+<path d="M-5 -5H5V5H-5Z" transform="translate(39 481)" fill="#00836b" stroke="#fff" stroke-width="1.2"/>
+<text x="64" y="486" text-anchor="start" fill="#183047" font-size="15" font-weight="400">Terra + rules</text>
+<text x="257" y="486" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">11,516</text>
+<text x="422" y="486" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">311,603</text>
+<text x="588" y="486" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">239,886</text>
+<text x="753" y="486" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">384,801</text>
+<text x="918" y="486" text-anchor="middle" fill="#183047" font-size="15" font-weight="600">592,619</text>
+<path d="M24 513h30" stroke="#b73770" stroke-width="2.8"/>
+<path d="M0 -7L7 0 0 7 -7 0Z" transform="translate(39 513)" fill="#b73770" stroke="#fff" stroke-width="1.2"/>
+<text x="64" y="518" text-anchor="start" fill="#183047" font-size="15" font-weight="400">Terra + rules + skills</text>
+<text x="257" y="518" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">74,480</text>
+<text x="422" y="518" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">195,775</text>
+<text x="588" y="518" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">170,864</text>
+<text x="753" y="518" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">129,589</text>
+<text x="918" y="518" text-anchor="middle" fill="#183047" font-size="15" font-weight="600">4,256,121</text>
+<path d="M24 545h30" stroke="#52637a" stroke-width="2.8"/>
+<path d="M-6 -4H6L0 6Z" transform="translate(39 545)" fill="#52637a" stroke="#fff" stroke-width="1.2"/>
+<text x="64" y="550" text-anchor="start" fill="#183047" font-size="15" font-weight="400">Terra ×1</text>
+<text x="257" y="550" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">57,183</text>
+<text x="422" y="550" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">62,927</text>
+<text x="588" y="550" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">46,281</text>
+<text x="753" y="550" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">80,307</text>
+<text x="918" y="550" text-anchor="middle" fill="#72849a" font-size="15" font-weight="600">—</text>
+<path d="M24 577h30" stroke="#a26100" stroke-width="2.8"/>
+<path d="M0 -6L6 5H-6Z" transform="translate(39 577)" fill="#a26100" stroke="#fff" stroke-width="1.2"/>
+<text x="64" y="582" text-anchor="start" fill="#183047" font-size="15" font-weight="400">Terra ×2</text>
+<text x="257" y="582" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">42,967</text>
+<text x="422" y="582" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">78,243</text>
+<text x="588" y="582" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">46,415</text>
+<text x="753" y="582" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">369,934</text>
+<text x="918" y="582" text-anchor="middle" fill="#183047" font-size="15" font-weight="600">116,762</text>
+<path d="M24 609h30" stroke="#7743ce" stroke-width="2.8"/>
+<path d="M-6 0L-3 -5H3L6 0 3 5H-3Z" transform="translate(39 609)" fill="#7743ce" stroke="#fff" stroke-width="1.2"/>
+<text x="64" y="614" text-anchor="start" fill="#183047" font-size="15" font-weight="400">Sol ×2</text>
+<text x="257" y="614" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">94,562</text>
+<text x="422" y="614" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">68,503</text>
+<text x="588" y="614" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">139,356</text>
+<text x="753" y="614" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">486,344</text>
+<text x="918" y="614" text-anchor="middle" fill="#183047" font-size="15" font-weight="600">813,679</text>
+<path d="M24 641h30" stroke="#d34a1c" stroke-width="2.8"/>
+<path d="M-2 -6H2V-2H6V2H2V6H-2V2H-6V-2H-2Z" transform="translate(39 641)" fill="#d34a1c" stroke="#fff" stroke-width="1.2"/>
+<text x="64" y="646" text-anchor="start" fill="#183047" font-size="15" font-weight="400">Astra ×2</text>
+<text x="257" y="646" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">135,547</text>
+<text x="422" y="646" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">107,146</text>
+<text x="588" y="646" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">382,222</text>
+<text x="753" y="646" text-anchor="middle" fill="#183047" font-size="15" font-weight="400">277,118</text>
+<text x="918" y="646" text-anchor="middle" fill="#183047" font-size="15" font-weight="600">494,021</text>
+</svg>

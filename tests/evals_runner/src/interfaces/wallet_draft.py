@@ -220,7 +220,9 @@ def draft(args):
             raise ValueError("Frozen Wallet budgets differ from the configuration")
     history = extend_history(parse_answer((source / "history.json").read_text()), workflows, models, args.date)
     files = {"readme.md": render((SUITE / "report-template.md").read_text(), workflows, models, args.date),
-             "history.json": encode(history), "scores.svg": chart(history, "scores"), "usd.svg": chart(history, "usd")}
+             "history.json": encode(history)}
+    for metric in ("scores", "usd", "tokens"):
+        files[f"{metric}.svg"] = chart(history, metric)
     output = private_root(args.directory, create=True)
     for name, content in files.items():
         atomic(output / name, content)

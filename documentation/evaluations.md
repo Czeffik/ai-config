@@ -137,13 +137,13 @@ This command takes shared read locks on the block directories, rechecks checkpoi
 
 1. The reporting agent replaces each `{{…}}` in the draft with concise English analysis. Start with the verdict, a strength and a failure. Compare product passes, clean deliveries, releases, tokens, time and estimated USD against the previous measurement. Explain confounders and recommend the next test. Identify the reviewed evidence, the source of any additional diagnostics, the bank revision when enabled and any limitations in blinding. Do not invent missing observations.
 2. Reconcile all attempts with the two private reports and their plan IDs. Include stopped work. Asterisked subtotals are incomplete. Keep known zeroes separate from unavailable values. Check that the release and product judgments match the independent assessment and automated checks respectively. Exclude raw text, participant or session identifiers, local paths and credentials.
-3. Check both SVGs in the draft. Each column is one original round. The score is the count of passed hidden scenarios when all nine were observed. Missing data breaks the line. The price uses only complete participant API estimates at the dated rates. The chart shows the latest six rounds and keeps older values in JSON. Label changes in conditions explicitly. Earlier runs are descriptive context when protocols differ.
+3. Check the three SVGs in the draft. Each plot compares the same seven configurations on shared linear axes. Start price and token counts at zero. The score axis includes all observed scores up to nine. Columns are original rounds in measurement order. The legend lists values for ties and close observations. The score is the count of passed hidden scenarios when all nine were observed. Missing data breaks the line. The price uses only complete participant API estimates at the dated rates. Plot total input plus output once, including cached input and reasoning within those counts. Exclude partial token totals even if the known subtotal appears on the page. The plots show up to six rounds and keep older values in JSON. Label changes in conditions explicitly. Earlier runs are descriptive context when protocols differ.
 
-After review, copy only the four public files and run the [regression and discovery checks](#run-evaluations). Inspect the rendered page, links and both expandable charts. If the branch gained a newer publication, refresh from its history before committing.
+After review, copy only the five public files and run the [regression and discovery checks](#run-evaluations). Inspect the rendered page, links and all three expandable charts. If the branch gained a newer publication, refresh from its history before committing.
 
 ```sh
 cp "$draft/readme.md" tests/evals/readme.md
-cp "$draft/history.json" "$draft/scores.svg" "$draft/usd.svg" tests/evals/report/
+cp "$draft/history.json" "$draft/scores.svg" "$draft/usd.svg" "$draft/tokens.svg" tests/evals/report/
 git diff --check
 ```
 

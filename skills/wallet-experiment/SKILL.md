@@ -42,6 +42,6 @@ Have a fresh independent agent [assess unlabeled candidates](../../documentation
 uv run tests/evals_runner/evaluate.py experiment collect "$wallet_series/$block-run" > "$wallet_series/$block.collected"
 ```
 
-[Draft and publish](../../documentation/evaluations.md#publish-the-wallet-report) the report in `tests/evals/readme.md`. Write the TL;DR, compare previous results and explain stops, costs and missing grades. Verify both charts.
+[Draft and publish](../../documentation/evaluations.md#publish-the-wallet-report) the report in `tests/evals/readme.md`. Write the TL;DR, compare previous results and explain stops, costs and missing grades. Verify the score, price and token charts.
 
 Finish when both previews are recorded or both authorized blocks are assessed, collected and reported. If blocked, identify the block and missing prerequisite or evidence.
