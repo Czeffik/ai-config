@@ -326,7 +326,10 @@ it.for(["title", "draft", "draft-or-title"] as const)(
     const task = roleCheckpoint(f, {
       phase: "plan-review",
       plan: { ...f.plan, steps: [first, second] },
-      project: validateProject({ commitSubject: mode })!,
+      project: validateProject({
+        commitSubject: mode,
+        planningMode: "single",
+      })!,
     });
     f.script([review]);
 
@@ -338,6 +341,7 @@ it.for(["title", "draft", "draft-or-title"] as const)(
 
     // then: a later draft stays unresolved and only an approved fallback is named
     expect(context.commitSubjectMode).toBe(mode);
+    expect(context).not.toHaveProperty("rootPlan");
     expect(context.plannedCommits).toEqual(
       [first, second].map(({ id, title }) => ({
         step: id,
@@ -1230,6 +1234,113 @@ it.for([1, 2])(
     ).toBe("approved");
   },
 );
+
+it("shows both the root proposal and the refined scenarios at each plan review", ({
+  onTestFinished,
+}) => {
+  // given: refinement replaced a concrete test with a general one
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  f.configure({ ...f.recipe, parallel: 1, maxCalls: 14 });
+  const first = f.plan.steps[0]!;
+  const scenario =
+    "Reject a refund above the original credit without rewriting the file.";
+  const second = { ...first, id: "B", tests: scenario };
+  const plan = { ...f.plan, steps: [first, second] };
+  const detail = {
+    approach: first.approach,
+    tests: first.tests,
+    guidanceIssue: null,
+  };
+  const general = "Reject corrupt data.";
+  const replacement = {
+    ...second,
+    tests: scenario + " Verify the exit status.",
+  };
+  const revision = { ...plan, steps: [first, replacement] };
+  f.script([
+    plan,
+    detail,
+    { ...detail, tests: general },
+    { ...review, blocking: ["Preserve the impossible refund case."] },
+    revision,
+    { ...detail, tests: replacement.tests + " Expect exit 2." },
+    review,
+    edit,
+  ]);
+  // when: a reviewer requests a revision and a fresh reviewer assesses it
+  const result = f.ok("plan", "Validate wallet history", "--live");
+  const input = (index: number) =>
+    JSON.parse(f.prompt(index).split("\n").at(-1)!);
+  // then: reviewers can compare the proposals belonging to their own round
+  expect(result.phase).toBe("reviewed");
+  expect(input(3).plan.steps[1].tests).toBe(general);
+  expect(input(3)).toMatchObject({ role: "planReviewer", rootPlan: plan });
+  expect(f.prompt(3)).toContain("Compare rootPlan with plan");
+  expect(input(4).feedback).toContain("Preserve the impossible refund case.");
+  expect(input(6)).toMatchObject({
+    role: "planReviewer",
+    rootPlan: revision,
+    plan: result.plan,
+  });
+  // and: execution receives only the reviewed version, including the refined check
+  const task = roleCheckpoint(f, {
+    phase: "implementing",
+    approval: "delegated",
+    plan: result.plan,
+  });
+  expect(
+    f.turn(task, { role: "implementer", step: result.plan.steps[0] }).sessionId,
+  ).toBe("offline-7");
+  expect(input(7)).not.toHaveProperty("rootPlan");
+  expect(input(7).plan).toEqual(result.plan);
+  expect(input(7).plan.steps[1].tests).toContain("Expect exit 2.");
+}, 10_000);
+
+it("refuses plan review without the matching root planner receipt", ({
+  onTestFinished,
+}) => {
+  // given: an older valid draft and an unrelated or missing latest answer
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  const first = f.plan.steps[0]!;
+  const plan = { ...f.plan, steps: [first, { ...first, id: "B" }] };
+  const task = roleCheckpoint(f, { phase: "plan-review", plan });
+  const receipt = {
+    at: 1,
+    event: "planner",
+    evidence: [plan],
+    sessionId: "before",
+  };
+  const call = {
+    role: "planner" as const,
+    step: null,
+    requested: task.team.planner,
+    usage: null,
+    started: 0,
+    durationMs: 1,
+    sessionId: "before",
+    error: null,
+  };
+  // when: the latest session, answer or approved scope cannot be reconciled
+  for (const history of [
+    [receipt],
+    [receipt, { ...receipt, sessionId: "other" }],
+    [
+      receipt,
+      { ...receipt, sessionId: "now", evidence: [{ ...plan, steps: [first] }] },
+    ],
+  ]) {
+    const turn = f.turn(
+      { ...task, history, calls: [call, { ...call, sessionId: "now" }] },
+      { role: "planReviewer" },
+    );
+    // then: no earlier draft is substituted and no reviewer starts
+    expect(turn.error).toContain("root plan");
+    expect(turn.sessionId).toBeNull();
+    expect(existsSync(join(f.home, "call-0"))).toBe(false);
+  }
+}, 10_000);
 
 it("reports the exact detail sessions that survived automatic revision", ({
   onTestFinished,

@@ -4,6 +4,8 @@ Read the [infrastructure guidance](../AGENTS.md) and [operator guide](../../../.
 
 ## Task snapshots
 
+For multi-step [plan review](project-role-evidence.ts), pair the latest root planner session with its own settled draft. Only the approach and tests may differ after refinement. If a detail generalizes a concrete retry test, the reviewer must see both versions. Never substitute a draft from a prior round. Check the actual reviewer and writer submissions in [project task cases](../../../tests/integration/cli/project-tasks.test.ts).
+
 [Task storage](project-state.ts) loads only version 2 snapshots with a launcher pin, structured pending evidence requests and no replacement queue. Validate the existing record read-only before opening a writer lock. Read the checkpoint again under that lock before opening the writable database. Listing marks unreadable tasks unavailable, and the scoped helper omits them. Exercise the supported and archived formats with the [SQLite adapter tests](../../../tests/integration/project-state.test.ts). The [local launcher tests](../../../tests/integration/cli/project-tasks.test.ts) verify the operator-visible refusal and preserved store for a representative archive.
 
 ## Trusted project worktrees

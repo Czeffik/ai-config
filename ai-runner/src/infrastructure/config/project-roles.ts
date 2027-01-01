@@ -56,7 +56,11 @@ import {
   type GuidancePhase,
 } from "../../domain/project-guidance-map.js";
 import { projectGit, readProjectDiff } from "./project-git.js";
-import { codeRoleEvidence, verifiedSteps } from "./project-role-evidence.js";
+import {
+  codeRoleEvidence,
+  planReviewEvidence,
+  verifiedSteps,
+} from "./project-role-evidence.js";
 
 const maxPromptBytes = 512 * 1024;
 
@@ -245,6 +249,7 @@ function prepareSubmission(
     planDiscussion: isPlanning(t) ? t.planDiscussion : undefined,
     base: t.base,
     plan: t.plan,
+    ...(a.role === "planReviewer" ? planReviewEvidence(t) : {}),
     ...(execution && t.approval
       ? {
           planApproval: {

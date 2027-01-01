@@ -185,6 +185,8 @@ Approval binds the repository, base commit, launcher Git revision, model configu
 
 ### Plan review
 
+For a multi-step plan in detailed mode the reviewer receives both the root planner’s proposal for this round (`rootPlan`) and the refined candidate (`plan`). The reviewer checks changed approaches and tests against the request, including scenarios that could disappear during refinement. A justified refinement can pass. If a necessary case is lost, the reviewer returns a blocking finding for revision and fresh review. Approval and execution use only the reviewed candidate. A missing or mismatched planner receipt stops dispatch. Both plans must fit the normal prompt limit.
+
 The plan reviewer separates required changes (`blocking`), facts needed before approval (`missingEvidence`), owner decisions (`questions`) and optional improvements (`advice`). Advice and residual `risks` alone allow the plan to reach `reviewed`.
 
 An owner decision pauses the task at `questions` and preserves any accompanying findings. Check both `plan.questions` and `review.questions` in JSON. Otherwise, required changes and missing evidence return to the planner within `planRevisions`. When that allowance runs out, the task stops at `blocked`. Use [revision](#script-individual-decisions) to clarify the issue.

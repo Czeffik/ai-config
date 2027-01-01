@@ -8,8 +8,54 @@ import {
   type GateRequest,
   type GateResult,
 } from "../../domain/project-gates.js";
-import type { ProjectTask } from "../../domain/project-task.js";
+import {
+  validateDraft,
+  type ProjectTask,
+  type TaskPlan,
+} from "../../domain/project-task.js";
 import { hash } from "./repository.js";
+
+// Only the approach and tests may change during refinement.
+function assignments(plan: TaskPlan) {
+  return JSON.stringify({
+    ...plan,
+    steps: plan.steps.map((step) => ({
+      ...step,
+      approach: undefined,
+      tests: undefined,
+    })),
+  });
+}
+
+export function planReviewEvidence(task: ProjectTask) {
+  if (task.project.planningMode === "single" || task.plan!.steps.length < 2)
+    return {};
+  const call = task.calls.filter((c) => c.role === "planner").at(-1);
+  const receipt = task.history.filter((row) => row.event === "planner").at(-1);
+  const answers = receipt?.evidence;
+  const rootPlan =
+    Array.isArray(answers) && answers.length === 1
+      ? validateDraft(answers[0])
+      : null;
+  if (
+    !call?.sessionId ||
+    call.error ||
+    receipt?.sessionId !== call.sessionId ||
+    task.calls.filter((c) => c.sessionId === call.sessionId).length !== 1 ||
+    !rootPlan ||
+    assignments(rootPlan) !== assignments(task.plan!)
+  )
+    throw Error(
+      "Role guidance lacks a matching root plan for independent review.",
+    );
+  return {
+    rootPlan,
+    comparison:
+      "Compare rootPlan with plan step by step against the request and governing instructions. " +
+      "Check for lost scenarios, combinations and verification obligations. Accept justified refinements. " +
+      "Approve only the detailed version in plan. If it needs changes, return blocking findings for the planner to revise before fresh review. Never substitute the root proposal.",
+  };
+}
 
 const historicalBytes = 32 * 1024;
 const excerptMarker = Buffer.from("\n[project check log excerpt truncated]\n");
