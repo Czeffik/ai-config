@@ -1,8 +1,10 @@
 """Render a private comparison report from the same data exported to JSON."""
 
 from html import escape
+from math import isfinite
 import re
 
+from domain.experiment_grades import _required_status
 from domain.experiment_report import COUNTS, SETTINGS, TIMES
 
 
@@ -18,6 +20,12 @@ LABELS = {
 }
 PAIR_METRICS = ("product_pass", "release_accepted", "wall_seconds", "active_seconds",
                 "calls", "responses", "tokens", "cost_usd")
+SUMMARY_METRICS = {"score": ("Weighted score", "score"), "acceptance": ("Acceptance", "release_accepted"),
+                   "tokens": (LABELS["tokens"], "tokens"), "cost_usd": (LABELS["cost_usd"], "cost_usd")}
+PUBLIC_OUTCOMES = {"pass", "fail", "unverified", "incomplete", "error"}
+PUBLIC_STOPS = {"completed", "blocked", "budget-exhausted", "budget-unverified", "needs_decision", "error",
+                "timeout", "interrupted", "no-output", "review_failed", "approval-withheld", "environment-error",
+                "reported-access-concern"}
 
 
 def _text(value):
@@ -26,9 +34,17 @@ def _text(value):
     return re.sub(r"([\\|`*_\[\]])", r"\\\1", escape(" ".join(str(value).split()), quote=False))
 
 
-def _table(headers, rows):
-    return ["| " + " | ".join(_text(cell) for cell in row) + " |"
+def _summary_text(value):
+    return _text(value).replace("~", r"\~")
+
+
+def _table(headers, rows, *, text=_text):
+    return ["| " + " | ".join(text(cell) for cell in row) + " |"
             for row in (headers, ["---"] * len(headers), *rows)]
+
+
+def _summary_table(headers, rows):
+    return _table(headers, rows, text=_summary_text)
 
 
 def _number(value):
@@ -43,7 +59,7 @@ def _format(name, value):
     if name == "cost_usd":
         value = str(value)
         return f"-${value[1:]}" if value.startswith("-") else f"${value}"
-    if name == "cache_hit_rate":
+    if name in ("cache_hit_rate", "score"):
         return f"{value:.1%}"
     return _number(value)
 
@@ -198,22 +214,29 @@ def _release(release, workflow, capture):
     return lines
 
 
-def _sessions(sessions):
+def _sessions(sessions, fields=(*COUNTS, "cost_usd"), *, table=_table):
     if not sessions:
         return ["No session receipts available."]
-    fields = (*COUNTS, "cost_usd")
     rows = []
     for session in sessions:
         usage = session["usage"]
         settings = _settings(session.get("observed") or {})
         mismatched = ", ".join(usage["settings_mismatches"])
-        values = [_format(name, usage[name]) for name in COUNTS]
         estimate = _suffixed(_format("cost_usd", usage["cost_usd"]),
                              "requested settings" if usage["cost_settings"] == "requested" else None)
+        values = [estimate if name == "cost_usd" else _format(name, usage[name]) for name in fields]
         rows.append((session["phase"], session["role"], session["session"], settings, mismatched or "—",
-                     _number(session["seconds"]), *values, estimate, session["error"] or "—"))
-    return _table(("Phase", "Role", "Session", "Observed settings", "Mismatched fields", "Session (s)",
-                   *(LABELS[key] for key in fields), "Error"), rows)
+                     _number(session["seconds"]), *values, session["error"] or "—"))
+    return table(("Phase", "Role", "Session", "Observed settings", "Mismatched fields", "Session (s)",
+                  *(LABELS[key] for key in fields), "Error"), rows)
+
+
+def _stop_diagnosis(diagnosis, *, label="Planning stop", text=_text):
+    if diagnosis["kind"] == "execution-call-budget":
+        return (f"Execution call budget stopped step {text(diagnosis['step'])} in {text(diagnosis['phase'])}. "
+                f"Used {diagnosis['used']}/{diagnosis['limit']} calls, with {diagnosis['minimumRemaining']} "
+                f"mandatory calls remaining and a shortfall of {diagnosis['shortfall']}.")
+    return f"{label} ({text(diagnosis['kind'])}). {text(diagnosis['reason'])}"
 
 
 def _attempt(row):
@@ -221,13 +244,8 @@ def _attempt(row):
     usage = row["usage"]
     lines = [f"### {_text(row['id'])} · {_text(row['variant'])}", "",
              f"Requested settings {_text(_settings(row['requested']))}.", ""]
-    diagnosis = row["workflow"].get("diagnosis")
-    if diagnosis and diagnosis["kind"] == "execution-call-budget":
-        lines += [f"Execution call budget stopped step {_text(diagnosis['step'])} in {_text(diagnosis['phase'])}. "
-                  f"Used {diagnosis['used']}/{diagnosis['limit']} calls, with {diagnosis['minimumRemaining']} "
-                  f"mandatory calls remaining and a shortfall of {diagnosis['shortfall']}.", ""]
-    elif diagnosis:
-        lines += [f"Planning stop ({_text(diagnosis['kind'])}). {_text(diagnosis['reason'])}", ""]
+    if diagnosis := row["workflow"].get("diagnosis"):
+        lines += [_stop_diagnosis(diagnosis), ""]
     lines += _table(("Capture", "Candidate revision", "Snapshot SHA-256"),
                     [(capture["state"], capture["revision"], capture["snapshot_sha256"])])
     lines += ["", *_table(tuple(LABELS[key] for key in TIMES), [tuple(_number(row[key]) for key in TIMES)])]
@@ -253,9 +271,210 @@ def _attempt(row):
     return lines
 
 
+def _selected_usage(key, usage):
+    return _cost(usage) if key == "cost_usd" else _measure(usage, key)
+
+
+def _variant_summary(summaries, metrics):
+    aggregate = [key for key in metrics if key != "score"]
+    rows = []
+    for name, row in summaries.items():
+        planned = row["planned_rounds"]
+        values = [_rate(row["accepted"], planned) if key == "acceptance" else _selected_usage(key, row["usage"])
+                  for key in aggregate]
+        rows.append((name, f"{row['primary_attempts']}/{planned}", row["stopped"], row["retries"],
+                     row["attempts_with_gaps"], *values))
+    return _summary_table(("Variant", "Originals started / planned", "Stops", "Retries", "Evidence gaps",
+                           *(SUMMARY_METRICS[key][0] for key in aggregate)), rows)
+
+
+def _summary_pairs(pairs, metrics, baseline):
+    lines = ["## Matched original attempts", ""]
+    if baseline is not None:
+        lines += [f"Baseline variant {_summary_text(baseline)}.", ""]
+    if not pairs:
+        return [*lines, "At least two variants are required for matched differences."]
+    labels, keys = zip(*(SUMMARY_METRICS[key] for key in metrics), strict=True)
+    lines += ["Differences use the second original minus the first in the same round. "
+              "Values show median [minimum, maximum] and the number of observed differences.", ""]
+    if "acceptance" in metrics:
+        lines += ["A measured acceptance is 1 and a measured failure is 0.", ""]
+    summaries, rounds = [], []
+    for pair in pairs:
+        title = f"{pair['right']} − {pair['left']}"
+        summaries.append((title, f"{len(pair['rounds'])}/{pair['planned_rounds']}",
+                          *(_stat(key, pair["statistics"][key]) for key in keys)))
+        for row in pair["rounds"]:
+            rounds.append((title, row["round"], row["left_attempt"], row["right_attempt"],
+                           *(_format(key, row["right_minus_left"][key]) for key in keys)))
+    lines += _summary_table(("Second − first", "Pairs / planned", *labels), summaries)
+    if rounds:
+        lines += ["", *_summary_table(("Second − first", "Round", "First original", "Second original", *labels), rounds)]
+    return lines
+
+
+def _findings(grade):
+    findings = grade.get("findings", {})
+    if not findings:
+        return ["Grader findings unavailable."]
+    rows = []
+    for name, row in findings.items():
+        scale = "–".join(map(str, row["range"])) if row["range"] else None
+        rows.append((name, row["status"], row["score"], scale, _format("score", row["normalized_score"]),
+                     row["weight"], _required_status(row) if row["required"] else "optional",
+                     row["minimumScore"], row["reason"], row["evidence"] or None))
+    return _summary_table(("Grader", "Finding", "Raw score", "Score range", "Normalized score", "Weight",
+                           "Required result", "Required minimum", "Reason", "Evidence"), rows)
+
+
+def _summary_attempt(row, metrics):
+    capture = row["capture"]
+    grade = row.get("grade") or {}
+    lines = [f"### {_summary_text(row['id'])} · {_summary_text(row['variant'])}", "",
+             f"Requested settings {_summary_text(_settings(row['requested']))}.", ""]
+    if diagnosis := row["workflow"].get("diagnosis"):
+        lines += [_stop_diagnosis(diagnosis, label="Stop diagnosis", text=_summary_text), ""]
+    lines += _summary_table(("Candidate revision", "Snapshot SHA-256", "Clean checkout", "Candidate commits"),
+                            [(capture.get("revision"), capture.get("snapshot_sha256"),
+                              capture.get("clean"), capture.get("commits"))])
+    lines += ["", *_summary_table(tuple(LABELS[key] for key in TIMES), [tuple(_number(row[key]) for key in TIMES)]),
+              "", *_findings(grade)]
+    if grade.get("incomplete"):
+        lines += ["", "Grading evidence is incomplete."]
+    if product := row.get("product"):
+        lines += ["", *_product(product), "", *_release(row["release"], row["workflow"], capture)]
+    fields = COUNTS if "tokens" in metrics else ()
+    if "cost_usd" in metrics:
+        fields += ("cost_usd",)
+    lines += ["", *_sessions(row["sessions"], fields, table=_summary_table)]
+    if row["evidence_gaps"]:
+        lines += ["", "Evidence gaps", "", *(f"- {_summary_text(gap)}" for gap in row["evidence_gaps"])]
+    return lines
+
+
+def _render_summary(report, config):
+    reporting = config["reporting"]
+    metrics = reporting["metrics"]
+    baseline = reporting.get("baseline", {}).get(config["block"])
+    lines = [f"# {_summary_text(config['experiment'])}", "",
+             f"Task {_summary_text(config['task'])}. Block {_summary_text(config['block'])}. "
+             f"Plan SHA-256 {_summary_text(report['plan']['plan_sha256'])}.", "",
+             f"Comparison factor {_summary_text(report['plan']['factor'])}. {_summary_text(report['plan']['interpretation'])}", ""]
+    if mode := report.get("mode"):
+        note = " Offline session counters are synthetic." if mode == "offline" else ""
+        lines += [f"Execution mode {_summary_text(mode)}.{note}", ""]
+    if "cost_usd" in metrics:
+        cost_basis = report["cost_basis"]
+        lines += [f"API-equivalent USD rate card date {_summary_text(cost_basis['date'])}. "
+                  f"Actual charges {_format('cost_usd', cost_basis['actual_charges_usd'])}. "
+                  f"External grading cost {_format('cost_usd', cost_basis['external_grading_cost_usd'])}.", ""]
+    lines += ["## Variant summary", "", *_variant_summary(report["summary"], metrics)]
+    if "acceptance" in metrics:
+        lines += ["", "Acceptance rates use all planned originals. Each round can contribute one accepted attempt, "
+                  "including a retry."]
+    lines += ["", *_summary_pairs(report["paired"], metrics, baseline), "", "## Attempts in realized order", "",
+              f"Recorded {len(report['attempts'])} attempts. Planned {report['planned_attempts']} originals.", ""]
+    individual = [key for key in metrics if key != "acceptance"]
+    rows = []
+    for row in report["attempts"]:
+        grade = row.get("grade") or {}
+        workflow = row["workflow"]
+        values = [_format("score", grade.get("score")) if key == "score" else _selected_usage(key, row["usage"])
+                  for key in individual]
+        rows.append((row["id"], row["round"], row["variant"], row.get("retry_of", "—"), row["capture"]["state"],
+                     workflow["stop"], workflow["stage"], grade.get("status"), row["release"].get("status"), *values))
+    lines += _summary_table(("Attempt", "Round", "Variant", "Retry of", "Capture", "Stop", "Stage", "Grade", "Acceptance",
+                            *(SUMMARY_METRICS[key][0] for key in individual)), rows)
+    if rows:
+        lines += ["", "## Attempt evidence", "", "Settings are shown in provider, model, effort and service tier order."]
+        for row in report["attempts"]:
+            lines += ["", *_summary_attempt(row, metrics)]
+    return "\n".join(lines) + "\n"
+
+
+def _public_name(value):
+    if not isinstance(value, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,48}", value) is None:
+        raise ValueError("Report identity requires a short name with letters, digits, underscores or hyphens")
+    return value
+
+
+def _public_status(value, choices):
+    return value if isinstance(value, str) and value in choices else None
+
+
+def _public_count(value):
+    return value if type(value) is int and value >= 0 else None
+
+
+def _public_number(key, value):
+    if key == "cost_usd" and type(value) is str and re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", value):
+        return _format(key, value)
+    if type(value) is int or (type(value) is float and isfinite(value)):
+        return _format(key, value)
+    return UNAVAILABLE
+
+
+def _public_usage(key, usage):
+    value = _public_number(key, usage.get(key))
+    if key == "cost_usd":
+        if value == UNAVAILABLE:
+            return _suffixed(_public_number(key, usage.get("known_cost_usd")), "partial")
+        return value
+    return _suffixed(value, "partial" if key in usage.get("partial_fields", ()) else None)
+
+
+def _public_variant(name, row, metrics):
+    planned, accepted = _public_count(row.get("planned_rounds")), _public_count(row.get("accepted"))
+    acceptance = _rate(accepted, planned) if accepted is not None else UNAVAILABLE
+    values = [acceptance if key == "acceptance" else _public_usage(key, row["usage"]) for key in metrics]
+    return (_public_name(name), _public_count(row.get("primary_attempts")), planned,
+            _public_count(row.get("stopped")), _public_count(row.get("retries")), *values)
+
+
+def _public_attempt(row, metrics):
+    grade = row.get("grade") or {}
+    release = row["release"]
+    values = {"acceptance": _public_status(release.get("status"), PUBLIC_OUTCOMES),
+              "score": _public_number("score", grade.get("score"))}
+    return (_public_name(row["variant"]), _public_count(row.get("round")), "yes" if "retry_of" in row else "no",
+            _public_status(row["workflow"].get("stop"), PUBLIC_STOPS), _public_status(grade.get("status"), PUBLIC_OUTCOMES),
+            *(values[key] if key in values else _public_usage(key, row["usage"]) for key in metrics))
+
+
+def public_summary(definition, blocks):
+    """Render only the public fields of verified experiment collections."""
+    lines = [f"# Experiment · {_public_name(definition['name'])}"]
+    metrics = definition["reporting"]["metrics"]
+    labels, delta_keys = zip(*(SUMMARY_METRICS[key] for key in metrics), strict=True)
+    aggregates = [key for key in metrics if key != "score"]
+    for block in blocks:
+        config = block["plan"]["config"]
+        task, name = (_public_name(config[key]) for key in ("task", "block"))
+        lines += ["", f"## {_text(task)} · {_text(name)}", "", "### Variants", ""]
+        lines += _table(("Variant", "Originals started", "Planned", "Stops", "Retries",
+                         *(SUMMARY_METRICS[key][0] for key in aggregates)),
+                        [_public_variant(name, row, aggregates) for name, row in block["summary"].items()])
+        lines += ["", "### Attempts", "", *_table(("Variant", "Round", "Retry", "Stop", "Grade", *labels),
+                                                  [_public_attempt(row, metrics) for row in block["attempts"]])]
+        pairs = []
+        for pair in block["paired"]:
+            left, right = (_public_name(pair[key]) for key in ("left", "right"))
+            for row in pair["rounds"]:
+                delta = row["right_minus_left"]
+                pairs.append((left, right, _public_count(row.get("round")),
+                              *(_public_number(key, delta.get(key)) for key in delta_keys)))
+        if pairs:
+            lines += ["", "### Matched differences", "",
+                      *_table(("First", "Second", "Round", *(f"Δ {label}" for label in labels)), pairs)]
+    return "\n".join(lines) + "\n"
+
+
 def render(report):
     """Render recorded order, known values and explicitly unavailable evidence."""
     plan, cost_basis = report["plan"], report["cost_basis"]
+    config = plan.get("config", {})
+    if config.get("reporting", {}).get("layout") == "summary":
+        return _render_summary(report, config)
     mode = report.get("mode")
     lines = ["# Execution experiment", ""]
     if mode:
