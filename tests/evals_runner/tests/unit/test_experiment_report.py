@@ -198,3 +198,34 @@ class ExperimentReportTests(unittest.TestCase):
         self.assertEqual(0, pair["statistics"]["responses"]["n"])
         self.assertIsNone(result["summary"]["rules"]["usage"]["responses"])
         self.assertIn("Incomplete model response counts.", result["attempts"][1]["evidence_gaps"])
+
+
+class MatchedBlockTests(unittest.TestCase):
+    def test_only_matched_originals_can_supply_a_configured_score_difference(self):
+        # Given two variants of one task and a named baseline.
+        block = plan()
+        block["config"] = {"block": "work", "task": "modify", "reporting": {"baseline": {"work": "rules"}}}
+        identity = {"block": "work", "task": "modify", "shared_sha256": "e" * 64}
+        block["shared_sha256"] = identity["shared_sha256"]
+        rows = [attempt(**identity, grade={"score": 75}), attempt("rules", **identity, grade={"score": 50})]
+
+        # When comparing, then the named baseline is on the left.
+        pair, = report(block, rows)["paired"]
+        self.assertEqual("rules", pair["left"])
+        self.assertEqual(25, pair["rounds"][0]["right_minus_left"]["score"])
+
+        # When originals conflict or reference other inputs, then refuse the entire mixed comparison.
+        for change in ({"task": "other"}, {"block": "elsewhere"}, {"shared_sha256": "0" * 64},
+                       {"variant": "plain"}, {"id": "unknown"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                report(block, [rows[0], dict(rows[1], **change)])
+
+    def test_a_single_variant_has_no_paired_claim(self):
+        # Given a block with only one original.
+        block = plan()
+        del block["variants"]["rules"]
+        block["matrix"] = block["matrix"][:1]
+        # When summarized, then individual results stand alone.
+        result = report(block, [attempt()])
+        self.assertEqual([], result["paired"])
+        self.assertEqual(1, result["summary"]["plain"]["primary_attempts"])

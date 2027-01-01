@@ -11,7 +11,7 @@ from domain.pricing import TOKEN_TYPES, cost_usd
 SETTINGS = ("provider", "model", "effort", "service_tier")
 COUNTS = ("input", "uncached_input", "cached_input", "output", "reasoning", "tokens", "responses")
 TIMES = ("wall_seconds", "decision_seconds", "approval_seconds", "active_seconds", "grading_seconds")
-OUTCOMES = ("product_pass", "release_accepted")
+OUTCOMES = ("product_pass", "release_accepted", "score")
 METRICS = (*TIMES, "calls", *COUNTS, "cache_hit_rate", "corrections", "cost_usd")
 
 
@@ -141,7 +141,8 @@ def _metrics(row):
             **{name: usage[name] if name not in usage["partial_fields"] else None
                for name in ("calls", *COUNTS, "cache_hit_rate")},
             "corrections": row["workflow"]["corrections"], "cost_usd": price,
-            "product_pass": product_pass, "release_accepted": release_accepted}
+            "product_pass": product_pass, "release_accepted": release_accepted,
+            "score": row.get("grade", {}).get("score")}
 
 
 def _statistics(rows, names):
@@ -206,13 +207,15 @@ def _summarize(rows, planned):
             "statistics": _statistics([_metrics(row) for row in primary], METRICS)}
 
 
-def _paired(variants, rows, matrix):
+def _paired(variants, rows, matrix, baseline):
     originals = {(row["variant"], row["round"]): row for row in rows if "retry_of" not in row}
     rounds_by_variant = {variant: {row["round"] for row in matrix if row["variant"] == variant}
                          for variant in variants}
     metrics = (*OUTCOMES, *METRICS)
     pairs = []
-    for left, right in combinations(variants, 2):
+    comparisons = (combinations(variants, 2) if baseline is None else
+                   ((baseline, name) for name in variants if name != baseline))
+    for left, right in comparisons:
         rounds = sorted(rounds_by_variant[left] & rounds_by_variant[right])
         observations = []
         for number in rounds:
@@ -237,6 +240,17 @@ def report(plan, attempts):
     """Use the frozen matrix for denominators and preserve every attempt in realized order."""
     price = plan["shared"]["price"]
     matrix = plan["matrix"]
+    config = plan.get("config", {})
+    baseline = config.get("reporting", {}).get("baseline", {}).get(config.get("block"))
+    expected = {(e["id"], e["variant"], e["round"]) for e in matrix}
+    seen = set()
+    for row in attempts:
+        key = (row.get("retry_of", row["id"]), row["variant"], row["round"])
+        if (key not in expected or row["id"] in seen or
+                any(row.get(k) != config.get(k) for k in ("task", "block")) or
+                row.get("shared_sha256") != plan.get("shared_sha256")):
+            raise ValueError("Mismatched or duplicate original in task comparison")
+        seen.add(row["id"])
     rows = [_attempt(row, price) for row in attempts]
     planned = Counter(row["variant"] for row in matrix)
     summaries = {variant: _summarize([row for row in rows if row["variant"] == variant], planned[variant])
@@ -244,5 +258,5 @@ def report(plan, attempts):
     return {"plan": plan, "summary": summaries, "attempts": rows, "planned_attempts": len(matrix),
             "metric_definitions": {"calls": "Recorded session starts, one per role launch.",
                                    "responses": "Model responses reported by each session."},
-            "realized_order": [row["id"] for row in rows], "paired": _paired(plan["variants"], rows, matrix),
+            "realized_order": [row["id"] for row in rows], "paired": _paired(plan["variants"], rows, matrix, baseline),
             "cost_basis": {"date": price["date"], "actual_charges_usd": None, "external_grading_cost_usd": None}}
