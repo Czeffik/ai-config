@@ -82,6 +82,8 @@ The baseline must pass. The grader needs evidence that the submitted test exerci
 
 The common participant request includes this launch convention. The reference pays for another purchase after the refund, then retries the original payment with too little credit for a new purchase. It checks the response and unchanged wallet bytes. If the baseline observes zero CLI calls, the report shows zero and omits the unattempted mutation.
 
+The submitted command prints `Refunded CLI replay observed.` or `Refunded CLI replay not observed.` after a successful run. Both the task checker and the standalone command use the [same observer](../tests/evals/standards/java/replay-observer/ObserveReplay.java). Check the diagnostic before final review. If the replay is missing, verify the launcher, classpath and assertion. Early domain-only steps may proceed. The observation leaves the response and command digest intact. Only the external mutation control tests whether a wrong response breaks the suite.
+
 ## Verify submitted write-failure coverage
 
 The [reference suite](../tests/evals/cases/projects/java/reference/src/test/java/SubmissionTests.java) removes write permission from the private directory of an existing wallet with a paid purchase. It checks the storage error, unchanged bytes and directory contents, restores permissions in a finally block and checks both old and new payments after retry and replay. A missing parent tests creation only.
@@ -171,11 +173,13 @@ docker image inspect sha256:5be2de72020e933ab2be18918bcfaaa644d162dd370ea556dc22
 COPYFILE_DISABLE=1 tar --no-xattrs -cf - \
   tests/evals/experiments/Wallet-checker.Dockerfile \
   tests/evals/experiments/wallet-check.sh \
+  tests/evals/standards/java/WalletReplay.java \
+  tests/evals/standards/java/replay-observer \
   tests/evals/cases/projects/java/project/src/test/java/PublicChecks.java |
   DOCKER_BUILDKIT=0 docker build --force-rm --network=none --pull=false \
     --file tests/evals/experiments/Wallet-checker.Dockerfile \
-    --tag ai-config-wallet-checker:task-v2-arm64 -
-task_image=$(docker image inspect --format '{{.Id}}' ai-config-wallet-checker:task-v2-arm64)
+    --tag ai-config-wallet-checker:task-v3-arm64 -
+task_image=$(docker image inspect --format '{{.Id}}' ai-config-wallet-checker:task-v3-arm64)
 AI_WALLET_TASK_CHECK_IMAGE="$task_image" uv run python -m unittest discover -s tests/evals_runner -p test_wallet_runner_checks.py
 ```
 

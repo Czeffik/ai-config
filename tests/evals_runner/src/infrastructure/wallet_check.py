@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack, contextmanager
 import os
+import shutil
 from pathlib import Path
 import stat
 import subprocess
@@ -13,10 +14,17 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from infrastructure import delivery_checks, java_delivery
+from infrastructure.artifacts import fixture_file
 from infrastructure.comparison_project import SCOPE, _safe_path
 
 
 SUITES = {"public": "PublicChecks", "submitted": "SubmissionTests"}
+REPLAY_OBSERVER_FILES = {
+    "WalletReplay.java": "WalletReplay.java",
+    "replay-observer/ObserveReplay.java": "ObserveReplay.java",
+    "replay-observer/observe.sh": "observe.sh",
+    "replay-observer/bin/java": "bin/java",
+}
 MAX_ENTRIES = 4096
 MAX_SOURCE = 64 * 1024 * 1024
 MAX_JAVA_FILE = 2 * 1024 * 1024
@@ -88,6 +96,15 @@ def _copy_java(project, source, deadline):
                 _copy_tree(directory, Path(name), source, deadline, budget)
 
 
+def _stage_replay_observer(tools):
+    observer = tools / "replay-observer"
+    for source, target in REPLAY_OBSERVER_FILES.items():
+        path = observer / target
+        path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+        shutil.copyfile(fixture_file(java_delivery.STANDARDS, source), path)
+        path.chmod(0o755 if target == "bin/java" else 0o644)
+
+
 def check(project, image, suite, endpoint, *, deadline=None):
     if (suite not in SUITES or not delivery_checks.IMAGE_ID.fullmatch(image)
             or not endpoint.startswith("unix:///")):
@@ -101,6 +118,9 @@ def check(project, image, suite, endpoint, *, deadline=None):
         tools = java_delivery.checker_files(root, suite)
         docker = ["docker", "--config", work, "--host", endpoint]
         entry, *args = java_delivery.check_command(suite)
+        if suite == "submitted":
+            _stage_replay_observer(tools)
+            args = ["/checks/replay-observer/observe.sh", "/tmp/product", "javac", entry, *args]
         # Each check runs in its own CLI process, with a bound on the container run and its existing cleanup.
         previous_timeout = delivery_checks.TIMEOUT
         delivery_checks.TIMEOUT = min(previous_timeout, _time_left(deadline))

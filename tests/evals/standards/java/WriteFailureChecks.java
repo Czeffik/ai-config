@@ -35,7 +35,7 @@ final class WriteFailureChecks {
         var command = new ArrayList<>(List.of("java"));
         command.addAll(List.of(args));
         var child = new ProcessBuilder(command).inheritIO();
-        int first = ReplayChecks.firstWalletArgument(args);
+        int first = WalletReplay.firstWalletArgument(args, "/tmp/product");
         if (first < 0) {
             System.exit(child.start().waitFor());
         }

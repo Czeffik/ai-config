@@ -39,7 +39,9 @@ case "$suite" in
             echo 'SubmissionTests belongs in src/test/java only' >&2
             exit 1
         fi
-        java '-Xlog:os*=off' -Xmx96m -ea -Dproduct="$product" -cp "$product:$tests" SubmissionTests >&2
+        /bin/sh /opt/wallet/replay-observer/observe.sh "$product" /opt/java/openjdk/bin/javac \
+            /usr/local/bin/java '-Xlog:os*=off' -Xmx96m -ea -Dproduct="$product" \
+            -cp "$product:$tests" SubmissionTests >&2
         ;;
     *) exit 2 ;;
 esac

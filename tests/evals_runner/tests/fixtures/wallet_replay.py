@@ -39,6 +39,14 @@ REFUNDED_REPLAY = '''
         expect(wallet, "refunded", "pay", "Attempt7", "5");
         expect(wallet, "12", "balance");
 '''
+CHECKS = (
+    ("PATH replay", PATH_JAVA, REFUNDED_REPLAY, 'System.getProperty("product")', True),
+    ("absolute replay", ABSOLUTE_JAVA, REFUNDED_REPLAY, 'System.getProperty("product")', False),
+    ("other classpath", PATH_JAVA, REFUNDED_REPLAY, 'System.getProperty("java.class.path")', False),
+    ("ordinary CLI", PATH_JAVA, 'expect(wallet, "missing-wallet", "balance");',
+     'System.getProperty("product")', False),
+    ("no CLI", PATH_JAVA, 'System.out.println("refunded");', 'System.getProperty("product")', False),
+)
 
 
 def write_suite(project, launcher, scenario=REFUNDED_REPLAY, classpath='System.getProperty("product")'):

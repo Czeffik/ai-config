@@ -41,9 +41,18 @@ paths = {opts["target"]: Path(opts["source"]) for mount in mounts
 assert set(paths) == {"/desk", "/checks"}
 assert not (paths["/desk"] / "secret.txt").exists()
 assert (paths["/desk"] / "src/main/java/desk/Main.java").read_text() == "opaque Java source\n"
-assert {path.name for path in paths["/checks"].iterdir()} == (
-    {"grade.sh", "PublicChecks.java"} if suite == "public" else {"grade.sh"}
-)
+tools = paths["/checks"]
+if suite == "public":
+    assert args[-2:] == ["/checks/grade.sh", "public"]
+    assert {path.name for path in tools.iterdir()} == {"grade.sh", "PublicChecks.java"}
+else:
+    assert args[-6:] == ["/checks/replay-observer/observe.sh", "/tmp/product", "javac",
+                        "/bin/sh", "/checks/grade.sh", "submitted"]
+    assert {str(path.relative_to(tools)) for path in tools.rglob("*") if path.is_file()} == {
+        "grade.sh", "replay-observer/WalletReplay.java", "replay-observer/ObserveReplay.java",
+        "replay-observer/observe.sh", "replay-observer/bin/java",
+    }
+    assert os.access(tools / "replay-observer/bin/java", os.X_OK)
 if (tool / "pause").exists():
     signal.pause()
 print("ran " + suite)

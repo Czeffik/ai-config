@@ -14,9 +14,11 @@ from infrastructure.artifacts import REPO, RUNNER, file_digest, fixture_file
 from infrastructure.comparison_project import SCOPE, prepare
 from infrastructure.delivery_project import tree_hash, write_json
 from infrastructure.experiment_task_runtime import task_env, task_runtime, task_source
-from infrastructure.wallet_runner_checks import recipe_checks
+from infrastructure.java_delivery import STANDARDS
 from infrastructure.runtime_inputs import copy_shared_inputs, copy_skill_inputs
+from infrastructure.wallet_check import REPLAY_OBSERVER_FILES
 from infrastructure.wallet_comparison import ADAPTERS, shared_case
+from infrastructure.wallet_runner_checks import recipe_checks
 
 
 ROLES = ("planner", "detailPlanner", "planReviewer", "implementer", "corrector", "codeReviewer",
@@ -196,7 +198,9 @@ def case_inputs(binding, config):
         "replay": 'Launch the CLI from SubmissionTests using java on PATH with -cp System.getProperty("product") '
                   'and desk.Main, as PublicChecks does. An absolute Java path bypasses observation. '
                   'By the final step, replay the original pay after refund even when the remaining balance '
-                  'is below the payment. Assert exit 0, refunded on stdout, empty stderr and unchanged bytes.',
+                  'is below the payment. Assert exit 0, refunded on stdout, empty stderr and unchanged bytes. '
+                  'If submitted checks say "Refunded CLI replay not observed", check the launcher and the '
+                  'replay assertion before final review. Earlier domain-only steps can proceed.',
         "check_inputs": "src/test/java/PublicChecks.java is an existing read-only check input. "
                         "src/test/java/SubmissionTests.java is the missing required check input. "
                         "Include the missing file in the first increment that runs the supplied checks.",
@@ -216,6 +220,9 @@ def runtime_inputs(task):
     sources = {str(path.relative_to(REPO)): file_digest(path) for path in (RUNNER / "src").rglob("*.py")}
     for path in ("wallet_codex_stub.py", "wallet_role_stub.py"):
         sources[path] = file_digest(RUNNER / "tests/fixtures" / path)
+    for name in REPLAY_OBSERVER_FILES:
+        path = fixture_file(STANDARDS, name)
+        sources[str(path.relative_to(REPO))] = file_digest(path)
     if task:
         sources["offline_transport"] = file_digest(fixture_file(REPO, "ai-runner/tests/fixtures/project-offline.mjs"))
         sources["task_runtime"] = task_runtime()

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Use the original launcher for both the observer and the CLI it delegates to.
+set -eu
+exec "$WALLET_OBSERVER_JAVA" '-Xlog:os*=off' -Xmx48m -XX:ActiveProcessorCount=1 \
+    -cp "$WALLET_OBSERVER_DIR" ObserveReplay "$WALLET_OBSERVER_PRODUCT" "$WALLET_OBSERVER_DIR" \
+    "$WALLET_OBSERVER_JAVA" "$@"

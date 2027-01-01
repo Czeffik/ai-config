@@ -14,7 +14,7 @@
   ],
   "environment": {
     "image": "sha256:5be2de72020e933ab2be18918bcfaaa644d162dd370ea556dc2270c235c5ed77",
-    "task_image": "sha256:b8ecb34d65eee5d2d2eead9d8e6e5fc62c58de63bca7961c27caff650072f955",
+    "task_image": "sha256:cfc6b38179fb440134aab87a52c002b3584af0331fe37122729eceb3c5c8ecb3",
     "network": false, "setup": [], "checks": ["public", "submitted"]
   },
   "approval": {"task_plan": "delegated", "skills_plan": "human", "human_release": false},

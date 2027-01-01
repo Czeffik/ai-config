@@ -63,11 +63,11 @@ case "$1" in
         if test "$1" = write_failure; then
             mkdir /tmp/write-evidence
             javac '-J-Xlog:os*=off' -J-Xmx192m --release 21 -proc:none \
-                -d /tmp/replay /checks/ReplayChecks.java /checks/WriteFailureChecks.java || exit 20
+                -d /tmp/replay /checks/WalletReplay.java /checks/WriteFailureChecks.java || exit 20
         else
             mkdir /tmp/replay-evidence
             javac '-J-Xlog:os*=off' -J-Xmx192m --release 21 -proc:none \
-                -d /tmp/replay /checks/ReplayChecks.java || exit 20
+                -d /tmp/replay /checks/WalletReplay.java /checks/ReplayChecks.java || exit 20
             if test "$1" = replay_mutant; then touch /tmp/replay-evidence/mutate; fi
         fi
         suite_exit=0

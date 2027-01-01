@@ -15,9 +15,8 @@ from domain.write_checks import receipt as write_receipt
 FIXTURE = PROJECTS_DIR / "java"
 STARTER = FIXTURE / "project"
 STANDARDS = SUITE / "standards/java"
-REPLAY_FILES = ("ReplayChecks.java", "java")
-WRITE_FILES = ("WriteFailureChecks.java",)
-STANDARD_FILES = ("grade.sh", "ArchitectureChecks.java", *REPLAY_FILES, *WRITE_FILES)
+OBSERVER_FILES = ("WalletReplay.java", "java")
+STANDARD_FILES = ("grade.sh", "ArchitectureChecks.java", *OBSERVER_FILES, "ReplayChecks.java", "WriteFailureChecks.java")
 STARTER_FILES = (
     "README.md", "TASK.md", "src/main/java/desk/Main.java", "src/main/java/desk/domain/Command.java",
     "src/main/java/desk/domain/Event.java", "src/main/java/desk/domain/Wallet.java",
@@ -60,10 +59,10 @@ def checker_files(root, suite):
     standard_files = ["grade.sh"]
     if suite == "architecture":
         standard_files.append("ArchitectureChecks.java")
-    if suite in REPLAY_SUITES or suite == WRITE_SUITE:
-        standard_files.extend(REPLAY_FILES)
+    if suite in REPLAY_SUITES:
+        standard_files.extend((*OBSERVER_FILES, "ReplayChecks.java"))
     if suite == WRITE_SUITE:
-        standard_files.extend(WRITE_FILES)
+        standard_files.extend((*OBSERVER_FILES, "WriteFailureChecks.java"))
     sources = [fixture_file(STANDARDS, name) for name in standard_files]
     if suite == "architecture":
         for name, checksum in JARS.items():

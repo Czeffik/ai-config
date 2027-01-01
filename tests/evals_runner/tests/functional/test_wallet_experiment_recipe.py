@@ -119,6 +119,8 @@ class WalletExperimentRecipe(unittest.TestCase):
             self.assertIn("An absolute Java path bypasses observation", replay)
             self.assertIn("replay the original pay after refund", replay)
             self.assertIn("exit 0, refunded on stdout, empty stderr and unchanged bytes", replay)
+            self.assertIn("Refunded CLI replay not observed", replay)
+            self.assertIn("before final review", replay)
         self.assertIn("first increment", workflows["variants"]["serial"]["prompt"])
         self.assertIn("who owns", workflows["variants"]["serial"]["prompt"])
 
