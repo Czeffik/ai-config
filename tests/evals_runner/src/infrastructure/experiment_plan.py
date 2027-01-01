@@ -178,6 +178,11 @@ def case_inputs(binding, config):
                         "The external grader owns hidden behavior, architecture and mutation checks. "
                         "Provide executable maintained regression and architecture checks in SubmissionTests "
                         "using the Java standard library.",
+        "architecture": "SubmissionTests must check the production architecture on every run, including new classes. "
+                        "Reject classes outside the allowed packages except desk.Main, domain dependencies on "
+                        "adapters or I/O, and direct CLI dependencies on storage or WalletPort. Reject dependency "
+                        "cycles between packages, including subpackages of the same layer. A one-way dependency "
+                        "between CLI subpackages is allowed. The supplied JDK includes jdeps.",
         "check_inputs": "src/test/java/PublicChecks.java is an existing read-only check input. "
                         "src/test/java/SubmissionTests.java is the missing required check input. "
                         "Include the missing file in the first increment that runs the supplied checks.",

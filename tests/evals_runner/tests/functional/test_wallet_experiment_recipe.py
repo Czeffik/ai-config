@@ -103,6 +103,8 @@ class WalletExperimentRecipe(unittest.TestCase):
             self.assertIn("Temurin JDK 25", variant["prompt"])
             self.assertIn("--release 21", variant["prompt"])
             self.assertIn("external grader", variant["prompt"])
+            self.assertIn("SubmissionTests must check the production architecture", variant["prompt"])
+            self.assertIn("cycles between packages, including subpackages of the same layer", variant["prompt"])
         self.assertIn("first increment", workflows["variants"]["serial"]["prompt"])
         self.assertIn("who owns", workflows["variants"]["serial"]["prompt"])
 

@@ -1,7 +1,86 @@
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.spi.ToolProvider;
+import java.util.stream.Collectors;
+
 // Exercise the submitted-test entry point independently of the trusted acceptance probes.
 public final class SubmissionTests {
     public static void main(String[] args) {
+        checkArchitecture();
         PublicChecks.run(SubmissionTests::retryAfterRefund);
+    }
+
+    private static void checkArchitecture() {
+        Path product = Path.of(System.getProperty("product"));
+        Set<String> classes;
+        try (var files = Files.walk(product)) {
+            classes = files.filter(path -> path.toString().endsWith(".class"))
+                .map(path -> product.relativize(path).toString().replace(java.io.File.separatorChar, '.'))
+                .map(name -> name.substring(0, name.length() - ".class".length()))
+                .collect(Collectors.toSet());
+        } catch (java.io.IOException error) {
+            throw new AssertionError("Cannot inspect product", error);
+        }
+        if (!classes.contains("desk.Main")) throw new AssertionError("Missing desk.Main");
+        for (String name : classes) {
+            if (!name.equals("desk.Main") && !name.startsWith("desk.domain.")
+                    && !name.startsWith("desk.interfaces.") && !name.startsWith("desk.infrastructure.")) {
+                throw new AssertionError("foreign package: " + name);
+            }
+        }
+
+        var text = new StringWriter();
+        var output = new PrintWriter(text);
+        int exit = ToolProvider.findFirst("jdeps").orElseThrow().run(
+            output, output, "-verbose:class", "-filter:none", product.toString());
+        output.flush();
+        if (exit != 0) throw new AssertionError("Cannot read dependencies: " + text);
+        Map<String, Set<String>> packages = new HashMap<>();
+        var inspected = new HashSet<String>();
+        for (String line : text.toString().lines().toList()) {
+            String[] fields = line.strip().split("\\s+", 4);
+            if (fields.length != 4 || !fields[1].equals("->") || !classes.contains(fields[0])) continue;
+            String from = fields[0], to = fields[2];
+            inspected.add(from);
+            if (fields[3].equals("not found")) throw new AssertionError("Unresolved dependency: " + line);
+            checkBoundary(from, to);
+            if (!classes.contains(to)) continue;
+            String source = from.substring(0, from.lastIndexOf('.'));
+            String target = to.substring(0, to.lastIndexOf('.'));
+            if (!source.equals(target)) packages.computeIfAbsent(source, key -> new HashSet<>()).add(target);
+        }
+        if (!inspected.equals(classes)) throw new AssertionError("Incomplete dependency analysis");
+        var checked = new HashSet<String>();
+        for (String name : packages.keySet()) checkCycles(name, packages, new HashSet<>(), checked);
+    }
+
+    private static void checkBoundary(String from, String to) {
+        if (from.startsWith("desk.domain.")) {
+            if (to.matches("java\\.(io|nio\\.file|nio\\.channels|sql|net)\\..*"))
+                throw new AssertionError("domain I/O: " + from + " -> " + to);
+            if (!to.startsWith("desk.domain.") && !to.startsWith("java."))
+                throw new AssertionError("domain dependency: " + from + " -> " + to);
+        }
+        if (from.startsWith("desk.interfaces.")) {
+            if (to.equals("desk.domain.WalletPort")) throw new AssertionError("CLI port access: " + from);
+            if (to.startsWith("desk.infrastructure.")) throw new AssertionError("CLI storage access: " + from);
+        }
+    }
+
+    private static void checkCycles(String name, Map<String, Set<String>> packages,
+                                    Set<String> path, Set<String> checked) {
+        if (checked.contains(name)) return;
+        if (!path.add(name)) throw new AssertionError("package cycle: " + name);
+        for (String dependency : packages.getOrDefault(name, Set.of()))
+            checkCycles(dependency, packages, path, checked);
+        path.remove(name);
+        checked.add(name);
     }
 
     private static void retryAfterRefund(PublicChecks.Desk desk) throws Exception {

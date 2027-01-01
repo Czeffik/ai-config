@@ -255,6 +255,10 @@ All adapters accept `low`, `medium` or `high` effort and a [known model](../test
 
 ## What the architecture results mean
 
+The matched Wallet request includes the frozen starter task and [shared planning context](../tests/evals_runner/src/infrastructure/experiment_plan.py). All participants must supply executable architecture tests. Check dependencies between full package names. For example, a cycle between two CLI subpackages violates this rule even when the layer graph has no cycles.
+
+The [reference suite](../tests/evals/cases/projects/java/reference/src/test/java/SubmissionTests.java) inspects production classes with the JDK dependency tool. Its [qualification tests](../tests/evals_runner/tests/integration/test_wallet_boundaries.py) rebuild a clean baseline and separate source changes for wrong placement, domain dependencies on storage or I/O, direct CLI port access and a package cycle. Each change must trigger the matching assertion. A one-way dependency between the CLI packages must still pass. These controls qualify the reference suite. They do not automatically score a participant’s tests. For an independent assessment, rebuild the changed sources so both source and bytecode checks can see the change.
+
 The trusted [ArchUnit rules](../tests/evals/standards/java/ArchitectureChecks.java) import the entire compiled production tree without adding those classes to the grader classpath. Empty required selections fail. Missing, duplicate or contradictory rule results cannot establish a pass. Inspect `architecture.log` in the private run for the failing types and accesses.
 
 | Check | Evidence and applicable rule |

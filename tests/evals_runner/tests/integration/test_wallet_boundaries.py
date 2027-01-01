@@ -27,6 +27,47 @@ class WalletBoundaries(unittest.TestCase):
     def observe(self, suite):
         return java.run_checks(self.source, IMAGE, self.root / "results", {suite: java.TOTALS[suite]})[suite]
 
+    def test_reference_suite_detects_package_and_layer_regressions_after_a_clean_build(self):
+        # Given the same submitted tests in each build, including a valid one-way dependency.
+        cases = {
+            "foreign package": {"other/Extra": ""},
+            "domain dependency": {"desk/domain/Leak": "desk.infrastructure.FileWallet store;"},
+            "domain I/O": {"desk/domain/Leak": "java.nio.file.Path file;"},
+            "CLI port access": {"desk/interfaces/Leak": "desk.domain.WalletPort port;"},
+            "package cycle": {
+                "desk/interfaces/input/Parser": "desk.interfaces.output.Printer printer;",
+                "desk/interfaces/output/Printer": "desk.interfaces.input.Parser parser;",
+            },
+        }
+
+        def submitted(label):
+            logs = self.root / label
+            result = java.run_checks(self.source, IMAGE, logs, {"submitted": 1})["submitted"]
+            return result["status"], (logs / result["log"]).read_text()
+
+        self.assertEqual("reported", submitted("clean")[0])
+        for index, (violation, sources) in enumerate(cases.items()):
+            with self.subTest(violation=violation):
+                paths = []
+                try:
+                    # When a real source change introduces one fault, compile from scratch.
+                    for name, fields in sources.items():
+                        package, kind = name.rsplit("/", 1)
+                        path = self.desk.parent / (name + ".java")
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_text(f"package {package.replace('/', '.')}; public class {kind} {{ {fields} }}\n")
+                        paths.append(path)
+                    status, log = submitted(f"fault-{index}")
+                    # Then the suite names the violation. A compilation failure is insufficient.
+                    self.assertEqual("fail", status, log)
+                    self.assertIn("AssertionError: " + violation, log)
+                    if violation == "package cycle":
+                        paths[-1].write_text("package desk.interfaces.output; public class Printer {}\n")
+                        self.assertEqual("reported", submitted("one-way")[0])
+                finally:
+                    for path in paths:
+                        path.unlink()
+
     def assert_only_rule_fails(self, name):
         result = self.observe("architecture")
         self.assertEqual("fail", result["status"])
