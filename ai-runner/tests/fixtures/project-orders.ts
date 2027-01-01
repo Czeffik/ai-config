@@ -93,11 +93,13 @@ export function ordersChanges(f: ReturnType<typeof ordersProject>) {
   const proposal = {
     summary: "Add order lookup and examples",
     guidanceIssue: null,
+    incomplete: null,
     writes: { [paths[1]]: tests, [paths[0]]: wrong },
   };
   const fix = {
     summary: ordersAcceptance.correction,
     guidanceIssue: null,
+    incomplete: null,
     support: null,
     writes: { [paths[0]]: source },
   };

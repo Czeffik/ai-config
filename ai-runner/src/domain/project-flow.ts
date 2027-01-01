@@ -18,7 +18,7 @@ import {
   planningBudgetStop,
 } from "./project-planning.js";
 import { checkSummary } from "./project-evidence.js";
-import { verificationStop } from "./project-verification.js";
+import { stagedIncomplete, verificationStop } from "./project-verification.js";
 import { prepareTaskCommit, reviewedChange } from "./project-commit.js";
 import type { GuidanceEvidence } from "./project-instructions.js";
 import { validateWriter } from "./project-policy.js";
@@ -217,8 +217,16 @@ function decodeAnswer(t: ProjectTask, answer: unknown) {
         ? draft
         : null;
     }
-    default:
-      return validateWriter(answer, t.phase === "correcting");
+    default: {
+      const writer = validateWriter(answer, t.phase === "correcting");
+      if (
+        t.phase === "correcting" &&
+        stagedIncomplete(t) &&
+        writer?.incomplete === undefined
+      )
+        return null;
+      return writer;
+    }
   }
 }
 
@@ -232,8 +240,10 @@ function projectionBinding(
   t: ProjectTask,
   ports: TaskPorts,
   files: readonly MeasuredText[],
+  incomplete?: string | null,
 ) {
-  return ports.digest(JSON.stringify([binding(t, ports), files]));
+  const projection = incomplete === undefined ? [files] : [files, incomplete];
+  return ports.digest(JSON.stringify([binding(t, ports), ...projection]));
 }
 
 function nextWriter(t: ProjectTask) {
@@ -269,7 +279,11 @@ function afterTurn(
   if ("subject" in answer)
     return { phase: "code-review", subject: answer.subject };
   if ("support" in answer && typeof answer.support === "string")
-    return reconsiderFinding(t, answer.summary, answer.support, diff);
+    return stagedIncomplete(t)
+      ? {
+          stop: "Known assignment work requires a measured correction. Inspect the worktree and report.",
+        }
+      : reconsiderFinding(t, answer.summary, answer.support, diff);
   if (!files?.length)
     return { stop: "No measured change. Inspect the writer turn." };
   const attempt = t.attempt + 1;
@@ -280,8 +294,16 @@ function afterTurn(
     frozen: {
       resource,
       files,
-      binding: projectionBinding({ ...t, attempt }, ports, files),
+      binding: projectionBinding(
+        { ...t, attempt },
+        ports,
+        files,
+        answer.incomplete,
+      ),
       summary: answer.summary,
+      ...(answer.incomplete === undefined
+        ? {}
+        : { incomplete: answer.incomplete }),
     },
   };
 }
@@ -460,10 +482,14 @@ function checkFailure(t: ProjectTask, check: GateResult) {
 
 function afterCheck(t: ProjectTask, check: GateResult): Patch {
   const checks = [...t.checks, check];
-  if (!check.passed)
-    return { checks, ...correction(t, [checkFailure(t, check)]) };
-  if (checks.length !== t.project.checks.length)
+  if (check.passed && checks.length !== t.project.checks.length)
     return { checks, phase: "checking" };
+  const incomplete = stagedIncomplete(t);
+  const feedback = incomplete
+    ? ["Writer reports incomplete assignment work: " + incomplete]
+    : [];
+  if (!check.passed) feedback.push(checkFailure(t, check));
+  if (feedback.length) return { checks, ...correction(t, feedback) };
   return {
     checks,
     ...carriedAnswers({ ...t, checks }),
@@ -499,7 +525,8 @@ async function workspaceEffect(
       const frozen = t.frozen!;
       if (
         !frozen ||
-        frozen.binding !== projectionBinding(t, ports, frozen.files) ||
+        frozen.binding !==
+          projectionBinding(t, ports, frozen.files, frozen.incomplete) ||
         frozen.files.some((f) => !step.files.includes(f.path))
       )
         throw Error("Stale or invalid projection.");
@@ -522,6 +549,9 @@ async function workspaceEffect(
           attempt: t.attempt,
           tree: result.tree,
           summary: frozen.summary,
+          ...(frozen.incomplete === undefined
+            ? {}
+            : { incomplete: frozen.incomplete }),
         },
       };
     }

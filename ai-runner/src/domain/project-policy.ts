@@ -59,6 +59,7 @@ export const environmentSchema = z.strictObject({
 export type Environment = DeepReadonly<z.infer<typeof environmentSchema>>;
 export const writerResponseSchema = z.strictObject({
   guidanceIssue: z.string().trim().min(1).max(4000).nullable(),
+  incomplete: z.string().trim().min(1).max(4000).nullable(),
   summary: z.string().trim().min(1).max(4000),
 });
 export const correctionResponseSchema = writerResponseSchema.extend({
@@ -68,6 +69,7 @@ export const correctionResponseSchema = writerResponseSchema.extend({
 // Keep omitted fields compatible when validating a writer answer locally.
 const writerSchema = writerResponseSchema.partial({
   guidanceIssue: true,
+  incomplete: true,
 });
 const correctionSchema = writerSchema.extend({
   support: correctionResponseSchema.shape.support.default(null),
@@ -77,10 +79,11 @@ export function validateWriter(raw: unknown, correcting = false) {
     ? correctionSchema.safeParse(raw)
     : writerSchema.safeParse(raw);
   if (!parsed.success || containsCredential(parsed.data)) return null;
+  const { guidanceIssue, incomplete } = parsed.data;
+  const support = "support" in parsed.data && parsed.data.support;
   if (
-    "support" in parsed.data &&
-    parsed.data.support &&
-    parsed.data.guidanceIssue
+    (incomplete && guidanceIssue) ||
+    (support && (guidanceIssue || incomplete))
   )
     return null;
   return freeze(parsed.data);

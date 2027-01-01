@@ -28,6 +28,7 @@ function writerResponse(role: string) {
   )!;
   const output = {
     guidanceIssue: null,
+    incomplete: correcting ? null : "Add the second assigned assertion.",
     summary: "Updated source and added coverage.",
     ...(correcting ? { support: null } : {}),
   };
@@ -83,6 +84,7 @@ test.skipIf(!executable).for(["implementer", "corrector"])(
         required: Object.keys(output),
         properties: {
           guidanceIssue: nullable,
+          incomplete: nullable,
           ...(correcting ? { support: nullable } : {}),
         },
       },

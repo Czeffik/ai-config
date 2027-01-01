@@ -18,7 +18,12 @@ const instructions = {
     "If only a change to the plan can satisfy an obligation, set guidanceIssue to an object with kind assignment, the obligation, evidence of the conflict, and the affected earlier step ID in predecessor or exact path in path. Use null for an unused target. Never change scope yourself. For an owner decision use kind owner with the question. For missing mandatory guidance use a string. Mark approach and tests as blocked for any issue.",
   review:
     "Independently review against the original request, owner input, applicable rules, correctness, architecture, safety, testing and performance where relevant. Recheck earlier findings against this version. Use [] for empty categories. Summarize evidence and residual risks separately. No speculative blockers.",
-  edit: "The runner checks your edits after you return. Use apply_patch to edit only the exact assigned files. Use Delete File for a deletion. For a move, delete the source and add the destination in the same turn using the two assigned paths. New paths start with mode 0644. The runner preserves the original mode when an earlier attempt in this step deleted a path and you restore it. Write the tests first, then implement the change. Correct the existing candidate using the runner diagnostics and prior findings. Return a short summary. Never supply a patch or a file list in your answer. Set guidanceIssue to null unless unresolved guidance blocks the assignment. If blocked, make no edits and describe the conflict in guidanceIssue.",
+  edit:
+    "The runner checks your edits after you return. Use apply_patch to edit only the exact assigned files. Use Delete File for a deletion. For a move, delete the source and add the destination in the same turn using the two assigned paths. New paths start with mode 0644. The runner preserves the original mode when an earlier attempt in this step deleted a path and you restore it. " +
+    "Write the tests first, then implement the change. Correct the existing candidate using the runner diagnostics and prior findings. " +
+    "Before returning, check your edits against the approved assignment, including its required behavior, tests and guidance updates. Finish any known missing work in the same turn where possible within the approved scope. " +
+    "Set incomplete to null when the assignment is complete. If mandatory work remains after your edits, name that work in incomplete. Leave running the approved checks to the runner. " +
+    "Return a short summary. Never supply a patch or a file list in your answer. Set guidanceIssue to null unless unresolved guidance blocks the assignment. If blocked by guidance, make no edits, set incomplete to null and describe the conflict in guidanceIssue.",
 };
 
 const planningEvidence =
@@ -51,7 +56,7 @@ const roleText = {
   correcting:
     instructions.edit +
     evidenceContext +
-    " For a code change return support: null. If a source finding is mistaken and every check passed, you may rebut it once. Make no changes, return guidanceIssue: null, explain why in summary and quote one complete changed line from candidateDiff including its + or - in support. Failed checks require a correction.",
+    " For a code change return support: null. If a source finding is mistaken, every check passed and no known assignment work remains, you may rebut it once. Make no changes, return guidanceIssue: null and incomplete: null, explain why in summary and quote one complete changed line from candidateDiff including its + or - in support. Failed checks require a correction.",
 };
 
 const drafts = {

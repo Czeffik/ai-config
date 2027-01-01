@@ -80,6 +80,17 @@ export function expectSubmission(
     prompt.lastIndexOf("\n\n"),
   );
   expect(delivered).toContain(projection.instruction);
+  if (phase === "implementing" || phase === "correcting") {
+    expect(prompt).toContain(
+      "Before returning, check your edits against the approved assignment",
+    );
+    expect(prompt).toContain("Finish any known missing work in the same turn");
+    expect(schema).toMatchObject({
+      properties: {
+        incomplete: { anyOf: expect.arrayContaining([{ type: "null" }]) },
+      },
+    });
+  }
   expect(delivered).toContain("Project instructions take precedence");
   expect(delivered).toContain("Never extend a sibling");
   expect(delivered).toContain("System, user and enforced runtime constraints");

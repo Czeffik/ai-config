@@ -5,6 +5,7 @@ import {
   decideTask,
 } from "../../src/domain/project-task.js";
 import { draft, plannedTask, step } from "../fixtures/project-task.js";
+import { roleTemplate } from "../../src/domain/project-role-text.js";
 import { planReference } from "../../src/domain/project-flow.js";
 import {
   correctionResponseSchema,
@@ -25,9 +26,25 @@ it("keeps local writer validation compatible with omitted nullable fields", () =
   expect(corrected).toStrictEqual({ ...answer, support: null });
 });
 
-it("requires explicit nullable guidance and support in native writer responses", () => {
+it.each(["implementing", "correcting"] as const)(
+  "directs the %s writer to finish known omissions in the same turn",
+  (phase) => {
+    const prompt = roleTemplate(phase);
+    expect(prompt).toContain(
+      "Before returning, check your edits against the approved assignment",
+    );
+    expect(prompt).toContain("Finish any known missing work in the same turn");
+    expect(prompt).toContain("incomplete");
+  },
+);
+
+it("requires explicit nullable guidance, completeness and support in native writer responses", () => {
   // given: a writer response with explicit nulls for its nullable fields
-  const edit = { summary: "Updated the input.", guidanceIssue: null };
+  const edit = {
+    summary: "Updated the input.",
+    guidanceIssue: null,
+    incomplete: null,
+  };
   const correction = { ...edit, support: null };
 
   // when: the native schemas validate the responses
@@ -42,6 +59,11 @@ it("requires explicit nullable guidance and support in native writer responses",
       .success,
   ).toBe(false);
   expect(correctionResponseSchema.safeParse(edit).success).toBe(false);
+  const { incomplete: _omitted, ...legacy } = edit;
+  expect(writerResponseSchema.safeParse(legacy).success).toBe(false);
+  expect(
+    correctionResponseSchema.safeParse({ ...legacy, support: null }).success,
+  ).toBe(false);
 });
 
 it.each([
@@ -64,6 +86,7 @@ it.each([
     const answer = {
       summary: "Updated the input.",
       guidanceIssue: null,
+      incomplete: null,
       ...fields,
     };
 
@@ -86,6 +109,17 @@ it.each([
     ).toBeNull();
   },
 );
+
+it("validates the bounded omission independently of summary, guidance and support", () => {
+  const answer = { summary: "Updated the input.", incomplete: " Add a test. " };
+  expect(validateWriter(answer)).toMatchObject({ incomplete: "Add a test." });
+  for (const incomplete of [" ", "x".repeat(4001), "api_key=synthetic-fixture"])
+    expect(validateWriter({ ...answer, incomplete })).toBeNull();
+  expect(
+    validateWriter({ ...answer, guidanceIssue: "Conflicting rules." }),
+  ).toBeNull();
+  expect(validateWriter({ ...answer, support: "+new" }, true)).toBeNull();
+});
 
 it("binds the launcher commit and model source digest into the reviewed reference", () => {
   // given: the same plan, project and requested settings

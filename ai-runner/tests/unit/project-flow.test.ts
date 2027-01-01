@@ -1327,6 +1327,289 @@ it("replays the Wallet evidence-only reply to a second blocking review offline",
   });
 });
 
+const missingReplay = "Add the refund replay with insufficient balance.";
+const incompleteEdit = { ...edit, incomplete: missingReplay };
+const completeEdit = { ...edit, incomplete: null };
+
+it("treats a historical writer summary as prose", async () => {
+  const h = taskHarness([
+    {
+      ...edit,
+      summary:
+        "The edit is incomplete. Missing required work: " + missingReplay,
+    },
+    review,
+  ]);
+  const out = await driveTask(
+    plannedTask({ phase: "approved", approval: "operator" }),
+    h.ports,
+  );
+  expect(h.roles).toEqual(["implementer", "finalReviewer"]);
+  expect(out).toMatchObject({ kind: "changed", task: { phase: "ready" } });
+});
+
+it.each([true, false])(
+  "checks a measured incomplete edit before correction and checks again before review (last gate passes: %s)",
+  async (passes) => {
+    // given: an initial edit that omits an assigned case and two approved gates
+    const task = plannedTask({ phase: "approved", approval: "operator" });
+    const env = task.project.environment!;
+    const project = {
+      ...task.project,
+      checks: [["test"], ["build"]],
+      environment: {
+        ...env,
+        suites: [env.suites[0]!, { ...env.suites[0]!, id: "build" }],
+      },
+      commitSubject: "draft" as const,
+    };
+    const h = taskHarness(
+      [
+        incompleteEdit,
+        completeEdit,
+        { subject: "Cover replay", tree: "basexx", parent: task.head },
+        review,
+      ],
+      [true, passes, true, true],
+    );
+
+    const out = await driveTask({ ...task, project }, h.ports);
+
+    // then: only the corrected, freshly checked candidate gets a subject and review
+    expect(h.roles).toEqual([
+      "implementer",
+      "corrector",
+      "subjectDrafter",
+      "finalReviewer",
+    ]);
+    const correction = h.states.find((t) => t.pending === "corrector")!;
+    expect(correction.feedback).toContainEqual(
+      expect.stringContaining(missingReplay),
+    );
+    if (!passes)
+      expect(correction.feedback).toContainEqual(
+        expect.stringContaining('"command":"build"'),
+      );
+    expect(correction.checks).toMatchObject([
+      { passed: true, request: { tree: "basex", attempt: 1, index: 0 } },
+      { passed: passes, request: { tree: "basex", attempt: 1, index: 1 } },
+    ]);
+    expect(
+      h.states.find((t) => t.pending === "finalReviewer")?.checks,
+    ).toMatchObject([
+      { passed: true, request: { tree: "basexx", attempt: 2, index: 0 } },
+      { passed: true, request: { tree: "basexx", attempt: 2, index: 1 } },
+    ]);
+    expect(h.effects).toEqual([
+      "branch",
+      "edit",
+      "check",
+      "check",
+      "edit",
+      "check",
+      "check",
+      "commit",
+    ]);
+    expect(out).toMatchObject({ kind: "changed", task: { phase: "ready" } });
+  },
+);
+
+it.each([
+  { limit: { corrections: 0 }, stop: /Correction limit/ },
+  { limit: { maxCalls: 2 }, stop: /budget/ },
+])(
+  "preserves checked incomplete work when $limit prevents correction",
+  async ({ limit, stop }) => {
+    const task = plannedTask({ phase: "approved", approval: "operator" });
+    const h = taskHarness([incompleteEdit]);
+    const out = await driveTask(
+      { ...task, project: { ...task.project, ...limit } },
+      h.ports,
+    );
+    expect(h.roles).toEqual(["implementer"]);
+    expect(h.effects).toEqual(["branch", "edit", "check"]);
+    expect(out).toMatchObject({
+      kind: "changed",
+      task: {
+        phase: "correcting",
+        stop: expect.stringMatching(stop),
+        correction: 0,
+        feedback: [expect.stringContaining(missingReplay)],
+        tree: "basex",
+      },
+    });
+  },
+);
+
+it("retains a writer omission across restart before staging and before a refused check", async () => {
+  const task = plannedTask({ phase: "approved", approval: "operator" });
+  const h = taskHarness([incompleteEdit, completeEdit, review]);
+  await expect(
+    driveTask(task, {
+      ...h.ports,
+      save: (snapshot) => {
+        h.ports.save(snapshot);
+        if (snapshot.phase === "staging" && !snapshot.pending)
+          throw Error("Runner stopped after saving the writer reply.");
+      },
+    }),
+  ).rejects.toThrow("Runner stopped after saving the writer reply.");
+  const frozen = h.states.at(-1)!;
+  expect(frozen).toMatchObject({
+    phase: "staging",
+    pending: null,
+    frozen: { incomplete: missingReplay },
+  });
+
+  const refused = await driveTask(frozen, {
+    ...h.ports,
+    check: async () => ({ kind: "notStarted", reason: "Checker unavailable." }),
+  });
+  if (refused.kind !== "changed") throw Error("Check refusal did not settle.");
+  expect(refused.task).toMatchObject({
+    phase: "checking",
+    pending: null,
+    tree: "basex",
+    checks: [],
+  });
+
+  const done = await driveTask(refused.task, h.ports);
+  expect(h.roles).toEqual(["implementer", "corrector", "finalReviewer"]);
+  expect(h.effects).toEqual([
+    "branch",
+    "edit",
+    "check",
+    "edit",
+    "check",
+    "commit",
+  ]);
+  expect(h.states.find((t) => t.pending === "corrector")?.feedback).toEqual([
+    expect.stringContaining(missingReplay),
+  ]);
+  expect(done).toMatchObject({ kind: "changed", task: { phase: "ready" } });
+});
+
+it.each([
+  { response: completeEdit, files: [], stop: /No measured change/ },
+  {
+    response: { ...completeEdit, support: "+new" },
+    files: [],
+    stop: /Known assignment work/,
+  },
+  {
+    response: edit,
+    files: [{ path: "input.ts", content: "fixed" }],
+    stop: /Invalid role output/,
+  },
+])(
+  "requires a measured, explicit completion before review ($stop)",
+  async ({ response, files, stop }) => {
+    const h = taskHarness([incompleteEdit, response]);
+    const out = await driveTask(
+      plannedTask({ phase: "approved", approval: "operator" }),
+      {
+        ...h.ports,
+        async ask(...args) {
+          const turn = await h.ports.ask(...args);
+          return args[1].role === "corrector" ? { ...turn, files } : turn;
+        },
+      },
+    );
+    expect(h.roles).toEqual(["implementer", "corrector"]);
+    expect(h.effects).toEqual(["branch", "edit", "check"]);
+    expect(out).toMatchObject({
+      kind: "changed",
+      task: {
+        phase: "correcting",
+        attempt: 1,
+        correction: 0,
+        stop: expect.stringMatching(stop),
+        feedback: [expect.stringContaining(missingReplay)],
+      },
+    });
+  },
+);
+
+it("keeps a pending evidence question on the final checked tree after an incomplete correction", async () => {
+  const question = { check: 1, fact: "exit", suite: null };
+  const h = taskHarness([
+    completeEdit,
+    {
+      ...review,
+      blocking: ["Add the required replay case."],
+      evidenceQuestions: [question],
+    },
+    incompleteEdit,
+    completeEdit,
+    review,
+  ]);
+  const out = await driveTask(
+    plannedTask({ phase: "approved", approval: "operator" }),
+    h.ports,
+  );
+  expect(h.roles).toEqual([
+    "implementer",
+    "finalReviewer",
+    "corrector",
+    "corrector",
+    "finalReviewer",
+  ]);
+  const corrector = h.states.filter((t) => t.pending === "corrector").at(-1)!;
+  expect(corrector).toMatchObject({
+    attempt: 2,
+    evidenceRequests: [question],
+    feedback: [expect.stringContaining(missingReplay)],
+  });
+  const reviewer = h.states
+    .filter((t) => t.pending === "finalReviewer")
+    .at(-1)!;
+  expect(reviewer).toMatchObject({
+    attempt: 3,
+    evidenceRequests: [question],
+    feedback: [expect.stringMatching(/basexxx attempt 3.*exit status 0/)],
+  });
+  expect(out).toMatchObject({ kind: "changed", task: { phase: "ready" } });
+});
+
+it("blocks a recovered checkpoint that tries to review an incomplete candidate", async () => {
+  const task = plannedTask({ phase: "approved", approval: "operator" });
+  const h = taskHarness([incompleteEdit]);
+  const stopped = await driveTask(
+    { ...task, project: { ...task.project, corrections: 0 } },
+    h.ports,
+  );
+  if (stopped.kind !== "changed") throw Error("Missing correction checkpoint.");
+  const out = await driveTask(
+    { ...stopped.task, phase: "code-review" },
+    h.ports,
+  );
+  expect(out).toMatchObject({
+    kind: "changed",
+    task: {
+      phase: "blocked",
+      stop: expect.stringContaining("completion of the writer's assignment"),
+    },
+  });
+  expect(h.roles).toEqual(["implementer"]);
+  expect(h.effects).toEqual(["branch", "edit", "check"]);
+});
+
+it("keeps the approved scope binding when the writer reports an omission", async () => {
+  const h = taskHarness([incompleteEdit]);
+  await expect(
+    driveTask(plannedTask({ phase: "approved", approval: "operator" }), {
+      ...h.ports,
+      async ask(...args) {
+        return {
+          ...(await h.ports.ask(...args)),
+          files: [{ path: "unassigned.ts", content: "outside scope" }],
+        };
+      },
+    }),
+  ).rejects.toThrow("Stale or invalid projection.");
+  expect(h.effects).toEqual(["branch"]);
+});
+
 it("retains the passing prefix and failed gate for the corrector on the same tree", async () => {
   // given: two mandatory suites with a failure in the second
   const task = plannedTask({ phase: "approved", approval: "operator" });

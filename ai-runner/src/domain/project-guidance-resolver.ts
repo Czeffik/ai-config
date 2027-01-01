@@ -75,9 +75,9 @@ const ambiguity = {
   "plan-review":
     "Put decisions only the owner can settle in questions. Use missingEvidence for specific facts the planner must establish before approval.",
   implementing:
-    "Report unresolved guidance ambiguity or missing evidence in guidanceIssue and stop.",
+    "Use guidanceIssue for unresolved guidance or missing prerequisite evidence. Use incomplete for known assignment work that remains after the edit.",
   correcting:
-    "Use guidanceIssue for unresolved guidance. Use support only for a documented dispute of a source finding on a passing candidate.",
+    "Use guidanceIssue for unresolved guidance and incomplete for known assignment work that remains after the edit. Use support only for a documented dispute of a source finding on a passing candidate with no outstanding writer omissions.",
   "code-review":
     "Report source or policy violations in blocking findings. Request missing check evidence in evidenceQuestions.",
   committing:

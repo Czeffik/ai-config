@@ -104,6 +104,74 @@ it("keeps a dirty checkout untouched through correction, independent review and 
   });
 }, 90000);
 
+it("corrects a known omission after passing checks and reviews only the completed candidate", ({
+  onTestFinished,
+}) => {
+  // given: the check can pass before the assigned test includes its missing case
+  const f = projectCli();
+  onTestFinished(f.dispose);
+  f.configure();
+  const test = "process.stdout.write('ok')";
+  const incomplete = "Add an assertion for the changed input value.";
+  f.script([
+    f.plan,
+    review,
+    {
+      ...edit,
+      incomplete,
+      writes: { "src/input.ts": "new", "src/input.test.cjs": test },
+    },
+    {
+      ...edit,
+      incomplete: null,
+      support: null,
+      writes: {
+        "src/input.test.cjs":
+          "require('node:assert/strict').equal(require('node:fs').readFileSync('src/input.ts', 'utf8'), 'new');\n" +
+          test,
+      },
+    },
+    review,
+  ]);
+
+  const plan = f.ok(
+    "plan",
+    "Change old to new and exercise the new value",
+    "--live",
+  );
+  f.ok("approve", plan.id, "--ref", plan.ref);
+  const ready = f.ok("execute", plan.id, "--live", "--trust-project");
+
+  // then: the corrector sees the known omission alongside the original passing check
+  const report = f.ok("report", plan.id);
+  const [first, fresh] = report.verification;
+  expect(first).toMatchObject({ attempt: 1, passed: true });
+  expect(fresh).toMatchObject({ attempt: 2, passed: true });
+  expect(fresh.tree).not.toBe(first.tree);
+  expect(report.calls.map((call: { role: string }) => call.role)).toEqual([
+    "planner",
+    "planReviewer",
+    "implementer",
+    "corrector",
+    "finalReviewer",
+  ]);
+  const correction = JSON.parse(f.prompt(3).split("\n").at(-1)!);
+  expect(correction).toMatchObject({
+    feedback: [expect.stringContaining(incomplete)],
+    results: [{ attempt: 1, tree: first.tree, passed: true }],
+    discussion: [{ role: "implementer", response: { incomplete } }],
+  });
+  const verdict = JSON.parse(f.prompt(4).split("\n").at(-1)!);
+  expect(verdict).toMatchObject({
+    results: [{ attempt: 2, tree: fresh.tree, passed: true }],
+  });
+  expect(ready.phase).toBe("ready");
+  expect(report.changes).toMatchObject([
+    { attempt: 2, tree: fresh.tree, reviewSession: "offline-4" },
+  ]);
+  expect(f.git("rev-parse", ready.head + "^{tree}")).toBe(fresh.tree);
+}, 90000);
+
 it("checks and reviews both sides of a move and a deletion through correction", ({
   onTestFinished,
 }) => {
@@ -364,8 +432,13 @@ it.for([undefined, "writer", "runner"] as const)(
 
     // and: each writer receives the strict response contract and the approved checks
     for (const [index, role, required, results] of [
-      [2, "implementer", ["guidanceIssue", "summary"], []],
-      [3, "corrector", ["guidanceIssue", "summary", "support"], [failed]],
+      [2, "implementer", ["guidanceIssue", "incomplete", "summary"], []],
+      [
+        3,
+        "corrector",
+        ["guidanceIssue", "incomplete", "summary", "support"],
+        [failed],
+      ],
     ] as const) {
       const { prompt, schema } = f.submission(index);
       expect(schema).toMatchObject({ required, additionalProperties: false });
@@ -1024,7 +1097,7 @@ it("passes an unchanged measured writer rebuttal to a fresh final reviewer", ({
     },
   ]);
   expect(f.submission(4).schema).toMatchObject({
-    required: ["guidanceIssue", "summary", "support"],
+    required: ["guidanceIssue", "incomplete", "summary", "support"],
   });
   const fresh = JSON.parse(f.prompt(5).split("\n").at(-1)!);
   expect(fresh.feedback).toEqual([

@@ -215,6 +215,23 @@ function gateBatchIssue(t: ProjectTask, stageIndex: number) {
     : "check " + (checkIndex + 1) + " settlement";
 }
 
+type StageReceipt = {
+  tree: string;
+  attempt: number;
+  incomplete?: string | null;
+};
+
+function lastStage(t: ProjectTask) {
+  return t.history.map((row) => row.event).lastIndexOf("staging");
+}
+
+export function stagedIncomplete(t: ProjectTask) {
+  const staged = t.history[lastStage(t)]?.evidence as StageReceipt | undefined;
+  return staged?.tree === t.tree && staged?.attempt === t.attempt
+    ? (staged.incomplete ?? null)
+    : null;
+}
+
 export function verificationStop(t: ProjectTask) {
   function missing(what: string) {
     return (
@@ -232,9 +249,8 @@ export function verificationStop(t: ProjectTask) {
     return issue ? missing(issue) : null;
   }
 
-  const stage = t.history.map((row) => row.event).lastIndexOf("staging");
-  const staged = t.history[stage]?.evidence as
-    { tree: string; attempt: number } | undefined;
+  const stage = lastStage(t);
+  const staged = t.history[stage]?.evidence as StageReceipt | undefined;
   if (!t.tree || staged?.tree !== t.tree || staged.attempt !== t.attempt)
     return missing("the staged candidate");
 
@@ -245,6 +261,8 @@ export function verificationStop(t: ProjectTask) {
     return completed < t.project.checks.length
       ? null
       : missing("the next approved check");
+  if (t.phase !== "correcting" && staged.incomplete)
+    return missing("completion of the writer's assignment");
   if (t.phase === "correcting" && t.checks.at(-1)?.passed === false)
     return null;
   if (!passedGates(t, t.project.environment!, t.attempt))

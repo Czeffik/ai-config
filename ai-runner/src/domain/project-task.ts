@@ -400,6 +400,7 @@ export type ProjectTask = DeepReadonly<
       files: readonly MeasuredText[];
       binding: string;
       summary: string;
+      incomplete?: string | null;
     } | null;
     reviewed: string | null;
     subject: string | null;
