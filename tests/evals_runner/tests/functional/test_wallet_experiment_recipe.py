@@ -11,6 +11,7 @@ import tempfile
 import unittest
 
 from infrastructure.artifacts import RUNNER
+from infrastructure.experiment_plan import prepare_guidance
 
 
 class WalletExperimentRecipe(unittest.TestCase):
@@ -74,16 +75,40 @@ class WalletExperimentRecipe(unittest.TestCase):
             if variant["adapter"] == "task":
                 recipe = variant["recipe"]
                 self.assertEqual((1, 2, 20), (recipe["planRevisions"], recipe["corrections"], recipe["maxCalls"]))
-        self.assertEqual({"task_plan": "delegated", "skills_plan": "human", "human_release": False},
-                         workflows["config"]["approval"])
         self.assertEqual({"date": "2026-12-28", "rates": {
             "gpt-6.1-terra": {"uncached_input": "1", "cached_input": "0.05", "output": "5"},
             "gpt-6.2-sol": {"uncached_input": "2", "cached_input": "0.10", "output": "10"},
             "gpt-6.3-astra": {"uncached_input": "8", "cached_input": "0.40", "output": "40"},
         }}, workflows["config"]["price"])
-        for operator_input in ("wallet-experiment", "wallet-workflows.json", "wallet-models.json",
-                               "grader_sha256", "planned_attempts"):
-            self.assertNotIn(operator_input, workflows["variants"]["skills"]["prompt"])
+
+    def test_both_blocks_pin_autonomous_approval_and_keep_operator_inputs_private(self):
+        # When preparing the shipped blocks, then both freeze the same operator and approval policy.
+        workflows, models = self.prepare()
+        for plan in (workflows, models):
+            for layer in (plan["config"], plan["shared"]):
+                self.assertEqual({"responder": "wallet-operator", "max_revisions": 2}, layer["operator"])
+                self.assertEqual({"task_plan": "delegated", "skills_plan": "delegated", "human_release": False},
+                                 layer["approval"])
+            self.assertNotIn("src/test/java/SubmissionTests.java", plan["shared"]["files"])
+
+        skills = workflows["variants"]["skills"]
+        self.assertEqual("delegated", skills["skills_plan"])
+        self.assertEqual(["define-task", "implement-change"], skills["skills"])
+        self.assertIn("independent review and delegated plan approval", skills["prompt"])
+
+        # And only the planning variants know how to raise a business question.
+        for name, variant in {**workflows["variants"], **models["variants"]}.items():
+            with self.subTest(variant=name):
+                prompt = variant["prompt"]
+                self.assertEqual(variant["adapter"] in ("skills", "task"), "unresolved business choices" in prompt)
+                for private_input in ("wallet-operator", "wallet-experiment", "scenario-answers.md", "decisions.json",
+                                      "wallet-workflows.json", "wallet-models.json", "HiddenChecks.java",
+                                      "grader_sha256", "planned_attempts"):
+                    self.assertNotIn(private_input, prompt)
+                guidance = self.home / name
+                prepare_guidance(guidance, variant["adapter"], variant["requested"])
+                self.assertFalse((guidance / "skills/wallet-experiment").exists())
+                self.assertEqual([], list(guidance.rglob("scenario-answers.md")))
 
     def test_wallet_recipe_binds_editable_files_separately_from_planning_context(self):
         # When preparing a matched preview, then native recipes pin the grader's editable scope.

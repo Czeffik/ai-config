@@ -1,33 +1,47 @@
 ---
 name: wallet-experiment
-description: Prepare or repeat the matched Java Wallet workflow and model comparison. Preview both blocks with one original attempt per arm by default, then collect evidence for an explicitly authorized run.
+description: Preview the seven Wallet configurations or operate an authorized autonomous evaluation through independent assessment and publication of the GitHub report.
 disable-model-invocation: true
 ---
 
-# Repeat the Java Wallet experiment
+# Run the Java Wallet experiment
 
-Run from the ai-config source checkout. In installed Codex, read the absolute source path on line one of the adjacent `SKILL.md.ai-config`. In Claude Code, resolve the installed `SKILL.md` symlink. Resolve the links and commands from that checkout.
+Use the ai-config source checkout. Installed Codex gives its skill path on line one of the adjacent `SKILL.md.ai-config`. In Claude Code resolve the `SKILL.md` symlink. Resolve commands and links from source.
 
-## Prepare both blocks
+## Prepare
 
-Use the [evaluation tools](../../documentation/evaluations.md#run-evaluations) and the [Wallet experiment guide](../../documentation/java-evaluations.md#repeat-the-seven-wallet-configurations). Set `wallet_series` to a new directory outside Git and the system temporary tree with an existing parent under the operator's control. Keep live destinations there too. The helper creates an owner-only directory and writes `workflows.json`, `models.json` and a private `*.preview.json` for each block.
+From the checkout root with [Git, uv and Python](../../documentation/evaluations.md#run-evaluations), prepare outside Git and the temporary tree. Preview starts no sessions.
 
 ```bash
+wallet_series=$(mktemp -d "$HOME/.wallet.XXXXXXXX")/wallet
 uv run tests/evals_runner/evaluate.py experiment prepare "$wallet_series"
 ```
 
-Expect five Terra workflow attempts using plain, rules, standalone skills, one detail planner and two detail planners. Expect two more attempts using the two-planner task workflow with Sol and Astra. All settings request low effort and the unforced service tier. Pass `--rounds N` for N originals per arm in both blocks. The runner rotates each block's starting position by round. Retries are disabled. The helper checks the pinned starter commit, tree and task. It requires both plans to agree on their shared inputs, grader, price card and runtime. It starts no model sessions.
+Inspect both previews. Record fingerprints, images, budgets and schedule. Expect five Terra workflows and two Sol/Astra arms at low effort, one original each with no retries. `--rounds N` rotates each block by round. Verify [matched inputs and limits](../../documentation/java-evaluations.md#repeat-the-seven-wallet-configurations).
 
-Inspect both plans and report their fingerprints, expected counts, requested settings, pinned images and budgets. The attempt cap is 1,800 seconds including approval. The standalone session or task call cap is 1,200 seconds, with a maximum of 20 task role starts. The fixed rates are for API-equivalent estimates. The runner cannot guarantee a token or currency cap.
+## Run and answer
 
-## Execute and collect an authorized run
+Only with explicit live authorization, [qualify the disposable host](../../documentation/java-evaluations.md#authorize-a-separate-live-run), then prepare and inspect fresh plans there. Use the same committed answer bank across both blocks. Keep evidence private and participants isolated.
 
-Use the [Wallet experiment guide](../../documentation/java-evaluations.md#authorize-a-separate-live-run) to qualify the trusted disposable host, client, launcher, pinned images and grader. On macOS, verify the standalone sandbox test in that guide, including both Java checks and local commits. Reprepare the plans in a fresh private directory on that host after qualification and inspect both fingerprints. Confirm that the existing authorization covers live model usage on that host. Verify both plan fingerprints before dispatch. Keep configuration, previews, worktrees, logs and assessment outside Git and outside participant inputs. Do not copy previous results or other arms' evidence into any participant session.
+You are `wallet-operator`. Use a separate interactive PTY (`tty: true`) for each block. Set `wallet_series` to the prepared absolute path and `block` to `workflows` or `models`. Use that block’s inspected fingerprint as `plan`.
 
-Run `evaluate.py experiment run` for each reviewed configuration with its own new destination and the plan's exact `--expect` fingerprint. The supplied workflows block requires a human to check the independently reviewed skills plan and type the displayed `reviewed` challenge. Leave this decision with the human. Only a ready plan reaches approval. Delegated task approval and human plan approval grant no release credit.
+```bash
+umask 022
+uv run tests/evals_runner/evaluate.py experiment run \
+  "$wallet_series/$block.json" "$wallet_series/$block-run" --live \
+  --isolated-host --expect "$plan" --operator wallet-operator > "$wallet_series/$block.stdout"
+```
 
-When explicitly measuring [operator assistance or delegated skills approval](../../documentation/java-evaluations.md#answer-planning-questions-during-an-attempt), apply the agreed policies to both private configurations and preview both again before dispatch. Use the named operator only for genuine business choices. Supply the decision and source through the experiment terminal, keeping the original outcome and revision in the same attempt. Report assistance, wait and cumulative usage separately from unaided results. Preserve stopped attempts and keep any later diagnostics separate.
+Monitor the PTY through exit. For each business question set, use the [scenario answers](references/scenario-answers.md) consistently across both blocks. Send one JSON line via `write_stdin` with the exact `ref`, `"kind":"business"`, `answer` and `source`, then newline. Send a blank line for any unsupported, conflicting or technical question. Preserve stops. Skills and task planning allow two clarifications and delegated approval after independent review. Plain and rules have no dialogue.
 
-Use the [independent assessment and collection procedure](../../documentation/java-evaluations.md#review-a-candidate-and-read-the-report) for each block. Keep stopped attempts and evidence gaps visible. Separate business scenarios, architecture rules, replay coverage and missing evidence from product and release outcomes. Report active time and fixed API-equivalent estimates with coverage and unknowns. One original per arm shows what happened in that run. It cannot establish a general workflow or model ranking.
+## Assess and publish
 
-Finish when both preview fingerprints and the attempt schedule are available, or, for an authorized run, both blocks have private reports with attempts, review status and unresolved evidence gaps. If blocked, report the exact block and the missing authorization, prerequisite or evidence.
+Have a fresh independent agent [assess unlabeled candidates](../../documentation/java-evaluations.md#review-a-candidate-and-read-the-report) before seeing handoffs. Record any identifying metadata and preserve assessment targets. No human sign-off is required. Collect each block, including incomplete grades (exit 2).
+
+```bash
+uv run tests/evals_runner/evaluate.py experiment collect "$wallet_series/$block-run" > "$wallet_series/$block.collected"
+```
+
+[Draft and publish](../../documentation/evaluations.md#publish-the-wallet-report) the report in `tests/evals/readme.md`. Write the TL;DR, compare previous results and explain stops, costs and missing grades. Verify both charts.
+
+Finish when both previews are recorded or both authorized blocks are assessed, collected and reported. If blocked, identify the block and missing prerequisite or evidence.

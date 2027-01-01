@@ -1,5 +1,5 @@
 interface:
   display_name: "Repeat the Wallet experiment"
-  short_description: "Prepare the matched Wallet workflow and model comparison."
+  short_description: "Preview, operate and report the matched Wallet comparison."
 policy:
   allow_implicit_invocation: false
