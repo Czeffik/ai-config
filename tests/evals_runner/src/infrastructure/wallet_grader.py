@@ -5,21 +5,24 @@ import tempfile
 
 from domain.comparison import product_grade
 from infrastructure import java_delivery as java
-from infrastructure.delivery_project import tree_hash
+from infrastructure.artifacts import RUNNER, file_digest, fixture_file
+from infrastructure.delivery_project import fixture_hash, tree_hash
 
 
-SERVICE = "src/main/java/desk/domain/WalletService.java"
-REPLAY = "previous.status() == Payment.Status.PAID ? new Event.Paid() : new Event.Refunded()"
-BROKEN_REPLAY = "new Event.Paid()"
-
-
-def break_refunded_replay(project):
-    """Single-defect control on the trusted reference. Keep paid replays intact."""
-    service = project / SERVICE
-    original = service.read_text()
-    if original.count(REPLAY) != 1:
-        raise ValueError("Wallet reference changed. Requalify the replay control")
-    service.write_text(original.replace(REPLAY, BROKEN_REPLAY))
+def grader_inputs():
+    runtime = ("domain/comparison.py", "domain/java_checks.py", "domain/replay_checks.py", "domain/write_checks.py",
+               "domain/delivery_review.py",
+               "infrastructure/wallet_grader.py", "infrastructure/java_delivery.py",
+               "infrastructure/delivery_checks.py", "infrastructure/comparison_project.py")
+    tools = [fixture_file(java.STANDARDS, name) for name in java.STANDARD_FILES]
+    tools.extend([fixture_file(java.STARTER, "src/test/java/PublicChecks.java"),
+                  fixture_file(java.FIXTURE, "probes/HiddenChecks.java")])
+    return {"acceptance": fixture_hash(java.FIXTURE / "probes", ("HiddenChecks.java",)),
+            "expected_starter": fixture_hash(java.STARTER, java.STARTER_FILES),
+            "archunit": {"checks": fixture_hash(java.STANDARDS, java.STANDARD_FILES), "jars": java.JARS},
+            "tools": {**java.JARS, **{path.name: file_digest(path) for path in tools}},
+            "reference_sha256": fixture_hash(java.FIXTURE / "reference", java.REFERENCE_FILES),
+            "runtime_sha256": fixture_hash(RUNNER / "src", runtime)}
 
 
 def run_suites(source, image, logs, inputs, suites=java.TOTALS):

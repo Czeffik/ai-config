@@ -5,18 +5,19 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from fixtures.wallet_definition import workflow_config
+from fixtures.wallet_scripts import apply_script
+from infrastructure.artifacts import SUITE
 from infrastructure.comparison_project import prepare
 from infrastructure.experiment_plan import preview
 from infrastructure.experiment_store import begin, checkpoint, collect, freeze, private_root, start, writer
-from infrastructure.artifacts import SUITE
-from infrastructure.wallet_comparison import apply_script
 
 
 class EvidenceTest(unittest.TestCase):
     def setUp(self):
         parent = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.root = private_root(parent / "run", create=True)
-        config = json.loads((SUITE / "experiments/java-wallet.json").read_text())
+        config = workflow_config()
         plan = preview(dict(config, variants=config["variants"][:1], rounds=1))
         self.batch = start(self.root, plan, "offline")
         self.directory, self.row = begin(self.root, self.batch, plan["matrix"][0])
@@ -39,7 +40,7 @@ class EvidenceTest(unittest.TestCase):
         outcome = {"binding": binding, "handoff": "Release notes", "approval_seconds": 0.0, "sessions": [],
                    "usage_complete": False, "gaps": [], "workflow": {"stop": "completed", "stage": "handoff",
                    "internal_ready": False, "corrections": None}}
-        freeze(self.directory, self.row, outcome, 1)
+        freeze(self.directory, self.row, outcome, 1, self.batch["plan"]["config"])
         checkpoint(self.root, self.batch)
         # When the participant edits the checkout after freeze.
         (binding.project / "README.md").write_text("Later work")

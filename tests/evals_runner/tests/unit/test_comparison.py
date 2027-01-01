@@ -1,8 +1,8 @@
-"""Independent Wallet grades and all-attempt accounting."""
+"""Independent Wallet grades."""
 
 import unittest
 
-from domain.comparison import RELEASE_CRITERIA, product_grade, release_grade, totals
+from domain.comparison import RELEASE_CRITERIA, product_grade, release_grade
 from domain.java_checks import RULES, SCENARIOS
 
 
@@ -49,17 +49,3 @@ class ComparisonDecisions(unittest.TestCase):
         self.assertEqual("unverified", release(internal_ready=True))
         capture["clean"] = False
         self.assertEqual("fail", release(internal_ready=True))
-
-    def test_cost_includes_stops_and_retries_and_never_uses_an_incomplete_total(self):
-        # Given a stopped attempt and an accepted retry.
-        failed = {"workflow": {"stop": "timeout"}, "release": {"status": "fail"},
-                  "usage": {"price_basis": "fixed", "tokens": 7, "cost_usd": "0.12"}}
-        retry = {"workflow": {"stop": "completed"}, "release": {"status": "pass"}, "retry_of": 1,
-                 "usage": {"price_basis": "fixed", "tokens": 8, "cost_usd": "0.17"}}
-        # When aggregating, then both costs count and no acceptance has no unit price.
-        self.assertIsNone(totals([failed])["cost_per_accepted_usd"])
-        self.assertEqual("0.29", totals([failed, retry])["cost_per_accepted_usd"])
-        for change in ({"tokens": None}, {"cost_usd": None}, {"price_basis": "different"}):
-            partial = {**failed, "usage": {**failed["usage"], **change}}
-            self.assertIsNone(totals([partial, retry])["cost_per_accepted_usd"])
-            self.assertIsNone(totals([partial, retry])["cost_usd"])

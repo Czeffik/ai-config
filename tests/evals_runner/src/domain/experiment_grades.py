@@ -4,7 +4,7 @@ from fractions import Fraction
 
 from domain.comparison import combined
 from domain.experiment import fields
-from domain.experiment_release import assess
+from domain.experiment_release import assess, validate_judge
 from domain.trials import digest
 from domain.wallet_trends import behavior_score
 
@@ -120,11 +120,7 @@ def review_finding(spec, row, form=None):
     if result["status"] != "unverified" or result["evidence"].strip() or judge is not None:
         if not reviewer.strip() or not independent:
             raise ValueError("Independent reviewer and attestation required")
-    if judge is not None:
-        fields(judge, "model", "prompt", "version", "settings")
-        if (not all(isinstance(judge[key], str) and judge[key].strip() for key in ("model", "prompt", "version"))
-                or not isinstance(judge["settings"], dict)):
-            raise ValueError("Model judgments require a model, prompt, version and available settings")
+    validate_judge(judge)
     return {**result, "assessment": form}
 
 
@@ -158,3 +154,15 @@ def evaluate(specs, row, forms, human):
         status = grade["status"] if row["workflow"]["stop"] == "completed" else "unverified"
         release = {"status": status, "decision": status}
     return {**row, "grade": grade, "release": release}
+
+
+def unresolved_observation(row):
+    """Keep terminal stops in live summaries and withhold unverified deliveries."""
+    if row["uncertain"] or row["workflow"]["stop"] == "interrupted" or row["capture"]["state"] == "unverified":
+        return True
+    completed = row["workflow"]["stop"] == "completed"
+    if row["capture"]["state"] != "delivered":
+        return completed
+    # A descriptive score can be complete without any acceptance gates.
+    release = row["release"]
+    return row["grade"]["incomplete"] or (completed and "independent" in release and release["status"] == "unverified")

@@ -7,9 +7,9 @@ from domain.experiment import is_wallet
 from domain.experiment_grades import evaluate, grade_target, review_template
 from domain.experiment_release import review_template as wallet_template
 from domain.parsing import parse_answer
+from infrastructure.artifacts import RUNNER, file_digest
 from infrastructure.python_grader import plugin_digest, run_plugin
-from infrastructure.wallet_comparison import grader_inputs
-from infrastructure.wallet_grader import WalletGrader
+from infrastructure.wallet_grader import WalletGrader, grader_inputs
 
 
 def _form_path(directory, spec):
@@ -36,8 +36,18 @@ def assessment(directory, row, config):
     return evaluate(config["graders"], row, forms, config["approval"]["human_release"])
 
 
+def grader_implementation(config):
+    files = ["domain/experiment_grades.py", "domain/experiment_release.py", "domain/comparison.py",
+             "domain/delivery_review.py", "domain/grading.py", "infrastructure/grade_adapter.py"]
+    if any("python" in spec for spec in config["graders"]):
+        files.extend(["infrastructure/python_grader.py", "infrastructure/delivery_checks.py", "domain/parsing.py"])
+    return {name: file_digest(RUNNER / "src" / name) for name in files}
+
+
 def verify_graders(plan):
     config, shared = plan["config"], plan["shared"]
+    if grader_implementation(config) != shared["grader"]["implementation"]:
+        raise ValueError("Grader implementation changed. Restore the original checkout")
     if is_wallet(config) and grader_inputs() != shared["grader"]["wallet"]:
         raise ValueError("Wallet grader drift. Regrade with the original inputs")
     for spec in config["graders"]:

@@ -1,15 +1,11 @@
-"""Export per-thread USD estimates for completed local Codex CLI benchmark runs."""
+"""Reconcile Codex session and linked child usage with local traces."""
 
 import json
-import os
 import sqlite3
 from collections import Counter
 from contextlib import closing
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import NamedTuple
-
-from domain.pricing import STANDARD_PRICES, TOKEN_TYPES, cost_usd
 
 THREADS = """
 WITH RECURSIVE tree(id) AS (
@@ -19,13 +15,6 @@ WITH RECURSIVE tree(id) AS (
 SELECT tree.id, agent_path, model, reasoning_effort, rollout_path, model_provider
 FROM tree LEFT JOIN threads ON tree.id = threads.id ORDER BY created_at_ms, tree.id
 """
-FIELDS = ("case", "recommendation", "start_model", "role", "actual_model", "effort",
-          "responses", "uncached_input", "cached_input", "output", "usd")
-
-
-def default_database():
-    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-    return home / "state_5.sqlite"
 
 
 def verify_child_receipt(payload, launches, known_roles):
@@ -85,10 +74,6 @@ class Thread(NamedTuple):
     rollout: str
     provider: str
 
-    def identity(self):
-        return {"role": self.role or "root", "actual_model": self.model, "effort": self.effort,
-                "actual_provider": self.provider, "usd": None}
-
 
 def read_team(database_path, root):
     uri = Path(database_path).resolve().as_uri() + "?mode=ro"
@@ -105,58 +90,3 @@ def completed_trace_usage(events, threads):
         if set(receivers) - known:
             raise ValueError("A child in the trace is missing from the session database")
     return events[-1]["usage"]
-
-
-def measure_team(result, events, threads, provider, rate_card):
-    root = events[0]["thread_id"]
-    root_usage = completed_trace_usage(events, threads)
-    seen = set()
-    known_roles = {thread.role for thread in threads}
-    for thread, row in zip(threads, result["roles"]):
-        if not thread.rollout or not thread.model:
-            raise ValueError("Missing Codex rollout or effective model")
-        count, usage = count_responses(thread.rollout, thread.thread_id, root, thread.model, seen, known_roles)
-        if thread.thread_id == root and any(usage[k] != v for k, v in root_usage.items()):
-            raise ValueError("Root counters do not match the CLI trace")
-        row.update(responses=count, uncached_input=usage["input_tokens"] - usage["cached_input_tokens"],
-                   cached_input=usage["cached_input_tokens"], output=usage["output_tokens"])
-        rates = rate_card.get("rates", {}).get(thread.model)
-        if rates is not None and thread.provider == provider and result["price_basis"]:
-            row["usd"] = cost_usd(row, rates)
-            result["rates_usd_per_million"][thread.model] = rates
-    if not threads or any(row["usd"] is None for row in result["roles"]):
-        raise ValueError("A role lacks an applicable provider/model rate or a price basis")
-    result["cost_usd"] = format(sum(Decimal(row["usd"]) for row in result["roles"]), "f")
-
-
-def reconciled_tokens(roles):
-    """Unknown prices may leave valid counters. Missing role counters never count as zero."""
-    counts = [row.get(key) for row in roles for key in TOKEN_TYPES]
-    if counts and all(type(n) is int and n >= 0 for n in counts):
-        return sum(counts)
-    return None
-
-
-def run_metadata(directory):
-    return json.loads((directory / "run.json").read_text())
-
-
-def summarize(directory, database_path=None, rates_file=None):
-    """Price reconciled usage, retaining observed role identities when a price is unknown."""
-    result = {"cost_usd": None, "roles": [], "accounting_error": None,
-              "price_basis": None, "rates_usd_per_million": {}}
-    try:
-        directory = Path(directory)
-        provider = json.loads((directory / "run.json").read_text()).get("provider", "openai")
-        prices = json.loads(Path(rates_file).read_text()) if rates_file else STANDARD_PRICES
-        rate_card = prices.get(provider, {})
-        result["price_basis"] = rate_card.get("basis")
-        events = [json.loads(line) for line in (directory / "trace.jsonl").read_text().splitlines()]
-        if not events or events[0].get("type") != "thread.started":
-            raise ValueError("Missing Codex root thread")
-        threads = read_team(database_path or default_database(), events[0]["thread_id"])
-        result["roles"] = [thread.identity() for thread in threads]
-        measure_team(result, events, threads, provider, rate_card)
-    except (OSError, sqlite3.Error, KeyError, ValueError, TypeError, InvalidOperation) as exc:
-        result["accounting_error"] = exc.strerror if isinstance(exc, OSError) else str(exc)
-    return result

@@ -7,6 +7,8 @@ import tempfile
 import time
 
 from domain.trials import digest
+from domain.experiment import is_wallet
+from domain.continuation import reservation
 from infrastructure import delivery_checks, java_delivery
 from infrastructure.comparison_project import prepare
 from infrastructure.delivery_project import git, tree_hash, write_json
@@ -14,17 +16,20 @@ from infrastructure.experiment_codex import check_client, check_reads, phases, r
 from infrastructure.experiment_dialogue import Dialogue
 from infrastructure.experiment_launcher import launch_task
 from infrastructure.experiment_plan import (
-    case_inputs, prepare_guidance, preview, runtime_inputs, task_configuration, variant_inputs,
+    case_inputs, prepare_guidance, runtime_inputs, task_configuration, variant_inputs,
 )
 from infrastructure.experiment_store import begin, checkpoint, freeze, grade, private_root, start, writer
 from infrastructure.experiment_task_runtime import resolve_task_image
 from infrastructure.codex_client import login
+from infrastructure.grade_adapter import verify_graders
+from infrastructure.python_grader import qualify
+from infrastructure.experiment_store import read_batch
 
 
 def preflight(plan, live, expected, isolated_host, interactive, destination, operator=None):
     if expected is not None and expected != plan["plan_sha256"]:
         raise ValueError("Experiment drifted from the inspected plan")
-    adapters = {v["adapter"] for v in plan["variants"].values()}
+    adapters = {plan["variants"][entry["variant"]]["adapter"] for entry in plan["matrix"]}
     responder = plan["shared"].get("operator", {}).get("responder") if live else None
     if operator != responder or (responder and not interactive):
         raise ValueError("Operator assistance requires the configured --operator and a live terminal")
@@ -35,11 +40,17 @@ def preflight(plan, live, expected, isolated_host, interactive, destination, ope
             # Avoid overlapping the explicit project grant with the broad :slash_tmp deny.
             root = destination.resolve()
             if any(path.exists() and path.samefile("/tmp") for path in (root, *root.parents)):
-                raise ValueError("Use a private live Wallet directory outside /tmp and its aliases, including /private/tmp")
+                raise ValueError("Use a private live experiment directory outside /tmp and its aliases, including /private/tmp")
         if "skills" in adapters and plan["shared"]["approval"]["skills_plan"] == "human" and not interactive:
             raise ValueError("Live standalone plan approval requires an interactive terminal")
         if adapters - {"task"} and (not plan["codex_sha256"] or not os.access(Path.home() / ".local/bin/codex", os.X_OK)):
             raise ValueError("Install the standalone Codex client before live execution")
+    verify_graders(plan)
+    for spec in plan["config"]["graders"]:
+        if "python" in spec:
+            qualify(spec)
+    if not is_wallet(plan["config"]):
+        return login() if live else None, None
     environment = plan["shared"]["environment"]
     if "task" in adapters:
         with tempfile.TemporaryDirectory(dir=destination.resolve().parent) as temp:
@@ -68,13 +79,14 @@ def preflight(plan, live, expected, isolated_host, interactive, destination, ope
 def qualify_codex(root, plan):
     """Exercise each distinct standalone profile at the chosen location before the first attempt."""
     checked = {}
-    for variant in plan["variants"].values():
+    for entry in plan["matrix"]:
+        variant = plan["variants"][entry["variant"]]
         adapter = variant["adapter"]
         if adapter == "task" or adapter in checked:
             continue
         check_client(plan["codex_sha256"])
         with tempfile.TemporaryDirectory(dir=root) as temp:
-            binding = prepare(Path(temp), linked=False)
+            binding = prepare(Path(temp), source=plan.get("config", {}).get("input"))
             guidance = Path(temp) / "guidance"
             prepare_guidance(guidance, adapter, variant["requested"])
             checked[adapter] = phases(adapter)
@@ -89,27 +101,29 @@ def attempt(root, batch, entry, auth, endpoint, approve, respond, answers):
     variant = plan["variants"][entry["variant"]]
     config = plan["config"]
     directory, row = begin(root, batch, entry)
-    binding = prepare(directory, linked=False)
+    binding = prepare(directory, source=config["input"])
     guidance = directory / "guidance"
     selection = {key: variant[key] for key in ("adapter", "parallelism", "requested", "planning_mode") if key in variant}
     has_task = any(v["adapter"] == "task" for v in plan["variants"].values())
-    runtime = runtime_inputs(has_task)
+    runtime = runtime_inputs(has_task, is_wallet(config))
     task_pin = runtime.get("task_runtime")
     if (digest(runtime) != plan["runtime_sha256"] or case_inputs(binding, config) != plan["shared"]
             or variant_inputs(guidance, selection, plan["shared"], runtime=task_pin, binding=binding) != variant
             or git(binding.project, "status", "--porcelain", "--untracked-files=all")):
         raise ValueError("Frozen experiment inputs drifted before dispatch")
+    verify_graders(plan)
     offline = batch["mode"] == "offline"
     budget = config["budgets"]
     started = time.monotonic()
     deadline = started + budget["attempt_seconds"]
-    fixture = config.get("fixtures", {}).get(entry["id"], "reference") if offline else None
+    default = "reference" if is_wallet(config) else "git"
+    fixture = config.get("fixtures", {}).get(entry["id"], default) if offline else None
     dialogue = None
     if "operator" in config and variant["adapter"] in ("skills", "task"):
         dialogue = Dialogue(directory, config["operator"], respond, answers, started)
     if variant["adapter"] == "task":
         def verify_runtime():
-            if digest(runtime_inputs(True)) != plan["runtime_sha256"]:
+            if digest(runtime_inputs(True, True)) != plan["runtime_sha256"]:
                 raise ValueError("Frozen task runtime changed before invocation")
         result = launch_task(directory, binding, variant, deadline, fixture, runtime=task_pin,
                              verify_runtime=verify_runtime, dialogue=dialogue)
@@ -117,22 +131,23 @@ def attempt(root, batch, entry, auth, endpoint, approve, respond, answers):
         if offline:
             def approve(plan_text, review, until):
                 return {"approved": fixture != "denied", "handoff_sha256": digest(plan_text)}
+        checks = (config["environment"]["image"], endpoint) if is_wallet(config) else None
         result = run_codex(directory, binding, variant, auth, deadline, budget["call_seconds"], approve, fixture,
-                           (config["environment"]["image"], endpoint), plan["codex_sha256"], dialogue=dialogue)
+                           checks, plan["codex_sha256"], dialogue=dialogue)
     elapsed = time.monotonic() - started
     if dialogue is not None and dialogue.events:
         row.update(dialogue=dialogue.summary(), decision_seconds=dialogue.wait)
     if tree_hash(guidance) != variant["guidance_sha256"]:
         raise ValueError("Participant guidance changed during execution")
-    freeze(directory, row, result, elapsed)
+    freeze(directory, row, result, elapsed, config)
     checkpoint(root, batch)
     return row
 
 
-def run(config, destination, *, live, expected, isolated_host, interactive, approve, operator=None, respond=None):
-    plan = preview(config)
-    auth, endpoint = preflight(plan, live, expected, isolated_host, interactive, destination, operator)
-    if not live:
+def run(plan, destination, credentials, *, live, approve, respond, original=None):
+    config = plan["config"]
+    auth, endpoint = credentials
+    if not live and is_wallet(config):
         def respond(ref, questions, deadline):
             if questions == ["What must a refunded replay return?"]:
                 return {"ref": ref, "kind": "business", "answer": "Return refunded without changing the wallet.",
@@ -144,14 +159,18 @@ def run(config, destination, *, live, expected, isolated_host, interactive, appr
     with writer(root):
         if live:
             qualify_codex(root, plan)
-        batch = start(root, plan, "live" if live else "offline")
-        for original in plan["matrix"]:
-            entry = original
+        batch = start(root, plan, "live" if live else "offline", original)
+        for scheduled in plan["matrix"]:
+            if original is not None:
+                with writer(original):
+                    checkpoint(original, reservation(read_batch(original), batch, scheduled))
+            entry = scheduled
             for number in range(policy["limit"] + 1):
                 row = attempt(root, batch, entry, auth, endpoint, approve, respond, answers)
                 if row["uncertain"] or row["workflow"]["stop"] == "interrupted":
-                    return
+                    return False
                 if row["workflow"]["stop"] not in policy["on"]:
                     break
-                entry = {**original, "retry_of": original["id"], "id": f"{original['id']}-retry{number + 1}"}
+                entry = {**scheduled, "retry_of": scheduled["id"], "id": f"{scheduled['id']}-retry{number + 1}"}
         grade(root, batch)
+    return True

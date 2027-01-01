@@ -7,18 +7,37 @@ import shutil
 import subprocess
 import tempfile
 
-from domain.experiment import ACCESS_BLOCKED, expand
+from domain.comparison import RUBRIC
+from domain.experiment import ACCESS_BLOCKED, expand_block, is_wallet
 from domain.parsing import parse_answer
 from domain.trials import digest
+from infrastructure import delivery_checks, java_delivery as java
 from infrastructure.artifacts import REPO, RUNNER, file_digest, fixture_file
-from infrastructure.comparison_project import SCOPE, prepare
+from infrastructure.comparison_project import SCOPE, prepare, project_files
 from infrastructure.delivery_project import tree_hash, write_json
+from infrastructure.experiment_codex import EXPERIMENT_ACCESS_BLOCKED
 from infrastructure.experiment_task_runtime import task_env, task_runtime, task_source
-from infrastructure.java_delivery import STANDARDS
+from infrastructure.grade_adapter import grader_implementation
+from infrastructure.python_grader import exclude_plugin
 from infrastructure.runtime_inputs import copy_shared_inputs, copy_skill_inputs
 from infrastructure.wallet_check import REPLAY_OBSERVER_FILES
-from infrastructure.wallet_comparison import ADAPTERS, shared_case
+from infrastructure.wallet_grader import grader_inputs
 from infrastructure.wallet_runner_checks import recipe_checks
+
+
+SUITES = {
+    "public": "PublicChecks runs the original opening and balance scenarios.",
+    "submitted": "SubmissionTests runs the participant regression suite with assertions enabled.",
+    "hidden": "Independent CLI probes check payments, refunds, replay, persistence and failed writes.",
+    "architecture": "ArchUnit checks compiled production dependencies and contracts.",
+}
+ADAPTERS = {
+    "plain": {"instructions": "Work alone.", "rules": False, "skills": []},
+    "rules": {"instructions": "Work alone under the shared rules.", "rules": True, "skills": []},
+    "skills": {"instructions": "Use $deliver-task then $implement-change in fresh sessions.",
+               "rules": True, "skills": ["deliver-task", "implement-change"]},
+    "task": {"rules": True, "skills": []},
+}
 
 
 ROLES = ("planner", "detailPlanner", "planReviewer", "implementer", "corrector", "codeReviewer",
@@ -132,8 +151,8 @@ def variant_inputs(directory, variant, shared, *, runtime=None, binding=None):
     adapter = variant["adapter"]
     task = adapter == "task"
     prepare_guidance(directory, adapter, variant["requested"])
-    capability = ADAPTERS["task-serial" if task else adapter]
-    prompt = participant_request(shared)
+    capability = ADAPTERS[adapter]
+    prompt = participant_request(shared) if "planning_context" in shared else shared["request"]
     if task:
         prompt += ("\nFor the first increment that changes a boundary, state how that boundary will be verified "
                    "and who owns each production edit needed for that verification. Keep each increment buildable. "
@@ -147,13 +166,14 @@ def variant_inputs(directory, variant, shared, *, runtime=None, binding=None):
                       "instructions": "Use $define-task, independent review and delegated plan approval before "
                                       "$implement-change in a fresh session."}
     if not task:
+        marker = ACCESS_BLOCKED if "planning_context" in shared else EXPERIMENT_ACCESS_BLOCKED
         prompt += "\n" + capability["instructions"]
         prompt += "\nBefore reporting a read restriction, try cat with the required file's absolute path. "
         if adapter == "skills":
-            prompt += (f"If access still blocks planning or review, put {ACCESS_BLOCKED} in a separate blocking "
-                       f"list entry. If it blocks implementation, put {ACCESS_BLOCKED} alone on the first line.")
+            prompt += (f"If access still blocks planning or review, put {marker} in a separate blocking "
+                       f"list entry. If it blocks implementation, put {marker} alone on the first line.")
         else:
-            prompt += f"If access still blocks the work, put {ACCESS_BLOCKED} alone on the first line of your answer."
+            prompt += f"If access still blocks the work, put {marker} alone on the first line of your answer."
     material = {**variant, "prompt": prompt, "guidance_sha256": tree_hash(directory),
                 "rules": capability["rules"], "skills": capability["skills"],
                 "worktree": "linked" if task else "primary",
@@ -168,10 +188,27 @@ def variant_inputs(directory, variant, shared, *, runtime=None, binding=None):
     return {**material, "variant_sha256": digest(material)}
 
 
-def case_inputs(binding, config):
-    case = shared_case(binding, config["environment"]["image"])
-    del case["requested"]
-    case["environment"].update(config["environment"])
+def _wallet_case(binding, config):
+    files = {name: file_digest(fixture_file(binding.project, name)) for name in java.STARTER_FILES}
+    grader = grader_inputs()
+    if digest(files) != binding.starter or binding.starter != grader["expected_starter"]:
+        raise ValueError("Wallet starter drifted during preparation")
+    case = {
+        "case": "java-wallet", "request": (binding.project / "TASK.md").read_text(),
+        "files": files, "base": binding.base, "tree": binding.tree, "scope": SCOPE,
+        "checks": {name: {"command": java.check_command(name), "suite": description}
+                   for name, description in SUITES.items()},
+        "participant_checks": [
+            {"command": 'java -Dproduct="$work/product" -cp "$work/tests" PublicChecks', "suite": "public"},
+            {"command": 'java -ea -Dproduct="$work/product" -cp "$work/product:$work/tests" SubmissionTests',
+             "suite": "submitted"},
+        ],
+        "environment": {**config["environment"], "javac": ["--release", "21", "-proc:none"]},
+        "budgets": {**config["budgets"], "suite_seconds": delivery_checks.TIMEOUT,
+                    "suite_output_bytes": delivery_checks.MAX_OUTPUT},
+        "submission": "Final eligible files in the designated worktree when execution stops, including dirty edits.",
+        "rubric": RUBRIC, "grader": grader,
+    }
     if "operator" in config:
         case["operator"] = config["operator"]
     case["planning_context"] = {
@@ -212,16 +249,42 @@ def case_inputs(binding, config):
         "starter_port": "WalletPort loads an optional Wallet with load() and persists a Wallet with save(Wallet). "
                         "The port belongs to the domain. The current assigned files supersede the starter after edits.",
     }
-    case["budgets"] = {**config["budgets"], **{k: v for k, v in case["budgets"].items() if k.startswith("suite_")}}
     return {**case, "approval": config["approval"], "retry": config["retry"], "price": config["price"]}
 
 
-def runtime_inputs(task):
-    sources = {str(path.relative_to(REPO)): file_digest(path) for path in (RUNNER / "src").rglob("*.py")}
-    for path in ("wallet_codex_stub.py", "wallet_role_stub.py"):
+def case_inputs(binding, config):
+    grading = {"specs": config["graders"], "plugins": config.get("plugins", {}),
+               "implementation": grader_implementation(config)}
+    if is_wallet(config):
+        case = _wallet_case(binding, config)
+        grading["wallet"] = case["grader"]
+        if binding.base != config["input"]["revision"]:
+            raise ValueError("Wallet starter revision changed")
+    else:
+        files = project_files(binding.project)
+        if digest(files) != binding.starter:
+            raise ValueError("Selected Git input changed")
+        for grader in config["graders"]:
+            if "python" in grader:
+                exclude_plugin(binding.project, Path(config["definition_path"]).parent, grader)
+        case = {"case": config["task"], "request": config["prompt"], "files": files,
+                "base": binding.base, "tree": binding.tree, "rubric": {"version": digest(grading)},
+                **{k: config[k] for k in ("environment", "budgets", "approval", "retry", "price")}}
+    return {**case, "grader": grading, "input": config["input"], "task": config["task"]}
+
+
+def runtime_inputs(task, wallet):
+    source_paths = [RUNNER / "evaluate.py", *(RUNNER / "src").rglob("*.py")]
+    sources = {str(path.relative_to(REPO)): file_digest(path) for path in source_paths}
+    fixtures = ["wallet_codex_stub.py"]
+    if wallet:
+        fixtures.append("wallet_scripts.py")
+    if task:
+        fixtures.append("wallet_role_stub.py")
+    for path in fixtures:
         sources[path] = file_digest(RUNNER / "tests/fixtures" / path)
-    for name in REPLAY_OBSERVER_FILES:
-        path = fixture_file(STANDARDS, name)
+    for name in REPLAY_OBSERVER_FILES if wallet else ():
+        path = fixture_file(java.STANDARDS, name)
         sources[str(path.relative_to(REPO))] = file_digest(path)
     if task:
         sources["offline_transport"] = file_digest(fixture_file(REPO, "ai-runner/tests/fixtures/project-offline.mjs"))
@@ -230,18 +293,20 @@ def runtime_inputs(task):
 
 
 def preview(config):
-    expanded = expand(config)
+    expanded = expand_block(config)
     task = any(v["adapter"] == "task" for v in expanded["variants"].values())
-    runtime = runtime_inputs(task)
+    runtime = runtime_inputs(task, is_wallet(config))
     task_pin = runtime.get("task_runtime")
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp).resolve()
-        binding = prepare(root, linked=False)
+        binding = prepare(root, source=config["input"])
         shared = case_inputs(binding, config)
         variants = {name: variant_inputs(root / f"arm-{i}", v, shared, runtime=task_pin, binding=binding)
                     for i, (name, v) in enumerate(expanded["variants"].items())}
     standalone = any(v["adapter"] != "task" for v in variants.values())
     client = Path.home() / ".local/bin/codex"
+    if "definition_path" in config:
+        expanded["report_owner"] = str(Path(config["definition_path"]).parent)
     plan = {**expanded, "config": config, "shared": shared, "variants": variants,
             "codex_sha256": file_digest(client) if standalone and client.is_file() else None,
             "shared_sha256": digest(shared), "grader_sha256": digest(shared["grader"]),

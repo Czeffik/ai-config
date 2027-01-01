@@ -83,9 +83,10 @@ def record_sessions(home, model, effort, service_tier, *, child_role, complete):
 
 
 def apply_wallet_fixture(project, scenario):
-    # The fixture runs with Python isolated mode, so import the trusted script by its checkout location.
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
-    from infrastructure.wallet_comparison import apply_script
+    # The fixture runs with Python isolated mode. Use only its own checkout for the scripted delivery.
+    script = Path(__file__).resolve()
+    sys.path[:0] = [str(script.parent), str(script.parents[2] / "src")]
+    from wallet_scripts import apply_script
 
     apply_script(project, scenario, committed=scenario not in {"dirty", "timeout", "tampered"})
 

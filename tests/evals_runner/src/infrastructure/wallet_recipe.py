@@ -1,10 +1,4 @@
-"""Prepare private previews for the seven Wallet comparison arms."""
-
-from domain.experiment import integer
-from domain.parsing import parse_answer
-from infrastructure.artifacts import SUITE
-from infrastructure.experiment_plan import preview
-from infrastructure.experiment_store import atomic, encode, private_root
+"""Verify the frozen identity of the two Wallet blocks."""
 
 
 BLOCKS = ("workflows", "models")
@@ -20,18 +14,3 @@ def validate_pair(workflows, models):
     for field in ("shared_sha256", "grader_sha256", "price_sha256", "runtime_sha256"):
         if workflows[field] != models[field]:
             raise ValueError(f"Wallet previews disagree on {field}. Prepare both again on the same checkout")
-
-
-def prepare_wallet(directory, rounds):
-    rounds = integer(rounds, 1, 1000)
-    configs = {block: parse_answer((SUITE / "experiments" / f"wallet-{block}.json").read_text()) for block in BLOCKS}
-    for config in configs.values():
-        config["rounds"] = rounds
-    plans = {block: preview(configs[block]) for block in BLOCKS}
-    validate_pair(plans["workflows"], plans["models"])
-
-    directory = private_root(directory, create=True)
-    for block in BLOCKS:
-        atomic(directory / f"{block}.json", encode(configs[block]))
-        atomic(directory / f"{block}.preview.json", encode(plans[block]))
-    return {block: {key: plans[block][key] for key in ("planned_attempts", "plan_sha256")} for block in BLOCKS}

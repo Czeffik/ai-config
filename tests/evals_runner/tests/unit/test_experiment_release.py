@@ -44,3 +44,13 @@ class ReleaseTest(unittest.TestCase):
         self.row["workflow"]["stop"] = "completed"
         self.row["capture"]["clean"] = False
         self.assertEqual("fail", assess(self.row, self.form, False)["status"])
+
+    def test_model_assessment_requires_judge_metadata_and_an_independent_reviewer(self):
+        # Given a model judgment on this frozen release.
+        judge = dict(model="fixture", prompt="Inspect the commit.", version="v1", settings={})
+        self.form["judge"] = judge
+        # When collecting it, then preserve provenance and reject incomplete or unattributed evidence.
+        self.assertEqual(judge, assess(self.row, self.form, False)["assessment"]["judge"])
+        for change in (dict(judge=dict(judge, version="")), dict(reviewer=None), dict(independent=False)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                assess(self.row, {**self.form, **change}, False)

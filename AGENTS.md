@@ -8,7 +8,7 @@ Use the guidance for the area you change.
 
 - [Skills](skills/AGENTS.md) for task procedures and invocation.
 - [Rules](rules/AGENTS.md) for shared obligations, standards and preferences.
-- [Tests](tests/AGENTS.md) and the [evaluation guide](documentation/evaluations.md#run-evaluations) for checks, grading and published results.
+- [Tests](tests/AGENTS.md), the [experiment definitions](tests/evals/experiments/AGENTS.md) and the [evaluation guide](documentation/evaluations.md#run-evaluations) for checks, grading and published results.
 - [Clients](clients/AGENTS.md) for client-specific packaging.
 - [Config](config/AGENTS.md) for shared model settings.
 - [Installer](install/AGENTS.md) for install, update and removal.

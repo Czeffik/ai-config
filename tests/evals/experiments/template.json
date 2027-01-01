@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "name": "replace-me",
+  "tasks": [
+    {
+      "name": "edit",
+      "prompt": "Replace this prompt with the task and its observable deliverables.",
+      "inputs": [
+        {
+          "name": "project",
+          "type": "git",
+          "source": "repo",
+          "revision": "main"
+        }
+      ],
+      "environment": {
+        "network": false
+      }
+    }
+  ],
+  "executors": [
+    {
+      "name": "work",
+      "tasks": [
+        "edit"
+      ],
+      "factor": "workflow",
+      "settings": {
+        "model": "gpt-6.1-terra",
+        "effort": "low",
+        "service_tier": "default"
+      },
+      "variants": [
+        {
+          "name": "one",
+          "adapter": "plain"
+        }
+      ]
+    }
+  ],
+  "execution": {
+    "budgets": {
+      "attempt_seconds": 1800,
+      "call_seconds": 1200,
+      "task_calls": 20,
+      "task_token_threshold": null
+    },
+    "approval": {
+      "task_plan": "delegated",
+      "skills_plan": "delegated",
+      "human_release": false
+    },
+    "retry": {
+      "limit": 0,
+      "on": []
+    }
+  },
+  "graders": [
+    {
+      "name": "review",
+      "tasks": [
+        "edit"
+      ],
+      "builtin": "review",
+      "required": true,
+      "rubric": "Replace with independent acceptance criteria and required evidence."
+    }
+  ],
+  "reporting": {
+    "layout": "summary",
+    "metrics": [
+      "acceptance",
+      "tokens"
+    ]
+  }
+}

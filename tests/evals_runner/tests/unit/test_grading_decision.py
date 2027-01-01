@@ -1,6 +1,6 @@
 import unittest
 
-from domain.experiment_grades import evaluate, finding, grade_target
+from domain.experiment_grades import evaluate, finding, grade_target, unresolved_observation
 from fixtures.definition import example
 
 
@@ -34,3 +34,20 @@ class GradingDecisionTests(unittest.TestCase):
             result = evaluate([self.spec], row, {}, False)
             self.assertIsNone(result["grade"]["score"])
             self.assertEqual("unverified", result["grade"]["status"])
+
+    def test_summary_requires_all_weighted_observations_without_inventing_a_release_gate(self):
+        # Given a descriptive experiment whose sole grader contributes a score.
+        spec = dict(self.spec, required=False, weight=1, range=[0, 1])
+        row = dict(self.row, uncertain=False, grade_target=grade_target(self.row, [spec]))
+        self.assertTrue(unresolved_observation(evaluate([spec], row, {}, False)))
+        # When a declared score is present, then the observation is complete even without acceptance criteria.
+        row["findings"] = {"check": finding(spec, dict(status="reported", reason="Observed", evidence="test", score=0))}
+        measured = evaluate([spec], row, {}, False)
+        self.assertEqual("unverified", measured["release"]["status"])
+        self.assertFalse(unresolved_observation(measured))
+
+    def test_confirmed_stop_does_not_hide_unresolved_grading_of_a_captured_delivery(self):
+        # Given a timeout that left a frozen candidate.
+        row = dict(self.row, uncertain=False, workflow={"stop": "timeout"})
+        # When its required result is missing, then preserve the previous publication.
+        self.assertTrue(unresolved_observation(evaluate([self.spec], row, {}, False)))

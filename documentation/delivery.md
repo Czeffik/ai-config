@@ -16,4 +16,4 @@ For a runner-managed task, use the [project recovery guide](runner-recovery.md#r
 
 ## Evaluate the workflow
 
-Use the runner's [offline tests](ai-runner.md#verify-the-package) for current behavior. See the [evaluation guide](evaluations.md#run-evaluations) for skill and model comparisons. Live evaluations require separate human authorization.
+Use the runner's [offline tests](ai-runner.md#verify-the-package) for current behavior. See the [evaluation guide](evaluations.md#run-evaluations) for the [Wallet comparison](../tests/evals/experiments/wallet/) and how to define a requested skill comparison. Live evaluations require separate human authorization.

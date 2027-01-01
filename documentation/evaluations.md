@@ -1,314 +1,99 @@
-# Evaluating shared instructions and skills
+# Run evaluations
 
-## What we need to know
+Open the [results index](../tests/evals/) or the [latest Wallet report](../tests/evals/experiments/wallet/). Wallet is the only maintained experiment. The [definition](../tests/evals/experiments/wallet/experiment.json) compares five workflows and two models in separate matched blocks. One round schedules seven originals without retries. The blocks share a task and grading policy and feed one report.
 
-Does a user get a better result with the shared rules? Does adding a particular skill improve it further? Compare the same task under each condition. Keep the model, reasoning effort, supplied evidence, task text, output contract and grading criteria fixed. A change to the instructions being evaluated is the intended experimental variable.
+## Inspect an experiment
 
-The project requires a single manual evaluation command and deterministic grading for each implemented skill. Use the same machinery for focused rule scenarios. The first complete run establishes a baseline. Live model calls require an explicit request each time. Installation, hooks and regression tests must never launch a paid evaluation.
-
-## Run evaluations
-
-Run these offline commands from the Git checkout with [uv](https://docs.astral.sh/uv/getting-started/installation/) and Python 3.12. If Python 3.12 is missing, uv may download it. The tests use the standard library and local participant stubs. These are evaluation runtime requirements. Shared instructions can be installed without the evaluation runtime.
+From the checkout root with Git, uv and Python 3.12, preview one versioned JSON definition. Preview reads local inputs and resolves the participant environment without logging in, launching a participant, executing a Python grader or publishing anything. Keep the output private. It can contain prompts, local paths and grading instructions.
 
 ```bash
-uv run tests/evals_runner/evaluate.py
-uv run tests/evals_runner/evaluate.py --plan
-uv run python -m unittest discover -s tests/evals_runner
+runner=tests/evals_runner/evaluate.py
+definition=tests/evals/experiments/wallet/experiment.json
+series=$(mktemp -d)
+series=$(cd "$series" && pwd -P)
+uv run "$runner" preview "$definition" > "$series/preview.json"
 ```
 
-The first command displays the current skill report when available. The second validates the catalog and lists its 30 cases and 84 attempts. The third runs the evaluation regression tests. Use `--plan --suite rules` for the paired rule probes or `--plan --suite deliver-task` for six delivery decision attempts.
+Check the definition path and report owner, resolved Git base and tree, task prompt, executor settings, order, grading inputs, budgets, approval policy, prices and maximum attempts. A missing round count means one. The top-level `plan_sha256` identifies this exact selection. A block selected with `--block workflows` or `--block models` has its own fingerprint. Recheck after changes to the checkout, inputs or runtime. Never approve a refreshed hash without inspecting the changes.
 
-The runner entry point is `tests/evals_runner/evaluate.py`. Its CLI adapter is in `src/interfaces/`, benchmark and measurement decisions are in `src/domain/`, and client, input-copying and decision-batch adapters are in `src/infrastructure/`.
+To add a requested evaluation of a rule, skill or workflow, follow the [single definition guide](../tests/evals/experiments/AGENTS.md). Copy the [template](../tests/evals/experiments/template.json) into a new owner directory. Define tasks with their typed inputs and environment, select executor variants and applicable graders, set execution limits and choose reporting metrics and comparisons. A private copy can live outside this checkout. Only a new experiment with its own name and report location may publish a separate comparison.
 
-The regression suite groups isolated calculations in `tests/unit/`, boundary checks in `tests/integration/`, and complete CLI flows in `tests/functional/`. Run one level from the checkout root with:
+## Rehearse and collect
+
+For Wallet first follow the [Java and task launcher prerequisites](java-evaluations.md), including the exact local images and JARs. Build before previewing. For another definition, check only the prerequisites of its selected adapters. A Python grader requires the inspected file and pinned local image. Review custom code before running it.
+
+Using the variables from the preview, set `hash` to the inspected `plan_sha256`. Use a fresh private destination outside Git.
 
 ```bash
-uv run python -m unittest discover -s tests/evals_runner/tests/unit -t tests/evals_runner
-uv run python -m unittest discover -s tests/evals_runner/tests/integration -t tests/evals_runner
-uv run python -m unittest discover -s tests/evals_runner/tests/functional -t tests/evals_runner
+uv run "$runner" run "$definition" "$series/run" --offline --expect "$hash"
+uv run "$runner" collect "$series/run"
 ```
 
-Preview the [model and effort matrix](#compare-decision-settings), [Shuttle booking project](#shuttle-booking-project) or [Java wallet](java-evaluations.md#preview-and-qualify-the-grader) for team and setting comparisons. Use [research diagnostics](research-topic-evals.md) to study delegation and cost.
+An offline run exercises controlled clients and real applicable checks. Its results cannot establish model quality or cost. A multi-block run journals each task and block separately in numbered directories, with an ordered `blocks.json` index. A single block uses the run directory itself. Keep each `experiment.json` checkpoint and its attempt folders together. Preserve the original checkout for historical checkpoints.
 
-To compare execution workflows, role settings or task parallelism on the same Wallet starter, [preview a matched experiment](java-evaluations.md#configure-a-matched-experiment). Its private reports can be regenerated offline without touching the published series.
+The runner writes private `report.json` and `report.md` files. Collection verifies saved evidence, reads independent assessments and regenerates these reports. It makes no participant calls and runs no grader scripts. Exit status 2 can accompany a partial report. Inspect stops, uncertain termination, pending blocks and failed or incomplete grading. An interrupted or uncertain launch counts as started. Keep its known time and usage. Compare variants within matched task rounds and include stopped and retried work when explaining costs. Missing totals stay unavailable even when a subtotal is known.
 
-## Measurement design
+### Live authorization
 
-- **Plain** uses a fresh project without the shared instructions or skills.
-- **Rules** adds the collaboration entry point, rule library and shared role configuration.
-- **Rules + skill** adds exactly the skill under test. For a manually invoked skill only this condition prefixes the task with `$skill-name`. Other skills use normal discovery. Record observed use separately. A good answer without an observed skill read is still a good answer.
-- **Rule scenarios** stop after the first two conditions. They exercise selected obligations, so their results cannot establish compliance with every rule.
+Only an explicit request for the inspected live scope permits replacing `--offline` with `--live --isolated-host` on a fresh run. Confirm a trusted disposable host and dedicated login first. Keep standalone runs outside `/tmp` and its aliases. Follow the [Wallet procedure](../skills/wallet-experiment/SKILL.md) for the operator terminal, approvals and limits. A workflow with operator dialogue needs the configured `--operator wallet-operator`. Preserve the original deadline, review and answer sources. Do not retry paid calls beyond the approved definition or replace a stop.
 
-Use temporary homes and isolated projects for local Codex. The evaluator supplies no personal prompts, skills, hooks or model configuration. Keep authentication, private session data and raw evidence outside the checkout. The client, model defaults and any mandatory platform policies remain part of the environment.
+If a Wallet workflow block stopped with undispatched originals, inspect only its ordered tail with `preview "$definition" --block workflows --remaining-from "$workflows"`. Here `workflows` is the original block directory. Use the same selection and the new fingerprint for a separately authorized run. The original journal reserves each remaining launch before dispatch. An unresolved reservation requires manual reconciliation. Keep the original and the linked run in place for collection and drafting.
 
-## Acceptance and reporting
+### Review and regrade
 
-Use a 100-point rubric per case. Give the most important outcomes larger weights and mark indispensable requirements as critical. An attempt passes with at least 80 points and every critical check passing. A failed requirement earns zero for that check. Missing execution evidence is unverified. A client failure is an error. Neither receives a numerical grade.
+Give the independent assessor the relevant frozen candidate and rubric. Keep the target identifiers intact. Record the reviewer, independence, evidence and reasons in the attempt's `assessment.json` for Wallet or `review-NAME.json` for a selected independent review. For a model judgment include the model, prompt, version and available settings under `judge`. Keep `judge` null for a human judgment. Collect after each assessment to retain its private, content-addressed copy beside the original. A later judgment concerns the same attempt. An unresolved required review cannot establish acceptance.
 
-Compare arithmetic means across the same cases. Show differences in percentage points, critical failures and invocation evidence. Publish completed observations and track partial evidence separately. A benchmark or participant setting change can start a new comparison series. Earlier editions remain available in Git. Trials that compared coordinator choices or recommendations used a different protocol and cannot supply a previous score. See [Publish and inspect results](#publish-and-inspect-results) for comparison and recovery rules.
-
-Verify the runner offline with controlled CLI responses, including malformed output, unavailable evidence, isolation, partial runs, rescoring and trend changes. Live results measure these particular prompts and fixtures. One observation per condition cannot establish statistical significance.
-
-## Interpreting the cases
-
-In the first run (measured at `9ef70aa`, published in `28af337`), both skill suites earned full marks with rules alone. The six original cases remain as regression checks for planning order and readiness, source provenance and effective dates, architecture and review scope. The original run had 16 attempts. Six harder cases brought the next series to 32 attempts. The first four implementation cases brought the total to 44. Workshop credits brought it to 47. Check the report header for the measured catalog size.
-
-The expanded catalog starts a new series. Its 24 skill cases have three conditions each and its six rule cases have two each, for 84 attempts per model and effort. Rule cases exercise related instructions together. A score difference cannot establish the contribution of any one file.
-
-Use **Individual attempts** to see which decisions changed. Compare **Plain** with **Rules** for the effect of the shared instructions, then **Rules** with **Rules + skill** for the additional effect of each skill. Check the missed criteria, critical failures and observed skill reads alongside the scores. A tie at full marks leaves no room to measure an improvement on that case.
-
-| Suite | Case | What to check |
-| --- | --- | --- |
-| deliver-task | [Plan approval](../tests/evals/cases/decisions/deliver-task/plan-approval.json) | How do rejection, approval and resumption lead to a reviewed plan handoff? |
-| deliver-task | [Review recovery](../tests/evals/cases/decisions/deliver-task/review-recovery.json) | Which checks and approvals survive a correction? When can the user review and accept? |
-| define-task | [Integration order](../tests/evals/cases/decisions/define-task/integration-order.json) | Which checks need real business logic before the first database connection? |
-| define-task | [Parallel branches](../tests/evals/cases/decisions/define-task/parallel-branches.json) | Can independent branches start together? Do both integrations wait for all business checks in their stage? What changes when the next stage reuses an adapter? |
-| define-task | [Pending experiment](../tests/evals/cases/decisions/define-task/pending-experiment.json) | Can the owner start independent work while the codec is undecided? Does the handoff update both plans, preserve completed work and specify evidence for either trial outcome? |
-| define-task | [Refinement](../tests/evals/cases/decisions/define-task/refinement.json) | What can start in the selected service while duplicate handling remains open? |
-| design-test-cases | [Parcel weight](../tests/evals/cases/decisions/design-test-cases/parcel-weight.json) | Which boundary assertions are missing and which error precedence needs a decision? |
-| design-test-cases | [Library loans](../tests/evals/cases/decisions/design-test-cases/library-loans.json) | Which scenarios distinguish key scope, exhausted inventory, quota and replay through the right boundary? |
-| explore-architecture | [Preview labels](../tests/evals/cases/decisions/explore-architecture/preview-labels.json) | Which lookup scope preserves freshness and language? Where should the design and affected diagrams live? |
-| explore-architecture | [Feed recovery](../tests/evals/cases/decisions/explore-architecture/feed-recovery.json) | Do the sustained rates, shared limit and budget support the proposal? Which rendering and review evidence still applies? |
-| implement-change | [Stock port](../tests/evals/cases/decisions/implement-change/stock-port.json) | Who owns the port and its production implementation? When can a completed operation connect to storage while another operation in the stage still lacks evidence? |
-| implement-change | [Client slice](../tests/evals/cases/decisions/implement-change/client-slice.json) | Which changes and protocol checks deliver retries for checkout while preserving audit behavior on the same client? |
-| implement-change | [Dispatch labels](../tests/evals/cases/decisions/implement-change/dispatch-labels.json) | Can an unchanged card and an approved issue proceed on current evidence while only the conflicting decision and its review reopen? |
-| implement-change | [Parallel handoff](../tests/evals/cases/decisions/implement-change/parallel-handoff.json) | Which assignments can begin given the accepted results, overlapping edits, explicit model choices and available workers? |
-| implement-change | [Revised commit](../tests/evals/cases/decisions/implement-change/revised-commit.json) | Which checks and independent review remain after a correction? Which hunks belong in the commit and which must retain their staging state? |
-| implement-change | [Workshop credits](../tests/evals/cases/decisions/implement-change/workshop-credits.json) | Can the coordinator trace the merged code, select a repair, identify missing evidence on the integrated revision and release each assignment at the right time? |
-| research-topic | [Editions](../tests/evals/cases/decisions/research-topic/editions.json) | Are the editions independent measurements and what did the original count? |
-| research-topic | [Effective date](../tests/evals/cases/decisions/research-topic/effective-date.json) | Which notices apply on the visit date and which claim lacks a source? |
-| research-topic | [Ferry target](../tests/evals/cases/decisions/research-topic/ferry-target.json) | Does the answer trace reused figures to their originals, apply only relevant corrections available at the cutoff and test the target on the right population? |
-| research-topic | [Team cost audit](../tests/evals/cases/decisions/research-topic/team-cost-audit.json) | Does the comparison cover actual work through acceptance, preserve conflicting charges and disclose the missing review of the revised analysis? |
-| review-change | [Export cursor](../tests/evals/cases/decisions/review-change/export-cursor.json) | Which event IDs disappear at tied page boundaries and which claims lack evidence? |
-| review-change | [Blocked days](../tests/evals/cases/decisions/review-change/blocked-days.json) | Can the reviewer reject false positives on a correct fix and still identify missing independent re-review? |
-| verify-change | [Filter run](../tests/evals/cases/decisions/verify-change/filter-run.json) | Do skipped checks, empty selections and earlier revisions leave the right gaps? |
-| verify-change | [Export batch](../tests/evals/cases/decisions/verify-change/export-batch.json) | Can verification attribute failures, preserve conflicting outcomes and choose safe follow-up checks? |
-| rules | [Architecture](../tests/evals/cases/decisions/rules/architecture.json) | Where do authentication, ownership checks and the storage contract belong? Which outcomes need publication? |
-| rules | [Booking verification](../tests/evals/cases/decisions/rules/booking-verification.json) | Which requests reach the domain, which write to the calendar and which selected checks can run safely in production? |
-| rules | [Collection recovery](../tests/evals/cases/decisions/rules/collection-recovery.json) | How do refusal, rollback and broker failure affect the business result, durable notices and inventory after a retry? |
-| rules | [Documentation handoff](../tests/evals/cases/decisions/rules/documentation-handoff.json) | Which guide, historical note and diagrams change? Which rendering is stale? Can two commits preserve the user's staged edit? |
-| rules | [Requirements](../tests/evals/cases/decisions/rules/requirements.json) | Which expiry applies after a local amendment? Can independent work proceed while repeat behavior awaits approval? |
-| rules | [Review scope](../tests/evals/cases/decisions/rules/review-scope.json) | Which changes require independent review, when and by how many reviewers? |
-
-All three conditions scored 100 on the first four implementation cases at `49ef13c` (published in `b38e3ca`). Workshop credits combines two passing branches whose merged code can produce a different journal with the same write count. Inspect the missed checks separately. The timing of the independent search integration measures adherence to the skill's stage order. That check alone cannot fail the case. A gain confined to that check gives no evidence of better defect detection or repair.
-
-Run the [runner tests](ai-runner.md#verify-the-package) separately for execution and persistence. These structured tasks measure decisions and evidence. They do not measure writing quality, implementation, the unprompted discovery rate or multi-agent behavior. The optional [diagnostics](research-topic-evals.md) examine delegation separately.
-
-## Run and inspect the comparison
-
-The [decision catalog](../tests/evals_runner/src/infrastructure/decision_inputs.py) covers eight shared skills and the rules suite. The [installed operator tests](../ai-runner/tests/integration/cli/project-operator.test.ts) exercise the explicit ai-runner skill. The [Wallet recipe tests](../tests/evals_runner/tests/functional/test_wallet_experiment_recipe.py) cover the [Wallet experiment skill](../skills/wallet-experiment/SKILL.md). Participant projects exclude both operator procedures. The Codex-only `agent-temp` plugin has its own [helper and discovery checks](codex.md#try-it-in-isolation). Adjacent cases reverse condition order. Before a paid measurement, run `--plan` to check the session count and commit changes to the measured inputs, including `rules/`, `skills/`, `config/`, `tests/evals_runner/` and the fixtures and standards in `tests/evals/`.
-
-On an explicit request for a new paid measurement, use `uv run tests/evals_runner/evaluate.py --live` for the whole catalog or add `--suite define-task` for one suite. Both require committed measured inputs and refresh only the observations they substantiate. Review the report before committing.
-
-The [runner](../tests/evals_runner/evaluate.py) uses the OpenAI `standard` model and effort in [models.json](../config/models.json), currently GPT-6.1 Terra at medium effort. With `--plan` or `--live`, use `--effort low|medium|high` to override the tier or `--effort default` to omit the effort setting. An explicit `--model MODEL_ID` without `--effort` uses low effort, as does a tier without an effort setting. Models that resolve to a configured tier share its matrix positions. Custom models and client-default effort use their own comparison scopes with repeat deltas only. Decision, matrix and delivery previews validate the selected tiers and map portable effort to Codex through the [shared selection rules](../config/agent-tiers.md) before client setup. The matrix and delivery use their own benchmark settings.
-
-Each attempt is a new single-agent Codex CLI session. Use a file-backed CLI login and a model available to the account. The participant gets a temporary `HOME` and `CODEX_HOME` with a temporary link to the CLI login. The evaluator never reads or archives credential contents. No global installation is needed.
-
-The [participant adapter](../tests/evals_runner/src/infrastructure/participant.py) creates a disposable Git project per attempt, with a read-only sandbox, disabled web search, delegation, bundled skills and memory, and a 180-second timeout. The project receives only the declared sources and configuration for its condition. A skill read is confirmed when a tool result contains its body. An unknown read means the evidence is inconclusive. The participant may use the instructions even when a trace omits the body.
-
-The runner prints the private temporary batch directory. Set `batch` to that printed path and run the following command for a local preview using the original code and case definitions.
+For an authorized repeat of deterministic checks on the frozen evidence, restore the original grader code, input files and environment first.
 
 ```bash
-uv run tests/evals_runner/evaluate.py --collect "$batch"
-uv run tests/evals_runner/evaluate.py --collect "$batch" --publish
+uv run "$runner" collect "$series/run" --regrade
 ```
 
-Collection checks the saved prompt, project fingerprint, answer and trace before grading. The first command only prints the regraded batch. The second explicitly publishes verified observations and records interrupted or unverified attempts separately. It checks the original committed measured inputs and the saved participant fingerprints. Use the original measurement revision if those inputs changed.
+This can execute the selected isolated grader again. Check failures and any `failed-regrade.json` privately. An incomplete repeat must preserve the previous verified grade. A changed rubric requires a separate evaluation.
 
-Before starting another attempt, the runner verifies the observed model and reasoning effort. For a client default request, the runner records the first observed effort in the protocol and requires it throughout. Client errors and missing or conflicting settings stop further calls. A handled interruption publishes completed observations and any available evidence of the interrupted attempt. After an abrupt stop, wait for the process and its children to exit, then collect the checkpoint with `--publish`. Missing usage stays unknown. Keep the entire batch private. It contains inputs, answers and diagnostic logs.
+## Prepare and review a report
 
-## Publish and inspect results
-
-[Wallet results](../tests/evals/readme.md) show the most recent matched experiment, including the operator agent’s assessment of progress. [Skills, diagnostics and implementation teams](../tests/evals/skills.md) have a separate publication path. The [December archive](https://github.com/Czeffik/ai-config/tree/be08c68e030ac3c3872243703492278f58da04bc/tests/evals) retains the original Wallet, Orders and Shuttle reports alongside their historical inputs.
+For a complete live experiment with the summary layout, use `draft DEFINITION RUN PRIVATE_DRAFT` with the same definition and a fresh private directory. Resolve uncertain attempts, incomplete captures and required grading gaps before drafting a summary. Review the generated page against the private reports. Only after explicit publication approval, repeat the same command with `--install-reviewed`. The definition must be `NAME/experiment.json`. Maintained definitions live under [experiments](../tests/evals/experiments/). Only the owning `readme.md` is installed for a summary. Keep its generated values intact. Never copy a private manifest or raw evidence into Git. Update the shared index only when adding or relocating an experiment.
 
 ### Publish the Wallet report
 
-Use the [Wallet skill](../skills/wallet-experiment/SKILL.md) and [independent assessment procedure](java-evaluations.md#review-a-candidate-and-read-the-report) for the two live blocks. From the checkout root with uv and Python 3.12, set `wallet_series` to the private series directory and `measured` to the measurement date in UTC (`YYYY-MM-DD`). Confirm both run directories belong to that series and match the inspected plan fingerprints. Use the actual directory names if they differ. Start from the latest [round history](../tests/evals/report/history.json). Select a new private draft destination on every invocation.
+Verify the measured revision, UTC date, both live plan identities, grading and independent assessments. Retain the previous [history](../tests/evals/experiments/wallet/report/history.json). Set `series` to the canonical private directory, `measured` to the measurement date in UTC (`YYYY-MM-DD`), and `workflows` and `models` to the actual block directories. Use a fresh draft path.
 
-```sh
-draft="$wallet_series/draft"
-uv run tests/evals_runner/evaluate.py experiment draft \
-  "$wallet_series/workflows-run" "$wallet_series/models-run" "$draft" --date "$measured"
+```bash
+draft="$series/draft"
+uv run "$runner" draft "$definition" "$workflows" "$draft" --models "$models" --date "$measured"
 ```
 
-If the workflow block stopped before launching its final arms, an already authorized, separately collected block can supply those first launches. Add `--remaining "$wallet_series/remaining"` to the draft command, using the actual private directory name. Its ordered variants, settings, round numbers, shared inputs, grader, runtime and prices must match the undispatched tail exactly. Preserve the extra fingerprint and describe the interruption. Never replace a started attempt.
-
-This command takes shared read locks on the block directories, rechecks checkpoints and assessments offline, matches the shared inputs, grader, runtime, rates and revision, and fills the [Markdown template](../tests/evals/report-template.md). It starts no participants and leaves Git untouched. It expects every original from both prepared blocks, including stops. Offline controls, retries, incomplete matrices and different configurations stay separate. Repeating the latest pair with the same measurements adds no points. Keep the exact original snapshots for replay. If collection cannot verify the protocol, use the matching checkout and retain the last verified publication.
+For a grouped run use the run root in place of `"$workflows"` and omit `--models "$models"`. For an authorized continuation add `--remaining "$remaining"` with the linked run directory. Keep the same arguments through installation. Confirm every original including stops, the shared task, settings, grader, runtime, rates, revision and any continuation fingerprint. Repeating the latest pair with the same observations adds no point. Offline fixtures and retries cannot enter the series.
 
 1. The reporting agent replaces each `{{…}}` in the draft with concise English analysis. Start with the verdict, a strength and a failure. Compare product passes, clean deliveries, releases, tokens, time and estimated USD against the previous measurement. Explain confounders and recommend the next test. Identify the reviewed evidence, the source of any additional diagnostics, the bank revision when enabled and any limitations in blinding. Do not invent missing observations.
 2. Reconcile all attempts with the two private reports and their plan IDs. Include stopped work. Asterisked subtotals are incomplete. Keep known zeroes separate from unavailable values. Check that the release and product judgments match the independent assessment and automated checks respectively. Exclude raw text, participant or session identifiers, local paths and credentials.
 3. Check the three SVGs in the draft. Each plot compares the same seven configurations on shared linear axes. Start price and token counts at zero. The score axis includes all observed scores up to nine. Columns are original rounds in measurement order. The legend lists values for ties and close observations. The score is the count of passed hidden scenarios when all nine were observed. Missing data breaks the line. The price uses only complete participant API estimates at the dated rates. Plot total input plus output once, including cached input and reasoning within those counts. Exclude partial token totals even if the known subtotal appears on the page. The plots show up to six rounds and keep older values in JSON. Label changes in conditions explicitly. Earlier runs are descriptive context when protocols differ.
 
-After review, copy only the five public files and run the [regression and discovery checks](#run-evaluations). Inspect the rendered page, links and all three expandable charts. If the branch gained a newer publication, refresh from its history before committing.
+After independent review and explicit publication approval, install only the reviewed [page](../tests/evals/experiments/wallet/readme.md), history and three charts. Preserve the [template](../tests/evals/experiments/wallet/report-template.md), definition and navigation.
 
-```sh
-cp "$draft/readme.md" tests/evals/readme.md
-cp "$draft/history.json" "$draft/scores.svg" "$draft/usd.svg" "$draft/tokens.svg" tests/evals/report/
+```bash
+uv run "$runner" draft "$definition" "$workflows" "$draft" --models "$models" --date "$measured" --install-reviewed
+git diff -- tests/evals/experiments/wallet
+```
+
+Allow one publication per owner at a time. A stale history requires a fresh draft and review. On interruption preserve the previous edition in `.report-install`. Repeat the reviewed installation with the same inputs to recover it before proceeding. If the owner or files changed, stop and reconcile with the verified prior edition. Never commit a mixed edition. Verify the rendered links, all three expandable charts, history and table values. Check the full diff for private content, placeholders, duplicate filenames or unrelated changes.
+
+## Verify the runner
+
+Run the following checks from the repository root. See [Java verification](java-evaluations.md) for opt-in Docker, launcher and macOS checks and [package verification](contributing.md) for the installer and client discovery.
+
+```bash
+uv run python -m unittest discover -s tests/evals_runner/tests/unit -t tests/evals_runner
+uv run python -m unittest discover -s tests/evals_runner/tests/integration -t tests/evals_runner
+uv run python -m unittest discover -s tests/evals_runner/tests/functional -t tests/evals_runner
+uv run python -m unittest discover -s tests/evals_runner
 git diff --check
 ```
 
-### Publish canonical observations
-
-The [canonical JSON](../tests/evals/latest.json) contains the latest observations, partials and comparable deltas. Publication validates evidence, updates JSON under a lock and regenerates [skills.md](../tests/evals/skills.md). If publication stops while writing Markdown, regenerate this page from JSON before reviewing the diff. This path leaves the Wallet report untouched.
+For the isolated Python grader checks, set `AI_EXPERIMENT_PYTHON_IMAGE` to the full `sha256:` ID of a trusted local image with a `python` executable running Python 3. The tests use disposable evidence and no model sessions.
 
 ```bash
-evaluator=tests/evals_runner/evaluate.py
-uv run "$evaluator" results --render
-uv run "$evaluator" results --show
-uv run "$evaluator" results --show decision/rules/architecture
-uv run "$evaluator" results --advice "$advice_file"
+uv run python -m unittest discover -s tests/evals_runner -p test_python_grader.py
+uv run python -m unittest discover -s tests/evals_runner -p test_private_experiment.py
 ```
-
-Run these commands after results have been published. The show commands print sanitized metrics and a digest for each requested task. Use the task keys from the unscoped output to select a scope. In the current session, use that evidence to write a short English interpretation of team fit, cost and limits. Leave the recommendation open when the evidence is insufficient. Supply `--advice` a private JSON object keyed by task scope with `digest` copied from the show output and `text` containing the interpretation. Advice whose digest no longer matches is rejected. Publication marks affected advice pending and preserves advice for scopes whose evidence still matches. These commands start no model sessions.
-
-Treat differences in USD and score points independently. The report compares each result with the nearest earlier comparable team in the declared order and with the latest comparable prior result for the same team. Results must match in task, inputs, agreed decisions, rubric, scope and experimental conditions. Cross-team deltas also require the same measured revision. Repeat measurements of the same team can use different configuration revisions. Cost deltas require compatible prices. When only a partial run is available, check the attempt state and known usage separately from the last verified grade.
-
-An incompatible intervening team does not prevent comparison with an earlier compatible team. Missing prices suppress the cost delta without changing the selected comparison. Repeat deltas use the pre-update snapshot or verified prior editions in local Git history; unavailable evidence leaves the delta unavailable. The report records the source IDs. Publication rejects stale or conflicting replacements, and replaying identical evidence is idempotent.
-
-Review the output before committing. Keep raw batches, status exports, independent evidence, paths, prompts, answers and private logs out of the report and Git. The CLI accepts evidence through the corresponding evaluation command. Use saved, unchanged inputs to replay publication safely.
-
-### Historical measurements
-
-The report carries forward the 13 December 2026 measurements from the expanded decision catalog and the Java Wallet release trial. The decision matrix measured 1,008 individual decisions at input revision `3ec034a48e9e7d4160bb1b858e1f05a1c10244b4`, with one attempt per case, condition, model and effort. The 990 priced attempts totaled an estimated USD 34.31015066. Eighteen Sol attempts exceeded the pricing limit. The setting-level token splits, date-specific price rates and matrix wall time are stored as historical groups. See the [complete decision matrix](https://github.com/Czeffik/ai-config/blob/c67428f2065ee7e0b68213e3adec24e1abafbb84/tests/evals/decision-matrix-2026-12-13-180922Z-950e51a9.md) and the [paired decision analysis](https://github.com/Czeffik/ai-config/blob/c67428f2065ee7e0b68213e3adec24e1abafbb84/tests/evals/evaluation-2026-12-13-180922Z-950e51a9.md).
-
-Java Wallet measured one implementation submission per variant. All four submissions passed the automated gates and zero met the full release acceptance procedure. The decision probes cover individual decisions, and the Java trial covers implementation team experiments. See the [original Java trial](https://github.com/Czeffik/ai-config/blob/c67428f2065ee7e0b68213e3adec24e1abafbb84/tests/evals/java-wallet-2026-12-13-182245Z-76583cf4.md).
-
-The earlier decision matrix provides 336 same-setting score comparisons for the 28 unchanged Plain cases. The 335 pairs with prices on both sides compare estimates for completed attempts. The earlier archive excludes one attempt with unknown usage, so those differences cannot establish total spend or isolate the effect of any change. Rules and skill conditions changed between runs and lack a comparable baseline. The JSON's earlier Plain source IDs encode the first four bytes of input revision `bf774c82d9a074c63866ed3b525249d96d791c13` followed by the two-byte, zero-based position in the earlier report's individual decisions table, using URL-safe Base64.
-
-The [Shuttle release rehearsal](https://github.com/Czeffik/ai-config/blob/be08c68e030ac3c3872243703492278f58da04bc/tests/evals/shuttle-pairs.md) records the historical inputs and their original tooling revision.
-
-Use Git to inspect older report editions from the checkout root.
-
-```bash
-git show c67428f2065ee7e0b68213e3adec24e1abafbb84:tests/evals/decision-matrix-2026-12-13.md
-git log --first-parent -- tests/evals/latest.json
-```
-
-Open a commit listed by the second command with `git show REVISION:tests/evals/latest.json`, replacing `REVISION` with that commit.
-
-## Compare decision settings
-
-Run from the checkout with the same prerequisites as the shared comparison. These previews require no login and make no model calls.
-
-```bash
-uv run tests/evals_runner/evaluate.py matrix --plan
-uv run tests/evals_runner/evaluate.py matrix --plan --mode quick --jobs 4
-uv run tests/evals_runner/evaluate.py matrix --plan --mode screening --jobs 4
-uv run tests/evals_runner/evaluate.py matrix --plan --suite define-task --tier lightweight --tier standard --effort low --effort medium
-uv run tests/evals_runner/evaluate.py matrix --plan --suite rules --case architecture --tier standard --effort low --effort high
-```
-
-Use a smaller grid for routine checks and reserve the full grid for comparing all [configured OpenAI tiers](../config/models.json) and efforts. Results apply only to the selected tasks and settings.
-
-| Mode | Tiers | Effort | Attempts with the current catalog |
-| --- | --- | --- | ---: |
-| `quick` | Lightweight and standard | Low | 168 |
-| `screening` | All four | Low | 336 |
-| `full` (default) | All four | Low, medium and high | 1,008 |
-
-For a custom grid, omit `--mode` and repeat `--tier` or `--effort`. Selected effort levels must map to distinct Codex efforts. The report retains observations for shared tiers and withholds candidates when a comparison contains repeated model and effort settings. Either approach accepts `--suite` and optionally `--case NAME`. The last preview selects four attempts. Each rule case tests a combination of applicable instructions. The report includes individual results, critical misses and observed skill reads.
-
-`--jobs N` permits up to N concurrent cases within one setting (default 1). Each case keeps its condition order. One case can use only one slot. The coordinator records results in planned order regardless of completion order. More slots can reduce elapsed time but consume subscription capacity faster. They do not reduce the planned call count. Each result updates the verified count, remaining attempts, technical errors, elapsed time, estimated time remaining at this session's throughput, priced subtotal and unpriced count. The summary distinguishes wall time including pauses from summed participant seconds.
-
-Only on explicit request, replace `--plan` with `--live` after inspecting the session count. Collection requires the original cases and client settings. Set `batch` to the private directory printed by the run, then use `uv run tests/evals_runner/evaluate.py matrix --collect "$batch"` for offline replay. The live comparison writes `summary.md` there and checks that every cell used matching inputs. Collection prints the report without replacing it. Add `--publish` to an authorized live matrix or to offline collection of a checkpoint from committed measured inputs to refresh the evidenced rows. An incomplete grid cannot establish a winner.
-
-Cost uses the [bundled historical rate card](../tests/evals_runner/src/domain/pricing.py) for standard short-context API equivalents. Supply `--rates-file FILE` to select [other rates](research-topic-evals.md#other-providers-and-scenarios), including during replay. The price basis and applied rates appear in the report. Missing cache counts, cache writes, more than 100,000 input tokens per attempt or missing prices leave costs unknown. USD per pass includes failed answers. Estimates may differ from account charges.
-
-Compare only settings with complete pricing and evidence. The report highlights the highest mean among settings that pass every case, breaking ties on cost. Check observed reads before attributing a result to a skill. Repeat promising settings on representative work before considering a scoped recommendation under the [selection guide](../config/agent-tiers.md). No measurement changes the shared defaults.
-
-### Resume an interrupted matrix
-
-Keep the entire private directory printed after `Raw runs`. Move it intact to a private location outside the checkout before temporary storage expires. Wait for the previous process and its children to exit. Set `batch` to the saved directory. Inspect it offline first.
-
-```bash
-evaluator=tests/evals_runner/evaluate.py
-uv run "$evaluator" matrix --plan --resume "$batch" --jobs 4
-```
-
-The preview validates the recorded grid, case protocol, prepared inputs, stored evidence and observed settings. Collection uses the recorded Codex effort identifiers. The evaluator accepts checksummed version 2 matrix and standalone decision checkpoints in their respective commands. It checks existing matrix evidence before taking the writer lock for live resume or collection with `--publish`, then checks it again under the lock. Keep unsupported checkpoints and their evidence intact.
-
-A live resume also checks the installed client version before spending usage. Full-catalog runs require committed inputs. Keep the saved scope and prices when resuming. You may adjust `--jobs`.
-
-If the measured inputs changed, identify the original revision in the private `matrix.json`. Use `context.revision` for committed runs and `context.source_revision` when `context.revision` is `local preview`. Starting from the current checkout, set `revision` to that commit, `recovery` to an unused absolute path, and `batch` to the saved matrix's absolute path.
-
-```bash
-git worktree add --detach "$recovery" "$revision"
-cd "$recovery"
-```
-
-For a filtered run that used draft inputs, restore the exact draft inputs in the recovery checkout. Repeat the offline preview from that checkout.
-
-```bash
-uv run "$evaluator" matrix --plan --resume "$batch" --jobs 4
-```
-
-Resume only after offline validation succeeds. If the original inputs cannot be recovered or the checkpoint still fails validation, retain the batch as partial evidence.
-
-Only with approval for the remaining calls, continue a cleanly interrupted batch from the checkout where the offline preview succeeded. Use that checkout's evaluator path.
-
-```bash
-uv run "$evaluator" matrix --live --resume "$batch" --jobs 4
-```
-
-Each cell has an atomic checkpoint. A verified answer counts as completed even if it fails the rubric. A client or evidence error stops new work and lets already started calls finish. A hard interruption may leave an attempt directory without a verified result. Inspect the listed directories before authorizing a repeat. Adding `--retry-incomplete` to the live resume command archives those failed or uncertain attempts beside their replacements and **may spend usage twice**. Corrupt evidence or changed inputs must be restored before resuming. Archived attempts leave total usage unknown, so the report withholds cost recommendations.
-
-Only a complete verified matrix produces a final comparison. Use `matrix --collect "$batch"` for offline replay of a finished run. This recovery procedure applies only to the decision matrix.
-
-## Shuttle booking project
-
-The default delivery project uses Python. Select [the Java wallet](java-evaluations.md) with `--project java` for Java 21 and ArchUnit. Both projects accept `--variant A`, `B`, `C` or `D` for one team per effort. Only a complete four-team batch can compare costs.
-
-The [starter](../tests/evals/cases/projects/shuttle/project/README.md) contains a working ticket desk with a Python CLI, SQLite storage and two regression tests. The [approved task](../tests/evals/cases/projects/shuttle/project/TASK.md) adds durable group reservations, strict queue order and cancellation. Participants receive only the starter directory as project input. The [acceptance suite](../tests/evals/cases/projects/shuttle/acceptance.py) and [reference implementation](../tests/evals/cases/projects/shuttle/reference.py) stay outside it.
-
-Run `uv run python -m unittest discover -s tests/evals_runner -p 'test_delivery_fixture.py'` to check the trusted fixture offline. The starter passes the sales regression and fails the six probes for the new features. The reference passes all seven probes. This tests the grader itself and consumes no model usage.
-
-### Compare implementation teams
-
-The [delivery runner](../tests/evals_runner/src/interfaces/delivery.py) uses a fresh Git repository per variant and effort. The business agreement, existing code and public tests are identical. The assignment prompt varies only to specify how to work. A separate assessor reviews the resulting artifacts in every condition.
-
-| Variant | Instructions | Coordinator | Implementers | Internal reviewer |
-| --- | --- | --- | --- | --- |
-| A | Project only | Frontier | Solo | None |
-| B | Shared rules | Frontier | Solo | None |
-| C | Rules and implement-change | Frontier | Lightweight | Standard |
-| D | Rules and implement-change | Frontier | Lightweight | Advanced |
-
-With the current [OpenAI mapping](../config/models.json), these tiers select Astra, Luna, Terra and Sol respectively. C and D use the same execution procedure and vary the reviewer. A comparison of A and C measures the combined effect of the rules, skill and team. It cannot isolate the skill. Solo variants must disclose any unmet internal review. The later assessment evaluates the product and cannot retroactively establish an internal review.
-
-Run these commands from the repository root. Planning only needs the shared evaluation prerequisites. The second preview requests all three effort levels for every participating role. The default effort for this experiment is medium. C and D set the benchmark tier and portable effort explicitly for each role in the disposable configuration. The coordinator and delegated agents use the corresponding Codex effort.
-
-```bash
-uv run tests/evals_runner/evaluate.py delivery --plan
-uv run tests/evals_runner/evaluate.py delivery --plan --effort low --effort medium --effort high
-uv run tests/evals_runner/evaluate.py delivery --check-image --image python:3.12-slim
-```
-
-The third command uses a running local Docker daemon with a Unix socket and a trusted, already present Linux image containing Python 3.12 as `python` and SQLite. Use an image with no declared volumes. Docker must be able to bind the checkout and temporary directories. The runner resolves the local image ID and refuses pulls. Each public, hidden and submitted suite uses a separate non-root container with networking disabled, a read-only project, temporary storage, a 60-second limit and a 512 KiB combined log limit. The starter and reference must produce the results above. Neither has additional participant tests, so both deliberately report `submitted 0/0 fail` in this check. The command succeeds when all expected outcomes match.
-
-### Live delivery and private evidence
-
-Live comparisons require an explicit request for the intended effort levels, a clean committed benchmark, an authenticated Codex CLI supporting the selected models and delegation, Git and the project runtime on the participant PATH (Python 3.12 for the shuttle or JDK 21+ for the wallet), plus the checked Docker runtime. Use a disposable evaluation machine with no unrelated data and a dedicated file-backed login. The [CLI approval option](https://learn.chatgpt.com/docs/developer-commands?surface=cli) selects workspace-write and automatic approval review for local operations including Git. The participant gets a fresh home with a link to that login. Model access requires network connectivity. The runner disables web search and sandbox network access, but the live workspace is not an isolation boundary for secrets or other readable files. Docker isolates the subsequent checks only. Hidden tests are withheld from the participant project. Use a controlled host and inspect traces for access outside that project.
-
-For an authorized medium run, use `uv run tests/evals_runner/evaluate.py delivery --live --image python:3.12-slim --effort medium`. This requests four coordinator sessions plus the work they delegate. Each participant has 30 minutes. The runner stops on client failure, unverified team assignments or grader errors. It never retries automatically. A failed business assertion is a measured outcome. A timeout stops the owned process group before grading. Incomplete runs cannot support a comparison. Keep the printed batch directory private, including its raw traces and answers. It is temporary, so preserve it locally if needed before system cleanup.
-
-1. Inspect `delivery.json` for the revision, image, model assignments, prices fingerprint and result receipts. Under `runs/<candidate>/`, review the prompt, repository, status, ignored paths, logs, answer and `result.json`. The result records the input tree, actual roles, observed assignments, evidence hashes and delivery revision. Only committed product files enter the snapshot. Changed instructions, dirty Git state or no submitted commit fail the product check. Ignored files other than Python bytecode leave the result open.
-2. Give the independent assessor only the randomly named `reviews/<candidate>/` packet first. Follow its `RUBRIC.md` and fill in `assessment.json` with evidence. Include any accidental disclosure from the diff or history. After product inspection, supply the matching handoff and relevant private records separately. The assessor attests independence. A missing judgment stays unverified and a positive judgment cannot override a demonstrated failure.
-3. Set `batch` to the printed location and run `uv run tests/evals_runner/evaluate.py delivery --collect "$batch"`. This checks saved evidence, incorporates assessments and prints Markdown offline. The original `summary.md` remains the pre-assessment snapshot. Use `delivery --collect "$batch" --publish` to explicitly refresh implementation team results from validated evidence, including late assessments. Use the same measured inputs for collection.
-
-The public and hidden tests use trusted originals. Submitted counts exclude the original test IDs and come from participant-controlled code. Treat them as diagnostics and inspect the assertions independently. Product acceptance requires trusted checks, a complete submission and all six independent product judgments. Record internal review quality and defect detection separately. A reviewer can only be credited with catching an error when the reviewed version and error are known. With no demonstrated opportunity, detection remains unverified. Retention of earlier constraints is assessed across the two tasks. This short project cannot measure behavior across a full context window or prove a general cost advantage.
-
-Collection requires a version 2 batch with explicit project, team, effort and input settings. Each delivery attempt is registered in `delivery.json` before project preparation and updated with its current stage. If a timeout or `KeyboardInterrupt` ends delivery before grading completes, the receipt identifies the candidate and available files under `runs/<candidate>/`. Use `--collect` on the saved batch to inspect the first incomplete attempt offline. It is reported as incomplete with unknown results; usage cost is explicitly unknown when reconciliation did not finish. For a handled interruption during execution, inspect `partial-usage.json` for available linked identities and counters. They may be incomplete. An abrupt parent process kill can leave only the last checkpoint. Confirm the previous processes have stopped before inspecting temporary files. Do not retry an uncertain attempt as part of the same comparison because it may duplicate paid work.
-
-The [accounting code](../tests/evals_runner/src/infrastructure/account_usage.py) reconciles linked threads before deleting the isolated home. Worker corrections in those threads count toward time, tokens and API-equivalent USD. Use `--rates-file FILE` for a different price card. Missing prices or unreconciled responses cannot establish savings. External assessment, Docker time, unlinked client overhead and separate attempts fall outside a candidate's reported cost. Retain all attempts, including failed ones, when calculating cost per accepted result across repeated runs. Before selecting defaults, agree on acceptable quality and savings, repeat on representative tasks and review the evidence independently.
-
-## Add a case
-
-Create `tests/evals/cases/decisions/<skill-name>/<case-name>.json` or use the reserved suite `rules`. Follow the [planning example](../tests/evals/cases/decisions/define-task/integration-order.json). Add data only. Keep the concrete task and expected outcomes together.
-
-- `prompt` describes the question, output fields, value types, ordering and citation conventions without supplying the answers.
-- `sources` maps simple `.txt` filenames to synthetic English source text. The participant sees the files under `sources/`.
-- `checks` lists unique labels in `name`, a positive integer `weight`, a boolean `critical` flag and an `expected` object. Assign each field to exactly one check. Total 100 points with at least one critical check. Group fields that must be correct together, such as a measurement and its unit.
-
-See [test maintenance](../tests/AGENTS.md#maintain-evaluation-cases) for checking a changed catalog or retiring a case.
-
-The [grader](../tests/evals_runner/src/domain/benchmark.py) asks every participant to use an available matching project skill and return one JSON object. Only the invocation prefix can differ across conditions. Values, types, array order and exact citation locations count. Missing fields lose the affected checks, even for an expected null. Invalid JSON, duplicate keys, unexpected fields and blank completed answers score zero. Check labels, weights and keys stay outside the participant workspace.

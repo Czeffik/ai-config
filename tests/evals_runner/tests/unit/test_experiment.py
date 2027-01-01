@@ -3,13 +3,16 @@
 import json
 import unittest
 
-from domain.experiment import expand
+from domain.experiment import expand_block as expand
+from domain.definition import resolve
+from fixtures.wallet_definition import wallet_definition
+from fixtures.wallet_definition import workflow_config
 from infrastructure.artifacts import SUITE
 
 
 class ExperimentTest(unittest.TestCase):
     def setUp(self):
-        self.config = json.loads((SUITE / "experiments/java-wallet.json").read_text())
+        self.config = workflow_config()
 
     def test_rotate_five_and_alternate_two_with_a_known_maximum(self):
         # Given the complete example and a subset starting with parallel.
@@ -29,7 +32,8 @@ class ExperimentTest(unittest.TestCase):
 
     def test_planning_mode_example_funds_the_same_repair_budget_in_both_modes(self):
         # Given the distributed planning comparison.
-        config = json.loads((SUITE / "experiments/wallet-planning-mode.json").read_text())
+        config = dict(self.config, factor="planning_mode", variants=[
+            dict(self.config["variants"][-1], name=mode, planning_mode=mode) for mode in ("detailed", "single")])
         # When expanding the two modes, then neither arm has a smaller role budget.
         self.assertEqual({"single": 20, "detailed": 20}, expand(config)["max_session_calls_per_attempt"])
 
@@ -92,7 +96,10 @@ class ExperimentTest(unittest.TestCase):
     def test_reject_unsupported_settings_unenforceable_budgets_and_untrusted_inputs(self):
         # Given caller overrides that a client or grader may not honor.
         c = self.config
-        for changes in ({"version": True}, {"version": 1}, {"live": True}, {"case": "../java"}, {"rounds": False},
+        for changes in ({"version": True}, {"version": 2}, {"live": True}, {"case": "../java"}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                resolve(dict(wallet_definition(), **changes))
+        for changes in ({"rounds": False},
                         {"start": 5}, {"settings": dict(c["settings"], model="unknown")},
                         {"settings": dict(c["settings"], effort="auto")},
                         {"settings": dict(c["settings"], service_tier="unknown")},

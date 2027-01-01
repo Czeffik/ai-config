@@ -10,6 +10,7 @@ import tempfile
 
 from domain.experiment_grades import finding
 from domain.parsing import parse_answer
+from infrastructure.delivery_project import git
 from infrastructure.delivery_checks import IMAGE_ID, _local_docker, container, resolve_image
 
 
@@ -43,6 +44,13 @@ def _plugin_bytes(directory, spec):
 
 def plugin_digest(directory: Path, spec) -> str:
     return sha256(_plugin_bytes(directory, spec)).hexdigest()
+
+
+def exclude_plugin(project, directory, spec):
+    """The isolated checkout contains precisely the objects reachable from the selected base."""
+    blob = git(project, "hash-object", "--stdin", input=_plugin_bytes(directory, spec))
+    if git(project, "cat-file", "--batch-check=%(objecttype)", input=blob).strip() == b"blob":
+        raise ValueError("The participant history contains a private grader")
 
 
 def _pinned_image(spec):

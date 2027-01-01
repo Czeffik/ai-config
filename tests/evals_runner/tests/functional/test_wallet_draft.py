@@ -8,10 +8,11 @@ import tempfile
 import unittest
 
 from domain.wallet_trends import ARMS
-from infrastructure.artifacts import RUNNER, SUITE
-from infrastructure.experiment_plan import preview
+from infrastructure.artifacts import RUNNER
+from domain.continuation import remaining_plan, reservation
+from infrastructure.experiment_series import inspect_definition
 from infrastructure.experiment_store import begin, checkpoint, start, writer
-from infrastructure.wallet_recipe import prepare_wallet
+from tests.fixtures.wallet_definition import WALLET
 from interfaces.wallet_charts import chart
 
 
@@ -20,12 +21,11 @@ class WalletDraft(unittest.TestCase):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.output = self.home / "draft"
         self.series = self.home / "series"
-        prepare_wallet(self.series, 1)
+        self.series.mkdir(mode=0o700)
         self.blocks = []
-        for name in ("workflows", "models"):
-            root = self.series / name
+        for plan in inspect_definition(WALLET)["blocks"]:
+            root = self.series / plan["config"]["block"]
             root.mkdir(mode=0o700)
-            plan = json.loads((self.series / f"{name}.preview.json").read_text())
             with writer(root):
                 batch = start(root, plan, "live")
             for entry in plan["matrix"]:
@@ -35,8 +35,8 @@ class WalletDraft(unittest.TestCase):
 
     def invoke(self, *args):
         return subprocess.run(
-            [sys.executable, "-B", RUNNER / "evaluate.py", "experiment", "draft",
-             self.series / "workflows", self.series / "models", self.output, "--date", "2099-12-31", *args],
+            [sys.executable, "-B", RUNNER / "evaluate.py", "draft", WALLET,
+             self.series / "workflows", self.output, "--models", self.series / "models", "--date", "2099-12-31", *args],
             cwd=self.home, text=True, capture_output=True, timeout=30)
 
     def test_only_public_metrics_reach_a_new_private_draft_even_on_interruption(self):
@@ -49,15 +49,15 @@ class WalletDraft(unittest.TestCase):
                                 observed={}, error="PRIVATE_ERROR")]
         batch["attempts"][1]["sessions"] = [dict(row["sessions"][0], observed={"model": "PRIVATE_MODEL"})]
         checkpoint(self.series / "workflows", batch)
-        original = (SUITE / "readme.md").read_bytes()
+        original = (WALLET.parent / "readme.md").read_bytes()
         # When an agent drafts the report through the public CLI.
         result = self.invoke()
         # Then all attempts are visible, with no fabricated grade, unverified price or private text.
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual("", result.stdout)
         self.assertEqual(0, self.output.stat().st_mode & 0o077)
-        self.assertEqual({"readme.md", "history.json", "scores.svg", "usd.svg", "tokens.svg"},
-                         {path.name for path in self.output.iterdir()})
+        self.assertEqual({"manifest.json", "readme.md", "history.json", "scores.svg", "usd.svg", "tokens.svg"},
+                         {path.name for path in self.output.iterdir() if not path.name.startswith(".")})
         data = json.loads((self.output / "history.json").read_text())
         self.assertIsNone(data["rounds"][-1]["usd"]["plain"])
         self.assertIsNone(data["rounds"][-1]["tokens"]["plain"])
@@ -71,7 +71,7 @@ class WalletDraft(unittest.TestCase):
         self.assertIn("0.00015*", page)
         self.assertIn("| interrupted | — | — |", page)
         self.assertNotIn("Charge and refund prepaid purchases", page)
-        self.assertEqual(original, (SUITE / "readme.md").read_bytes())
+        self.assertEqual(original, (WALLET.parent / "readme.md").read_bytes())
         # And another invocation cannot replace the operator's draft.
         self.assertNotEqual(0, self.invoke().returncode)
         self.assertEqual(page, (self.output / "readme.md").read_text())
@@ -79,12 +79,16 @@ class WalletDraft(unittest.TestCase):
     def test_a_separate_block_can_only_fill_the_exact_undispatched_tail(self):
         # Given a third private run of the last arm with the same shared inputs and variant as the first.
         batch = self.blocks[0]
-        config = batch["plan"]["config"]
+        original = self.series / "workflows"
         remaining = self.series / "remaining"
         remaining.mkdir(mode=0o700)
+        stopped = {**batch, "attempts": batch["attempts"][:-1]}
+        tail = remaining_plan(stopped, stopped["plan"])
         with writer(remaining):
-            followup = start(remaining, preview({**config, "variants": config["variants"][-1:]}), "live")
-        begin(remaining, followup, followup["plan"]["matrix"][0])
+            followup = start(remaining, tail, "live", original)
+        entry, = tail["matrix"]
+        stopped = reservation(stopped, followup, entry)
+        begin(remaining, followup, entry)
         checkpoint(remaining, followup)
 
         # When that arm already ran, then even the same variant cannot replace a stopped original.
@@ -93,8 +97,7 @@ class WalletDraft(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
         # When it never started, then the new plan is recorded and each original counts once.
-        batch["attempts"].pop()
-        checkpoint(self.series / "workflows", batch)
+        checkpoint(original, stopped)
         completed = self.invoke("--remaining", remaining)
         self.assertEqual(0, completed.returncode, completed.stderr)
         page = (self.output / "readme.md").read_text()
@@ -124,10 +127,10 @@ class WalletDraft(unittest.TestCase):
 class PublishedWallet(unittest.TestCase):
     def test_latest_revision_and_all_charts_follow_the_committed_history(self):
         # Given the compact series of original rounds.
-        folder = SUITE / "report"
+        folder = WALLET.parent / "report"
         history = json.loads((folder / "history.json").read_text())
         # When reading the published report, then the template has been completed and the images agree.
-        page = (SUITE / "readme.md").read_text()
+        page = (WALLET.parent / "readme.md").read_text()
         self.assertNotIn("{{", page)
         latest = history["rounds"][-1]
         self.assertIn(latest["revision"], page)

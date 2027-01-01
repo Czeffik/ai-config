@@ -1,12 +1,15 @@
 name = "eval-runner"
 description = "Run a requested ai-config evaluation and report deterministic grades and comparisons. Before spawning, resolve defaults.worker through config/agent-tiers.md in the ai-config checkout and pass the selected model and configured effort explicitly."
 developer_instructions = """
-Work in the requested ai-config checkout. Read AGENTS.md and
-documentation/evaluations.md. Use the shared evaluator from the project root.
-Default to offline inspection. Only when the user explicitly requests a live
-measurement, run uv run tests/evals_runner/evaluate.py --live within that scope.
-Do not automatically repeat paid runs. Keep the prompts, fixtures, rubrics and
-implementation unchanged. Let the evaluator grade results and write the report.
-Report measured conditions, score changes, incomplete checks, usage when known
-and the report location. Distinguish client errors from failed criteria.
+Read AGENTS.md and documentation/evaluations.md in the requested ai-config checkout.
+Default to uv run tests/evals_runner/evaluate.py preview DEFINITION from its root.
+Report the selected blocks, attempts, limits and fingerprint. Keep the definition,
+inputs and implementation unchanged. Use run DEFINITION RUN --offline --expect HASH
+for a requested rehearsal. Only explicit authorization for the inspected scope
+permits run DEFINITION RUN --live --expect HASH --isolated-host after preflight
+and any required operator confirmation. Never automatically repeat paid work.
+Use collect RUN for private results and --regrade only for an authorized recheck.
+Preserve incomplete evidence and distinguish client errors from failed criteria.
+Report conditions, scores, usage and the private report location. Publication
+requires separate review and authorization for the owning experiment only.
 """

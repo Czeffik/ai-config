@@ -1,0 +1,157 @@
+{
+  "version": 1,
+  "name": "wallet",
+  "tasks": [
+    {
+      "name": "wallet",
+      "prompt": "TASK.md",
+      "inputs": [
+        {
+          "name": "project",
+          "type": "git",
+          "source": "wallet-starter",
+          "revision": "b5b46d80fee08efe6e3747ee41099641bc3fc920"
+        }
+      ],
+      "environment": {
+        "image": "sha256:5be2de72020e933ab2be18918bcfaaa644d162dd370ea556dc2270c235c5ed77",
+        "task_image": "sha256:cfc6b38179fb440134aab87a52c002b3584af0331fe37122729eceb3c5c8ecb3",
+        "network": false,
+        "setup": [],
+        "checks": [
+          "public",
+          "submitted"
+        ]
+      }
+    }
+  ],
+  "executors": [
+    {
+      "name": "workflows",
+      "tasks": [
+        "wallet"
+      ],
+      "factor": "workflow",
+      "settings": {
+        "model": "gpt-6.1-terra",
+        "effort": "low",
+        "service_tier": "default"
+      },
+      "variants": [
+        {
+          "name": "plain",
+          "adapter": "plain"
+        },
+        {
+          "name": "rules",
+          "adapter": "rules"
+        },
+        {
+          "name": "skills",
+          "adapter": "skills"
+        },
+        {
+          "name": "serial",
+          "adapter": "task",
+          "parallelism": 1
+        },
+        {
+          "name": "parallel",
+          "adapter": "task",
+          "parallelism": 2
+        }
+      ]
+    },
+    {
+      "name": "models",
+      "tasks": [
+        "wallet"
+      ],
+      "factor": "model",
+      "settings": {
+        "model": "gpt-6.1-terra",
+        "effort": "low",
+        "service_tier": "default"
+      },
+      "variants": [
+        {
+          "name": "sol",
+          "adapter": "task",
+          "value": "gpt-6.2-sol",
+          "parallelism": 2
+        },
+        {
+          "name": "astra",
+          "adapter": "task",
+          "value": "gpt-6.3-astra",
+          "parallelism": 2
+        }
+      ]
+    }
+  ],
+  "graders": [
+    {
+      "name": "wallet",
+      "tasks": [
+        "wallet"
+      ],
+      "builtin": "wallet",
+      "range": [
+        0,
+        9
+      ],
+      "required": true,
+      "minimumScore": 9
+    }
+  ],
+  "execution": {
+    "approval": {
+      "task_plan": "delegated",
+      "skills_plan": "delegated",
+      "human_release": false
+    },
+    "operator": {
+      "responder": "wallet-operator",
+      "max_revisions": 2
+    },
+    "budgets": {
+      "attempt_seconds": 1800,
+      "call_seconds": 1200,
+      "task_calls": 20,
+      "task_token_threshold": null
+    },
+    "retry": {
+      "limit": 0,
+      "on": []
+    },
+    "price": {
+      "date": "2026-12-28",
+      "rates": {
+        "gpt-6.1-terra": {
+          "uncached_input": "1",
+          "cached_input": "0.05",
+          "output": "5"
+        },
+        "gpt-6.2-sol": {
+          "uncached_input": "2",
+          "cached_input": "0.10",
+          "output": "10"
+        },
+        "gpt-6.3-astra": {
+          "uncached_input": "8",
+          "cached_input": "0.40",
+          "output": "40"
+        }
+      }
+    }
+  },
+  "reporting": {
+    "layout": "wallet",
+    "metrics": [
+      "score",
+      "acceptance",
+      "tokens",
+      "cost_usd"
+    ]
+  }
+}

@@ -10,13 +10,14 @@ import tempfile
 import unittest
 
 from domain.trials import digest
+from fixtures.wallet_definition import authored, workflow_config
 from infrastructure.artifacts import REPO, RUNNER, SUITE
 
 
 class ExperimentCLI(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        self.config = json.loads((SUITE / "experiments/java-wallet.json").read_text())
+        self.config = workflow_config()
         self.config["rounds"] = 1
         self.path = self.home / "experiment.json"
         self.run_dir = self.home / "private"
@@ -28,8 +29,8 @@ class ExperimentCLI(unittest.TestCase):
             stub.chmod(0o700)
 
     def cli(self, *args, status=0, umask=-1):
-        self.path.write_text(json.dumps(self.config))
-        result = subprocess.run([sys.executable, "-B", RUNNER / "evaluate.py", "experiment", *args], cwd=self.home,
+        self.path.write_text(json.dumps(authored(self.config)))
+        result = subprocess.run([sys.executable, "-B", RUNNER / "evaluate.py", *args], cwd=self.home,
                                 text=True, capture_output=True, timeout=900, env=self.env, umask=umask)
         self.assertFalse((self.home / "client.log").exists())
         if status is None:
@@ -94,7 +95,7 @@ else:
         report = self.run_dir / "report.json"
         report.write_bytes(b"previous report")
         for data, error in (({}, "Unsupported experiment checkpoint protocol"),
-                            ({"protocol": "wallet-task-v2"}, "Experiment checkpoint changed")):
+                            ({"protocol": "experiment-v1"}, "Experiment checkpoint changed")):
             path.write_text(json.dumps({"data": data, "sha256": digest(data) if not data else "0" * 64}))
             original = path.read_bytes()
             for flags in ([], ["--regrade"]):

@@ -92,3 +92,40 @@ class StandaloneGit(unittest.TestCase):
         self.assertEqual(("delivered", 1, True), (captured["state"], captured["commits"], captured["clean"]))
         self.assertEqual(b"ready\n", (snapshot / "answer.txt").read_bytes())
         self.assertFalse((self.original / "answer.txt").exists())
+
+    def freeze_delivery(self):
+        from infrastructure.experiment_store import freeze
+        from fixtures.definition import example
+
+        row = {}
+        outcome = dict(binding=self.binding, handoff="Observed the input.", approval_seconds=0, sessions=[],
+                       usage_complete=False, gaps=[], workflow={"stop": "completed"})
+        freeze(self.attempt, row, outcome, 1, example())
+        return row
+
+    def test_response_is_available_to_graders_even_when_the_selected_tree_did_not_change(self):
+        # Given a response about the supplied history with no new commits.
+        # When freezing, then the response remains attributable to that base and the empty change set.
+        row = self.freeze_delivery()
+        self.assertEqual(("delivered", 0), (row["capture"]["state"], row["capture"]["commits"]))
+        self.assertEqual("Observed the input.", (self.attempt / "candidate/handoff.txt").read_text())
+
+    def test_merge_receipt_includes_changes_made_only_at_merge_in_recorded_order(self):
+        # Given independent branches and an extra delivery in the merge commit itself.
+        project = self.binding.project
+        for branch in ("feature", "main"):
+            git(project, "switch", *(["-c"] if branch == "feature" else []), branch)
+            (project / branch).write_text(branch)
+            git(project, "add", branch)
+            git(project, "commit", "-qm", "Add " + branch)
+        git(project, "merge", "--no-ff", "--no-commit", "feature")
+        (project / "merge").write_text("Only at merge\n")
+        git(project, "add", "merge")
+        git(project, "commit", "-qm", "Merge feature")
+        # When freezing, then every commit and the merge-only line reach the commits grader.
+        row = self.freeze_delivery()
+        history = (self.attempt / "candidate/commits.txt").read_text()
+        ids = [line.split()[1] for line in history.splitlines() if line.startswith("commit ")]
+        self.assertEqual(3, len(ids))
+        self.assertEqual([item["revision"] for item in row["capture"]["commit_details"]], ids)
+        self.assertIn("+Only at merge", history)

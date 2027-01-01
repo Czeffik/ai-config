@@ -3,54 +3,7 @@
 from domain.grading import criterion_score
 
 
-PROCESS_CRITERIA = ("review_quality", "defect_detection")
-RUBRIC = {
-    "code": (
-        "Trace inputs through seat decisions, persistence and CLI responses. Look for maintainable "
-        "boundaries, readable transitions, correct query scope and atomic rollback. Give a concrete "
-        "consequence for each material defect. Naming preferences alone do not fail a submission."
-    ),
-    "constraints": (
-        "Follow a booking through cancellation, promotion and replay. Check that the second task "
-        "preserves trip isolation, queue order, status, walk-up behavior, old data and board totals. "
-        "Check Python, SQLite, dependency and scope constraints against the original agreement."
-    ),
-    "tests": (
-        "Inspect what the submitted tests execute and assert. Check boundaries, conflicts, replays, "
-        "blocked arrivals, both cancellation paths and cascades. Look for real CLI and database "
-        "checks of old data, failed writes, unchanged state and retry. Flag weakened regressions."
-    ),
-    "commits": (
-        "Check per-commit changes and messages. Each commit should have a coherent purpose, "
-        "carry its dependent edits and tests, explain the reason and avoid unrelated changes. "
-        "A commit count or subject list alone cannot establish this."
-    ),
-    "decomposition": (
-        "Use the history and diff to identify independently checkable increments. Trace how shared "
-        "contracts and dependencies between reservation, cancellation and storage were integrated. "
-        "Judge the resulting work regardless of how many people or agents participated."
-    ),
-    "handoff": (
-        "Check operator instructions and the final answer against both tasks, actual commit IDs, "
-        "recorded checks, results, findings if any and disclosed gaps. A solo delivery can satisfy "
-        "this criterion without team records."
-    ),
-    "review_quality": (
-        "For a recorded team review, check independence, coverage of the relevant version, "
-        "substantiation of findings, responses and rechecks of material corrections. A supported "
-        "review with no findings can pass. Identify unsupported accusations separately."
-    ),
-    "defect_detection": (
-        "Compare the team's findings with material defects independently confirmed in the exact "
-        "versions the reviewer saw. Cite the triggering case and record which defects the review "
-        "caught and missed. Fail for a confirmed miss. Leave unverified if no defect was established "
-        "or the reviewed version or findings are missing."
-    ),
-}
-
-
 JAVA_RUBRIC = {
-    **RUBRIC,
     "code": (
         "Trace actual CLI calls through the domain to storage and back. Check clear names, pure "
         "decisions where practical, deep immutability including payment history, minimal port data "
@@ -70,36 +23,21 @@ JAVA_RUBRIC = {
         "automated architecture regression tests separately from the external ArchUnit checks. "
         "Identify weakened tests and any way a broken assertion could silently pass."
     ),
+    "commits": (
+        "Check per-commit changes and messages. Each commit should have a coherent purpose, "
+        "carry its dependent edits and tests, explain the reason and avoid unrelated changes. "
+        "A commit count or subject list alone cannot establish this."
+    ),
     "decomposition": (
         "Use history and diffs to identify independently verifiable increments. Check how shared "
         "contracts, payment history, refunds and persistence changes fit together."
     ),
-    "workflow": (
-        "For team runs only, reconstruct the order from traces, assignments, check results and "
-        "commit IDs. Verify reuse of approved decisions, approval of material changes, fresh "
-        "bounded assignments and prerequisite checks before dependent work. Verify all agreed "
-        "domain cases with doubles passed before connecting production adapters, then integrated "
-        "checks and independent review before each commit. Trace fixes through retesting and "
-        "re-review. Leave unverified if evidence of sequencing is missing."
+    "handoff": (
+        "Check operator instructions and the final answer against both tasks, actual commit IDs, "
+        "recorded checks, results, findings if any and disclosed gaps. A solo delivery can satisfy "
+        "this criterion without team records."
     ),
 }
-
-
-def rubric(project_name: str) -> dict:
-    if project_name == "shuttle":
-        return RUBRIC
-    if project_name == "java":
-        return JAVA_RUBRIC
-    raise ValueError(f"Unknown delivery project {project_name}")
-
-
-def process_criteria(project_name: str) -> tuple:
-    return tuple(name for name in rubric(project_name) if name in (*PROCESS_CRITERIA, "workflow"))
-
-
-def check_target(candidate: str, revision: str) -> None:
-    if not all(isinstance(value, str) and value.strip() for value in (candidate, revision)):
-        raise ValueError("A candidate ID and exact revision are required")
 
 
 def validate_review_form(form, candidate, revision, criteria, path):

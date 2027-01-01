@@ -20,5 +20,5 @@ Follow the [installation guide](documentation/installation.md) and start a fresh
 ## Further reading
 
 - [Runner design](documentation/runner-design.md), [role guidance](documentation/project-guidance.md) and [recovery](documentation/runner-recovery.md)
-- [Run evaluations](documentation/evaluations.md#run-evaluations) and [compare published results](documentation/evaluations.md#publish-and-inspect-results)
+- [Run evaluations](documentation/evaluations.md#run-evaluations), browse the [published results](tests/evals/) or read the [latest Wallet report](tests/evals/experiments/wallet/)
 - [Contribute and run checks](documentation/contributing.md#check-a-change), [verify the runner](documentation/ai-runner.md#verify-the-package) or [regenerate the workflow diagram](documentation/diagrams/README.md)

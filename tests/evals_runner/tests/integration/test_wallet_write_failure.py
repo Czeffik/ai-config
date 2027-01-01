@@ -9,7 +9,7 @@ from domain import java_checks
 from infrastructure import java_delivery as java, wallet_grader
 from infrastructure.artifacts import copy_fixture
 from infrastructure.delivery_project import tree_hash
-from infrastructure.wallet_comparison import grader_inputs
+from infrastructure.wallet_grader import grader_inputs
 
 
 SUBMISSION = """

@@ -1,4 +1,4 @@
-"""Compare shared rules and skills. Only --live starts Codex sessions."""
+"""Run one inspected experiment. Only run --live starts Codex sessions."""
 
 import subprocess
 from pathlib import Path
@@ -6,7 +6,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
-from interfaces.cli import main
+from interfaces.experiment import main
 
 
 if __name__ == "__main__":

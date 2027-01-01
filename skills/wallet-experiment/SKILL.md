@@ -1,47 +1,55 @@
 ---
 name: wallet-experiment
-description: Preview the seven Wallet configurations or operate an authorized autonomous evaluation through independent assessment and publication of the GitHub report.
+description: Preview the seven Wallet configurations or operate an authorized evaluation through independent assessment and reviewed publication.
 disable-model-invocation: true
 ---
 
 # Run the Java Wallet experiment
 
-Use the ai-config source checkout. Installed Codex gives its skill path on line one of the adjacent `SKILL.md.ai-config`. In Claude Code resolve the `SKILL.md` symlink. Resolve commands and links from source.
+Use the ai-config source checkout. In Codex, read the source skill path from the first line of the adjacent `SKILL.md.ai-config`. In Claude Code, resolve the `SKILL.md` symlink. Resolve commands and links from that source checkout.
 
-## Prepare
+## Preview
 
-From the checkout root with [Git, uv and Python](../../documentation/evaluations.md#run-evaluations), prepare outside Git and the temporary tree. Preview starts no sessions.
+From the checkout root with [Git, uv and Python](../../documentation/evaluations.md#run-evaluations), use the [single Wallet definition](../../tests/evals/experiments/wallet/experiment.json). Choose an owner-only evidence directory outside Git and the system temporary tree.
 
-```bash
-wallet_series=$(mktemp -d "$HOME/.wallet.XXXXXXXX")/wallet
-uv run tests/evals_runner/evaluate.py experiment prepare "$wallet_series"
+```sh
+definition="$PWD/tests/evals/experiments/wallet/experiment.json"
+wallet_series=$(mktemp -d "$HOME/.wallet.XXXXXXXX")
+uv run tests/evals_runner/evaluate.py preview "$definition" > "$wallet_series/preview.json"
 ```
 
-Inspect both previews. Record fingerprints, images, budgets and schedule. Expect five Terra workflows and two Sol/Astra arms at low effort, one original each with no retries. `--rounds N` rotates each block by round. Verify [matched inputs and limits](../../documentation/java-evaluations.md#repeat-the-seven-wallet-configurations).
+Expect five Terra workflow variants and the two Sol and Astra model variants, all at low effort. The default has one original per variant and no retries. An explicit `execution.rounds` in a private definition rotates each block independently. Record the inspected order, fingerprints, images and budgets. Preview starts no participant. Check the [matched conditions and limits](../../documentation/java-evaluations.md#repeat-the-seven-wallet-configurations).
 
 ## Run and answer
 
-Only with explicit live authorization, [qualify the disposable host](../../documentation/java-evaluations.md#authorize-a-separate-live-run), then prepare and inspect fresh plans there. Use the same committed answer bank across both blocks. Keep evidence private and participants isolated.
+Only with explicit authorization for live model use, [qualify the disposable host](../../documentation/java-evaluations.md#authorize-a-separate-live-run) and inspect fresh plans there. Keep evidence private. Use a separate interactive PTY (`tty: true`) for each block and set `block` to `workflows` or `models`. The `wallet-operator` controls that terminal. Use the same committed answer bank across both blocks.
 
-You are `wallet-operator`. Use a separate interactive PTY (`tty: true`) for each block. Set `wallet_series` to the prepared absolute path and `block` to `workflows` or `models`. Use that block’s inspected fingerprint as `plan`.
-
-```bash
-umask 022
-uv run tests/evals_runner/evaluate.py experiment run \
-  "$wallet_series/$block.json" "$wallet_series/$block-run" --live \
-  --isolated-host --expect "$plan" --operator wallet-operator > "$wallet_series/$block.stdout"
+```sh
+uv run tests/evals_runner/evaluate.py preview "$definition" --block "$block" > "$wallet_series/$block.preview.json"
+plan=$(uv run python -c 'import json,sys; print(json.load(open(sys.argv[1]))["plan_sha256"])' "$wallet_series/$block.preview.json")
 ```
 
-Monitor the PTY through exit. For each business question set, use the [scenario answers](references/scenario-answers.md) consistently across both blocks. Send one JSON line via `write_stdin` with the exact `ref`, `"kind":"business"`, `answer` and `source`, then newline. Send a blank line for any unsupported, conflicting or technical question. Preserve stops. Skills and task planning allow two clarifications and delegated approval after independent review. Plain and rules have no dialogue.
+Confirm the selected block and its fresh fingerprint before launching it.
+
+```sh
+(umask 022; uv run tests/evals_runner/evaluate.py run \
+  "$definition" "$wallet_series/$block-run" --block "$block" --live \
+  --isolated-host --expect "$plan" --operator wallet-operator) > "$wallet_series/$block.stdout"
+```
+
+Monitor the PTY through exit. For each business question set, follow the [scenario answers](references/scenario-answers.md). Send one JSON line via `write_stdin` with the exact `ref`, `"kind":"business"`, `answer` and `source`, then a newline. Send a blank line for unsupported, conflicting or technical questions. The skills and task workflows allow up to two clarifications and use delegated approval after independent plan review. Plain and rules have no dialogue. Preserve every stop and keep any separately authorized [continuation](../../documentation/java-evaluations.md#authorize-a-separate-live-run) linked to its original.
 
 ## Assess and publish
 
-Have a fresh independent agent [assess unlabeled candidates](../../documentation/java-evaluations.md#review-a-candidate-and-read-the-report) before seeing handoffs. Record any identifying metadata and preserve assessment targets. No human sign-off is required. Collect each block, including incomplete grades (exit 2).
+Have a fresh independent assessor [review unlabeled candidates](../../documentation/java-evaluations.md#review-a-candidate-and-read-the-report) before seeing handoffs. Record partial blinding and preserve all assessment targets. Include judge provenance for model judgments in `assessment.json`. The shipped definition requires independent release assessment. A separate human sign-off is optional.
 
-```bash
-uv run tests/evals_runner/evaluate.py experiment collect "$wallet_series/$block-run" > "$wallet_series/$block.collected"
+Collect each block after saving the independent forms. Use exit code 2 and the private report to identify incomplete evidence.
+
+```sh
+uv run tests/evals_runner/evaluate.py collect "$wallet_series/workflows-run" > "$wallet_series/workflows.collected.json"
+uv run tests/evals_runner/evaluate.py collect "$wallet_series/models-run" > "$wallet_series/models.collected.json"
 ```
 
-[Draft and publish](../../documentation/evaluations.md#publish-the-wallet-report) the report in `tests/evals/readme.md`. Write the TL;DR, compare previous results and explain stops, costs and missing grades. Verify the score, price and token charts.
+Use the [Wallet publication procedure](../../documentation/evaluations.md#publish-the-wallet-report) with the workflow directory, `--models` for the separate model block and the actual UTC date. Include a verified continuation with `--remaining` when applicable. Write the TL;DR, compare earlier results and explain stops, costs and missing grades. Fill every review placeholder and verify the score, price and token charts before installing the reviewed draft in the [Wallet report folder](../../tests/evals/experiments/wallet/).
 
-Finish when both previews are recorded or both authorized blocks are assessed, collected and reported. If blocked, identify the block and missing prerequisite or evidence.
+Finish when the requested preview is recorded or both authorized blocks are assessed, collected and reported. If blocked, identify the block and the access, decision or evidence needed.

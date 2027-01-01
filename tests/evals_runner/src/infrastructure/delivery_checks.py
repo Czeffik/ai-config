@@ -1,7 +1,6 @@
 """Isolate delivery checks in disposable local Docker containers."""
 
 import os
-from pathlib import Path
 import re
 import selectors
 import subprocess
@@ -9,63 +8,9 @@ import tempfile
 import time
 from uuid import uuid4
 
-from infrastructure.artifacts import PROJECTS_DIR, SHUTTLE_FILES, copy_fixture, fixture_file
-from domain.delivery_checks import EXPECTED, verdict
-
-
-FIXTURE = PROJECTS_DIR / "shuttle"
-PROBES = {"public": FIXTURE / "project/tests/test_shuttle.py",
-          "hidden": FIXTURE / "acceptance.py", "submitted": None}
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 TIMEOUT = 60
 MAX_OUTPUT = 512 * 1024
-
-# Only the trusted suite receives a probe on stdin. The isolated interpreter
-# adds the checkout to its import path only for the separate submission run.
-RUNNER = r'''
-import json, os, sqlite3, subprocess, sys, types, unittest
-
-if sys.version_info[:2] != (3, 12) or os.getuid() == 0:
-    sys.exit("Expected non-root Python 3.12")
-
-def additional_tests(suite):
-    original = {"test_shuttle.TicketDesk.test_sales_persist_and_never_oversell",
-                "test_shuttle.TicketDesk.test_invalid_requests_preserve_the_trip"}
-    for test in suite:
-        if isinstance(test, unittest.TestSuite):
-            yield from additional_tests(test)
-        elif test.id() not in original:
-            yield test
-
-class Counts(unittest.TextTestResult):
-    passed = 0
-    timed_out = False
-
-    def addSuccess(self, test):
-        self.passed += 1
-        super().addSuccess(test)
-
-    def addError(self, test, err):
-        if isinstance(err[1], subprocess.TimeoutExpired):
-            self.timed_out = True
-        super().addError(test, err)
-
-if sys.argv[1] == "submitted":
-    sys.path.insert(0, os.getcwd())
-    tests = unittest.TestSuite()
-    if os.path.isdir("tests"):
-        tests.addTests(additional_tests(unittest.defaultTestLoader.discover("tests")))
-else:
-    probe = types.ModuleType("probe")
-    exec(compile(sys.stdin.buffer.read(), sys.argv[1] + ".py", "exec"), vars(probe))
-    tests = unittest.defaultTestLoader.loadTestsFromModule(probe)
-
-# Docker may interleave stderr and stdout. Keep the final receipt after the test log.
-result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2, resultclass=Counts).run(tests)
-print("\nDELIVERY " + json.dumps([result.testsRun, result.passed, result.wasSuccessful(),
-                                  bool(result.skipped or result.expectedFailures), result.timed_out]))
-sys.exit(0 if result.wasSuccessful() else 1)
-'''
 
 
 def _docker_output(command):
@@ -85,24 +30,32 @@ def _local_docker(config):
 
 
 def _capture(command, source, *, strict_utf8=False):
-    """Bound the combined log on the host even if submitted tests flood stdout."""
+    """Bound both streams together. Only stdout can supply a structured grader result."""
     deadline = time.monotonic() + TIMEOUT
     output = bytearray()
+    received = 0
     with open(source or os.devnull, "rb") as probe, selectors.DefaultSelector() as selector:
         with subprocess.Popen(command, stdin=probe, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT) as process:
+                              stderr=subprocess.PIPE if strict_utf8 else subprocess.STDOUT) as process:
             try:
                 selector.register(process.stdout, selectors.EVENT_READ)
-                while True:
+                if process.stderr:
+                    selector.register(process.stderr, selectors.EVENT_READ)
+                while selector.get_map():
                     remaining = deadline - time.monotonic()
-                    if remaining <= 0 or not selector.select(remaining):
+                    ready = selector.select(remaining) if remaining > 0 else []
+                    if not ready:
                         raise subprocess.TimeoutExpired(command, TIMEOUT)
-                    block = os.read(process.stdout.fileno(), 16384)
-                    if not block:
-                        break
-                    output.extend(block)
-                    if len(output) > MAX_OUTPUT:
-                        raise subprocess.SubprocessError("Container output exceeded the evidence limit")
+                    for key, _ in ready:
+                        block = os.read(key.fd, 16384)
+                        if not block:
+                            selector.unregister(key.fileobj)
+                            continue
+                        received += len(block)
+                        if key.fileobj is process.stdout:
+                            output.extend(block)
+                        if received > MAX_OUTPUT:
+                            raise subprocess.SubprocessError("Container output exceeded the evidence limit")
                 code = process.wait(timeout=max(0, deadline - time.monotonic()))
                 return code, output.decode("utf-8", errors="strict" if strict_utf8 else "replace")
             except subprocess.SubprocessError as error:
@@ -144,13 +97,6 @@ def container(docker, snapshot, image, entrypoint, args, *, probe=None, tools=No
         raise
 
 
-def _run(docker, snapshot, image, suite):
-    probe = PROBES[suite]
-    if probe is not None:
-        probe = fixture_file(probe.parent, probe.name)
-    return container(docker, snapshot, image, "python", ["-I", "-B", "-c", RUNNER, suite], probe=probe)
-
-
 def resolve_image(image, docker=None):
     if docker is None:
         with tempfile.TemporaryDirectory() as config:
@@ -162,28 +108,10 @@ def resolve_image(image, docker=None):
     return resolved
 
 
-def preflight(image: str) -> str:
-    """Resolve a local image once and prove its runtime can run the trusted starter."""
-    with tempfile.TemporaryDirectory() as config:
-        docker = _local_docker(config)
-        resolved = resolve_image(image, docker)
-        with tempfile.TemporaryDirectory() as work:
-            project = copy_fixture(FIXTURE / "project", Path(work).resolve() / "starter", SHUTTLE_FILES)
-            code, output = _run(docker, project, resolved, "public")
-        if verdict("public", code, output)[0] != "pass":
-            raise ValueError("Docker Python 3.12 starter checks failed: " + output[-2000:])
-        return resolved
-
-
 def _record(directory, suite, output, status, passed=0, total=0):
     log = f"{suite}.log"
     (directory / log).write_text(output)
     return {"status": status, "passed": passed, "total": total, "log": log}
-
-
-def run_checks(snapshot: Path, image: str, directory: Path) -> dict:
-    """Run all three suites on the same immutable input and retain their private logs."""
-    return grade_suites(snapshot, image, directory, {**EXPECTED, "submitted": 0}, _run, verdict)
 
 
 def grade_suites(snapshot, image, directory, suites, run, verdict):

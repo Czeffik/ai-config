@@ -1,5 +1,6 @@
 """Draft the public Wallet page from verified collections, without exporting participant text."""
 
+import hashlib
 from string import Template
 import re
 
@@ -7,10 +8,9 @@ from domain.comparison import RELEASE_CRITERIA
 from domain.experiment_report import TIMES
 from domain.java_checks import RULES, SCENARIOS
 from domain.parsing import parse_answer
-from domain.pricing import RATES
+from domain.pricing import MODELS
 from domain.wallet_trends import ARMS, behavior_score, complete_workflows, extend_history
-from infrastructure.artifacts import SUITE
-from infrastructure.experiment_store import atomic, collected_blocks, encode, private_root
+from infrastructure.experiment_store import encode
 from infrastructure.experiment_task import PHASES
 from infrastructure.wallet_recipe import validate_pair
 from interfaces.wallet_charts import chart
@@ -21,7 +21,7 @@ VERDICTS = {"pass", "fail", "unverified", "error", "reported", "skipped"}
 STOPS = {"completed", "review_failed", "approval-withheld", "blocked", "timeout", "error",
          "needs_decision", "no-output", "interrupted", "budget-exhausted", "budget-unverified",
          "environment-error", "reported-access-concern"}
-SETTINGS = ({"openai"}, set(RATES), {"low", "medium", "high"}, {"standard", "priority", "default"})
+SETTINGS = ({"openai"}, set(MODELS), {"low", "medium", "high"}, {"standard", "priority", "default"})
 TOKEN_FIELDS = ("input", "cached_input", "output", "reasoning", "tokens", "responses")
 
 
@@ -199,17 +199,15 @@ def render(template, workflows, models, measured):
         protocol=protocol)
 
 
-def draft(args):
-    """Only verified live originals enter a draft. The agent reviews it before copying public files."""
-    source = SUITE / "report"
-    directories = [args.workflows, args.models]
-    if args.remaining:
-        directories.append(args.remaining)
-    workflows, models, *extra = collected_blocks(*directories)
+def wallet_files(owner, blocks, measured):
+    """Only verified live originals enter the reviewed report."""
+    workflows, models, *extra = blocks
     validate_pair(workflows["plan"], models["plan"])
     if extra:
         remaining, = extra
         validate_pair(workflows["plan"], remaining["plan"])
+        if remaining["plan"].get("continuation", {}).get("run") != workflows["run"]:
+            raise ValueError("Expected the linked undispatched Wallet workflow tail")
         workflows = complete_workflows(workflows, remaining)
     for block in (workflows, models):
         plan = block["plan"]
@@ -218,11 +216,10 @@ def draft(args):
                 raise ValueError(f"Frozen Wallet {key} differs from the configuration")
         if any(plan["shared"]["budgets"][k] != v for k, v in plan["config"]["budgets"].items()):
             raise ValueError("Frozen Wallet budgets differ from the configuration")
-    history = extend_history(parse_answer((source / "history.json").read_text()), workflows, models, args.date)
-    files = {"readme.md": render((SUITE / "report-template.md").read_text(), workflows, models, args.date),
+    raw = (owner / "report/history.json").read_bytes()
+    history = extend_history(parse_answer(raw.decode()), workflows, models, measured)
+    files = {"readme.md": render((owner / "report-template.md").read_text(), workflows, models, measured),
              "history.json": encode(history)}
     for metric in ("scores", "usd", "tokens"):
         files[f"{metric}.svg"] = chart(history, metric)
-    output = private_root(args.directory, create=True)
-    for name, content in files.items():
-        atomic(output / name, content)
+    return files, hashlib.sha256(raw).hexdigest()

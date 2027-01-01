@@ -37,6 +37,9 @@ assert_absent "$fixture/bin/ai-runner"
 start_case install_all
 # Given: the checkout has runtime and maintainer files side by side.
 cp -R "$repo/documentation" "$repo/bin" "$fixture/"
+mkdir -p "$fixture/tests/evals/experiments/wallet"
+cp "$repo/tests/evals/experiments/AGENTS.md" "$fixture/tests/evals/experiments/"
+cp "$repo/tests/evals/experiments/wallet/experiment.json" "$fixture/tests/evals/experiments/wallet/"
 for directory in "$fixture/rules" "$fixture/config" "$fixture/skills"; do
     printf '# Maintainer guidance\n' >"$directory/AGENTS.md"
 done
@@ -60,6 +63,7 @@ run_command install --apply
 check_references "$repo/README.md"
 check_references "$repo/documentation/delivery.md"
 check_references "$repo/documentation/ai-runner.md"
+check_references "$repo/tests/evals/experiments/AGENTS.md"
 assert_link "$codex_dir/AGENTS.md" "$fixture/rules/collaboration.md"
 assert_absent "$codex_dir/agents"
 assert_absent "$codex_dir/review.config.toml"

@@ -55,7 +55,7 @@ def _task(task):
 
 
 def number(value):
-    return type(value) in (float, int) and math.isfinite(value)
+    return type(value) is int or (type(value) is float and math.isfinite(value))
 
 
 def _grader(item, tasks):
@@ -106,6 +106,7 @@ def resolve(definition):
         _grader(grader, tasks)
     execution = definition["execution"]
     fields(execution, "budgets", "approval", "retry", *(k for k in ("rounds", "price", "operator") if k in execution))
+    fields(execution["approval"], "task_plan", "skills_plan", "human_release")
     reporting = definition["reporting"]
     fields(reporting, "layout", "metrics", *(["baseline"] if "baseline" in reporting else []))
     if reporting["layout"] not in ("wallet", "summary"):

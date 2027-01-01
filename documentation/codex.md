@@ -71,7 +71,7 @@ The current conversation keeps its model. The coordinator reads the [shared sett
 
 For an offline discovery check on Codex CLI 0.177.4, run `codex --profile development debug prompt-input | grep -oE '(cleanup|eval-runner|implementer|planner|researcher|reviewer):'`. Expect all six role names with a model that supports delegation. This checks discovery only. A fresh offline home may lack the selected model's capabilities until the client has a current model catalog.
 
-To check actual delegation in a new session, ask `Use eval-runner to report the attempt count from uv run tests/evals_runner/evaluate.py matrix --plan. Do not start a live measurement.` Verify that a separate agent starts and returns the count. Delegation uses model capacity even though the preview starts no evaluation participants.
+To check actual delegation in a new session, ask `Use eval-runner to report the attempt count from uv run tests/evals_runner/evaluate.py preview tests/evals/experiments/wallet/experiment.json. Do not start a live measurement.` Verify that a separate agent starts and returns the count. Delegation uses model capacity even though the preview starts no evaluation participants.
 
 ## Skill policies
 

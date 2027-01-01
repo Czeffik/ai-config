@@ -6,10 +6,10 @@ import tempfile
 import unittest
 
 from fixtures.wallet_replay import CHECK_IMAGE
+from fixtures.wallet_scripts import apply_script
 from infrastructure import java_delivery as java
 from infrastructure.comparison_project import capture, prepare
-from infrastructure.wallet_comparison import apply_script, grader_inputs
-from infrastructure.wallet_grader import WalletGrader
+from infrastructure.wallet_grader import WalletGrader, grader_inputs
 
 
 @unittest.skipUnless(os.environ.get("AI_WALLET_DOCKER") == "1", "requires local Wallet image and JARs")

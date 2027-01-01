@@ -8,4 +8,4 @@ Close the procedure with observable criteria starting with `Finish when`. Explai
 
 - Good changes make a trigger and deliverable more specific, and link a conditional reference for the relevant case.
 - Bad changes hide a required dependency in maintainer guidance or let a check-only skill change project files.
-- From the checkout root, run `bash tests/test_install.sh` for changes to skill entry points or runtime contents. Check the affected workflow using the [evaluation guide](../documentation/evaluations.md#run-evaluations).
+- From the checkout root, run `bash tests/test_install.sh` for changes to skill entry points or runtime contents. Define requested skill comparisons as experiments using the [evaluation guide](../documentation/evaluations.md#run-evaluations).

@@ -10,20 +10,24 @@ import time
 import tomllib
 import unittest
 
+from fixtures.wallet_definition import wallet_definition
+from fixtures.wallet_replay import CHECK_IMAGE
 from infrastructure import java_delivery as java
 from infrastructure.artifacts import copy_fixture, file_digest
+from infrastructure.codex_client import isolated_home
 from infrastructure.comparison_project import capture, prepare
 from infrastructure.experiment_checks import participant_checks
 from infrastructure.experiment_codex import check_reads, command, sandbox
 from infrastructure.experiment_run import qualify_codex
-from infrastructure.codex_client import isolated_home
-from infrastructure.wallet_comparison import IMAGE, SETTINGS
 
 
 class WalletGit(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        self.binding = prepare(self.root, linked=False)
+        definition = wallet_definition()
+        self.input = definition["tasks"][0]["inputs"][0]
+        self.requested = {"provider": "openai", **definition["executors"][0]["settings"]}
+        self.binding = prepare(self.root, source=self.input)
         self.project = self.binding.project
         self.env = self.enterContext(isolated_home(None))
         self.scratch = Path(self.env["TMPDIR"])
@@ -31,7 +35,7 @@ class WalletGit(unittest.TestCase):
         self.guidance.mkdir()
 
     def settings(self, planning):
-        args = command(self.root, self.project, self.guidance, SETTINGS, True, self.scratch, planning)
+        args = command(self.root, self.project, self.guidance, self.requested, True, self.scratch, planning)
         return "\n".join(s for s in args if s.startswith(("permissions.wallet.", "shell_environment_policy.")))
 
     def test_only_implementation_can_advance_the_disposable_main_branch(self):
@@ -68,7 +72,10 @@ class WalletGit(unittest.TestCase):
     def test_native_reads_use_the_selected_location_and_each_standalone_profile(self):
         # Given private roots both inside and outside the broad temporary-directory deny.
         plan = {"codex_sha256": file_digest(Path.home() / ".local/bin/codex"),
-                "variants": {name: {"adapter": name, "requested": SETTINGS} for name in ("plain", "rules", "skills")}}
+                "config": {"input": self.input},
+                "matrix": [{"variant": name} for name in ("plain", "rules", "skills")],
+                "variants": {name: {"adapter": name, "requested": self.requested}
+                             for name in ("plain", "rules", "skills")}}
         for parent in (Path("/tmp"), Path.home()):
             with self.subTest(parent=parent), tempfile.TemporaryDirectory(dir=parent, prefix="wallet probe ") as temp:
                 root = Path(temp).resolve()
@@ -110,7 +117,7 @@ class WalletGit(unittest.TestCase):
         if Path("/var/run/docker.sock").is_socket():
             endpoint = "unix:///var/run/docker.sock"
         # When implementation runs the exact bridge commands and commits twice.
-        with participant_checks(self.project, self.scratch, IMAGE, endpoint, time.monotonic() + 150) as instructions:
+        with participant_checks(self.project, self.scratch, CHECK_IMAGE, endpoint, time.monotonic() + 150) as instructions:
             commands = re.findall(r"`([^`]+)`", instructions)
             self.assertEqual(2, len(commands))
             result = self.sandbox("\n".join([*commands, "git add src", "git commit -m 'Apply Wallet fixture'",

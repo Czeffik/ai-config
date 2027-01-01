@@ -25,7 +25,7 @@ An assignment string sets the tier. An assignment object can set `tier`, `effort
 
 Look up the selected tier in `providers.<provider>`. A tier can hold a model ID or an object with `model` and optional `effort`. For team selection, tier effort applies after the sources above. For direct tier selection, such as a benchmark, use the requested effort, the tier effort or the client default in that order.
 
-Without a skill assignment, use the provider's effective `defaults.coordinator` for coordination and `defaults.worker` for other agents, including `eval-runner` and individual decision tasks. For [independent reviews](../rules/review.md#reviewer-tiers), use `defaults.reviewer` unless overridden. Requested specialists use `review_specialists.<role>` or, if absent, `defaults.reviewer`.
+Without a skill assignment, use the provider's effective `defaults.coordinator` for coordination and `defaults.worker` for other agents, including `eval-runner`. For [independent reviews](../rules/review.md#reviewer-tiers), use `defaults.reviewer` unless overridden. Requested specialists use `review_specialists.<role>` or, if absent, `defaults.reviewer`.
 
 In `research-topic`, use `researcher` for any research assignment.
 

@@ -15,6 +15,7 @@ from infrastructure.comparison_project import capture, prepare
 from infrastructure.experiment_codex import access_stop, run_codex
 from infrastructure.experiment_dialogue import Dialogue
 from infrastructure.experiment_plan import preview, variant_inputs
+from fixtures.wallet_definition import workflow_config
 from infrastructure.artifacts import SUITE
 from interfaces.experiment import approve, terminal_text
 
@@ -23,7 +24,7 @@ class StandaloneTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.binding = prepare(self.root, linked=False)
-        config = json.loads((SUITE / "experiments/java-wallet.json").read_text())
+        config = workflow_config()
         plan = preview(dict(config, variants=config["variants"][2:3], rounds=1))
         self.variant = plan["variants"]["skills"]
         variant_inputs(self.root / "guidance", self.variant, plan["shared"])
@@ -176,7 +177,7 @@ class StandaloneTest(unittest.TestCase):
 
     def test_delegation_has_its_own_planning_procedure_and_never_prompts(self):
         # Given explicit delegation under a distinct frozen procedure.
-        config = json.loads((SUITE / "experiments/java-wallet.json").read_text())
+        config = workflow_config()
         config["approval"]["skills_plan"] = "delegated"
         plan = preview(dict(config, variants=config["variants"][2:3], rounds=1))
         self.variant = plan["variants"]["skills"]

@@ -123,6 +123,7 @@ import socket
 import sys
 
 request = json.load(sys.stdin)
+print("Inspecting selected evidence", file=sys.stderr)
 name, text = {
     "source": ("answer.txt", "ready"),
     "commits": ("commits.txt", "commit history only"),

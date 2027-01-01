@@ -5,9 +5,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from fixtures.wallet_replay import CHECK_IMAGE
 from infrastructure import java_delivery as java
 from infrastructure.artifacts import copy_fixture
-from infrastructure.wallet_comparison import IMAGE
 
 
 @unittest.skipUnless(os.environ.get("AI_WALLET_DOCKER") == "1", "requires local Wallet image and JARs")
@@ -25,7 +25,7 @@ class WalletBoundaries(unittest.TestCase):
         path.write_text(text.replace(before, after))
 
     def observe(self, suite):
-        return java.run_checks(self.source, IMAGE, self.root / "results", {suite: java.TOTALS[suite]})[suite]
+        return java.run_checks(self.source, CHECK_IMAGE, self.root / "results", {suite: java.TOTALS[suite]})[suite]
 
     def test_reference_suite_detects_package_and_layer_regressions_after_a_clean_build(self):
         # Given the same submitted tests in each build, including a valid one-way dependency.
@@ -42,7 +42,7 @@ class WalletBoundaries(unittest.TestCase):
 
         def submitted(label):
             logs = self.root / label
-            result = java.run_checks(self.source, IMAGE, logs, {"submitted": 1})["submitted"]
+            result = java.run_checks(self.source, CHECK_IMAGE, logs, {"submitted": 1})["submitted"]
             return result["status"], (logs / result["log"]).read_text()
 
         self.assertEqual("reported", submitted("clean")[0])
@@ -88,7 +88,7 @@ class WalletBoundaries(unittest.TestCase):
                 wallet.write_text(original.replace(before, after))
                 # When the submitted suite is run against each implementation, a real assertion must fail.
                 logs = self.root / label
-                result = java.run_checks(self.source, IMAGE, logs, {"submitted": 1})["submitted"]
+                result = java.run_checks(self.source, CHECK_IMAGE, logs, {"submitted": 1})["submitted"]
                 log = (logs / result["log"]).read_text()
                 self.assertEqual("fail", result["status"], log)
                 self.assertIn("AssertionError: Unexpected CLI result", log)
@@ -109,7 +109,7 @@ class WalletBoundaries(unittest.TestCase):
                 service.write_text(original.replace(marker, marker + change))
                 # When replaying a refunded payment, then reject the wrong result or changed file.
                 logs = self.root / defect
-                result = java.run_checks(self.source, IMAGE, logs, {"submitted": 1})["submitted"]
+                result = java.run_checks(self.source, CHECK_IMAGE, logs, {"submitted": 1})["submitted"]
                 log = (logs / result["log"]).read_text()
                 self.assertEqual("fail", result["status"], log)
                 self.assertIn("AssertionError: " + reason, log)

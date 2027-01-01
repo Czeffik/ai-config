@@ -7,7 +7,7 @@ import unittest
 
 from domain.definition import resolve
 from fixtures.definition import example
-from infrastructure.grade_adapter import Graders, assessment, templates
+from infrastructure.grade_adapter import Graders, assessment, grader_implementation, templates
 
 
 class GradeAdapterTest(unittest.TestCase):
@@ -21,7 +21,12 @@ class GradeAdapterTest(unittest.TestCase):
         row = dict(id="r1-1", task="edit", block="work", run="run", plan_sha256="plan", evidence_sha256="packet",
                    capture=dict(state="delivered", revision="head", snapshot_sha256="source"),
                    workflow=dict(stop="completed"))
-        row.update(Graders({"config": config, "shared": {}}).check(directory, row))
+        shared = {"grader": {"implementation": grader_implementation(config)}}
+        plan = {"config": config, "shared": shared}
+        row.update(Graders(plan).check(directory, row))
+        shared["grader"]["implementation"].clear()
+        with self.assertRaisesRegex(ValueError, "implementation changed"):
+            Graders(plan)
         (path, form), = templates(directory, row, config)
         path.write_text(json.dumps(form))
         self.assertEqual("unverified", assessment(directory, row, config)["grade"]["status"])

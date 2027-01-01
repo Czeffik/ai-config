@@ -10,8 +10,7 @@ from fixtures.wallet_replay import ABSOLUTE_JAVA, CHECK_IMAGE, PATH_JAVA, write_
 from infrastructure import java_delivery as java
 from infrastructure.artifacts import copy_fixture
 from infrastructure.delivery_project import tree_hash
-from infrastructure.wallet_comparison import grader_inputs
-from infrastructure.wallet_grader import WalletGrader, regression, run_suites
+from infrastructure.wallet_grader import WalletGrader, grader_inputs, regression, run_suites
 
 
 TEST_PATH = "src/test/java/SubmissionTests.java"

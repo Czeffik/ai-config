@@ -3,10 +3,10 @@
 from datetime import date
 import re
 
-from domain.pricing import RATES, TOKEN_TYPES
+from domain.pricing import MODELS, TOKEN_TYPES
 
 
-PROTOCOL = "wallet-task-v2"
+PROTOCOL = "experiment-v1"
 ACCESS_BLOCKED = "WALLET_ACCESS_BLOCKED"
 
 
@@ -27,7 +27,7 @@ def validate_price(price):
         raise ValueError("Supply the rate date as YYYY-MM-DD and a model rate map")
     for model, rates in price["rates"].items():
         fields(rates, *TOKEN_TYPES)
-        if model not in RATES or not all(isinstance(rate, str) and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", rate)
+        if model not in MODELS or not all(isinstance(rate, str) and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", rate)
                                          for rate in rates.values()):
             raise ValueError("Expected known models and nonnegative decimal USD per million tokens")
 
@@ -64,7 +64,7 @@ def validate_controls(config):
 
 
 def is_wallet(config):
-    return "input" not in config or config["input"]["source"] == "wallet-starter"
+    return config["input"]["source"] == "wallet-starter"
 
 
 def validate_wallet_environment(environment):
@@ -78,7 +78,7 @@ def validate_wallet_environment(environment):
 
 def validate_settings(request):
     fields(request, "model", "effort", "service_tier")
-    if (request["model"] not in RATES or request["effort"] not in ("low", "medium", "high")
+    if (request["model"] not in MODELS or request["effort"] not in ("low", "medium", "high")
             or request["service_tier"] not in ("default", "standard", "priority")):
         raise ValueError("Unsupported Codex model, effort or service tier")
 
@@ -134,19 +134,10 @@ def _planning_mode(variant):
     return variant.get("planning_mode", "detailed") if variant["adapter"] == "task" else None
 
 
-def expand(config):
-    fields(config, "version", "case", "factor", "variants", "settings", "rounds", "start",
-           "environment", "approval", "budgets", "retry", "price", *(k for k in ("fixtures", "operator") if k in config))
-    if type(config["version"]) is not int or config["version"] != 2 or config["case"] != "java-wallet":
-        raise ValueError("Expected version 2 and trusted case java-wallet")
-    return expand_block(config)
-
-
 def expand_block(config):
     variants = selections(config)
     names = list(variants)
-    identity = ({"task": config["task"], "block": config["block"], "input": config["input"]["name"]}
-                if "input" in config else {})
+    identity = {"task": config["task"], "block": config["block"], "input": config["input"]["name"]}
     matrix = []
     for index in range(config["rounds"]):
         offset = (index + config["start"]) % len(names)

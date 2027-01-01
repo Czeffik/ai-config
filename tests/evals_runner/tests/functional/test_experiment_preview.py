@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 from domain.trials import digest
+from fixtures.wallet_definition import authored, workflow_config
 from infrastructure.artifacts import REPO, RUNNER, SUITE
 
 
@@ -17,12 +18,12 @@ class ExperimentPreview(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         (self.home / "git").symlink_to(shutil.which("git"))
-        self.config = json.loads((SUITE / "experiments/java-wallet.json").read_text())
+        self.config = workflow_config()
 
     def preview(self, *args, reject=False):
         config = self.home / "config.json"
-        config.write_text(json.dumps(self.config))
-        result = subprocess.run([sys.executable, "-B", RUNNER / "evaluate.py", "experiment", "preview", config, *args],
+        config.write_text(json.dumps(authored(self.config)))
+        result = subprocess.run([sys.executable, "-B", RUNNER / "evaluate.py", "preview", config, *args],
                                 cwd=self.home, env={"PATH": str(self.home), "HOME": str(self.home)},
                                 text=True, capture_output=True, timeout=30)
         if reject:
@@ -97,3 +98,19 @@ class ExperimentPreview(unittest.TestCase):
         self.assertIn("unrecognized arguments", self.preview("--live", reject=True))
         self.config["environment"]["setup"] = [["make"]]
         self.assertIn("no setup", self.preview(reject=True))
+
+
+class ExperimentCommands(unittest.TestCase):
+    def test_only_the_four_experiment_actions_are_supported(self):
+        # Given the public entry point and no other evaluator scripts.
+        self.assertEqual(["evaluate.py"], sorted(p.name for p in RUNNER.glob("*.py")))
+        command = [sys.executable, "-B", RUNNER / "evaluate.py"]
+        help_text = subprocess.check_output([*command, "--help"], text=True)
+        self.assertIn("{draft,preview,run,collect}", help_text)
+        # When using a retired invocation, then argument parsing stops before any work.
+        for args in ([], ["--live"], ["--plan"], ["--collect", "run"], ["experiment", "prepare"],
+                     ["compare"], ["matrix"], ["delivery"], ["results"]):
+            with self.subTest(args=args):
+                result = subprocess.run([*command, *args], text=True, capture_output=True, timeout=10)
+                self.assertEqual(2, result.returncode, result.stderr)
+                self.assertEqual("", result.stdout)
