@@ -1,5 +1,10 @@
 import { createInterface } from "node:readline/promises";
-import type { ProjectTask } from "../../domain/project-task.js";
+import {
+  approvalBudget,
+  executionBudgetReason,
+  type executionBudgetStop,
+  type ProjectTask,
+} from "../../domain/project-task.js";
 import { CliError, required, type Request } from "./cli.js";
 
 const actions = {
@@ -128,6 +133,8 @@ export function nextCommand(t: ProjectTask, home?: string) {
   if (t.phase === "ready")
     return prefix + "accept " + t.id + " --ref " + t.head;
   if (t.phase === "accepted") return null;
+  if (t.approval && t.stop === executionBudgetReason)
+    return "Inspect the private report and preserved worktree. A new reviewed plan is required to change the approved call limit.";
   if (
     t.phase === "reviewed" &&
     t.project.environment &&
@@ -190,6 +197,7 @@ export async function planPrompt(t: ProjectTask) {
           plan: t.plan,
           review: t.review,
           project: t.project,
+          approvalBudget: approvalBudget(t),
           team: t.team,
         },
         null,
@@ -236,6 +244,8 @@ type ProjectSummary = Readonly<{
     >
   >;
   failedDetailSteps: readonly string[];
+  approvalBudget: ReturnType<typeof approvalBudget>;
+  executionBudgetStop: ReturnType<typeof executionBudgetStop>;
   verification: readonly {
     argv: readonly string[];
     passed: boolean;
@@ -262,6 +272,15 @@ export function taskText(t: ProjectTask, summary: ProjectSummary) {
   ];
   if (t.pending) rows.push("Pending effect: " + t.pending);
   if (t.stop) rows.push("Stopped: " + t.stop);
+  if (summary.executionBudgetStop) {
+    const { step, phase, used, limit, minimumRemaining, shortfall } =
+      summary.executionBudgetStop;
+    rows.push(
+      `Step ${step} · ${phase} · ${used}/${limit} calls used · ${minimumRemaining} mandatory calls remaining · shortfall ${shortfall}`,
+    );
+  } else if (t.approval && t.stop === executionBudgetReason) {
+    rows.push("Execution call budget details could not be verified.");
+  }
   if (failedDetailSteps.length)
     rows.push("Failed detail steps: " + failedDetailSteps.join(", "));
   if (t.plan) {
@@ -313,6 +332,14 @@ export function taskText(t: ProjectTask, summary: ProjectSummary) {
     rows.push(
       "Settings: " + JSON.stringify(t.project),
       "Team: " + JSON.stringify(t.team),
+    );
+  }
+  if (summary.approvalBudget) {
+    const { used, limit, mandatory, spare, correctionReviewPairs } =
+      summary.approvalBudget;
+    const pairs = correctionReviewPairs === 1 ? "pair" : "pairs";
+    rows.push(
+      `Approval budget · ${used}/${limit} calls used · ${mandatory} mandatory execution calls · ${spare} spare calls · ${correctionReviewPairs} full correction and review ${pairs}`,
     );
   }
   if (t.approval)

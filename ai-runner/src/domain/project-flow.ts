@@ -34,7 +34,7 @@ import {
 import { containsCredential, freeze } from "./contract-values.js";
 import {
   tokenStop,
-  executionCalls,
+  executionCallShortfall,
   changedTask,
   rejectTask,
   detailSchema,
@@ -582,24 +582,13 @@ function inspectCandidate(task: ProjectTask, ports: TaskPorts) {
 
 function stopReason(t: ProjectTask, requests: Assignment[]) {
   if (!isPlanning(t) && requests.length) {
-    const requiredSubject = Number(t.project.commitSubject === "draft");
-    const later = executionCalls(
-      t.project,
-      t.plan!.steps.length - t.cursor - 1,
-    );
-    const testDraft = t.phase === "test-draft";
-    const subject = t.phase === "subject-draft";
-    const optionalSubject = subject && !requiredSubject;
-    if (t.project.maxTokens && (testDraft || optionalSubject))
+    const optional =
+      t.phase === "test-draft" ||
+      (t.phase === "subject-draft" && t.project.commitSubject !== "draft");
+    if (t.project.maxTokens && optional)
       return "Cannot bound optional token use before mandatory calls.";
-    const current =
-      t.phase === "code-review"
-        ? 1
-        : subject
-          ? 2
-          : 2 + requiredSubject + Number(testDraft);
-    if (t.calls.length + current + later > t.project.maxCalls)
-      return "Reserved call budget required for remaining mandatory roles.";
+    const budget = executionCallShortfall(t);
+    if (budget) return budget;
   }
   if (t.phase === "correcting" && t.correction >= t.project.corrections)
     return "Correction limit reached. Inspect the worktree and report.";
@@ -669,6 +658,7 @@ async function advance(t: ProjectTask, ports: TaskPorts): Promise<ProjectTask> {
   }
   const stop = stopReason(t, requests);
   if (stop) {
+    const reason = typeof stop === "string" ? stop : stop.reason;
     if (
       t.phase === "test-draft" ||
       (t.phase === "subject-draft" &&
@@ -682,9 +672,11 @@ async function advance(t: ProjectTask, ports: TaskPorts): Promise<ProjectTask> {
         },
         ports.now(),
         "skipped",
-        { role: t.phase, reason: stop },
+        { role: t.phase, reason },
       );
-    return recordTask({ ...t, stop }, ports.now(), "stopped", stop);
+    const evidence =
+      typeof stop === "string" ? stop : { ...stop, ref: t.ref, head: t.head };
+    return recordTask({ ...t, stop: reason }, ports.now(), "stopped", evidence);
   }
   if (
     t.phase === "test-draft" ||

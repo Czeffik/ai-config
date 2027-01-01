@@ -84,3 +84,27 @@ it("clears the failed step when an owner revision stops before another reservati
   expect(data.failedDetailSteps).toEqual([]);
   expect(data.calls?.[0]?.step).toBe("A");
 });
+
+it.each([
+  ["title", 2, 1],
+  ["draft-or-title", 2, 1],
+  ["draft", 3, 0],
+] as const)(
+  "shows approval headroom with a %s subject",
+  (commitSubject, mandatory, correctionReviewPairs) => {
+    const task = plannedTask();
+    const { data } = projectReport(
+      { ...task, project: { ...task.project, maxCalls: 5, commitSubject } },
+      "/task",
+      true,
+    );
+
+    expect(data.approvalBudget).toEqual({
+      used: 0,
+      limit: 5,
+      mandatory,
+      spare: 5 - mandatory,
+      correctionReviewPairs,
+    });
+  },
+);

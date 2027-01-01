@@ -4,7 +4,7 @@ import {
   type MeasuredText,
 } from "../../src/domain/project-task.js";
 import { it, expect } from "vitest";
-import { driveTask } from "../../src/domain/project-flow.js";
+import { driveTask, type TaskPorts } from "../../src/domain/project-flow.js";
 import {
   draft,
   edit,
@@ -13,6 +13,7 @@ import {
   step,
 } from "../fixtures/project-task.js";
 import { taskHarness } from "../fixtures/project-flow.js";
+import { projectReport } from "../../src/infrastructure/config/project-report.js";
 
 it("returns a question without a review or any worktree effects", async () => {
   // given: an incomplete idea
@@ -223,6 +224,188 @@ it.each(["questions", "missingEvidence", "blocking"])(
     expect(resume.kind).toBe("rejected");
     expect(h.effects).toEqual([]);
     expect(h.roles).toEqual([]);
+  },
+);
+
+it.each([14, 15])(
+  "keeps both checks and fresh review inside an execution cap of %i calls",
+  async (limit) => {
+    // given: seven planning starts, two increments and a required correction on each
+    const second = {
+      ...step,
+      id: "B",
+      files: ["second.ts"],
+      scope: [{ files: ["second.ts"], subjects: ["code" as const] }],
+    };
+    const plan = { ...draft, steps: [step, second] };
+    const detail = {
+      guidanceIssue: null,
+      approach: step.approach,
+      tests: step.tests,
+    };
+    const finding = { ...review, blocking: ["Cover the omitted boundary."] };
+    const h = taskHarness([
+      plan,
+      detail,
+      detail,
+      finding,
+      { ...plan, steps: [step, { ...second, tests: "Reject empty input." }] },
+      { ...detail, tests: "Reject empty input." },
+      review,
+      edit,
+      finding,
+      edit,
+      review,
+      edit,
+      finding,
+      edit,
+      review,
+    ]);
+    const ports: TaskPorts = {
+      ...h.ports,
+      async ask(task, assignment, resource) {
+        const answer = await h.ports.ask(task, assignment, resource);
+        return answer.files
+          ? {
+              ...answer,
+              files: [{ path: assignment.step!.files[0]!, content: "new" }],
+            }
+          : answer;
+      },
+    };
+    const task = plannedTask({ phase: "planning", plan: null });
+    const environment = task.project.environment!;
+    const planned = await driveTask(
+      {
+        ...task,
+        project: {
+          ...task.project,
+          corrections: 2,
+          maxCalls: limit,
+          checks: [
+            ["check", "public"],
+            ["check", "submitted"],
+          ],
+          environment: {
+            ...environment,
+            suites: [
+              environment.suites[0]!,
+              { ...environment.suites[0]!, id: "submitted" },
+            ],
+          },
+        },
+      },
+      ports,
+    );
+    if (planned.kind !== "changed") throw Error(planned.reason);
+    expect(planned.task).toMatchObject({ phase: "reviewed", stop: null });
+    expect(h.roles).toHaveLength(7);
+    if (limit === 14) {
+      const plannedReport = projectReport(planned.task, "/task", false);
+      expect(plannedReport.data.approvalBudget).toEqual({
+        used: 7,
+        limit: 14,
+        mandatory: 4,
+        spare: 3,
+        correctionReviewPairs: 1,
+      });
+      expect
+        .soft(plannedReport.text)
+        .toContain(
+          "Approval budget · 7/14 calls used · 4 mandatory execution calls · 3 spare calls · 1 full correction and review pair",
+        );
+    }
+    const approved = decideTask(planned.task, {
+      action: "approve",
+      actor: "delegated",
+      ref: planned.task.ref,
+    });
+    if (approved.kind !== "changed") throw Error(approved.reason);
+    // when: both increments reach independent code review
+    const out = await driveTask(approved.task, ports);
+    if (out.kind !== "changed") throw Error(out.reason);
+    expect(h.roles.slice(7, 13)).toEqual([
+      "implementer",
+      "codeReviewer",
+      "corrector",
+      "codeReviewer",
+      "implementer",
+      "finalReviewer",
+    ]);
+    const stopped = limit === 14;
+    expect(out.task).toMatchObject({
+      cursor: stopped ? 1 : 2,
+      phase: stopped ? "correcting" : "ready",
+    });
+    expect(h.roles).toHaveLength(stopped ? 13 : 15);
+    expect(h.effects.slice(-4)).toEqual(
+      stopped
+        ? ["commit", "edit", "check", "check"]
+        : ["edit", "check", "check", "commit"],
+    );
+    expect(h.effects.filter((effect) => effect === "commit")).toHaveLength(
+      stopped ? 1 : 2,
+    );
+    expect(h.effects.filter((effect) => effect === "check")).toHaveLength(
+      stopped ? 6 : 8,
+    );
+    const reviews = h.states.filter((t) => t.pending === "finalReviewer");
+    if (!stopped) {
+      expect(h.roles.slice(13)).toEqual(["corrector", "finalReviewer"]);
+      expect(reviews[0]!.tree).not.toBe(reviews[1]!.tree);
+      expect(reviews[1]!.checks.map((check) => check.request.tree)).toEqual([
+        reviews[1]!.tree,
+        reviews[1]!.tree,
+      ]);
+      expect(
+        out.task.history.filter((row) => row.event === "committing").at(-1)
+          ?.evidence,
+      ).toMatchObject({ tree: reviews[1]!.tree, reviewSession: "15" });
+    } else {
+      const effects = [...h.effects];
+      const resumed = await driveTask(out.task, ports);
+      expect(resumed).toMatchObject({
+        kind: "changed",
+        task: { tree: out.task.tree, stop: out.task.stop },
+      });
+      expect(h.roles).toHaveLength(13);
+      expect(h.effects).toEqual(effects);
+      const report = projectReport(out.task, "/task", false);
+      expect(report.data.executionBudgetStop).toMatchObject({
+        kind: "execution-call-budget",
+        phase: "correcting",
+        step: "B",
+        limit: 14,
+        used: 13,
+        minimumRemaining: 2,
+        shortfall: 1,
+      });
+      expect(report.data.next).not.toContain("resume");
+      expect
+        .soft(report.text)
+        .toContain(
+          "Step B · correcting · 13/14 calls used · 2 mandatory calls remaining · shortfall 1",
+        );
+      const { history } = out.task;
+      const stop = history.at(-1)!;
+      for (const evidence of [
+        out.task.stop,
+        { ...(stop.evidence as object), step: "A" },
+      ]) {
+        const unverified = projectReport(
+          {
+            ...out.task,
+            history: [...history.slice(0, -1), { ...stop, evidence }],
+          },
+          "/task",
+          false,
+        );
+        expect(unverified.data.executionBudgetStop).toBeNull();
+        expect(unverified.text).toContain(
+          "Execution call budget details could not be verified.",
+        );
+      }
+    }
   },
 );
 

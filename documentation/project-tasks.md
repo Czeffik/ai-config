@@ -124,6 +124,8 @@ The [shared tier assignments](../config/agent-tiers.md) supply defaults. Overrid
 
 Before each planning batch the runner counts all outstanding details and an independent plan review. With checks configured it also reserves one writer and one reviewer per step, plus a subject drafter when `commitSubject` is `draft`. An automatic revision keeps the current execution reserve until the new draft arrives. If the minimum exceeds `maxCalls`, the task becomes `blocked`. Revise the scope or budget. Corrections and optional drafts need spare calls.
 
+The approval display shows calls used, the call limit, the mandatory execution calls and the remaining room for corrections with fresh review. For a two-step plan at 7 of 14 calls, four mandatory execution calls leave three spare calls. That covers one full correction and fresh review when the recipe uses the approved title. A required subject draft also consumes a call after each changed candidate. Optional drafts can spend spare calls.
+
 Reports distinguish reserved calls, completed observations and model time from check time. Cache reads and reasoning are included in the applicable measured counts, and missing usage and actual model or effort remain unknown when unobserved. API equivalents use bundled rates and requested model as a basis where possible. Actual charges remain unknown.
 
 ## Script individual decisions
@@ -208,6 +210,8 @@ A missing observation, repeated question or unresolved rebuttal can leave the ta
 ## Inspection and recovery
 
 Use `task list`, `task status ID` and `task report ID` with the original project and store. The default store is `~/.ai-runner-projects/project-tasks/ID`. Status and report are inspection paths available while a writer is active. The full JSON report includes reservations, model calls, history, check observations, reviews and committed revisions. Treat it and the referenced private files as sensitive.
+
+When the approved call limit cannot cover the remaining mandatory execution roles, status shows the step, phase, limit, calls used, minimum calls remaining and shortfall. In the example above, a second correction at 13 of 14 calls needs two starts, leaving a shortfall of one. The worktree retains the current candidate and earlier commits. Inspect the private report and the staged diff. Changing the approved limit requires a new reviewed plan. The JSON report includes `executionBudgetStop` when the stop is backed by the settled journal.
 
 The current launcher supports version 2 snapshots with a launcher pin and no queue field. The CLI lists unsupported snapshots as `unavailable`. The scoped helper list omits them. Both leave those records intact. Use the [original launcher](runner-recovery.md#preserve-earlier-runs) for an unsupported record or to continue an approved task bound to an earlier execution policy.
 

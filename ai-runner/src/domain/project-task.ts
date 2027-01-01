@@ -494,6 +494,98 @@ export function executionCalls(project: Project, steps: number) {
   return steps * (project.commitSubject === "draft" ? 3 : 2);
 }
 
+export function approvalBudget(t: ProjectTask) {
+  if (
+    (t.phase !== "reviewed" && t.phase !== "approved") ||
+    !t.plan ||
+    !t.project.environment ||
+    !t.project.checks.length
+  )
+    return null;
+  const used = t.calls.length;
+  const limit = t.project.maxCalls;
+  const mandatory = executionCalls(t.project, t.plan.steps.length);
+  const spare = Math.max(0, limit - used - mandatory);
+  return {
+    used,
+    limit,
+    mandatory,
+    spare,
+    correctionReviewPairs: Math.min(
+      Math.floor(spare / executionCalls(t.project, 1)),
+      t.project.corrections * t.plan.steps.length,
+    ),
+  };
+}
+
+export const executionBudgetReason =
+  "Reserved call budget required for remaining mandatory roles.";
+
+export function executionCallShortfall(t: ProjectTask) {
+  const step = t.plan?.steps[t.cursor];
+  const phase = t.phase;
+  if (!step || !t.approval || !t.project.environment) return null;
+  const requiredSubject = Number(t.project.commitSubject === "draft");
+  const later = executionCalls(t.project, t.plan!.steps.length - t.cursor - 1);
+  const current =
+    phase === "code-review"
+      ? 1
+      : phase === "subject-draft"
+        ? 2
+        : 2 + requiredSubject + Number(phase === "test-draft");
+  const limit = t.project.maxCalls;
+  const used = t.calls.length;
+  const minimumRemaining = current + later;
+  const shortfall = used + minimumRemaining - limit;
+  return shortfall > 0
+    ? {
+        kind: "execution-call-budget" as const,
+        reason: executionBudgetReason,
+        step: step.id,
+        phase,
+        limit,
+        used,
+        minimumRemaining,
+        shortfall,
+      }
+    : null;
+}
+
+export function reservedCallCount(t: ProjectTask) {
+  return t.history.reduce((total, row) => {
+    if (row.event !== "reserved") return total;
+    const roles = (row.evidence as { roles?: unknown })?.roles;
+    return total + (Array.isArray(roles) ? roles.length : 0);
+  }, 0);
+}
+
+export function executionBudgetStop(t: ProjectTask) {
+  const row = t.history.at(-1);
+  if (
+    t.pending ||
+    t.stop !== executionBudgetReason ||
+    row?.event !== "stopped" ||
+    !row.evidence ||
+    typeof row.evidence !== "object" ||
+    reservedCallCount(t) !== t.calls.length ||
+    !(
+      t.phase === "implementing" ||
+      t.phase === "correcting" ||
+      t.phase === "code-review" ||
+      (t.phase === "subject-draft" && t.project.commitSubject === "draft")
+    )
+  )
+    return null;
+  const budget = executionCallShortfall(t);
+  if (!budget) return null;
+  const expected = { ...budget, ref: t.ref, head: t.head };
+  const observed = row.evidence as Record<string, unknown>;
+  return Object.keys(expected).length === Object.keys(observed).length &&
+    Object.entries(expected).every(([key, value]) => observed[key] === value)
+    ? budget
+    : null;
+}
+
 export function decideTask(task: ProjectTask, decision: Decision): TaskOutcome {
   if (task.pending)
     return rejectTask(

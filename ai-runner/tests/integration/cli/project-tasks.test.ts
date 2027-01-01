@@ -1392,6 +1392,13 @@ it("reports the exact detail sessions that survived automatic revision", ({
     callCount: 7,
     detailSessions: { A: "offline-1", B: "offline-5" },
     failedDetailSteps: [],
+    approvalBudget: {
+      used: 7,
+      limit: 14,
+      mandatory: 6,
+      spare: 1,
+      correctionReviewPairs: 0,
+    },
   });
   expect(JSON.parse(f.prompt(6).split("\n").at(-1)!)).toMatchObject({
     role: "planReviewer",
