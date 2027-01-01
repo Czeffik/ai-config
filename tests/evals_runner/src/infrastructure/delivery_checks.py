@@ -84,7 +84,7 @@ def _local_docker(config):
     return ["docker", "--config", config, "--host", endpoint]
 
 
-def _capture(command, source):
+def _capture(command, source, *, strict_utf8=False):
     """Bound the combined log on the host even if submitted tests flood stdout."""
     deadline = time.monotonic() + TIMEOUT
     output = bytearray()
@@ -104,7 +104,7 @@ def _capture(command, source):
                     if len(output) > MAX_OUTPUT:
                         raise subprocess.SubprocessError("Container output exceeded the evidence limit")
                 code = process.wait(timeout=max(0, deadline - time.monotonic()))
-                return code, output.decode("utf-8", errors="replace")
+                return code, output.decode("utf-8", errors="strict" if strict_utf8 else "replace")
             except subprocess.SubprocessError as error:
                 error.output = output[:MAX_OUTPUT].decode("utf-8", errors="replace")
                 raise
@@ -113,7 +113,7 @@ def _capture(command, source):
                     process.kill()
 
 
-def container(docker, snapshot, image, entrypoint, args, *, probe=None, tools=None):
+def container(docker, snapshot, image, entrypoint, args, *, probe=None, tools=None, strict_utf8=False):
     name = "delivery-" + uuid4().hex
     memory = "512m" if tools else "256m"
     command = [*docker, "run", "--pull=never", "--rm", "--name", name, "--interactive",
@@ -129,6 +129,8 @@ def container(docker, snapshot, image, entrypoint, args, *, probe=None, tools=No
         command.extend(["--mount", f"type=bind,source={tools},target=/checks,readonly"])
     command.extend(["--workdir", "/desk", "--entrypoint", entrypoint, image, *args])
     try:
+        if strict_utf8:
+            return _capture(command, probe, strict_utf8=True)
         return _capture(command, probe)
     except BaseException:
         # Killing the attached Docker client alone can leave a running container.
