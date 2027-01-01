@@ -183,6 +183,11 @@ def case_inputs(binding, config):
                         "adapters or I/O, and direct CLI dependencies on storage or WalletPort. Reject dependency "
                         "cycles between packages, including subpackages of the same layer. A one-way dependency "
                         "between CLI subpackages is allowed. The supplied JDK includes jdeps.",
+        "history": "In the domain, opening credit equals the balance plus all still-paid amounts. "
+                   "Each refund must fit independently. The same credit can be spent and refunded many times. "
+                   "Test a balance of 40 cents and a historical refund of 45 cents. This history is corrupt "
+                   "with no other payments and valid with 5 cents still paid. Translate invalid stored history "
+                   "to storage-error at the adapter and preserve the original bytes.",
         "check_inputs": "src/test/java/PublicChecks.java is an existing read-only check input. "
                         "src/test/java/SubmissionTests.java is the missing required check input. "
                         "Include the missing file in the first increment that runs the supplied checks.",

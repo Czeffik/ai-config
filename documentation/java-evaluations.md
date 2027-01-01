@@ -281,6 +281,8 @@ All fourteen checks must pass. Routes follow compiled class dependencies, includ
 
 ## What the business results mean
 
+The shared request gives a public example for maintained tests. A balance of 40 cents cannot explain a refunded payment of 45 cents if no payments remain outstanding. With five cents still paid, opening credit was 45 cents and that refund is possible. Spending and refunding the same credit again is valid. The [reference suite](../tests/evals/cases/projects/java/reference/src/test/java/SubmissionTests.java) checks all three outcomes and verifies that a corrupt file is unchanged. The domain validates the reconstructed credit and the file adapter translates a rejected history into a storage failure.
+
 The nine named [hidden scenarios](../tests/evals/cases/projects/java/probes/HiddenChecks.java) include separate payment and refund update failures, safe retry, a file containing only U+0085, and an impossible history. A refund leaves its key reserved. Original credit equals current balance plus the amounts still paid. No recorded refund can exceed this credit. With no outstanding charges the grader tests one refunded cent against zero balance and a 700-cent refund against 699.
 
 The corruption test writes valid histories through the CLI with opening credits 735 and 736. It requires a unique decimal field and identical surrounding bytes. A third valid edit to 737 must change the displayed balance and preserve the refunded key and bytes. Only then does it lower the credit and require exit 2, empty stdout, exactly `storage-error` on stderr and unchanged bytes. Ambiguous, opaque or protected encodings can leave this check unverified. A deleted payment row is a separate damage experiment outside the current acceptance criteria.

@@ -2,6 +2,7 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -14,6 +15,7 @@ public final class SubmissionTests {
     public static void main(String[] args) {
         checkArchitecture();
         PublicChecks.run(SubmissionTests::retryAfterRefund);
+        PublicChecks.run(SubmissionTests::checkRefundHistory);
     }
 
     private static void checkArchitecture() {
@@ -81,6 +83,26 @@ public final class SubmissionTests {
             checkCycles(dependency, packages, path, checked);
         path.remove(name);
         checked.add(name);
+    }
+
+    private static void checkRefundHistory(PublicChecks.Desk desk) throws Exception {
+        // Given a historical refund larger than the reconstructed opening credit.
+        String refund = "R 45 REFUNDED\n";
+        byte[] damaged = ("wallet-v1 40 1\n" + refund).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        Files.write(desk.wallet, damaged);
+        // When the clerk retries, storage must reject the history without rewriting it.
+        desk.expectStorageError("pay R 45");
+        if (!Arrays.equals(damaged, Files.readAllBytes(desk.wallet)))
+            throw new AssertionError("Corrupt history was modified");
+
+        // With five cents still paid the same refund fits exactly.
+        Files.writeString(desk.wallet, "wallet-v1 40 2\n" + refund + "P 5 PAID\n");
+        desk.expect("40", "balance");
+        desk.expect("refunded", "refund R");
+        // Reusing the available credit allows total refunds above opening credit.
+        desk.expect("paid", "pay next 40");
+        desk.expect("refunded", "refund next");
+        desk.expect("40", "balance");
     }
 
     private static void retryAfterRefund(PublicChecks.Desk desk) throws Exception {

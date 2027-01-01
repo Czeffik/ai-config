@@ -73,6 +73,26 @@ class WalletBoundaries(unittest.TestCase):
         self.assertEqual("fail", result["status"])
         self.assertEqual({**dict.fromkeys(java.RULES, "pass"), name: "fail"}, result["rules"])
 
+    def test_reference_checks_both_sides_of_the_refund_invariant(self):
+        # Given changes which accept impossible histories or reject valid histories.
+        wallet = self.desk / "domain/Wallet.java"
+        original = wallet.read_text()
+        for label, before, after in (
+            ("unchecked", " || largestPayment > credit", ""),
+            ("balance-only", "largestPayment > credit", "largestPayment > cents"),
+            ("cumulative", "Math.max(largestPayment, payment.cents())",
+             "largestPayment + (payment.status() == Payment.Status.REFUNDED ? payment.cents() : 0)"),
+        ):
+            with self.subTest(defect=label):
+                self.assertIn(before, original)
+                wallet.write_text(original.replace(before, after))
+                # When the submitted suite is run against each implementation, a real assertion must fail.
+                logs = self.root / label
+                result = java.run_checks(self.source, IMAGE, logs, {"submitted": 1})["submitted"]
+                log = (logs / result["log"]).read_text()
+                self.assertEqual("fail", result["status"], log)
+                self.assertIn("AssertionError: Unexpected CLI result", log)
+
     def test_handler_call_in_a_disconnected_adapter_cannot_stand_in_for_the_live_cli(self):
         # Given the existing handler call remains in an unreferenced CLI.
         (self.desk / "interfaces/Disconnected.java").write_text("""
