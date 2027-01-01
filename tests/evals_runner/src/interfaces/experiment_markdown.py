@@ -172,6 +172,13 @@ def _product(product):
                                for label, row in zip(("Baseline", "Fault injected"), controls)])]
     if regression.get("skipped"):
         lines += ["", _text(regression["skipped"])]
+    if proof := regression.get("write_failure"):
+        observed = proof.get("observed", {})
+        counts = [observed.get(key) for key in ("invocations", "denied", "retried", "replayed")]
+        lines += ["", *_table(("Write coverage", "CLI calls", "Denied", "Retried", "Replayed"),
+                              [(proof["status"], *counts)])]
+        if proof.get("reason"):
+            lines += ["", _text(proof["reason"])]
     return lines
 
 

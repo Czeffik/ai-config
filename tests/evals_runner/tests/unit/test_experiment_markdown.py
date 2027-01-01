@@ -8,6 +8,18 @@ from tests.unit.test_experiment_report import attempt, plan, session
 
 
 class ExperimentMarkdownTests(unittest.TestCase):
+    def test_write_evidence_reports_denial_retry_and_replay_separately_from_product_status(self):
+        # Given a passing product with a submitted suite that skipped write denial.
+        proof = {"status": "unverified", "reason": "No enforced update denial",
+                 "observed": {"invocations": 3, "denied": 0, "retried": 0, "replayed": 0}}
+        original = attempt(product={"status": "pass", "regression": {"status": "pass", "write_failure": proof}})
+        # When rendering, then an absent observation cannot look like successful write coverage.
+        markdown = render(report(plan(), [original]))
+        self.assertIn("| Write coverage | CLI calls | Denied | Retried | Replayed |", markdown)
+        self.assertIn("| unverified | 3 | 0 | 0 | 0 |", markdown)
+        self.assertIn("No enforced update denial", markdown)
+        self.assertNotIn("Write coverage", render(report(plan(), [attempt()])))
+
     def test_planning_block_and_phase_usage_are_visible(self):
         # Given a verified stop and one metered detail launch.
         original = attempt(sessions=[session(phase="detailing", cached_input=0)])

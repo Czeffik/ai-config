@@ -3,9 +3,11 @@
 import re
 
 from domain.replay_checks import receipt
+from domain.write_checks import receipt as write_receipt
 
 
 REPLAY_SUITES = ("replay_baseline", "replay_mutant")
+WRITE_SUITE = "write_failure"
 RULES = ("layout", "domain_dependencies", "interface_dependencies", "infrastructure_dependencies",
          "package_cycles", "port_contract", "port_adapters", "command_event", "handler_route", "storage_route", "domain_fields",
          "domain_io", "domain_telemetry", "domain_time")
@@ -32,6 +34,9 @@ def rules_from(output):
 def verdict(suite, code, output):
     if suite in REPLAY_SUITES:
         control = receipt(code, output)
+        return control["status"], control["passed"], control["total"]
+    if suite == WRITE_SUITE:
+        control = write_receipt(code, output)
         return control["status"], control["passed"], control["total"]
     total = TOTALS[suite]
     if code == 10 and output.rstrip().endswith("PRODUCT_COMPILE_FAILED"):

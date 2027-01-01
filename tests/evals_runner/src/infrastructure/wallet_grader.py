@@ -56,6 +56,23 @@ def regression(source, image, work, submitted, inputs):
     return {"status": status, "baseline": baseline, "refunded_replay": mutant}
 
 
+def write_failure(source, image, work, submitted, inputs):
+    """Report independently observed submitted coverage without changing the product grade."""
+    if submitted.get("status") != "reported":
+        return {"status": "unverified", "reason": "Original submitted suite did not pass"}
+    suite = java.WRITE_SUITE
+    observed = run_suites(source, image, work / "write-proof", inputs, {suite: 1})[suite]
+    if observed["status"] != "reported":
+        reason = "Write-failure control did not pass with a valid receipt"
+    elif not observed["denied"]:
+        reason = "No enforced update denial on an existing, unchanged regular wallet was observed"
+    elif not observed["replayed"]:
+        reason = "No denied update was observed to complete a matching retry and replay"
+    else:
+        return {"status": "pass", "observed": observed}
+    return {"status": "unverified", "reason": reason, "observed": observed}
+
+
 class WalletGrader:
     """One invocation, one frozen grading environment and one assessment per distinct set of bytes."""
 
@@ -72,6 +89,7 @@ class WalletGrader:
                 work = Path(temp).resolve()
                 checks = run_suites(source, self.image, work / "checks", self.inputs)
                 coverage = regression(source, self.image, work, checks["submitted"], self.inputs)
+                coverage["write_failure"] = write_failure(source, self.image, work, checks["submitted"], self.inputs)
             if tree_hash(source) != snapshot_sha256:
                 raise ValueError("Anonymous snapshot changed during grading")
             self.grades[snapshot_sha256] = product_grade(checks, coverage)

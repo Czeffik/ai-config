@@ -48,7 +48,7 @@ final class ReplayChecks {
     }
 
     // Locate the main selector without treating option values or application arguments as class names.
-    private static int firstWalletArgument(String[] args) {
+    static int firstWalletArgument(String[] args) {
         boolean product = false;
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];

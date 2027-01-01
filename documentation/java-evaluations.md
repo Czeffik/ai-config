@@ -80,6 +80,16 @@ Launch the CLI through `java` on `PATH` with the supplied product directory as i
 
 The baseline must pass. The grader needs evidence that the submitted test exercised a refunded payment replay and failed after the response changed. A witnessed CLI run without the required replay or a surviving mutation fails coverage. If no CLI invocation is visible through `-Dproduct`, the grader records unverified coverage. A failed initial suite, unavailable wrapper evidence or an invalid control receipt leaves coverage unverified. The shell reports invocation and mutation counts separately from submitted output. This proves sensitivity to one changed CLI response under cooperative execution. Tests and witnesses still share a container user. No test can establish full coverage from a single mutation.
 
+## Verify submitted write-failure coverage
+
+The [reference suite](../tests/evals/cases/projects/java/reference/src/test/java/SubmissionTests.java) removes write permission from the private directory of an existing wallet with a paid purchase. It checks the storage error, unchanged bytes and directory contents, restores permissions in a finally block and checks both old and new payments after retry and replay. A missing parent tests creation only.
+
+After a passing submission, the grader runs one extra isolated control through the same CLI launch convention. The [write observer](../tests/evals/standards/java/WriteFailureChecks.java) independently confirms that creating a file beside a regular wallet is denied. It expects exit 2, empty stdout, exactly `storage-error` on stderr and unchanged wallet bytes. With permissions restored, the identical payment or refund must succeed and change those bytes. The next matching replay must leave them unchanged. Each observed call must preserve adjacent filenames.
+
+Read `product.regression.write_failure` or the write coverage table in the experiment report. Counts show observed CLI calls, denials, retries and replays. A skipped test, unenforced denial, incomplete sequence or unusable receipt leaves this diagnostic unverified. It has no effect on the product score or release decision. Hidden business scenarios still grade failed updates independently.
+
+This observation assumes cooperative tests in a private directory under `/tmp`. The observer and tests share a container user. Submitted stdout cannot supply the receipt, but the witness files have no protection against deliberate tampering by that user. The observer inspects at most 512 CLI calls, 128 directory entries per snapshot and wallets up to 1 MiB. It establishes the filesystem conditions and CLI outcomes. It cannot identify the exact failing system call or establish that a test asserted every observed outcome.
+
 ## Repeat the seven Wallet configurations
 
 Use the [wallet-experiment skill](../skills/wallet-experiment/SKILL.md) or run its [preparation command](../tests/evals_runner/src/infrastructure/wallet_recipe.py) from a built checkout.

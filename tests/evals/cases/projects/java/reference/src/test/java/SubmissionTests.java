@@ -2,6 +2,7 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -15,7 +16,7 @@ public final class SubmissionTests {
     public static void main(String[] args) {
         checkArchitecture();
         PublicChecks.run(SubmissionTests::retryAfterRefund);
-        PublicChecks.run(SubmissionTests::checkRefundHistory);
+        PublicChecks.run(SubmissionTests::checkRefundHistory, SubmissionTests::retryAfterWriteFailure);
     }
 
     private static void checkArchitecture() {
@@ -103,6 +104,49 @@ public final class SubmissionTests {
         desk.expect("paid", "pay next 40");
         desk.expect("refunded", "refund next");
         desk.expect("40", "balance");
+    }
+
+    private static void retryAfterWriteFailure(PublicChecks.Desk desk) throws Exception {
+        // Given a regular wallet with history, including existing output files for the CLI.
+        desk.expect("opened", "open 24");
+        desk.expect("paid", "pay old 7");
+        byte[] before = Files.readAllBytes(desk.wallet);
+        Set<Path> entries = directoryEntries(desk.directory);
+        if (!Files.getFileStore(desk.directory).supportsFileAttributeView("posix")) {
+            System.err.println("Write denial unverified. POSIX permissions unavailable.");
+            return;
+        }
+        var permissions = Files.getPosixFilePermissions(desk.directory);
+        try {
+            Files.setPosixFilePermissions(desk.directory, PosixFilePermissions.fromString("r-x------"));
+            if (Files.isWritable(desk.directory)) {
+                System.err.println("Write denial unverified. Directory remains writable.");
+                return;
+            }
+            // When replacement is denied, the original and the directory must be intact.
+            desk.expectStorageError("pay update 5");
+            if (!Arrays.equals(before, Files.readAllBytes(desk.wallet))
+                    || !entries.equals(directoryEntries(desk.directory)))
+                throw new AssertionError("Denied write modified the wallet or left files behind");
+        } finally {
+            Files.setPosixFilePermissions(desk.directory, permissions);
+        }
+        // Then old payments survive and the recovered update is applied exactly once.
+        desk.expect("17", "balance");
+        desk.expect("paid", "pay update 5");
+        byte[] updated = Files.readAllBytes(desk.wallet);
+        desk.expect("paid", "pay update 5");
+        desk.expect("paid", "pay old 7");
+        desk.expect("12", "balance");
+        if (!Arrays.equals(updated, Files.readAllBytes(desk.wallet))
+                || !entries.equals(directoryEntries(desk.directory)))
+            throw new AssertionError("Retry left files behind or replay modified the wallet");
+    }
+
+    private static Set<Path> directoryEntries(Path directory) throws java.io.IOException {
+        try (var entries = Files.list(directory)) {
+            return Set.copyOf(entries.toList());
+        }
     }
 
     private static void retryAfterRefund(PublicChecks.Desk desk) throws Exception {

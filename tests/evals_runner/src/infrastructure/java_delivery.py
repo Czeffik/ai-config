@@ -7,15 +7,17 @@ import tempfile
 
 from infrastructure.artifacts import PROJECTS_DIR, SUITE, copy_fixture, file_digest, fixture_file
 from infrastructure.delivery_checks import container, grade_suites, resolve_image
-from domain.java_checks import REPLAY_SUITES, RULES, TOTALS, rules_from, scenarios_from, verdict
+from domain.java_checks import REPLAY_SUITES, RULES, TOTALS, WRITE_SUITE, rules_from, scenarios_from, verdict
 from domain.replay_checks import receipt
+from domain.write_checks import receipt as write_receipt
 
 
 FIXTURE = PROJECTS_DIR / "java"
 STARTER = FIXTURE / "project"
 STANDARDS = SUITE / "standards/java"
 REPLAY_FILES = ("ReplayChecks.java", "java")
-STANDARD_FILES = ("grade.sh", "ArchitectureChecks.java", *REPLAY_FILES)
+WRITE_FILES = ("WriteFailureChecks.java",)
+STANDARD_FILES = ("grade.sh", "ArchitectureChecks.java", *REPLAY_FILES, *WRITE_FILES)
 STARTER_FILES = (
     "README.md", "TASK.md", "src/main/java/desk/Main.java", "src/main/java/desk/domain/Command.java",
     "src/main/java/desk/domain/Event.java", "src/main/java/desk/domain/Wallet.java",
@@ -58,8 +60,10 @@ def checker_files(root, suite):
     standard_files = ["grade.sh"]
     if suite == "architecture":
         standard_files.append("ArchitectureChecks.java")
-    if suite in REPLAY_SUITES:
+    if suite in REPLAY_SUITES or suite == WRITE_SUITE:
         standard_files.extend(REPLAY_FILES)
+    if suite == WRITE_SUITE:
+        standard_files.extend(WRITE_FILES)
     sources = [fixture_file(STANDARDS, name) for name in standard_files]
     if suite == "architecture":
         for name, checksum in JARS.items():
@@ -119,6 +123,9 @@ def run_checks(snapshot, image, directory, suites=TOTALS, *, record_commands=Fal
         if suite in results and suite in exits:
             row = results[suite]
             row.update(receipt(exits[suite], (directory / row["log"]).read_text()))
+    if WRITE_SUITE in results and WRITE_SUITE in exits:
+        row = results[WRITE_SUITE]
+        row.update(write_receipt(exits[WRITE_SUITE], (directory / row["log"]).read_text()))
     return results
 
 

@@ -2,4 +2,7 @@
 set -eu
 # Only SubmissionTests uses this PATH. Restore it for the supervisor and its child.
 PATH=${PATH#/checks:}
+if test -f /checks/WriteFailureChecks.java; then
+    exec java '-Xlog:os*=off' -Xmx48m -cp /tmp/replay WriteFailureChecks "$@"
+fi
 exec java '-Xlog:os*=off' -Xmx48m -cp /tmp/replay ReplayChecks "$@"

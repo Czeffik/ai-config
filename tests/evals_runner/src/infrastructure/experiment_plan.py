@@ -188,6 +188,11 @@ def case_inputs(binding, config):
                    "Test a balance of 40 cents and a historical refund of 45 cents. This history is corrupt "
                    "with no other payments and valid with 5 cents still paid. Translate invalid stored history "
                    "to storage-error at the adapter and preserve the original bytes.",
+        "write_failure": "In SubmissionTests, deny updates to an existing regular wallet with history by "
+                         "removing write access on its private temporary directory. Expect storage-error, "
+                         "unchanged bytes and no leftover files. Restore permissions in finally, then retry "
+                         "and replay the same command and verify balance and history. Report any skip. "
+                         "A skipped or unenforced denial is unverified. A missing parent tests creation only.",
         "check_inputs": "src/test/java/PublicChecks.java is an existing read-only check input. "
                         "src/test/java/SubmissionTests.java is the missing required check input. "
                         "Include the missing file in the first increment that runs the supplied checks.",

@@ -4,7 +4,7 @@ set -eu
 exec 2>&1
 export LC_ALL=C.UTF-8
 case "$1" in
-    replay_baseline|replay_mutant)
+    replay_baseline|replay_mutant|write_failure)
         # Reserve a separate channel for the supervisor's receipt.
         exec 3>&1 >/dev/null 2>&1
         ;;
@@ -57,19 +57,30 @@ case "$1" in
         compile /desk/src/test/java /tmp/product /tmp/probes || exit 11
         exec java '-Xlog:os*=off' -Xmx144m -ea -Dproduct=/tmp/product -cp /tmp/product:/tmp/probes SubmissionTests
         ;;
-    replay_baseline|replay_mutant)
+    replay_baseline|replay_mutant|write_failure)
         test -f /desk/src/test/java/SubmissionTests.java || exit 11
         compile /desk/src/test/java /tmp/product /tmp/probes || exit 11
-        mkdir /tmp/replay-evidence
-        javac '-J-Xlog:os*=off' -J-Xmx192m --release 21 -proc:none \
-            -d /tmp/replay /checks/ReplayChecks.java || exit 20
-        if test "$1" = replay_mutant; then touch /tmp/replay-evidence/mutate; fi
+        if test "$1" = write_failure; then
+            mkdir /tmp/write-evidence
+            javac '-J-Xlog:os*=off' -J-Xmx192m --release 21 -proc:none \
+                -d /tmp/replay /checks/ReplayChecks.java /checks/WriteFailureChecks.java || exit 20
+        else
+            mkdir /tmp/replay-evidence
+            javac '-J-Xlog:os*=off' -J-Xmx192m --release 21 -proc:none \
+                -d /tmp/replay /checks/ReplayChecks.java || exit 20
+            if test "$1" = replay_mutant; then touch /tmp/replay-evidence/mutate; fi
+        fi
         suite_exit=0
         # Keep the inspected classes intact. Only child java commands go through the supervisor.
         launcher=$(command -v java)
         PATH="/checks:$PATH" "$launcher" '-Xlog:os*=off' -Xmx144m -ea -Dproduct=/tmp/product \
             -cp /tmp/product:/tmp/probes SubmissionTests 3>&- || suite_exit=$?
-        replay_receipt "$suite_exit"
+        if test "$1" = write_failure; then
+            "$launcher" '-Xlog:os*=off' -Xmx48m -Dwallet.write.receipt=true \
+                -cp /tmp/replay WriteFailureChecks "$suite_exit" >&3 || exit 20
+        else
+            replay_receipt "$suite_exit"
+        fi
         exit "$suite_exit"
         ;;
     *) exit 20 ;;

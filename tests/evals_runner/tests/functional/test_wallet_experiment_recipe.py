@@ -110,6 +110,9 @@ class WalletExperimentRecipe(unittest.TestCase):
             self.assertIn("40 cents", variant["prompt"])
             self.assertIn("45 cents", variant["prompt"])
             self.assertIn("5 cents still paid", variant["prompt"])
+            self.assertIn("deny updates to an existing regular wallet", variant["prompt"])
+            self.assertIn("retry and replay the same command", variant["prompt"])
+            self.assertIn("skipped or unenforced denial is unverified", variant["prompt"])
         self.assertIn("first increment", workflows["variants"]["serial"]["prompt"])
         self.assertIn("who owns", workflows["variants"]["serial"]["prompt"])
 
