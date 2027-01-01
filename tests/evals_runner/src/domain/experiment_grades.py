@@ -4,6 +4,7 @@ from fractions import Fraction
 
 from domain.comparison import combined
 from domain.experiment import fields
+from domain.experiment_release import assess
 from domain.trials import digest
 from domain.wallet_trends import behavior_score
 
@@ -125,3 +126,35 @@ def review_finding(spec, row, form=None):
                 or not isinstance(judge["settings"], dict)):
             raise ValueError("Model judgments require a model, prompt, version and available settings")
     return {**result, "assessment": form}
+
+
+def grade_target(row, specs):
+    return {**{key: row[key] for key in ("run", "id", "task", "block", "plan_sha256", "evidence_sha256")},
+            "snapshot": row["capture"]["snapshot_sha256"], "revision": row["capture"]["revision"],
+            "graders": digest(specs)}
+
+
+def evaluate(specs, row, forms, human):
+    """Reconcile saved deterministic evidence and current independent judgments without regrading."""
+    findings = dict(row.get("findings", {}))
+    if "grade_target" in row or findings or row.get("product") is not None:
+        if row.get("grade_target") != grade_target(row, specs):
+            raise ValueError("Grading evidence belongs to another original or rubric")
+    expected = {spec["name"] for spec in specs if "python" in spec}
+    if findings.keys() - expected:
+        raise ValueError("Unexpected external grading evidence")
+    release = None
+    for spec in specs:
+        name = spec["name"]
+        if spec.get("builtin") == "review":
+            findings[name] = review_finding(spec, row, forms.get(name))
+        elif spec.get("builtin") == "wallet":
+            findings[name] = wallet_finding(spec, row.get("product"))
+            release = assess(row, forms.get(name), human)
+    grade = decide(specs, findings)
+    if release is not None:
+        release = {**release, "status": combined([release["status"], grade["status"]])}
+    else:
+        status = grade["status"] if row["workflow"]["stop"] == "completed" else "unverified"
+        release = {"status": status, "decision": status}
+    return {**row, "grade": grade, "release": release}
