@@ -15,7 +15,7 @@
     "network": false, "setup": [], "checks": ["public", "submitted"]
   },
   "approval": {"task_plan": "delegated", "skills_plan": "human", "human_release": false},
-  "budgets": {"attempt_seconds": 1800, "call_seconds": 1200, "task_calls": 14, "task_token_threshold": null},
+  "budgets": {"attempt_seconds": 1800, "call_seconds": 1200, "task_calls": 20, "task_token_threshold": null},
   "retry": {"limit": 0, "on": []},
   "price": {
     "date": "2026-12-28",

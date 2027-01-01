@@ -18,7 +18,7 @@ uv run tests/evals_runner/evaluate.py experiment prepare "$wallet_series"
 
 Expect five Terra workflow attempts using plain, rules, standalone skills, one detail planner and two detail planners. Expect two more attempts using the two-planner task workflow with Sol and Astra. All settings request low effort and the unforced service tier. Pass `--rounds N` for N originals per arm in both blocks. The runner rotates each block's starting position by round. Retries are disabled. The helper checks the pinned starter commit, tree and task. It requires both plans to agree on their shared inputs, grader, price card and runtime. It starts no model sessions.
 
-Inspect both plans and report their fingerprints, expected counts, requested settings, pinned images and budgets. The attempt cap is 1,800 seconds including approval. The standalone session or task call cap is 1,200 seconds, with a maximum of 14 task role starts. The fixed rates are for API-equivalent estimates. The runner cannot guarantee a token or currency cap.
+Inspect both plans and report their fingerprints, expected counts, requested settings, pinned images and budgets. The attempt cap is 1,800 seconds including approval. The standalone session or task call cap is 1,200 seconds, with a maximum of 20 task role starts. The fixed rates are for API-equivalent estimates. The runner cannot guarantee a token or currency cap.
 
 ## Execute and collect an authorized run
 

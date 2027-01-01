@@ -67,8 +67,13 @@ class WalletExperimentRecipe(unittest.TestCase):
         self.assertEqual([5, 2], [plan["planned_attempts"] for plan in (workflows, models)])
         for field in ("shared_sha256", "grader_sha256", "price_sha256", "runtime_sha256"):
             self.assertEqual(workflows[field], models[field])
-        self.assertEqual({"attempt_seconds": 1800, "call_seconds": 1200, "task_calls": 14,
+        self.assertEqual({"attempt_seconds": 1800, "call_seconds": 1200, "task_calls": 20,
                           "task_token_threshold": None}, workflows["config"]["budgets"])
+        # And two planning rounds and two repairs per step still leave room for every review.
+        for variant in variants:
+            if variant["adapter"] == "task":
+                recipe = variant["recipe"]
+                self.assertEqual((1, 2, 20), (recipe["planRevisions"], recipe["corrections"], recipe["maxCalls"]))
         self.assertEqual({"task_plan": "delegated", "skills_plan": "human", "human_release": False},
                          workflows["config"]["approval"])
         self.assertEqual({"date": "2026-12-28", "rates": {

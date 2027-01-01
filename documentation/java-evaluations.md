@@ -89,7 +89,7 @@ wallet_series=$(mktemp -d "$HOME/.wallet.XXXXXXXX")/wallet
 uv run tests/evals_runner/evaluate.py experiment prepare "$wallet_series"
 ```
 
-This creates private configuration and preview files for [five Terra workflows](../tests/evals/experiments/wallet-workflows.json) and [two more model settings](../tests/evals/experiments/wallet-models.json) with Sol and Astra. It starts no sessions. The default is one original attempt per variant with no retries. Add `--rounds 2` with a fresh directory for two rounds. Check both fingerprints and use separate destinations for each block. The shared starter, task, grader, runtime and price card must agree. Changes to the instructions or grader start a new measurement series.
+This creates private configuration and preview files for [five Terra workflows](../tests/evals/experiments/wallet-workflows.json) and [two more model settings](../tests/evals/experiments/wallet-models.json) with Sol and Astra. It starts no sessions. The default is one original attempt per variant with no retries. Add `--rounds 2` with a fresh directory for two rounds. Check both fingerprints and use separate destinations for each block. The shared starter, task, grader, runtime and price card must agree. The supplied task variants allow 20 role starts per attempt. For a two-step delivery, this covers two rounds of four planning calls, two writers and two reviewers, plus two corrections with fresh reviews per step. Longer plans, evidence follow-ups or other extra calls consume the same budget. Changes to the budget, instructions or grader start a new measurement series.
 
 ## Configure a matched experiment
 
@@ -116,7 +116,7 @@ A task variant can set `planning_mode` to `detailed` or `single`. The default is
 uv run tests/evals_runner/evaluate.py experiment preview tests/evals/experiments/wallet-planning-mode.json
 ```
 
-Expect two Terra-low variants, 14 starts per attempt, and `planning_mode` as the only difference. A two-step plan uses six mandatory starts in single mode and eight in detailed mode before revisions or corrections. The preview starts no sessions. To rehearse both modes offline, set both fixtures to `multi-step` in a private copy and use the offline procedure below.
+Expect two Terra-low variants, 20 starts per attempt, and `planning_mode` as the only difference. A two-step plan uses six mandatory starts in single mode and eight in detailed mode before revisions or corrections. The preview starts no sessions. To rehearse both modes offline, set both fixtures to `multi-step` in a private copy and use the offline procedure below.
 
 ### Answer planning questions during an attempt
 

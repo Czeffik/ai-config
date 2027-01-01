@@ -24,8 +24,14 @@ class ExperimentTest(unittest.TestCase):
         self.assertEqual(["parallel", "serial", "serial", "parallel", "parallel", "serial"],
                          [r["variant"] for r in subset["matrix"]])
         self.assertEqual({"parallelism": {"serial": 1, "parallel": 2}}, subset["differences"])
-        self.assertEqual(12 * 14, subset["max_session_calls_including_retries"])
+        self.assertEqual(12 * 20, subset["max_session_calls_including_retries"])
         self.assertIsNone(subset["max_model_responses"])
+
+    def test_planning_mode_example_funds_the_same_repair_budget_in_both_modes(self):
+        # Given the distributed planning comparison.
+        config = json.loads((SUITE / "experiments/wallet-planning-mode.json").read_text())
+        # When expanding the two modes, then neither arm has a smaller role budget.
+        self.assertEqual({"single": 20, "detailed": 20}, expand(config)["max_session_calls_per_attempt"])
 
     def test_one_setting_at_a_time(self):
         # Given the same named task adapter with two levels of one setting.
