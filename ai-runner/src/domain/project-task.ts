@@ -208,6 +208,14 @@ export type AssignmentConflict = Extract<
   TaskDetail["guidanceIssue"],
   { kind: "assignment" }
 >;
+export type DetailConflict = Readonly<{
+  step: string;
+  issue: AssignmentConflict;
+  sessionId: string;
+  resource: string;
+  ref: string;
+  head: string;
+}>;
 export type DetailRepair = Readonly<{
   step: string;
   fields: readonly ("approach" | "tests")[];
@@ -380,6 +388,7 @@ export type ProjectTask = DeepReadonly<
     planRound: number;
     detailSessions: Record<string, string>;
     detailRepairs: DetailRepair[];
+    detailConflicts?: DetailConflict[];
     cursor: number;
     setupDone: number;
     correction: number;
@@ -439,6 +448,7 @@ export function startTask(start: Start): ProjectTask {
     planRound: 0,
     detailSessions: {},
     detailRepairs: [],
+    detailConflicts: [],
     cursor: 0,
     setupDone: 0,
     correction: 0,
@@ -672,6 +682,7 @@ export function decideTask(task: ProjectTask, decision: Decision): TaskOutcome {
     planRound: 0,
     detailSessions: {},
     detailRepairs: [],
+    detailConflicts: [],
     stop: null,
     instructions: [...task.instructions, decision.text],
     project: decision.project,

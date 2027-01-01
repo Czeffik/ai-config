@@ -2,6 +2,7 @@ import {
   executionCalls,
   forbiddenEdits,
   planTextLimit,
+  type DetailConflict,
   type DetailRepair,
   type TaskDetail,
   type AssignmentConflict,
@@ -14,8 +15,10 @@ import {
 type Patch = Partial<ProjectTask>;
 
 export function pendingDetails(t: ProjectTask) {
+  const conflicted = new Set(t.detailConflicts?.map(({ step }) => step));
   return t.plan!.steps.filter(
-    (step) => !Object.hasOwn(t.detailSessions, step.id),
+    (step) =>
+      !Object.hasOwn(t.detailSessions, step.id) && !conflicted.has(step.id),
   );
 }
 
@@ -46,6 +49,7 @@ export function draftedPlan(t: ProjectTask, plan: TaskPlan): Patch {
     plan,
     detailSessions,
     detailRepairs: [],
+    detailConflicts: [],
     guidanceDigest: null,
     review: plan.questions.length ? t.review : null,
   };
@@ -98,23 +102,30 @@ export function validConflict(
   );
 }
 
-function reviseAssignments(
+function resolveAssignmentConflicts(
   t: ProjectTask,
-  conflicts: ReadonlyMap<string, AssignmentConflict>,
+  batch: readonly DetailConflict[],
   sessions: Map<string, string>,
 ): Patch {
-  const findings = Array.from(
-    conflicts,
-    ([step, issue]) =>
+  const collected = [...(t.detailConflicts ?? []), ...batch];
+  const findings = collected.map(
+    ({ step, issue }) =>
       `Assignment conflict for step ${step}: ${JSON.stringify(issue)}`,
   );
-  const reason = `Assignment conflict for step ${[...conflicts.keys()].join(", ")}. Inspect the private report and revise the plan.`;
+  // Terminal evidence refers to the failed steps in the last booking.
+  const failed = batch.length ? batch : collected;
+  const reason = `Assignment conflict for step ${failed.map(({ step }) => step).join(", ")}. Inspect the private report and revise the plan.`;
   const feedback = [...new Set([...t.feedback, ...findings])];
   if (t.planRound && findings.every((f) => t.feedback.includes(f)))
     return { phase: "blocked", feedback, stop: reason };
+  if (
+    t.planRound < t.project.planRevisions &&
+    pendingDetails({ ...t, detailConflicts: collected }).length
+  )
+    return { phase: "detailing", detailConflicts: collected, stop: null };
   // The missing prerequisite can belong to a seemingly successful sibling.
   // Never reuse its detail to settle a new version of this assignment.
-  for (const issue of conflicts.values()) {
+  for (const { issue } of collected) {
     if (issue.predecessor) sessions.delete(issue.predecessor);
     if (issue.path)
       for (const step of t.plan!.steps)
@@ -125,6 +136,7 @@ function reviseAssignments(
       sessions.delete(step.id);
   return {
     ...revisePlan(t, feedback, reason),
+    detailConflicts: [],
     detailSessions: Object.fromEntries(sessions),
   };
 }
@@ -133,7 +145,7 @@ export function detailedPlan(
   t: ProjectTask,
   details: ReadonlyMap<string, ReceivedDetail>,
   stop: string | null,
-  conflicts: ReadonlyMap<string, AssignmentConflict>,
+  conflicts: readonly DetailConflict[],
   guidanceStops: readonly string[],
 ): Patch {
   const repairs = t.detailRepairs.filter((r) => !details.has(r.step));
@@ -162,8 +174,9 @@ export function detailedPlan(
     detailRepairs: repairs,
     plan: { ...t.plan!, steps },
   };
-  // An assignment conflict must never suppress a different stop in the batch.
-  if (guidanceStops.length || exhausted || (conflicts.size && repairs.length)) {
+  const hasConflicts = Boolean(conflicts.length || t.detailConflicts?.length);
+  // An assignment conflict must never suppress a different stop in the draft.
+  if (guidanceStops.length || exhausted || (hasConflicts && repairs.length)) {
     const reasons = [
       ...repairs.map(incompleteMessage),
       ...guidanceStops,
@@ -176,8 +189,11 @@ export function detailedPlan(
       stop: reasons.filter(Boolean).join(" "),
     };
   }
-  if (!stop && conflicts.size)
-    return { ...accepted, ...reviseAssignments(t, conflicts, sessions) };
+  if (!stop && hasConflicts)
+    return {
+      ...accepted,
+      ...resolveAssignmentConflicts({ ...t, ...accepted }, conflicts, sessions),
+    };
   return {
     ...accepted,
     phase: sessions.size === steps.length ? "plan-review" : "detailing",
@@ -229,6 +245,7 @@ export function revisePlan(
     feedback,
     planRound: t.planRound + 1,
     guidanceDigest: null,
+    detailConflicts: [],
   };
 }
 
@@ -264,7 +281,10 @@ export function planningBudgetStop(t: ProjectTask) {
     t.phase === "detailing" && t.project.planningMode !== "single"
       ? pendingDetails(t).length
       : 0;
-  const required = t.calls.length + Number(planner) + details + 1 + reserve;
+  const revision =
+    t.phase === "detailing" && Boolean(t.detailConflicts?.length);
+  const required =
+    t.calls.length + Number(planner || revision) + details + 1 + reserve;
   if (required <= t.project.maxCalls) return null;
   const reason = `Insufficient call budget. Need at least ${required} starts including ${reserve} for execution. The limit is ${t.project.maxCalls}. Revise the scope or budget.`;
   return [...t.detailRepairs.map(incompleteMessage), reason].join(" ");

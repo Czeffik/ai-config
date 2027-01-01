@@ -1119,7 +1119,7 @@ it("keeps recipe dependencies readable when a plan leaves production wiring unto
 }, 10_000);
 
 it.for([1, 2])(
-  "corrects a Wallet CLI prerequisite with %i concurrent detail roles",
+  "corrects both Wallet CLI assignment conflicts with %i concurrent detail roles",
   { timeout: 10_000 },
   (parallel, { onTestFinished }) => {
     // given: the public input already exists and the first draft lacks a controllable service
@@ -1173,12 +1173,22 @@ it.for([1, 2])(
       path: service,
       predecessor: "domain",
       evidence:
-        parallel === 1
-          ? "Only README seems editable and the predecessor did not provide a recording service."
-          : "The final service cannot be controlled through a storage port.",
+        "The final service cannot be controlled through a storage port.",
     };
-    const blocked = { ...detail, guidanceIssue: issue };
-    const batch = { byStep: { domain: detail, integration: blocked } };
+    const activation = {
+      kind: "assignment",
+      obligation: "Wait until integration can prove the CLI behavior.",
+      path: cli,
+      predecessor: null,
+      evidence:
+        "The draft activates the CLI before the integration checks exist.",
+    };
+    const batch = {
+      byStep: {
+        domain: { ...detail, guidanceIssue: activation },
+        integration: { ...detail, guidanceIssue: issue },
+      },
+    };
     const corrected = {
       ...detail,
       approach: "Supply a recording service and verify the CLI mapping.",
@@ -1196,7 +1206,7 @@ it.for([1, 2])(
       corrected,
       review,
     ]);
-    // when: both launches settle before a fresh root planner receives the issue
+    // when: both launches settle before a fresh root planner receives the findings
     const result = f.ok("plan", "Verify the wallet CLI mapping", "--live");
     const report = f.ok("report", result.id);
     // then: distinguish protected inputs from missing ones in the actual sealed prompt
@@ -1210,7 +1220,10 @@ it.for([1, 2])(
     expect(input(3)).toMatchObject({
       role: "planner",
       detailedSteps: [],
-      feedback: [expect.stringContaining(issue.evidence)],
+      feedback: [
+        expect.stringContaining(activation.evidence),
+        expect.stringContaining(issue.evidence),
+      ],
     });
     expect(input(6)).toMatchObject({ role: "planReviewer", plan: report.plan });
     expect(report).toMatchObject({
@@ -1221,6 +1234,13 @@ it.for([1, 2])(
       pending: null,
       committedSteps: 0,
     });
+    expect(report.calls.slice(1, 3)).toMatchObject([
+      { step: "domain", error: "Assignment conflict for step domain." },
+      {
+        step: "integration",
+        error: "Assignment conflict for step integration.",
+      },
+    ]);
     const old = report.history.find(
       (row: { event: string; evidence: { pending: string } }) =>
         row.event === "reserved" && row.evidence.pending === "detailPlanner",

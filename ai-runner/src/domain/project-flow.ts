@@ -45,7 +45,7 @@ import {
   subjectDraftSchema,
   validateDraft,
   type TaskCandidate,
-  type AssignmentConflict,
+  type DetailConflict,
   type TaskOutcome,
   type ProjectTask,
   type TaskTurn,
@@ -337,7 +337,7 @@ async function observeRoles(
   const answers = [];
   let single;
   const details = new Map<string, ReceivedDetail>();
-  const conflicts = new Map<string, AssignmentConflict>();
+  const conflicts: DetailConflict[] = [];
   const guidanceStops: string[] = [];
   let stop: string | null = null;
   let files: readonly MeasuredText[] | undefined;
@@ -389,7 +389,14 @@ async function observeRoles(
           guidanceStops.push(reason);
           calls.push({ ...call, error: reason });
         } else if (validConflict(t, step, issue)) {
-          conflicts.set(step, issue);
+          conflicts.push({
+            step,
+            issue,
+            sessionId: call.sessionId!,
+            resource,
+            ref: t.ref,
+            head: t.head,
+          });
           calls.push({
             ...call,
             error: `Assignment conflict for step ${step}.`,
