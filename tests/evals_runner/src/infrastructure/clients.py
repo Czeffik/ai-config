@@ -3,6 +3,8 @@
 from decimal import Decimal
 import json
 
+from infrastructure.codex_client import codex_command
+
 
 def client_command(args, run, effort):
     if args.client == "claude":
@@ -20,15 +22,6 @@ def claude_command(model, effort):
     if effort:
         command.extend(["--effort", effort])
     return command
-
-
-def codex_command(run, provider, model, effort):
-    command = ["codex", "exec", "--sandbox", "read-only", "--json",
-               "--model", model, "--cd", str(run / "project"), "-o", str(run / "answer.txt"),
-               "-c", f"model_provider={json.dumps(provider)}"]
-    if effort:
-        command.extend(["-c", f"model_reasoning_effort={json.dumps(effort)}"])
-    return command + ["-"]
 
 
 def trace_events(path):

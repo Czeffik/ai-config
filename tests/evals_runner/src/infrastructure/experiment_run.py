@@ -18,7 +18,7 @@ from infrastructure.experiment_plan import (
 )
 from infrastructure.experiment_store import begin, checkpoint, freeze, grade, private_root, start, writer
 from infrastructure.experiment_task_runtime import resolve_task_image
-from infrastructure.participant import login
+from infrastructure.codex_client import login
 
 
 def preflight(plan, live, expected, isolated_host, interactive, destination, operator=None):

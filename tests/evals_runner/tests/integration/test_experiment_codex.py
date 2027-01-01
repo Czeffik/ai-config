@@ -96,12 +96,12 @@ class StandaloneTest(unittest.TestCase):
                 events = [{"type": "thread.started", "thread_id": "root"}, {"type": "item.completed", "item": item},
                           {"type": "turn.completed"}]
                 trace.write_text("\n".join(map(json.dumps, events)))
-                stop, reason = access_stop(self.root, self.binding.project, guidance)
+                stop, reason = access_stop(self.root, self.binding, guidance)
                 self.assertEqual(expected, stop)
                 self.assertNotIn(str(rule), reason)
         # And a damaged trace cannot establish that the participant ran no shell commands.
         trace.write_text("invalid json")
-        stop, reason = access_stop(self.root, self.binding.project, guidance)
+        stop, reason = access_stop(self.root, self.binding, guidance)
         self.assertEqual("reported-access-concern", stop)
         self.assertIn("incomplete", reason)
 

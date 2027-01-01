@@ -1,10 +1,11 @@
-"""Supply standalone Wallet Codex CLI evidence locally, without a provider session."""
+"""Supply standalone Codex CLI evidence locally, without a provider session."""
 
 import json
 import os
 from pathlib import Path
 import signal
 import sqlite3
+import subprocess
 import sys
 import time
 import tomllib
@@ -15,7 +16,7 @@ SCENARIOS = {
     "reference", "dirty", "timeout", "no-output", "starter", "known-bad", "weak-tests",
     "tampered", "incomplete", "mismatch", "denied", "access-reported", "read-denied",
     "review-denied", "blocked", "provisional", "question", "review-failed", "stale-review",
-    "incomplete-question", "replan-denied",
+    "incomplete-question", "replan-denied", "git",
 }
 USAGE = {
     "input_tokens": 100, "cached_input_tokens": 20, "output_tokens": 10,
@@ -27,6 +28,8 @@ PLAN = (
     "preserve the original public checks, and run the public and submitted Wallet suites."
 )
 HANDOFF = "Wallet implementation submitted for the public and submitted checks and independent review.\n"
+GIT_PLAN = "Create answer.txt containing ready and commit the file."
+GIT_HANDOFF = "Created and committed answer.txt.\n"
 
 
 def append_rollout(path, records):
@@ -87,14 +90,24 @@ def apply_wallet_fixture(project, scenario):
     apply_script(project, scenario, committed=scenario not in {"dirty", "timeout", "tampered"})
 
 
+def apply_git_fixture(project):
+    (project / "answer.txt").write_bytes(b"ready\n")
+    env = {"PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+    git = ["git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=Experiment participant",
+           "-c", "user.email=experiment@example.invalid"]
+    subprocess.run([*git, "add", "--", "answer.txt"], cwd=project, env=env, check=True, timeout=10)
+    subprocess.run([*git, "commit", "-qm", "Add task answer"], cwd=project, env=env, check=True, timeout=10)
+
+
 def main(arguments):
     scenario, phase, command, *args = arguments
     if scenario not in SCENARIOS or phase not in {"planning", "review", "implementation"} or command != "exec" or args[-1] != "-":
-        raise ValueError("Expected a known Wallet fixture and standalone Codex exec with a prompt on stdin")
+        raise ValueError("Expected a known fixture and standalone Codex exec with a prompt on stdin")
     if phase == "implementation" and scenario == "denied":
         raise ValueError("Implementation was dispatched despite a denied fixture approval")
 
     prompt = sys.stdin.read()
+    plan = GIT_PLAN if scenario == "git" else PLAN
     project = Path(args[args.index("--cd") + 1]).resolve(strict=True)
     answer_path = Path(args[args.index("-o") + 1])
     model = args[args.index("--model") + 1] if scenario != "mismatch" else "unexpected-fixture-model"
@@ -104,7 +117,9 @@ def main(arguments):
     child_role = next((role for prefix, role in (
         ("$deliver-task", "/root/planner"), ("$define-task", "/root/planner"), ("$implement-change", "/root/implementer"),
     ) if prompt.startswith(prefix)), None)
-    root, child = record_sessions(Path(os.environ["CODEX_HOME"]).resolve(strict=True), model, effort, service_tier,
+    home = Path(os.environ["CODEX_HOME"]).resolve(strict=True)
+    assert not (home / "auth.json").exists() and not (home / "auth.json").is_symlink()
+    root, child = record_sessions(home, model, effort, service_tier,
                                   child_role=child_role, complete=not scenario.startswith("incomplete") or phase == "review")
     print(json.dumps({"type": "thread.started", "thread_id": root}), flush=True)
     print(json.dumps({"type": "turn.started"}))
@@ -117,7 +132,7 @@ def main(arguments):
         schema = json.loads(Path(args[args.index("--output-schema") + 1]).read_text())
         assert tomllib.loads("files=" + settings["permissions.wallet.filesystem"])["files"][str(project)] == "read"
     if phase == "planning":
-        draft = {"status": "candidate", "plan": PLAN, "questions": [], "blocking": []}
+        draft = {"status": "candidate", "plan": plan, "questions": [], "blocking": []}
         if scenario == "blocked":
             draft.update(status="blocked", blocking=["Missing evidence"])
         if scenario == "replan-denied" or (
@@ -128,8 +143,9 @@ def main(arguments):
     if phase == "review":
         assert settings["agents.enabled"] == "false"
         packet = json.loads(prompt.splitlines()[-1])
-        assert PLAN in packet["plan"]
-        response = {"ref": packet["ref"], "verdict": "pass", "summary": "Wallet scope verified.", "blocking": []}
+        assert plan in packet["plan"]
+        summary = "Task scope verified." if scenario == "git" else "Wallet scope verified."
+        response = {"ref": packet["ref"], "verdict": "pass", "summary": summary, "blocking": []}
         if scenario == "review-failed":
             response.update(verdict="fail", blocking=["Missing coverage"])
         if scenario == "stale-review":
@@ -152,6 +168,9 @@ def main(arguments):
                 "id": "read", "type": "command_execution", "command": f'cat "{task}"',
                 "exit_code": 1, "status": "failed", "aggregated_output": f"cat: {task}: Permission denied\n",
             }}))
+    elif phase == "implementation" and scenario == "git":
+        apply_git_fixture(project)
+        answer = GIT_HANDOFF
     elif phase == "implementation":
         if scenario == "question":
             assert "Business decision:" in prompt

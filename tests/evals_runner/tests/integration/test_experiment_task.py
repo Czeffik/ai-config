@@ -12,7 +12,7 @@ import unittest
 from infrastructure.comparison_project import capture, prepare
 from infrastructure.experiment_plan import ROLES
 from infrastructure.experiment_task import run_task
-from infrastructure.participant import isolated_home
+from infrastructure.codex_client import isolated_home
 
 
 STARTING_REF = "1" * 64

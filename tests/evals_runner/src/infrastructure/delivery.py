@@ -4,7 +4,6 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
-import signal
 import shutil
 import subprocess
 import sys
@@ -17,6 +16,7 @@ import infrastructure.java_delivery as java_delivery
 from domain.delivery_report import DELIVERY_VERSION
 from domain.pricing import STANDARD_PRICES
 from infrastructure.artifacts import REPO, SHUTTLE_FILES, copy_fixture, file_digest, fixture_file
+from infrastructure.codex_client import TIMEOUT, isolated_home, login, run_client
 from infrastructure.delivery_checks import preflight, run_checks
 from infrastructure.delivery_project import FIXTURE, SKILL, fixture_hash, freeze, prepare, prompt, tree_hash, write_json
 from infrastructure.delivery_publication import delivery_observations, evidence_digest
@@ -25,42 +25,14 @@ from infrastructure.delivery_review import prepare_review
 from infrastructure.delivery_team import interrupted_team, observe
 from infrastructure.decision_inputs import measured_revision
 from domain.parsing import parse_answer
-from infrastructure.participant import isolated_home, login
 from infrastructure.report_store import publish, validate_current
 from infrastructure.runtime_inputs import copy_shared_inputs, copy_skill_inputs
-
-
-TIMEOUT = 1800
 
 
 def checkpoint(root, batch):
     temporary = root / ".delivery.json.tmp"
     write_json(temporary, batch)
     os.replace(temporary, root / "delivery.json")
-
-
-def run_client(command, project, env, request, out, err, *, timeout=TIMEOUT, verify_stop=False):
-    with subprocess.Popen(command, cwd=project, env=env, stdin=subprocess.PIPE, start_new_session=True,
-                          text=True, stdout=out, stderr=err) as process:
-        try:
-            process.communicate(request, timeout=timeout)
-        except BaseException:
-            # Stop the owned session before the checkout or temporary login can be reused.
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.wait(timeout=10)
-            raise
-        finally:
-            if verify_stop:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                else:
-                    raise subprocess.SubprocessError("Client left a process group running")
-        return process.returncode
 
 
 def launch(directory, team, effort, client_effort, auth, rates):

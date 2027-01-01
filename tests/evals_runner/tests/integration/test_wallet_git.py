@@ -16,7 +16,7 @@ from infrastructure.comparison_project import capture, prepare
 from infrastructure.experiment_checks import participant_checks
 from infrastructure.experiment_codex import check_reads, command, sandbox
 from infrastructure.experiment_run import qualify_codex
-from infrastructure.participant import isolated_home
+from infrastructure.codex_client import isolated_home
 from infrastructure.wallet_comparison import IMAGE, SETTINGS
 
 

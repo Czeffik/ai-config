@@ -1,17 +1,14 @@
 """Prepare one isolated project and capture a local Codex participant's evidence."""
 
-from contextlib import contextmanager
 import json
-import os
 from pathlib import Path
 import sqlite3
 import subprocess
-from tempfile import TemporaryDirectory
 import time
 
 from infrastructure.account_usage import read_team
 from infrastructure.artifacts import REPO, file_digest, fixture_sha256
-from infrastructure.clients import codex_command
+from infrastructure.codex_client import codex_command, isolated_home, login
 from infrastructure.runtime_inputs import copy_shared_inputs, copy_skill_inputs
 from domain.submission import submission_tokens, verified_submission
 
@@ -50,31 +47,6 @@ def prepare(directory, case, condition):
         catalog.mkdir(parents=True)
         (catalog / case.suite).symlink_to(Path("../../skills") / case.suite)
     return fixture_sha256(directory)
-
-
-@contextmanager
-def isolated_home(auth):
-    """Expose the CLI login only for the process lifetime, outside the measured workspace."""
-    with TemporaryDirectory(prefix="eval-home-") as name:
-        base = Path(name).resolve()
-        home, tmp = base / "home", base / "tmp"
-        codex = home / ".codex"
-        codex.mkdir(parents=True)
-        tmp.mkdir()
-        env = {k: os.environ[k] for k in ("PATH", "LANG", "LC_ALL", "HTTPS_PROXY", "HTTP_PROXY",
-                                         "NO_PROXY", "SSL_CERT_FILE") if k in os.environ}
-        env.update(HOME=str(home), CODEX_HOME=str(codex), TMPDIR=str(tmp))
-        if auth:
-            (codex / "auth.json").symlink_to(auth)
-        yield env
-
-
-def login():
-    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-    auth = home.resolve() / "auth.json"
-    if not auth.is_file():
-        raise ValueError("Isolated Codex runs require a file-backed CLI login in CODEX_HOME")
-    return auth
 
 
 def settings_args():

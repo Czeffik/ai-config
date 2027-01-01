@@ -5,10 +5,10 @@ import shlex
 import sys
 
 from infrastructure.artifacts import REPO
+from infrastructure.codex_client import isolated_home
 from infrastructure.experiment_codex import FIXTURES
 from infrastructure.experiment_task import run_task
 from infrastructure.experiment_task_runtime import task_env
-from infrastructure.participant import isolated_home
 
 
 def launch_task(root, binding, variant, deadline, fixture, *, runtime, verify_runtime, dialogue=None):
