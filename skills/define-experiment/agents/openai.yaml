@@ -1,0 +1,6 @@
+interface:
+  display_name: "Define an evaluation experiment"
+  short_description: "Write and preview an evaluation definition."
+  default_prompt: "Use $define-experiment to define and preview an evaluation for this task."
+policy:
+  allow_implicit_invocation: false

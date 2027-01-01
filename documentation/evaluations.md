@@ -16,7 +16,7 @@ uv run "$runner" preview "$definition" > "$series/preview.json"
 
 Check the definition path and report owner, resolved Git base and tree, task prompt, executor settings, order, grading inputs, budgets, approval policy, prices and maximum attempts. A missing round count means one. The top-level `plan_sha256` identifies this exact selection. A block selected with `--block workflows` or `--block models` has its own fingerprint. Recheck after changes to the checkout, inputs or runtime. Never approve a refreshed hash without inspecting the changes.
 
-To add a requested evaluation of a rule, skill or workflow, follow the [single definition guide](../tests/evals/experiments/AGENTS.md). Copy the [template](../tests/evals/experiments/template.json) into a new owner directory. Define tasks with their typed inputs and environment, select executor variants and applicable graders, set execution limits and choose reporting metrics and comparisons. A private copy can live outside this checkout. Only a new experiment with its own name and report location may publish a separate comparison.
+To add a requested evaluation of a rule, skill or workflow, follow the [single definition guide](../tests/evals/experiments/AGENTS.md) or invoke [$define-experiment](../skills/define-experiment/SKILL.md) with the intended comparison. Copy the [template](../tests/evals/experiments/template.json) into a new owner directory. Define tasks with their typed inputs and environment, select executor variants and applicable graders, set execution limits and choose reporting metrics and comparisons. A private copy can live outside this checkout. Only a new experiment with its own name and report location may publish a separate comparison.
 
 ## Rehearse and collect
 

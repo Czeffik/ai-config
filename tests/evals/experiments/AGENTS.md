@@ -2,7 +2,7 @@
 
 An experiment compares defined workflows or settings against the same observable task criteria. Each experiment owns one versioned JSON definition and one report. Use the [template](template.json) for a new experiment or consult the [Wallet definition](wallet/experiment.json) and its [published results](wallet/readme.md) for a matched comparison. Keep private projects and runs outside Git.
 
-Follow the [operator guide](../../../documentation/evaluations.md#run-evaluations) to execute or collect a run.
+In Codex, invoke `$define-experiment` with the task you want to measure. In Claude Code, use `/define-experiment`. The skill prepares the definition and previews it. Follow the [operator guide](../../../documentation/evaluations.md#run-evaluations) to execute or collect a run.
 
 ## Copy and preview a disposable experiment
 

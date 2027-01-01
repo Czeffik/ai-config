@@ -110,6 +110,11 @@ class CodexDiscoveryTest(unittest.TestCase):
             self.assertCountEqual([skill.name for skill in skills],
                                   [item["name"] for item in catalog["skills"]
                                    if item["scope"] == "user" and item["enabled"] and not item.get("pluginId")])
+            authoring, = [item for item in catalog["skills"] if item["name"] == "define-experiment"]
+            self.assertTrue(authoring["enabled"])
+            self.assertEqual("user", authoring["scope"])
+            self.assertNotIn("- define-experiment:", prompt)
+            self.assertIn("Use $define-experiment", (home / ".agents/skills/define-experiment/agents/openai.yaml").read_text())
 
             # And the prompt includes the global rules, roles and only the automatic skills.
             self.assertIn((REPO / "rules/collaboration.md").read_text().splitlines()[0], prompt)

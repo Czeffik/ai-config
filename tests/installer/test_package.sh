@@ -25,11 +25,13 @@ done
     if command -v node || command -v npm; then exit 1; fi
     run_command install rule architecture --apply
     run_command install skill define-task --apply
+    run_command install skill define-experiment --apply
     run_command install skill implement-change --apply
 )
 # Then: both clients can reach standalone procedures and the shared rule.
 assert_link "$user_dir/.ai/rules/architecture.md" "$fixture/rules/architecture.md"
 assert_skill_entry define-task
+assert_skill_entry define-experiment
 assert_skill_entry implement-change
 assert_absent "$fixture/ai-runner"
 assert_absent "$fixture/bin/ai-runner"
@@ -136,7 +138,7 @@ done
 for name in define-task implement-change research-topic; do
     grep -qx '  allow_implicit_invocation: true' "$user_dir/.agents/skills/$name/agents/openai.yaml"
 done
-for name in ai-runner deliver-task design-test-cases explore-architecture resolve-conflict review-change verify-change wallet-experiment; do
+for name in ai-runner define-experiment deliver-task design-test-cases explore-architecture resolve-conflict review-change verify-change wallet-experiment; do
     grep -qx '  allow_implicit_invocation: false' "$user_dir/.agents/skills/$name/agents/openai.yaml"
     grep -qx 'disable-model-invocation: true' "$user_dir/.agents/skills/$name/SKILL.md"
     grep -qx 'disable-model-invocation: true' "$user_dir/.claude/skills/$name/SKILL.md"
