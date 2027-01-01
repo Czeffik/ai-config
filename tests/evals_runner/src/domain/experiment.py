@@ -1,4 +1,4 @@
-"""The matched Wallet experiment. No client or file access."""
+"""Expand a matched block without client or file access."""
 
 from datetime import date
 import re
@@ -39,13 +39,8 @@ def validate_controls(config):
         if not isinstance(operator["responder"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", operator["responder"]):
             raise ValueError("Name the authorized experiment operator")
         integer(operator["max_revisions"], 1, 48)
-    environment = config["environment"]
-    fields(environment, "image", "network", "setup", "checks",
-           *(["task_image"] if "task_image" in environment else []))
-    if (any(not isinstance(environment[key], str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", environment[key])
-            for key in ("image", "task_image") if key in environment) or environment["network"] is not False
-            or environment["setup"] != [] or environment["checks"] != ["public", "submitted"]):
-        raise ValueError("Use a pinned offline JDK, no setup and only the Wallet public and submitted checks")
+    if is_wallet(config):
+        validate_wallet_environment(config["environment"])
     approval = config["approval"]
     fields(approval, "task_plan", "skills_plan", "human_release")
     if (approval["task_plan"] != "delegated" or approval["skills_plan"] not in ("human", "delegated")
@@ -64,7 +59,21 @@ def validate_controls(config):
     if (not isinstance(reasons, list) or set(reasons) - {"error", "timeout", "no-output"}
             or len(set(reasons)) != len(reasons) or bool(limit) != bool(reasons)):
         raise ValueError("Name each retryable stop once and supply a corresponding retry limit")
-    validate_price(config["price"])
+    if config["price"] != {"date": None, "rates": {}}:
+        validate_price(config["price"])
+
+
+def is_wallet(config):
+    return "input" not in config or config["input"]["source"] == "wallet-starter"
+
+
+def validate_wallet_environment(environment):
+    fields(environment, "image", "network", "setup", "checks",
+           *(["task_image"] if "task_image" in environment else []))
+    if (any(not isinstance(environment[key], str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", environment[key])
+            for key in ("image", "task_image") if key in environment) or environment["network"] is not False
+            or environment["setup"] != [] or environment["checks"] != ["public", "submitted"]):
+        raise ValueError("Use a pinned offline JDK, no setup and only the Wallet public and submitted checks")
 
 
 def validate_settings(request):
@@ -75,10 +84,6 @@ def validate_settings(request):
 
 
 def selections(config):
-    fields(config, "version", "case", "factor", "variants", "settings", "rounds", "start",
-           "environment", "approval", "budgets", "retry", "price", *(k for k in ("fixtures", "operator") if k in config))
-    if type(config["version"]) is not int or config["version"] != 2 or config["case"] != "java-wallet":
-        raise ValueError("Expected version 2 and trusted case java-wallet")
     validate_controls(config)
     validate_settings(config["settings"])
     factor, variants = config["factor"], config["variants"]
@@ -106,6 +111,8 @@ def selections(config):
             raise ValueError("Select detailed or single planning")
         settings = {**config["settings"], **({factor: entry["value"]} if varies_setting else {})}
         validate_settings(settings)
+        if task and not is_wallet(config):
+            raise ValueError("The task launcher requires the supported Wallet check environment")
         if task and (settings["service_tier"] != "default" or "task_image" not in config["environment"]):
             raise ValueError("Current task variants require the unforced default service tier and a pinned task image")
         result[name] = {"adapter": adapter, "parallelism": parallel, "requested": {"provider": "openai", **settings},
@@ -128,13 +135,23 @@ def _planning_mode(variant):
 
 
 def expand(config):
+    fields(config, "version", "case", "factor", "variants", "settings", "rounds", "start",
+           "environment", "approval", "budgets", "retry", "price", *(k for k in ("fixtures", "operator") if k in config))
+    if type(config["version"]) is not int or config["version"] != 2 or config["case"] != "java-wallet":
+        raise ValueError("Expected version 2 and trusted case java-wallet")
+    return expand_block(config)
+
+
+def expand_block(config):
     variants = selections(config)
     names = list(variants)
+    identity = ({"task": config["task"], "block": config["block"], "input": config["input"]["name"]}
+                if "input" in config else {})
     matrix = []
     for index in range(config["rounds"]):
         offset = (index + config["start"]) % len(names)
         for position, name in enumerate(names[offset:] + names[:offset], 1):
-            matrix.append({"id": f"r{index + 1}-{position}", "round": index + 1, "variant": name})
+            matrix.append({**identity, "id": f"r{index + 1}-{position}", "round": index + 1, "variant": name})
     fixtures = config.get("fixtures", {})
     if not isinstance(fixtures, dict) or set(fixtures) - {entry["id"] for entry in matrix}:
         raise ValueError("Offline fixtures must identify planned original attempts")
