@@ -165,9 +165,9 @@ class EvaluationCLI(unittest.TestCase):
     def test_complete_comparison_isolates_each_condition_and_regrades_without_the_client(self):
         # Given one case per condition set, a stub returning empty answers, and existing output files.
         self.fixture.use_decision_cases(*SMALL_CATALOG)
-        archive = self.fixture.repo / "tests/evals/README.md"
-        with archive.open("a") as report:
-            report.write("\nGenerated archive update.\n")
+        wallet_report = self.fixture.repo / "tests/evals/readme.md"
+        with wallet_report.open("a") as report:
+            report.write("\nCurated Wallet report update.\n")
         outputs = self.fixture.repo / "tests/evals/results/private/answer.txt"
         outputs.parent.mkdir(parents=True)
         outputs.write_text("Private participant response\n")
@@ -428,13 +428,25 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 
     def test_selected_publication_replays_and_regenerates_with_scoped_advice(self):
         self.fixture.use_decision_cases(RULE_CASE, "define-task/refinement.json", "define-task/parallel-branches.json")
+        wallet_report = self.fixture.latest.with_name("readme.md")
+        curated = b"# Latest Wallet workflow comparison\n"
+        wallet_report.write_bytes(curated)
+
+        def assert_wallet_report_preserved():
+            readmes = [path.name for path in wallet_report.parent.iterdir()
+                       if path.name.casefold() == wallet_report.name]
+            self.assertEqual([wallet_report.name], readmes)
+            self.assertEqual(curated, wallet_report.read_bytes())
+
         live = self.fixture.invoke("--live", "--suite", "define-task")
         self.assertEqual(0, live.returncode, live.stderr)
+        assert_wallet_report_preserved()
         raw, = [line.removeprefix("Raw runs: ") for line in live.stdout.splitlines() if line.startswith("Raw runs: ")]
         original = self.fixture.published.read_bytes()
         (self.fixture.bin / "codex").unlink()
         replay = self.fixture.invoke("--collect", raw, "--publish")
         self.assertEqual(0, replay.returncode, replay.stderr)
+        assert_wallet_report_preserved()
         self.assertEqual(original, self.fixture.published.read_bytes())
 
         all_results = self.fixture.invoke("results", "--show")
@@ -450,11 +462,13 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         page = self.fixture.latest
         contents = page.read_bytes()
         self.assertIn(b"best setting unverified", contents)
+        assert_wallet_report_preserved()
         snapshot = self.fixture.published.read_bytes()
         page.unlink()
         result = self.fixture.invoke("results", "--render")
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(contents, page.read_bytes())
+        assert_wallet_report_preserved()
         self.assertEqual(snapshot, self.fixture.published.read_bytes())
         advice.write_text(json.dumps({scope: {"digest": "0" * 64, "text": "Stale advice."}}))
         self.assertNotEqual(0, self.fixture.invoke("results", "--advice", advice).returncode)

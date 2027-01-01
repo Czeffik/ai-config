@@ -119,21 +119,37 @@ Before starting another attempt, the runner verifies the observed model and reas
 
 ## Publish and inspect results
 
-The [implementation team results](../tests/evals/README.md) and [skill results](../tests/evals/skills.md) cover the canonical series. The local experiments below have separate protocols and reports.
+[Wallet results](../tests/evals/readme.md) show the most recent matched experiment, including the operator agent’s assessment of progress. [Skills, diagnostics and implementation teams](../tests/evals/skills.md) have a separate publication path. The [December archive](https://github.com/Czeffik/ai-config/tree/be08c68e030ac3c3872243703492278f58da04bc/tests/evals) retains the original Wallet, Orders and Shuttle reports alongside their historical inputs.
 
-The [31 December Wallet comparison](../tests/evals/wallet-workflows-2026-12-31.md) records two rounds across seven configurations on `9d5b237d`. Four patches passed the common checks. All four accepted impossible refund histories, and no release passed. The report separates eight operator continuations and states what the prescribed layout can tell us about code organization.
+### Publish the Wallet report
 
-The [Wallet reassessment](../tests/evals/wallet-regrade-2026-12-31.md) applies `wallet-offline-v2` to the same five changed snapshots. It separates business results, dependency checks and test sensitivity. It also documents planning, schema and standalone sandbox findings from local reproductions.
+Use the [Wallet skill](../skills/wallet-experiment/SKILL.md) and [independent assessment procedure](java-evaluations.md#review-a-candidate-and-read-the-report) for the two live blocks. From the checkout root with uv and Python 3.12, set `wallet_series` to the private series directory and `measured` to the measurement date in UTC (`YYYY-MM-DD`). Confirm both run directories belong to that series and match the inspected plan fingerprints. Use the actual directory names if they differ. Start from the latest [round history](../tests/evals/report/history.json). Select a new private draft destination on every invocation.
 
-The 29 December 2026 [Orders](../tests/evals/orders-workflows-2026-12-29.md) and [Wallet](../tests/evals/wallet-workflows-2026-12-29.md) comparisons add the project task runner to the four earlier P1 workflows. On revision `faa0bfa0`, the project task reached `ready` for Orders but failed the independent product grade (80/100). On Wallet, it timed out during correction and left usage incomplete. Each comparison had one attempt per workflow. Neither measured final human acceptance.
+```sh
+draft="$wallet_series/draft"
+uv run tests/evals_runner/evaluate.py experiment draft \
+  "$wallet_series/workflows-run" "$wallet_series/models-run" "$draft" --date "$measured"
+```
 
-The [Wallet reviewer comparison](../tests/evals/wallet-reviewers-2026-12-28.md) varies both local reviewer roles across five new attempts and three earlier controls. It reports review time, cost, code outcomes and separate file-damage diagnostics.
+If the workflow block stopped before launching its final arms, an already authorized, separately collected block can supply those first launches. Add `--remaining "$wallet_series/remaining"` to the draft command, using the actual private directory name. Its ordered variants, settings, round numbers, shared inputs, grader, runtime and prices must match the undispatched tail exactly. Preserve the extra fingerprint and describe the interruption. Never replace a started attempt.
 
-The [Java Wallet workflow comparison](../tests/evals/wallet-workflows-2026-12-28.md) measures standalone skills and the local runner at three model settings, alongside two solo baselines. It uses the Java grader and separates tested patches, review stops and release acceptance. This eight-attempt experiment has its own comparison series.
+This command takes shared read locks on the block directories, rechecks checkpoints and assessments offline, matches the shared inputs, grader, runtime, rates and revision, and fills the [Markdown template](../tests/evals/report-template.md). It starts no participants and leaves Git untouched. It expects every original from both prepared blocks, including stops. Offline controls, retries, incomplete matrices and different configurations stay separate. Repeating the latest pair with the same measurements adds no points. Keep the exact original snapshots for replay. If collection cannot verify the protocol, use the matching checkout and retain the last verified publication.
 
-The [Orders pilot](../tests/evals/orders-p1-2026-12-28.md) compares plain Codex, shared rules, standalone skills and the local TypeScript runner on the same Java task. It uses a separate product rubric and reports costs by role.
+1. The reporting agent replaces each `{{…}}` in the draft with concise English analysis. Start with the verdict, a strength and a failure. Compare product passes, clean deliveries, releases, tokens, time and estimated USD against the previous measurement. Explain confounders and recommend the next test. Identify the reviewed evidence, the source of any additional diagnostics, the bank revision when enabled and any limitations in blinding. Do not invent missing observations.
+2. Reconcile all attempts with the two private reports and their plan IDs. Include stopped work. Asterisked subtotals are incomplete. Keep known zeroes separate from unavailable values. Check that the release and product judgments match the independent assessment and automated checks respectively. Exclude raw text, participant or session identifiers, local paths and credentials.
+3. Check both SVGs in the draft. Each column is one original round. The score is the count of passed hidden scenarios when all nine were observed. Missing data breaks the line. The price uses only complete participant API estimates at the dated rates. The chart shows the latest six rounds and keeps older values in JSON. Label changes in conditions explicitly. Earlier runs are descriptive context when protocols differ.
 
-The [canonical JSON](../tests/evals/latest.json) contains the latest observations, partials and comparable deltas. Publication validates evidence, updates JSON under a lock and regenerates the two Markdown views. If publication stops while writing Markdown, rerender both pages from JSON before reviewing the diff.
+After review, copy only the four public files and run the [regression and discovery checks](#run-evaluations). Inspect the rendered page, links and both expandable charts. If the branch gained a newer publication, refresh from its history before committing.
+
+```sh
+cp "$draft/readme.md" tests/evals/readme.md
+cp "$draft/history.json" "$draft/scores.svg" "$draft/usd.svg" tests/evals/report/
+git diff --check
+```
+
+### Publish canonical observations
+
+The [canonical JSON](../tests/evals/latest.json) contains the latest observations, partials and comparable deltas. Publication validates evidence, updates JSON under a lock and regenerates [skills.md](../tests/evals/skills.md). If publication stops while writing Markdown, regenerate this page from JSON before reviewing the diff. This path leaves the Wallet report untouched.
 
 ```bash
 evaluator=tests/evals_runner/evaluate.py
@@ -159,7 +175,7 @@ Java Wallet measured one implementation submission per variant. All four submiss
 
 The earlier decision matrix provides 336 same-setting score comparisons for the 28 unchanged Plain cases. The 335 pairs with prices on both sides compare estimates for completed attempts. The earlier archive excludes one attempt with unknown usage, so those differences cannot establish total spend or isolate the effect of any change. Rules and skill conditions changed between runs and lack a comparable baseline. The JSON's earlier Plain source IDs encode the first four bytes of input revision `bf774c82d9a074c63866ed3b525249d96d791c13` followed by the two-byte, zero-based position in the earlier report's individual decisions table, using URL-safe Base64.
 
-The [Shuttle release rehearsal](../tests/evals/shuttle-pairs.md) records the historical inputs and their original tooling revision.
+The [Shuttle release rehearsal](https://github.com/Czeffik/ai-config/blob/be08c68e030ac3c3872243703492278f58da04bc/tests/evals/shuttle-pairs.md) records the historical inputs and their original tooling revision.
 
 Use Git to inspect older report editions from the checkout root.
 

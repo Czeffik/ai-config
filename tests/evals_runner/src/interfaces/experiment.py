@@ -1,6 +1,7 @@
 """Inspect a matched experiment, run it privately, or replay a report offline."""
 
 import argparse
+from datetime import date
 from pathlib import Path
 import select
 import sys
@@ -14,6 +15,7 @@ from infrastructure.experiment_run import run
 from infrastructure.experiment_store import atomic, collect, encode
 from infrastructure.wallet_recipe import prepare_wallet
 from interfaces.experiment_markdown import render
+from interfaces.wallet_draft import draft
 
 
 def terminal_text(plan):
@@ -53,6 +55,12 @@ def main(argv):
     prepare = actions.add_parser("prepare", allow_abbrev=False, help="Prepare both Wallet comparison blocks")
     prepare.add_argument("directory", type=Path, help="New private directory outside Git checkouts")
     prepare.add_argument("--rounds", type=int, default=1, help="Original attempts per arm in both blocks (default 1)")
+    publication = actions.add_parser("draft", allow_abbrev=False, help="Draft the public Wallet report privately")
+    publication.add_argument("workflows", type=Path, help="Collected live workflow directory")
+    publication.add_argument("models", type=Path, help="Collected live model directory")
+    publication.add_argument("directory", type=Path, help="New private output directory outside Git")
+    publication.add_argument("--remaining", type=Path, help="Separate initial launches for undispatched workflows")
+    publication.add_argument("--date", type=date.fromisoformat, required=True, help="Measurement date in UTC")
     plan = actions.add_parser("preview", allow_abbrev=False)
     plan.add_argument("config", type=Path)
     execute = actions.add_parser("run", allow_abbrev=False)
@@ -68,6 +76,9 @@ def main(argv):
     replay.add_argument("directory", type=Path)
     replay.add_argument("--regrade", action="store_true", help="Repeat the frozen local Java checks")
     args = parser.parse_args(argv)
+    if args.action == "draft":
+        draft(args)
+        return 0
     if args.action == "prepare":
         print(encode(prepare_wallet(args.directory, args.rounds)), end="")
         return 0

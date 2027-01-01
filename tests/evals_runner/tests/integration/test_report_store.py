@@ -45,7 +45,7 @@ class ReportStoreTests(unittest.TestCase):
                  "-c", "commit.gpgsign=false", "commit", "-m", message)
 
     def reports(self):
-        return {name: (self.directory / name).read_bytes() for name in ("latest.json", "README.md", "skills.md")}
+        return {name: (self.directory / name).read_bytes() for name in ("latest.json", "skills.md")}
 
     def write_advice(self, entries):
         self.advice.write_text(json.dumps(entries), encoding="utf-8")
@@ -163,7 +163,7 @@ class ReportStoreTests(unittest.TestCase):
         self.assertEqual(self.reports(), artifacts)
 
     def test_canonical_json_can_recover_an_interrupted_page_write(self):
-        # given: the second Markdown replacement cannot complete
+        # given: the Markdown replacement cannot complete
         blocked = self.directory / "skills.md"
         blocked.mkdir(parents=True)
 
@@ -173,7 +173,7 @@ class ReportStoreTests(unittest.TestCase):
         with self.assertRaises(OSError):
             publish([observation(), partial], self.directory)
 
-        # then: JSON retained both observations and rerender restores both pages
+        # then: JSON retained both observations and rerender restores the summary
         canonical = self.latest.read_bytes()
         snapshot, advice, groups = decode(canonical.decode())
         self.assertEqual(snapshot.partials[0].usd, Decimal("0.12"))

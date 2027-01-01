@@ -144,22 +144,17 @@ def _historical_sources(groups):
 
 
 def pages(snapshot, advice, groups=None):
-    """Render the canonical two-page Markdown view without external effects."""
+    """Render the canonical Markdown summary without external effects."""
     history = _historical_sources(groups or {})
     teams = _task_sections(snapshot, advice, "delivery")
     decisions = _task_sections(snapshot, advice, "decision", collapsed=True)
     diagnostics = _task_sections(snapshot, advice, "diagnostic", collapsed=True)
-    readme = [
-        "# Evaluation results", "",
-        SUMMARY, "", "[Decision probes and research diagnostics](skills.md).", "",
+    skills = [
+        "# Skill evaluation results", "", SUMMARY, "",
+        "[Latest Wallet workflow comparison](readme.md).", "",
         "## Implementation team experiments", "",
         "Java and Shuttle implementation team trials use separate grading and acceptance evidence.", "",
         *(teams or ["Implementation team experiments are unmeasured.", ""]),
-        *history,
-    ]
-    skills = [
-        "# Skill evaluation results", "", SUMMARY, "",
-        "[Implementation team experiments](README.md).", "",
         "## Decision probes", "",
         "Deliver-task decision probes measure individual assistant decisions.", "",
         _decision_summary(snapshot), "",
@@ -169,5 +164,4 @@ def pages(snapshot, advice, groups=None):
         *(diagnostics or ["Research diagnostics are unmeasured.", ""]),
         *history,
     ]
-    return {"README.md": "\n".join(readme).rstrip() + "\n",
-            "skills.md": "\n".join(skills).rstrip() + "\n"}
+    return {"skills.md": "\n".join(skills).rstrip() + "\n"}

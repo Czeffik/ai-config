@@ -10,17 +10,20 @@ from unit.test_measurements import delivery_observation, observation
 
 
 class ReportPagesTests(unittest.TestCase):
-    def test_empty_snapshot_reports_unmeasured_deliveries_and_links_to_skill_results(self):
+    def test_empty_snapshot_renders_only_skills_page_with_unmeasured_sections_and_source_links(self):
         rendered = pages(Snapshot(), {})
-        readme = rendered["README.md"]
-        self.assertIn("## Implementation team experiments", readme)
-        self.assertIn("Implementation team experiments are unmeasured.", readme)
-        self.assertNotIn("## Deliver-task workflows", readme)
-        self.assertIn("](skills.md)", readme)
-        self.assertIn("](README.md)", rendered["skills.md"])
-        for page in rendered.values():
-            self.assertIn("](latest.json)", page)
-            self.assertIn("](../../documentation/evaluations.md)", page)
+        self.assertEqual({"skills.md"}, set(rendered))
+        report = rendered["skills.md"]
+        self.assertIn("## Implementation team experiments", report)
+        self.assertIn("Implementation team experiments are unmeasured.", report)
+        self.assertIn("## Decision probes", report)
+        self.assertIn("Decision probes are unmeasured.", report)
+        self.assertIn("## Research diagnostics", report)
+        self.assertIn("Research diagnostics are unmeasured.", report)
+        self.assertNotIn("## Deliver-task workflows", report)
+        self.assertIn("](latest.json)", report)
+        self.assertIn("](../../documentation/evaluations.md)", report)
+        self.assertIn("](readme.md)", report)
 
     def test_delivery_observed_roles_grades_partial_evidence_and_deltas(self):
         team = (("coordinator", "model-a", "medium"), ("worker", "model-w", "high"))
@@ -45,7 +48,7 @@ class ReportPagesTests(unittest.TestCase):
         current = update(prior, [a, replace(b, at="2026-12-24T12:00:00Z"), pending, failed])
         key = "delivery/implement-change/java"
         report = pages(current, {key: {"digest": scope_digest(current, key),
-                                       "text": "Variant B had limited evidence."}})["README.md"]
+                                       "text": "Variant B had limited evidence."}})["skills.md"]
         self.assertIn("Δ team USD | Δ team points | Δ prior run USD | Δ prior run points", report)
         self.assertIn("| — | +1.25 | — | −4.25 |", report)
         self.assertIn("coordinator: model-a / medium<br>worker: model-w / high", report)
@@ -95,8 +98,9 @@ class ReportPagesTests(unittest.TestCase):
         # when: the summary and full report are rendered
         rendered = pages(snapshot, {}, {"batch": {"source_revision": original}})
         decoded, _, _ = decode(encode(snapshot, {}))
-        readme, skills = rendered["README.md"], rendered["skills.md"]
-        decisions, diagnostics = skills.split("## Research diagnostics")
+        report = rendered["skills.md"]
+        delivery, probes = report.split("## Decision probes")
+        decisions, diagnostics = probes.split("## Research diagnostics")
 
         # then: each decision table uses the task's applied condition and observed assignments
         self.assertIn("<summary>deliver-task/review-recovery</summary>", decisions)
@@ -115,12 +119,13 @@ class ReportPagesTests(unittest.TestCase):
                          {"control", "rule-control"})
 
         # and: experiment and diagnostic tables retain their labels and publication context
-        self.assertIn("| A | skill | coordinator: observed-model / low | pass | Declined |", readme)
-        self.assertIn("Original measurement groups and coverage", readme)
+        self.assertIn("| A | skill | coordinator: observed-model / low | pass | Declined |", delivery)
         self.assertIn("<summary>research-topic/roles</summary>", diagnostics)
         self.assertIn("| Team | Condition |", diagnostics)
-        self.assertIn("Advice pending.", skills)
-        self.assertNotIn("Recommendation eligible", readme)
+        self.assertIn("Advice pending.", report)
+        self.assertNotIn("Recommendation eligible", delivery)
+        self.assertEqual(report.count("Original measurement groups and coverage"), 1)
+        self.assertIn(f"https://github.com/Czeffik/ai-config/tree/{original}/tests/evals", report)
 
     def test_control_only_probe_reports_applied_condition_is_unmeasured(self):
         # given: the control is the only measurement of this skill

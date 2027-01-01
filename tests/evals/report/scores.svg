@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="706" viewBox="0 0 960 706" font-family="Arial, Helvetica, sans-serif">
+<title>Hidden behavior checks passed</title>
+<rect width="960" height="706" rx="12" fill="#ffffff"/>
+<text x="22" y="36" text-anchor="start" fill="#183047" font-size="22" font-weight="600">Hidden behavior checks passed</text>
+<text x="22" y="62" text-anchor="start" fill="#496079" font-size="14" font-weight="400">Each lane spans 0 to 9. A dash means no verified value. Each column is one original round.</text>
+<text x="22" y="109" text-anchor="start" fill="#183047" font-size="14" font-weight="600">Configuration</text>
+<path d="M277 126V671" stroke="#e6ebf0" stroke-dasharray="3 4"/>
+<text x="277" y="97" text-anchor="middle" fill="#496079" font-size="13" font-weight="400">31 Dec · R1</text>
+<text x="277" y="116" text-anchor="middle" fill="#183047" font-size="14" font-weight="600">7bfcb01f</text>
+<path d="M424 126V671" stroke="#e6ebf0" stroke-dasharray="3 4"/>
+<text x="424" y="97" text-anchor="middle" fill="#496079" font-size="13" font-weight="400">31 Dec · R1</text>
+<text x="424" y="116" text-anchor="middle" fill="#183047" font-size="14" font-weight="600">2138dde8</text>
+<path d="M570 126V671" stroke="#e6ebf0" stroke-dasharray="3 4"/>
+<text x="570" y="97" text-anchor="middle" fill="#496079" font-size="13" font-weight="400">31 Dec · R1</text>
+<text x="570" y="116" text-anchor="middle" fill="#183047" font-size="14" font-weight="600">fe8c807a</text>
+<path d="M716 126V671" stroke="#e6ebf0" stroke-dasharray="3 4"/>
+<text x="716" y="97" text-anchor="middle" fill="#496079" font-size="13" font-weight="400">31 Dec · R1</text>
+<text x="716" y="116" text-anchor="middle" fill="#183047" font-size="14" font-weight="600">9d861cde</text>
+<path d="M863 126V671" stroke="#e6ebf0" stroke-dasharray="3 4"/>
+<text x="863" y="97" text-anchor="middle" fill="#496079" font-size="13" font-weight="400">01 Jan · R1</text>
+<text x="863" y="116" text-anchor="middle" fill="#183047" font-size="14" font-weight="600">be08c68e</text>
+<text x="22" y="158" text-anchor="start" fill="#183047" font-size="16" font-weight="600">Plain Terra</text>
+<text x="22" y="180" text-anchor="start" fill="#496079" font-size="13" font-weight="400">0 – 9</text>
+<path d="M20 204H940" stroke="#dce4ea"/>
+<circle cx="277" cy="159" r="5" fill="#006c68" stroke="#fff" stroke-width="1.5"/>
+<text x="277" y="149" text-anchor="middle" fill="#006c68" font-size="14" font-weight="600">8/9</text>
+<path d="M277 159L424 159" stroke="#006c68" stroke-width="2.5"/>
+<circle cx="424" cy="159" r="5" fill="#006c68" stroke="#fff" stroke-width="1.5"/>
+<text x="424" y="149" text-anchor="middle" fill="#006c68" font-size="14" font-weight="600">8/9</text>
+<path d="M424 159L570 163" stroke="#006c68" stroke-width="2.5"/>
+<circle cx="570" cy="163" r="5" fill="#006c68" stroke="#fff" stroke-width="1.5"/>
+<text x="570" y="153" text-anchor="middle" fill="#006c68" font-size="14" font-weight="600">7/9</text>
+<path d="M570 163L716 159" stroke="#006c68" stroke-width="2.5"/>
+<circle cx="716" cy="159" r="5" fill="#006c68" stroke="#fff" stroke-width="1.5"/>
+<text x="716" y="149" text-anchor="middle" fill="#006c68" font-size="14" font-weight="600">8/9</text>
+<path d="M716 159L863 159" stroke="#006c68" stroke-width="2.5"/>
+<circle cx="863" cy="159" r="5" fill="#006c68" stroke="#fff" stroke-width="1.5"/>
+<text x="863" y="149" text-anchor="middle" fill="#006c68" font-size="14" font-weight="600">8/9</text>
+<text x="22" y="236" text-anchor="start" fill="#183047" font-size="16" font-weight="600">Terra + rules</text>
+<text x="22" y="258" text-anchor="start" fill="#496079" font-size="13" font-weight="400">0 – 9</text>
+<path d="M20 282H940" stroke="#dce4ea"/>
+<text x="277" y="249" text-anchor="middle" fill="#63778c" font-size="16" font-weight="400">—</text>
+<circle cx="424" cy="241" r="5" fill="#006c68" stroke="#fff" stroke-width="1.5"/>
+<text x="424" y="231" text-anchor="middle" fill="#006c68" font-size="14" font-weight="600">7/9</text>
+<path d="M424 241L570 237" stroke="#006c68" stroke-width="2.5"/>
+<circle cx="570" cy="237" r="5" fill="#006c68" stroke="#fff" stroke-width="1.5"/>
+<text x="570" y="227" text-anchor="middle" fill="#006c68" font-size="14" font-weight="600">8/9</text>
+<path d="M570 237L716 237" stroke="#006c68" stroke-width="2.5"/>
+<circle cx="716" cy="237" r="5" fill="#006c68" stroke="#fff" stroke-width="1.5"/>
+<text x="716" y="227" text-anchor="middle" fill="#006c68" font-size="14" font-weight="600">8/9</text>
+<path d="M716 237L863 233" stroke="#006c68" stroke-width="2.5"/>
+<circle cx="863" cy="233" r="5" fill="#006c68" stroke="#fff" stroke-width="1.5"/>
+<text x="863" y="223" text-anchor="middle" fill="#006c68" font-size="14" font-weight="600">9/9</text>
+<text x="22" y="314" text-anchor="start" fill="#183047" font-size="16" font-weight="600">Terra + rules + skills</text>
+<text x="22" y="336" text-anchor="start" fill="#496079" font-size="13" font-weight="400">0 – 9</text>
+<path d="M20 360H940" stroke="#dce4ea"/>
+<text x="277" y="327" text-anchor="middle" fill="#63778c" font-size="16" font-weight="400">—</text>
+<text x="424" y="327" text-anchor="middle" fill="#63778c" font-size="16" font-weight="400">—</text>
+<text x="570" y="327" text-anchor="middle" fill="#63778c" font-size="16" font-weight="400">—</text>
+<text x="716" y="327" text-anchor="middle" fill="#63778c" font-size="16" font-weight="400">—</text>
+<circle cx="863" cy="311" r="5" fill="#006c68" stroke="#fff" stroke-width="1.5"/>
+<text x="863" y="301" text-anchor="middle" fill="#006c68" font-size="14" font-weight="600">9/9</text>
+<text x="22" y="392" text-anchor="start" fill="#183047" font-size="16" font-weight="600">Terra ×1</text>
+<text x="22" y="414" text-anchor="start" fill="#496079" font-size="13" font-weight="400">0 – 9</text>
+<path d="M20 438H940" stroke="#dce4ea"/>
+<text x="277" y="405" text-anchor="middle" fill="#63778c" font-size="16" font-weight="400">—</text>
+<text x="424" y="405" text-anchor="middle" fill="#63778c" font-size="16" font-weight="400">—</text>
+<text x="570" y="405" text-anchor="middle" fill="#63778c" font-size="16" font-weight="400">—</text>
+<text x="716" y="405" text-anchor="middle" fill="#63778c" font-size="16" font-weight="400">—</text>
+<text x="863" y="405" text-anchor="middle" fill="#63778c" font-size="16" font-weight="400">—</text>
+<text x="22" y="470" text-anchor="start" fill="#183047" font-size="16" font-weight="600">Terra ×2</text>
+<text x="22" y="492" text-anchor="start" fill="#496079" font-size="13" font-weight="400">0 – 9</text>
+<path d="M20 516H940" stroke="#dce4ea"/>
+<text x="277" y="483" text-anchor="middle" fill="#63778c" font-size="16" font-weight="400">—</text>
+<text x="424" y="483" text-anchor="middle" fill="#63778c" font-size="16" font-weight="400">—</text>
+<text x="570" y="483" text-anchor="middle" fill="#63778c" font-size="16" font-weight="400">—</text>
+<circle cx="716" cy="471" r="5" fill="#006c68" stroke="#fff" stroke-width="1.5"/>
+<text x="716" y="461" text-anchor="middle" fill="#006c68" font-size="14" font-weight="600">8/9</text>
+<text x="863" y="483" text-anchor="middle" fill="#63778c" font-size="16" font-weight="400">—</text>
+<text x="22" y="548" text-anchor="start" fill="#183047" font-size="16" font-weight="600">Sol ×2</text>
+<text x="22" y="570" text-anchor="start" fill="#496079" font-size="13" font-weight="400">0 – 9</text>
+<path d="M20 594H940" stroke="#dce4ea"/>
+<text x="277" y="561" text-anchor="middle" fill="#63778c" font-size="16" font-weight="400">—</text>
+<text x="424" y="561" text-anchor="middle" fill="#63778c" font-size="16" font-weight="400">—</text>
+<text x="570" y="561" text-anchor="middle" fill="#63778c" font-size="16" font-weight="400">—</text>
+<circle cx="716" cy="545" r="5" fill="#006c68" stroke="#fff" stroke-width="1.5"/>
+<text x="716" y="535" text-anchor="middle" fill="#006c68" font-size="14" font-weight="600">9/9</text>
+<path d="M716 545L863 545" stroke="#006c68" stroke-width="2.5"/>
+<circle cx="863" cy="545" r="5" fill="#006c68" stroke="#fff" stroke-width="1.5"/>
+<text x="863" y="535" text-anchor="middle" fill="#006c68" font-size="14" font-weight="600">9/9</text>
+<text x="22" y="626" text-anchor="start" fill="#183047" font-size="16" font-weight="600">Astra ×2</text>
+<text x="22" y="648" text-anchor="start" fill="#496079" font-size="13" font-weight="400">0 – 9</text>
+<path d="M20 672H940" stroke="#dce4ea"/>
+<text x="277" y="639" text-anchor="middle" fill="#63778c" font-size="16" font-weight="400">—</text>
+<text x="424" y="639" text-anchor="middle" fill="#63778c" font-size="16" font-weight="400">—</text>
+<circle cx="570" cy="627" r="5" fill="#006c68" stroke="#fff" stroke-width="1.5"/>
+<text x="570" y="617" text-anchor="middle" fill="#006c68" font-size="14" font-weight="600">8/9</text>
+<path d="M570 627L716 623" stroke="#006c68" stroke-width="2.5"/>
+<circle cx="716" cy="623" r="5" fill="#006c68" stroke="#fff" stroke-width="1.5"/>
+<text x="716" y="613" text-anchor="middle" fill="#006c68" font-size="14" font-weight="600">9/9</text>
+<path d="M716 623L863 623" stroke="#006c68" stroke-width="2.5"/>
+<circle cx="863" cy="623" r="5" fill="#006c68" stroke="#fff" stroke-width="1.5"/>
+<text x="863" y="613" text-anchor="middle" fill="#006c68" font-size="14" font-weight="600">9/9</text>
+<text x="22" y="695" text-anchor="start" fill="#496079" font-size="13" font-weight="400">Measurement order →   Read the protocol changes before comparing runs.</text>
+</svg>

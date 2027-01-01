@@ -1,6 +1,6 @@
 """Atomic private checkpoints and verified offline collection. Never launch a participant here."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import fcntl
 import json
 import os
@@ -45,12 +45,18 @@ def private_root(directory, create=False):
     return root
 
 
-@contextmanager
 def writer(root):
-    fd = os.open(root / ".writer", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "r+") as lock:
+    return _lock(root, read_only=False)
+
+
+@contextmanager
+def _lock(root, *, read_only):
+    flags = os.O_RDONLY if read_only else os.O_CREAT | os.O_RDWR
+    fd = os.open(root / ".writer", flags | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "r" if read_only else "r+") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            mode = fcntl.LOCK_SH if read_only else fcntl.LOCK_EX
+            fcntl.flock(lock, mode | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise ValueError("An experiment or offline regrade is already writing here") from exc
         yield
@@ -207,3 +213,11 @@ def collect(directory, regrade=False):
         form = parse_answer(path.read_text()) if path.exists() else None
         rows.append({**row, "release": assess(row, form, human)})
     return {**report(batch["plan"], rows), "mode": batch["mode"], "run": batch["run"]}
+
+
+def collected_blocks(*directories):
+    """Keep live dispatch and regrading out of the entire comparison read."""
+    with ExitStack() as locks:
+        for directory in directories:
+            locks.enter_context(_lock(private_root(directory), read_only=True))
+        return [collect(directory) for directory in directories]

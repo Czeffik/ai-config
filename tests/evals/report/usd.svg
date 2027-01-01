@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="706" viewBox="0 0 960 706" font-family="Arial, Helvetica, sans-serif">
+<title>Estimated participant cost · USD</title>
+<rect width="960" height="706" rx="12" fill="#ffffff"/>
+<text x="22" y="36" text-anchor="start" fill="#183047" font-size="22" font-weight="600">Estimated participant cost · USD</text>
+<text x="22" y="62" text-anchor="start" fill="#496079" font-size="14" font-weight="400">Each lane starts at zero and uses its own maximum. A dash means no verified value. Each column is one original round.</text>
+<text x="22" y="109" text-anchor="start" fill="#183047" font-size="14" font-weight="600">Configuration</text>
+<path d="M277 126V671" stroke="#e6ebf0" stroke-dasharray="3 4"/>
+<text x="277" y="97" text-anchor="middle" fill="#496079" font-size="13" font-weight="400">31 Dec · R1</text>
+<text x="277" y="116" text-anchor="middle" fill="#183047" font-size="14" font-weight="600">7bfcb01f</text>
+<path d="M424 126V671" stroke="#e6ebf0" stroke-dasharray="3 4"/>
+<text x="424" y="97" text-anchor="middle" fill="#496079" font-size="13" font-weight="400">31 Dec · R1</text>
+<text x="424" y="116" text-anchor="middle" fill="#183047" font-size="14" font-weight="600">2138dde8</text>
+<path d="M570 126V671" stroke="#e6ebf0" stroke-dasharray="3 4"/>
+<text x="570" y="97" text-anchor="middle" fill="#496079" font-size="13" font-weight="400">31 Dec · R1</text>
+<text x="570" y="116" text-anchor="middle" fill="#183047" font-size="14" font-weight="600">fe8c807a</text>
+<path d="M716 126V671" stroke="#e6ebf0" stroke-dasharray="3 4"/>
+<text x="716" y="97" text-anchor="middle" fill="#496079" font-size="13" font-weight="400">31 Dec · R1</text>
+<text x="716" y="116" text-anchor="middle" fill="#183047" font-size="14" font-weight="600">9d861cde</text>
+<path d="M863 126V671" stroke="#e6ebf0" stroke-dasharray="3 4"/>
+<text x="863" y="97" text-anchor="middle" fill="#496079" font-size="13" font-weight="400">01 Jan · R1</text>
+<text x="863" y="116" text-anchor="middle" fill="#183047" font-size="14" font-weight="600">be08c68e</text>
+<text x="22" y="158" text-anchor="start" fill="#183047" font-size="16" font-weight="600">Plain Terra</text>
+<text x="22" y="180" text-anchor="start" fill="#496079" font-size="13" font-weight="400">$0 – $0.0698</text>
+<path d="M20 204H940" stroke="#dce4ea"/>
+<circle cx="277" cy="158" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="277" y="148" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.0639</text>
+<path d="M277 158L424 163" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="424" cy="163" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="424" y="153" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.0528</text>
+<path d="M424 163L570 161" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="570" cy="161" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="570" y="151" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.0585</text>
+<path d="M570 161L716 166" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="716" cy="166" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="716" y="156" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.0470</text>
+<path d="M716 166L863 155" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="863" cy="155" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="863" y="145" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.0698</text>
+<text x="22" y="236" text-anchor="start" fill="#183047" font-size="16" font-weight="600">Terra + rules</text>
+<text x="22" y="258" text-anchor="start" fill="#496079" font-size="13" font-weight="400">$0 – $0.1036</text>
+<path d="M20 282H940" stroke="#dce4ea"/>
+<circle cx="277" cy="265" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="277" y="255" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.0050</text>
+<path d="M277 265L424 243" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="424" cy="243" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="424" y="233" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.0741</text>
+<path d="M424 243L570 244" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="570" cy="244" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="570" y="234" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.0695</text>
+<path d="M570 244L716 240" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="716" cy="240" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="716" y="230" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.0809</text>
+<path d="M716 240L863 233" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="863" cy="233" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="863" y="223" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.1036</text>
+<text x="22" y="314" text-anchor="start" fill="#183047" font-size="16" font-weight="600">Terra + rules + skills</text>
+<text x="22" y="336" text-anchor="start" fill="#496079" font-size="13" font-weight="400">$0 – $0.5318</text>
+<path d="M20 360H940" stroke="#dce4ea"/>
+<circle cx="277" cy="344" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="277" y="334" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.0180</text>
+<path d="M277 344L424 340" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="424" cy="340" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="424" y="330" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.0707</text>
+<path d="M424 340L570 341" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="570" cy="341" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="570" y="331" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.0677</text>
+<path d="M570 341L716 341" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="716" cy="341" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="716" y="331" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.0660</text>
+<path d="M716 341L863 311" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="863" cy="311" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="863" y="301" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.5318</text>
+<text x="22" y="392" text-anchor="start" fill="#183047" font-size="16" font-weight="600">Terra ×1</text>
+<text x="22" y="414" text-anchor="start" fill="#496079" font-size="13" font-weight="400">$0 – $0.0963</text>
+<path d="M20 438H940" stroke="#dce4ea"/>
+<circle cx="277" cy="399" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="277" y="389" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.0687</text>
+<path d="M277 399L424 397" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="424" cy="397" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="424" y="387" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.0750</text>
+<path d="M424 397L570 403" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="570" cy="403" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="570" y="393" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.0562</text>
+<path d="M570 403L716 389" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="716" cy="389" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="716" y="379" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.0963</text>
+<text x="863" y="405" text-anchor="middle" fill="#63778c" font-size="16" font-weight="400">—</text>
+<text x="22" y="470" text-anchor="start" fill="#183047" font-size="16" font-weight="600">Terra ×2</text>
+<text x="22" y="492" text-anchor="start" fill="#496079" font-size="13" font-weight="400">$0 – $0.3288</text>
+<path d="M20 516H940" stroke="#dce4ea"/>
+<circle cx="277" cy="496" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="277" y="486" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.0495</text>
+<path d="M277 496L424 492" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="424" cy="492" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="424" y="482" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.0907</text>
+<path d="M424 492L570 495" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="570" cy="495" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="570" y="485" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.0577</text>
+<path d="M570 495L716 467" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="716" cy="467" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="716" y="457" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.3288</text>
+<path d="M716 467L863 487" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="863" cy="487" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="863" y="477" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.1354</text>
+<text x="22" y="548" text-anchor="start" fill="#183047" font-size="16" font-weight="600">Sol ×2</text>
+<text x="22" y="570" text-anchor="start" fill="#496079" font-size="13" font-weight="400">$0 – $1.2058</text>
+<path d="M20 594H940" stroke="#dce4ea"/>
+<circle cx="277" cy="572" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="277" y="562" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.2564</text>
+<path d="M277 572L424 574" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="424" cy="574" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="424" y="564" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.1808</text>
+<path d="M424 574L570 569" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="570" cy="569" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="570" y="559" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.3585</text>
+<path d="M570 569L716 556" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="716" cy="556" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="716" y="546" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$0.8240</text>
+<path d="M716 556L863 545" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="863" cy="545" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="863" y="535" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$1.2058</text>
+<text x="22" y="626" text-anchor="start" fill="#183047" font-size="16" font-weight="600">Astra ×2</text>
+<text x="22" y="648" text-anchor="start" fill="#496079" font-size="13" font-weight="400">$0 – $3.2296</text>
+<path d="M20 672H940" stroke="#dce4ea"/>
+<circle cx="277" cy="641" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="277" y="631" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$1.5575</text>
+<path d="M277 641L424 645" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="424" cy="645" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="424" y="635" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$1.1795</text>
+<path d="M424 645L570 627" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="570" cy="627" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="570" y="617" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$2.8408</text>
+<path d="M570 627L716 636" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="716" cy="636" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="716" y="626" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$2.0133</text>
+<path d="M716 636L863 623" stroke="#3155b2" stroke-width="2.5"/>
+<circle cx="863" cy="623" r="5" fill="#3155b2" stroke="#fff" stroke-width="1.5"/>
+<text x="863" y="613" text-anchor="middle" fill="#3155b2" font-size="14" font-weight="600">$3.2296</text>
+<text x="22" y="695" text-anchor="start" fill="#496079" font-size="13" font-weight="400">Measurement order →   Read the protocol changes before comparing runs.</text>
+</svg>

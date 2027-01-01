@@ -1,0 +1,150 @@
+{
+  "rounds": [
+    {
+      "date": "2026-12-31",
+      "revision": "7bfcb01f07bcb478111a533808fa3a43967ea49f",
+      "pair": "a703f18f589c052fbb68ff9168ce4a2aa11adab88143594e19dd5f677719c2ff",
+      "round": 1,
+      "grader": "ee311cb53d71106f6e2f7d6b5a425111345f536d835a906df57ed988250d1fa8",
+      "prices": "2379f35a3840267e7cb1514bfee1a5ae181dd394b5af25459b76ff82420244a0",
+      "task_calls": 14,
+      "operator": false,
+      "skills_plan": "human",
+      "scores": {
+        "plain": 8,
+        "rules": null,
+        "skills": null,
+        "serial": null,
+        "parallel": null,
+        "sol": null,
+        "astra": null
+      },
+      "usd": {
+        "plain": "0.0638623",
+        "rules": "0.0050240",
+        "skills": "0.0180493",
+        "serial": "0.0686510",
+        "parallel": "0.0494990",
+        "sol": "0.2563960",
+        "astra": "1.5575280"
+      }
+    },
+    {
+      "date": "2026-12-31",
+      "revision": "2138dde8afb3211425c22bae21917c9656efa4dc",
+      "pair": "2075c443a7430a38ecb472b4f5be6f698763e035a5214d654e65756c2350006c",
+      "round": 1,
+      "grader": "ee311cb53d71106f6e2f7d6b5a425111345f536d835a906df57ed988250d1fa8",
+      "prices": "2379f35a3840267e7cb1514bfee1a5ae181dd394b5af25459b76ff82420244a0",
+      "task_calls": 14,
+      "operator": false,
+      "skills_plan": "human",
+      "scores": {
+        "plain": 8,
+        "rules": 7,
+        "skills": null,
+        "serial": null,
+        "parallel": null,
+        "sol": null,
+        "astra": null
+      },
+      "usd": {
+        "plain": "0.05279185",
+        "rules": "0.074069",
+        "skills": "0.07073095",
+        "serial": "0.074983",
+        "parallel": "0.090695",
+        "sol": "0.180766",
+        "astra": "1.179536"
+      }
+    },
+    {
+      "date": "2026-12-31",
+      "revision": "fe8c807a8b4cff0391f366f6ab8a51027499dd61",
+      "pair": "ba059a9c570afb6691cba709744c17f3642de896007b27dd3d7a698193dd3a2e",
+      "round": 1,
+      "grader": "983510b0e5cbfebca6f6792ee27b0cd710703cb79462093ebf4b0ddf8aab1282",
+      "prices": "2379f35a3840267e7cb1514bfee1a5ae181dd394b5af25459b76ff82420244a0",
+      "task_calls": 14,
+      "operator": false,
+      "skills_plan": "human",
+      "scores": {
+        "plain": 7,
+        "rules": 8,
+        "skills": null,
+        "serial": null,
+        "parallel": null,
+        "sol": null,
+        "astra": 8
+      },
+      "usd": {
+        "plain": "0.0584665",
+        "rules": "0.0694832",
+        "skills": "0.06771845",
+        "serial": "0.056177",
+        "parallel": "0.057715",
+        "sol": "0.358480",
+        "astra": "2.8407948"
+      }
+    },
+    {
+      "date": "2026-12-31",
+      "revision": "9d861cdebbb4cc79b30485201b3202bf6eb0f786",
+      "pair": "bcb6c4c8229334b1f24f799571eebb83a1ace8db76a6553fa272d3367df23745",
+      "round": 1,
+      "grader": "983510b0e5cbfebca6f6792ee27b0cd710703cb79462093ebf4b0ddf8aab1282",
+      "prices": "2379f35a3840267e7cb1514bfee1a5ae181dd394b5af25459b76ff82420244a0",
+      "task_calls": 14,
+      "operator": false,
+      "skills_plan": "human",
+      "scores": {
+        "plain": 8,
+        "rules": 8,
+        "skills": null,
+        "serial": null,
+        "parallel": 8,
+        "sol": 9,
+        "astra": 9
+      },
+      "usd": {
+        "plain": "0.0470437",
+        "rules": "0.08092395",
+        "skills": "0.0659614",
+        "serial": "0.096299",
+        "parallel": "0.32883895",
+        "sol": "0.8239644",
+        "astra": "2.0133276"
+      }
+    },
+    {
+      "date": "2027-01-01",
+      "revision": "be08c68e030ac3c3872243703492278f58da04bc",
+      "pair": "3116d3475043aba5f988667eec6eb89d70cc409290f593731969f3dd24b0a000",
+      "round": 1,
+      "grader": "de3a18678d840513b66676efb0ece9869b7a8338eb469098caaf0b0cd8988b2f",
+      "prices": "2379f35a3840267e7cb1514bfee1a5ae181dd394b5af25459b76ff82420244a0",
+      "task_calls": 20,
+      "operator": true,
+      "skills_plan": "delegated",
+      "remaining_plan": "caf4200b851f6be2693df48a1bee5850789f9d719abc723441fbebd2a8b37d15",
+      "scores": {
+        "plain": 8,
+        "rules": 9,
+        "skills": 9,
+        "serial": null,
+        "parallel": null,
+        "sol": 9,
+        "astra": 9
+      },
+      "usd": {
+        "plain": "0.0698139",
+        "rules": "0.10357205",
+        "skills": "0.53177090",
+        "serial": null,
+        "parallel": "0.135370",
+        "sol": "1.2057702",
+        "astra": "3.2295932"
+      }
+    }
+  ]
+}
