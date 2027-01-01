@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 from pathlib import Path
 import tempfile
 import time
@@ -10,7 +11,7 @@ from unittest.mock import patch
 
 from infrastructure.comparison_project import capture, prepare
 from infrastructure.delivery_project import git, tree_hash
-from infrastructure.experiment_codex import check_reads, run_codex
+from infrastructure.experiment_codex import access_stop, check_reads, run_codex
 
 
 class StandaloneGit(unittest.TestCase):
@@ -49,6 +50,21 @@ class StandaloneGit(unittest.TestCase):
             check_reads(self.binding, self.guidance, "skills", "planning")
         self.assertNotIn(str(self.root), str(failure.exception))
 
+    def test_access_denial_requires_a_file_supplied_to_the_git_task(self):
+        # Given equivalent root read failures for a supplied file and an unrelated path.
+        for path, expected in ((self.binding.project / "public docs/intro.txt", "environment-error"),
+                               (self.binding.project / "TASK.md", "reported-access-concern")):
+            with self.subTest(path=path):
+                command = {"type": "command_execution", "command": shlex.join(["cat", str(path)]), "exit_code": 1,
+                           "status": "failed", "aggregated_output": f"cat: {path}: Permission denied\n"}
+                events = [{"type": "thread.started", "thread_id": "root"},
+                          {"type": "item.completed", "item": command}, {"type": "turn.completed"}]
+                (self.attempt / "trace.jsonl").write_text("\n".join(map(json.dumps, events)))
+
+                # When verifying the read failure, then only the supplied file confirms an environment error.
+                stop, _ = access_stop(self.attempt, self.binding, self.guidance)
+                self.assertEqual(expected, stop)
+
     def test_offline_skills_review_and_implementation_use_the_generic_task(self):
         # Given a skills variant with a delegated review and a synthetic local transport.
         requested = {"provider": "openai", "model": "gpt-fixture", "effort": "medium", "service_tier": "priority"}
@@ -57,7 +73,8 @@ class StandaloneGit(unittest.TestCase):
                    "prompt": "Create and commit answer.txt containing ready followed by a newline."}
 
         # When the standalone workflow plans, reviews and implements the selected task.
-        result = run_codex(self.attempt, self.binding, variant, None, time.monotonic() + 20, 10,
+        unused_login = self.root / "unused-login"
+        result = run_codex(self.attempt, self.binding, variant, unused_login, time.monotonic() + 20, 10,
                            self.fail, fixture="git")
 
         # Then it records separate sessions, a generic review and one clean commit on the disposable branch.

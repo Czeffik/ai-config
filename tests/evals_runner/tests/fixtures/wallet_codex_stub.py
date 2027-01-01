@@ -118,7 +118,7 @@ def main(arguments):
         ("$deliver-task", "/root/planner"), ("$define-task", "/root/planner"), ("$implement-change", "/root/implementer"),
     ) if prompt.startswith(prefix)), None)
     home = Path(os.environ["CODEX_HOME"]).resolve(strict=True)
-    assert not (home / "auth.json").exists() and not (home / "auth.json").is_symlink()
+    assert not os.path.lexists(home / "auth.json")
     root, child = record_sessions(home, model, effort, service_tier,
                                   child_role=child_role, complete=not scenario.startswith("incomplete") or phase == "review")
     print(json.dumps({"type": "thread.started", "thread_id": root}), flush=True)
